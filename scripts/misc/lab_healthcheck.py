@@ -8,6 +8,7 @@ import json
 import py_compile
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 
@@ -22,6 +23,23 @@ CORE_FILES = [
     "scripts/misc/ai_context.py", "scripts/misc/ai_tool.py",
     "tools/skills/mcp/ReverseLabToolsMCP/pyproject.toml",
 ]
+SKIP_PYTHON_COMPILE_DIRS = {
+    Path("tools/ctf-website/exploitdb"),
+    Path("tools/common/ghidra_12.1.2_PUBLIC"),
+}
+
+
+def should_compile_python_file(rel_path: Path) -> bool:
+    parts = set(rel_path.parts)
+    if parts & {".git", ".venv", "venv", "node_modules"}:
+        return False
+    return not any(rel_path == skip or skip in rel_path.parents for skip in SKIP_PYTHON_COMPILE_DIRS)
+
+
+def compile_python_file(path: Path) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        py_compile.compile(str(path), doraise=True)
 
 
 def main() -> int:
@@ -38,12 +56,13 @@ def main() -> int:
             failures.append(f"missing core file: {rel}")
 
     for path in ROOT.rglob("*.py"):
-        if any(part in {".git", ".venv", "venv", "node_modules"} for part in path.parts):
+        rel_path = path.relative_to(ROOT)
+        if not should_compile_python_file(rel_path):
             continue
         try:
-            py_compile.compile(str(path), doraise=True)
+            compile_python_file(path)
         except Exception as exc:
-            failures.append(f"python syntax: {path.relative_to(ROOT)}: {exc}")
+            failures.append(f"python syntax: {rel_path}: {exc}")
 
     for rel in [".mcp.json", "tools/ai-tool-registry.json", "tools/ai-tool-playbook.json"]:
         try:
