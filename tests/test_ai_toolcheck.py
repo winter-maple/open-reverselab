@@ -44,6 +44,19 @@ def test_allow_nonzero_command_is_warning_not_failure():
     assert "nonzero allowed" in result["detail"]
 
 
+def test_command_output_uses_replacement_for_non_utf8_bytes():
+    result = ai_toolcheck.check_command(
+        {
+            "command": sys.executable,
+            "args": ["-c", "import sys; sys.stdout.buffer.write(b'\\xffbad')"],
+        },
+        {"type": "command", "timeout_ms": 5000},
+    )
+
+    assert result["status"] == "FOUND"
+    assert "�bad" in result["detail"]
+
+
 def test_render_md_includes_board_summary():
     payload = {
         "time": "2026-01-01T00:00:00+00:00",

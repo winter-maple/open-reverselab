@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import locale
 import os
 import re
 import shutil
@@ -105,6 +106,17 @@ def one_line(text: str, limit: int = 260) -> str:
     return text[: limit - 3] + "..." if len(text) > limit else text
 
 
+def decode_process_output(data: bytes | None) -> str:
+    if not data:
+        return ""
+    for encoding in ("utf-8", locale.getpreferredencoding(False)):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def _private_root_variants() -> list[str]:
     variants: list[str] = []
     for raw in os.environ.get("REVERSELAB_PRIVATE_ROOTS", "").split(os.pathsep):
@@ -183,7 +195,6 @@ def check_command(tool: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]
             argv,
             cwd=str(ROOT),
             env=env,
-            text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout,
@@ -195,7 +206,7 @@ def check_command(tool: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]
         return {"status": "FAIL", "detail": str(exc), "path": str(command_path)}
     except subprocess.TimeoutExpired:
         return {"status": "TIMEOUT", "detail": f"probe timed out after {timeout:.1f}s", "path": str(command_path)}
-    output = one_line((proc.stdout or "") + " " + (proc.stderr or ""))
+    output = one_line(decode_process_output(proc.stdout) + " " + decode_process_output(proc.stderr))
     if proc.returncode != 0 and not allow_nonzero:
         return {"status": "FAIL", "detail": f"exit={proc.returncode} {output}", "path": str(command_path)}
     if proc.returncode != 0 and allow_nonzero:
