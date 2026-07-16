@@ -93,6 +93,7 @@ tools/ctf-website/_downloads/
 .codex/
 .claude/settings.local.json
 .serena/
+.worktrees/
 
 # Generated reports (may contain machine paths); keep README stubs
 reports/**
