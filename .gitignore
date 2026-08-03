@@ -94,9 +94,31 @@ tools/ctf-website/_downloads/
 .claude/settings.local.json
 .serena/
 .worktrees/
+LOCAL-WORKSPACE.md
 
 # Generated reports (may contain machine paths); keep README stubs
 reports/**
 !reports/**/
 !reports/**/README.md
 !reports/**/.gitkeep
+
+# Local CTF session scripts (never publish — real-target artifacts)
+scripts/ctf-website/img_shell_*.py
+scripts/ctf-website/nss_*.py
+scripts/ctf-website/probe_img_shell*.py
+
+# Local scratch scripts (repo only keeps .gitkeep placeholder)
+tmp/*
+!tmp/.gitkeep
+
+# Local CTF session scripts, plans, and unpack outputs (never publish)
+scripts/ctf-website/[removed-private-case]/
+scripts/ctf-website/ez_python_*.py
+scripts/ctf-website/local_file_test.py
+scripts/ctf-website/nssctf_crc_collision.py
+scripts/ctf-website/transcriptify_exploit.py
+scripts/frida_verify_constraints.py
+scripts/ghidra/ExtractFunctions.py
+scripts/tmp/
+docs/superpowers/plans/
+projects/android/[removed-private-case]/
