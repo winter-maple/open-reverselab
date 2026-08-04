@@ -20,19 +20,28 @@ logs/**
 !logs/
 !logs/.gitkeep
 
-# ── Tools: ignore binaries, keep README.md + .gitkeep ──
+# ── Tools: ignore installed binaries, keep documented skeletons ──
+# Keep only the tool root and one-level README/.gitkeep placeholders. Broad
+# recursive README exceptions make installed tool documentation appear as
+# untracked files after a local install.
 tools/common/**
-!tools/common/**/
-!tools/common/**/README.md
-!tools/common/**/.gitkeep
+!tools/common/
+!tools/common/README.md
+!tools/common/*/
+!tools/common/*/README.md
+!tools/common/*/.gitkeep
 tools/windows/**
-!tools/windows/**/
-!tools/windows/**/README.md
-!tools/windows/**/.gitkeep
+!tools/windows/
+!tools/windows/README.md
+!tools/windows/*/
+!tools/windows/*/README.md
+!tools/windows/*/.gitkeep
 tools/android/**
-!tools/android/**/
-!tools/android/**/README.md
-!tools/android/**/.gitkeep
+!tools/android/
+!tools/android/README.md
+!tools/android/*/
+!tools/android/*/README.md
+!tools/android/*/.gitkeep
 
 # Tools cloned from GitHub (install via README instructions)
 tools/ctf-website/sqlmap/
@@ -43,8 +52,12 @@ tools/ctf-website/nmap/
 tools/ctf-website/exploitdb/
 tools/ctf-website/burp/
 tools/ctf-website/browser/
+tools/ctf-website/bin/**
+!tools/ctf-website/bin/
+!tools/ctf-website/bin/README.md
+!tools/ctf-website/bin/.gitkeep
 
-# ── Content dirs: ignore binaries, keep README.md + .gitkeep ──
+# ── Content dirs: ignore local evidence, keep public skeletons ──
 cases/**
 !cases/
 !cases/README.md
@@ -55,25 +68,41 @@ cases/**
 !cases/_templates/.gitkeep
 notes/**
 !notes/
-!notes/**/
-!notes/**/README.md
-!notes/**/.gitkeep
+!notes/README.md
+!notes/*/
+!notes/*/README.md
+!notes/*/.gitkeep
 projects/**
-!projects/**/
-!projects/**/README.md
-!projects/**/.gitkeep
+!projects/
+!projects/README.md
+!projects/*/
+!projects/*/README.md
+!projects/*/.gitkeep
 samples/**
-!samples/**/
-!samples/**/README.md
-!samples/**/.gitkeep
+!samples/
+!samples/README.md
+!samples/*/
+!samples/*/README.md
+!samples/*/.gitkeep
 patches/**
-!patches/**/
-!patches/**/README.md
-!patches/**/.gitkeep
+!patches/
+!patches/README.md
+!patches/*/
+!patches/*/README.md
+!patches/*/.gitkeep
 exports/**
-!exports/**/
-!exports/**/README.md
-!exports/**/.gitkeep
+!exports/
+!exports/README.md
+!exports/*/
+!exports/*/README.md
+!exports/*/.gitkeep
+!exports/_shared/unpack/
+!exports/_shared/unpack/*/
+!exports/_shared/unpack/*/.gitkeep
+!exports/misc/audit/
+!exports/misc/audit/.gitkeep
+!exports/windows/*/
+!exports/windows/*/.gitkeep
 
 # Ghidra / Cutter / x64dbg project files
 *.rep/
@@ -92,15 +121,38 @@ tools/ctf-website/_downloads/
 # Local agent / IDE config (not part of public release)
 .codex/
 .claude/settings.local.json
+.claude/skills/
 .serena/
 .worktrees/
+.superpowers/
+docs/superpowers/
+mcps/
+private_release/
 LOCAL-WORKSPACE.md
+
+# Local session scripts belong under scripts/<board>/_local/ or a case folder.
+scripts/_local/
+scripts/*/_local/
+
+# Root scratch/import artifacts are local-only. Move reusable material into its
+# board directory before intentionally adding it to Git.
+/body.txt
+/default_app.js
+/image_7.png
+/loader.js
+/main.js
+/myeasylog.log
+/script_remote.js
+/*.lnk
+/*.log
 
 # Generated reports (may contain machine paths); keep README stubs
 reports/**
-!reports/**/
-!reports/**/README.md
-!reports/**/.gitkeep
+!reports/
+!reports/README.md
+!reports/*/
+!reports/*/README.md
+!reports/*/.gitkeep
 
 # Local CTF session scripts (never publish — real-target artifacts)
 scripts/ctf-website/img_shell_*.py

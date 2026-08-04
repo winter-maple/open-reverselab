@@ -14,6 +14,19 @@
 - `ai_tool.py` — AI 工具路由器
 - `ai_context.py` — 任务上下文生成
 - `ai_finding.py` — 发现记录管理
+- `workspace_audit.py` — 只读工作区审计；统计容量、未跟踪路径、未忽略根目录杂项、board 迁移项和 junction 兼容别名
+
+工作区卫生检查：
+
+```powershell
+python scripts/misc/workspace_audit.py --format text
+python scripts/misc/workspace_audit.py --strict --no-usage
+```
+
+`--strict` 仅将未跟踪路径、未被 Git 忽略的根目录杂项和仍需迁移的旧 board
+目录视为问题；已忽略根目录杂项和 junction 兼容别名只作信息展示。
+
+`审计器不写入文件。`严格模式仅用于准备提交或归档前；日常 CTF/RE 案例仍可以保留在本地工作区。
 
 ## macOS/Linux quick start
 
