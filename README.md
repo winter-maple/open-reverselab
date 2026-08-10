@@ -1,8 +1,10 @@
 # ReverseLab
 
+> **Note:** This project is a personal, non-commercial open-source effort. As of now, the author has **no business relationship, partnership, sponsorship, or affiliation of any kind with any individual or organization**, and receives **no revenue or financial benefit** from this project in any form.
+
 > 🎯 Discord：[**discord.gg/But5j58J2f**](https://discord.gg/But5j58J2f)
 
-Open-source reverse engineering lab — 178-article knowledge base, 100+ MCP automation tools, covering CTF pentesting / APK reverse engineering / PE binary analysis / cryptography & protocol cracking / game cheating analysis. Agent-native, directory-as-convention.
+Open-source reverse engineering lab — 183-article knowledge base, 100+ MCP automation tools, covering CTF pentesting / APK reverse engineering / PE binary analysis / cryptography & protocol cracking / game cheating analysis. Agent-native, directory-as-convention.
 
 > [中文版](README.zh.md)
 
@@ -24,8 +26,8 @@ Signal → kb_router(board=) → kb_read_file → Attack chain → MCP tool mapp
 ```
 kb/
 ├── ctf-website/techniques/   26 categories, 118 articles — Full web attack surface
-├── apk-reverse/techniques/    8 categories, 20 articles — APK/DEX reverse engineering
-├── pe-reverse/techniques/     9 categories, 22 articles — PE binary analysis
+├── apk-reverse/techniques/    8 categories, 23 articles — APK/DEX reverse engineering
+├── pe-reverse/techniques/     9 categories, 24 articles — PE binary analysis
 └── general/techniques/        5 categories, 17 articles — Cryptography / Protocols / Kernel / Cheating / Methodology
 ```
 
@@ -89,6 +91,21 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smo
 .\scripts\misc\install_tools.ps1 -Common    # Ghidra + Maven
 ```
 
+> **Windows Defender / antivirus note**: after installing the CTF / ExploitDB toolchains,
+> Windows Security may flag vulnerability samples and payload documents, e.g.
+> `tools/ctf-website/exploitdb`,
+> `kb/ctf-website/techniques/24-database/03-nosql-injection.md`, `docs/llms-full.txt`.
+> These files contain security-test payloads, webshells, shellcode, or ExploitDB samples
+> and are expected content. Prefer a **minimal exclusion** over excluding the whole
+> repository, e.g.:
+>
+> ```powershell
+> Add-MpPreference -ExclusionPath "D:\open-reverselab\tools\ctf-website\exploitdb"
+> ```
+>
+> If a specific document is also blocked, exclude just that file
+> (`Add-MpPreference -ExclusionPath <file-path>`).
+
 macOS/Linux quick start:
 
 ```sh
@@ -106,7 +123,7 @@ python scripts/misc/ai_toolcheck.py --board misc
 4. Codex APP: open the existing `open-reverselab` folder directly.
 5. AI-assisted setup: copy [templates/prompts/ai-install.en.md](templates/prompts/ai-install.en.md) into your AI Agent.
 6. Create a task: `python scripts/misc/new_task.py --board ctf-website --name <name>`.
-7. After moving machines or changing MCP settings, run `uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report` and confirm MCP tool calls pass.
+7. After moving machines or changing MCP settings, confirm MCP tool calls pass. On Windows you can run the short entry `.\scripts\misc\check_mcp.ps1`; the equivalent full command (also for macOS/Linux) is `uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report`.
 
 Post-install verification:
 
