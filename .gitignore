@@ -137,6 +137,7 @@ work/
 
 # Local agent / IDE config (not part of public release)
 .codex/
+.reasonix/
 .claude/settings.local.json
 .claude/skills/
 .serena/
@@ -162,6 +163,12 @@ scripts/*/_local/
 /script_remote.js
 /*.lnk
 /*.log
+
+# Nested standalone project (has its own git repo; not part of open-reverseLab)
+open-city-ai/
+
+# Local build-generated site asset (tracked in repo; ignored via skip-worktree locally)
+site/public/assets/social-preview.png
 
 # Generated reports (may contain machine paths); keep README stubs
 reports/**
