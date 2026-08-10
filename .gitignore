@@ -118,6 +118,23 @@ tools/skills/mcp/JSHookLocal/dist/
 tools/common/downloads/
 tools/ctf-website/_downloads/
 
+# jadx distribution zip + extracted dir (installed binary — keep skeleton only)
+tools/jadx.zip
+tools/jadx/*
+!tools/jadx/README.md
+
+# Installed tool binaries (repo keeps only READMEs/scripts per tools/README.md)
+tools/cheat-engine/
+tools/ReClass.NET_Launcher.exe
+tools/temp-email-worker.js
+tools/readme.txt
+
+# Third-party sample clones (full repos with own .git + node_modules — study material)
+samples/ocsjs/
+
+# Local reverse-engineering workspace (never publish — lab artifacts)
+work/
+
 # Local agent / IDE config (not part of public release)
 .codex/
 .claude/settings.local.json
