@@ -82,7 +82,7 @@ def _first_existing(*candidates: Path) -> Path:
 
 # Ghidra (version-flexible)
 try:
-    GHIDRA_ROOT = _find_glob(TOOLS_COMMON_DIR, "ghidra_*/ghidra_*_PUBLIC", "Ghidra")
+    GHIDRA_ROOT = _find_glob(TOOLS_COMMON_DIR, "ghidra_*_PUBLIC", "Ghidra")
     GHIDRA_HEADLESS_BAT = _first_existing(
         GHIDRA_ROOT / "support" / ("analyzeHeadless.bat" if IS_WINDOWS else "analyzeHeadless"),
         GHIDRA_ROOT / "support" / "analyzeHeadless",
@@ -94,7 +94,7 @@ except FileNotFoundError:
 
 # Cutter / Rizin (version-flexible)
 try:
-    CUTTER_ROOT = _find_glob(TOOLS_WINDOWS_DIR / "Cutter", "Cutter-*/Cutter-*", "Cutter")
+    CUTTER_ROOT = _find_glob(TOOLS_WINDOWS_DIR, "Cutter-*/Cutter-*", "Cutter")
 except FileNotFoundError:
     CUTTER_ROOT = TOOLS_WINDOWS_DIR / "Cutter" / "Cutter-placeholder"
 try:
@@ -111,10 +111,7 @@ except FileNotFoundError:
     RZ_ASM_EXE = CUTTER_ROOT / ("rz-asm.exe" if IS_WINDOWS else "rz-asm")
 
 # DiE (version-flexible)
-try:
-    DIE_ROOT = _find_glob(TOOLS_WINDOWS_DIR / "die", "die*/", "DiE")
-except FileNotFoundError:
-    DIE_ROOT = TOOLS_WINDOWS_DIR / "die" / "die"
+DIE_ROOT = TOOLS_WINDOWS_DIR / "die"
 try:
     DIEC_EXE = _find_exe(DIE_ROOT, ["diec.exe", "diec"], "diec")
 except FileNotFoundError:
@@ -133,9 +130,9 @@ PROCMON_ROOT = TOOLS_WINDOWS_DIR / "ProcessMonitor"
 
 # x64dbg (version-flexible)
 try:
-    X64DBG_ROOT = _find_glob(TOOLS_WINDOWS_DIR, "snapshot_*/release", "x64dbg")
+    X64DBG_ROOT = _find_glob(TOOLS_WINDOWS_DIR, "x64dbg/release", "x64dbg")
 except FileNotFoundError:
-    X64DBG_ROOT = TOOLS_WINDOWS_DIR / "x64dbg"
+    X64DBG_ROOT = TOOLS_WINDOWS_DIR / "x64dbg" / "release"
 
 # Android
 ANDROID_SDK_PLATFORM_TOOLS = Path(
