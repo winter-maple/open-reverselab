@@ -1,8 +1,8 @@
 # ReverseLab
 
-> **说明：** 本项目为个人非商业开源项目。截至目前，作者与**任何个人或组织均无任何商业合作、赞助或关联关系**，也未以任何形式**从本项目获取收益或经济利益**。
-
 > 🎯 Discord：[**discord.gg/But5j58J2f**](https://discord.gg/But5j58J2f)
+>
+> [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/LING71671/open-reverselab)
 
 开源逆向工程实验环境 —— 183 篇知识库文章，100+ MCP 自动化工具，覆盖 CTF 渗透测试 / APK 逆向 / PE 二进制分析 / 加密协议破解 / 游戏作弊分析。Agent 原生设计，目录即约定。
 
@@ -135,6 +135,17 @@ python scripts/misc/ai_toolcheck.py --board misc
 1. 每个 Lab 攻破后判断是否有**新技巧**，有则落成制品，无则不硬写
 2. 制品优先追加/插入，保持原文风格不变
 3. 案例细节留私库，通用化技术写入制品后同步开源
+
+## 环境快照（首次使用自动探测）
+
+首次用 AI 打开本项目时，Agent 会按 [AGENTS.md 的「环境快照协议」](AGENTS.md)
+自动探测本机环境（系统、开发环境、逆向工具链、Python 逆向库、设备、环境变量脱敏、
+网络、工作区），并写入本机 `~/.open-reverselab/env/env.md`
+（Windows 为 `%USERPROFILE%\.open-reverselab\env\env.md`）。
+
+该文件是本机级快照，**跨项目共享**：之后每次新开会话 / 新开文件夹，Agent 直接读取，
+只有超过 7 天或协议版本升级时才自动重新探测。快照只存本机约定路径，不会进入仓库；
+环境变量按协议脱敏（密钥类只标"已设置"，代理去除 userinfo）。
 
 ## 链路
 
