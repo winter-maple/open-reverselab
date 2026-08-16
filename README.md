@@ -63,7 +63,7 @@ cases/        → Lightweight index — no large file copies
 
 ## Installation
 
-On Windows, beginners can double-click `START_HERE.bat` or `START_HERE.cmd`
+On Windows, beginners can double-click `START_HERE.bat`
 from the repository root. It checks Python, uv, Git, workspace layout, and
 `reverse_lab_tools` MCP; creates core wrappers; runs real MCP tool calls; gives
 install advice for missing items; and writes `reports/misc/first-run-report.json`
@@ -118,7 +118,7 @@ python scripts/misc/ai_toolcheck.py --board misc
 ## Agent Quick Start
 
 1. Clone into a stable local directory, for example `<workspace>/open-reverselab`.
-2. Windows: double-click `START_HERE.bat` or `START_HERE.cmd` for the first-run check. macOS/Linux: run `./START_HERE.sh`.
+2. Windows: double-click `START_HERE.bat` for the first-run check. macOS/Linux: run `./START_HERE.sh`.
 3. Claude Code: `cd <workspace>/open-reverselab` before starting the session.
 4. Codex APP: open the existing `open-reverselab` folder directly.
 5. AI-assisted setup: copy [templates/prompts/ai-install.en.md](templates/prompts/ai-install.en.md) into your AI Agent.

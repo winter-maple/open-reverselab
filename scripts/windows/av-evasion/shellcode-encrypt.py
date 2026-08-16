@@ -68,7 +68,7 @@ def main():
         layers_str = sys.argv[idx + 1]
 
     key = key_str.encode() if not all(c in '0123456789abcdef' for c in key_str) else bytes.fromhex(key_str)
-    layers = [l.strip() for l in layers_str.split(',')]
+    layers = [layer.strip() for layer in layers_str.split(',')]
 
     with open(in_file, 'rb') as f:
         data = f.read()

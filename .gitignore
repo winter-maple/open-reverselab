@@ -12,6 +12,8 @@ SECURITY.md
 # Python / Node caches
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
 node_modules/
 
 # Logs
@@ -118,10 +120,9 @@ tools/skills/mcp/JSHookLocal/dist/
 tools/common/downloads/
 tools/ctf-website/_downloads/
 
-# jadx distribution zip + extracted dir (installed binary — keep skeleton only)
+# jadx distribution zip + legacy manual install dir (canonical install: tools/android/jadx)
 tools/jadx.zip
-tools/jadx/*
-!tools/jadx/README.md
+tools/jadx/
 
 # Installed tool binaries (repo keeps only READMEs/scripts per tools/README.md)
 tools/cheat-engine/
@@ -163,15 +164,14 @@ scripts/*/_local/
 /script_remote.js
 /*.lnk
 /*.log
+/_*.json
+/ppo_*.json
 
 # Machine-level env snapshot (AI-generated per AGENTS.md protocol; lives in user home, never commit)
 .open-reverselab/
 
 # Nested standalone project (has its own git repo; not part of open-reverseLab)
 open-city-ai/
-
-# Local build-generated site asset (tracked in repo; ignored via skip-worktree locally)
-site/public/assets/social-preview.png
 
 # Generated reports (may contain machine paths); keep README stubs
 reports/**
