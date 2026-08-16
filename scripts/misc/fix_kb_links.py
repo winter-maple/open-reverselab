@@ -51,7 +51,6 @@ def fix_target(target: str, md_file: Path) -> str | None:
 
 def process(file: Path, dry_run: bool) -> int:
     text = file.read_text(encoding="utf-8", errors="replace")
-    original = text
     changed = 0
 
     def repl(m: re.Match) -> str:

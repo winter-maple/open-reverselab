@@ -28,25 +28,26 @@
 
 ## 知识库
 
-通用知识库位于 `kb/general/`，按分类组织：
+通用知识库位于 `kb/general/`，正文按分类放在 `techniques/` 下：
 
 ```
 kb/general/
-├── crypto/         密码学攻击
-├── protocol/       协议分析
-├── firmware/       固件/IoT
-├── hardware/       硬件安全
-├── radio/          无线电安全
-├── methodology/    逆向方法论
-└── ai-security/    AI/LLM 安全
+└── techniques/
+    ├── kernel/        Linux 内核漏洞
+    ├── cheating/      游戏作弊与反作弊对抗
+    ├── crypto/        密码学攻击
+    ├── methodology/   逆向方法论
+    └── protocol/      协议逆向
 ```
+
+firmware / hardware / radio / ai-security 等新分类直接在 `techniques/` 下新增子目录。
 
 ## 分析流程
 
-1. 识别目标所属领域（crypto/protocol/firmware/hardware/radio）
-2. 查知识库 `kb/general/` 对应分类
+1. 识别目标所属领域（crypto/protocol/cheating/kernel/…）
+2. 查知识库 `kb/general/techniques/` 对应分类
 3. 按信号选择工具链
-4. 输出放入 `exports/general/`，笔记放入 `notes/general/`
+4. 输出放入 `exports/general/`，笔记放入 `notes/general/`，样本放入 `samples/general/`，报告放入 `reports/general/`
 
 ## 参考
 

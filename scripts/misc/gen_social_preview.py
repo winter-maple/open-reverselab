@@ -90,7 +90,6 @@ def main() -> None:
 
     # board bars at the bottom
     bar_w = 4
-    gap = 12
     x = 74
     y = H - 96
     labels = ["CTF Website", "APK Reverse", "PE Reverse", "General", "Windows"]

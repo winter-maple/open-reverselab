@@ -4,7 +4,6 @@
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -34,7 +33,7 @@ def collect_links(md_path, files, dead):
         url = raw.strip().strip("<>")
         if not url:
             continue
-        if re.match(r"^(https?|ftp|mailto|tel|file):", url, re.I):
+        if re.match(r"^(https?|ftp|mailto|tel|file|data|javascript):", url, re.I):
             continue
         if url.startswith("//"):
             continue
@@ -108,16 +107,18 @@ def collect_refs(md_path, files, dead):
         dead.append((md_path, f"[ref:{ref}]", f"引用式链接未定义 [{ref}]"))
 
 def main():
+    import sys
+    targets = [p.strip().replace("/", os.sep) for p in sys.argv[1:] if p.strip()]
     files = tracked_files()
     md_files = sorted(
         Path(ROOT) / f for f in files
         if f.lower().endswith(".md") and not f.startswith(".git")
     )
     # 补充工作区实际存在的 untracked md（排除本地工具/生成目录）
-    skip_dirs = {".git", ".reasonix", ".serena", ".claude", ".codex",
-                 "tmp", "logs", "exports", "samples", "patches", "projects",
+    skip_dirs = {".git", ".reasonix", ".serena", ".claude", ".codex", ".worktrees",
+                 "work", "tmp", "logs", "exports", "samples", "patches", "projects",
                  "reports", "notes", "cases", "dist", ".reverselab-local", ".pytest_cache",
-                 ".venv", "node_modules", "__pycache__"}
+                 ".ruff_cache", ".venv", "node_modules", "__pycache__"}
     for p in ROOT.rglob("*.md"):
         rel = p.relative_to(ROOT)
         if any(part in skip_dirs for part in rel.parts):
@@ -125,6 +126,11 @@ def main():
         if p not in md_files:
             md_files.append(p)
     md_files = sorted(set(md_files))
+    if targets:
+        md_files = [
+            f for f in md_files
+            if any(str(f.relative_to(ROOT)).startswith(t) or str(f).startswith(t) for t in targets)
+        ]
     dead = []
     for f in md_files:
         if not f.exists():

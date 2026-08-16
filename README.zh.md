@@ -63,7 +63,7 @@ cases/        → 轻量索引，不复制大文件
 
 ## 安装
 
-Windows 新手优先双击根目录的 `START_HERE.bat` 或 `START_HERE.cmd`。它会自动检查
+Windows 新手优先双击根目录的 `START_HERE.bat`。它会自动检查
 Python / uv / Git / `reverse_lab_tools` MCP、生成核心 wrappers，给出缺失项安装建议，
 真实调用 MCP 核心工具，并写入 `reports/misc/first-run-report.json` 与
 `reports/misc/mcp-smoke-report.json`。
@@ -113,7 +113,7 @@ python scripts/misc/ai_toolcheck.py --board misc
 ## Agent 快速打开
 
 1. 克隆到一个固定本地目录，例如 `<workspace>/open-reverselab`。
-2. Windows：双击 `START_HERE.bat` 或 `START_HERE.cmd` 完成首次检查；macOS/Linux：运行 `./START_HERE.sh`。
+2. Windows：双击 `START_HERE.bat` 完成首次检查；macOS/Linux：运行 `./START_HERE.sh`。
 3. Claude Code：先 `cd <workspace>/open-reverselab`，再启动会话。
 4. Codex APP：直接打开现有的 `open-reverselab` 文件夹。
 5. AI 代装：复制 [templates/prompts/ai-install.zh.md](templates/prompts/ai-install.zh.md) 里的提示词。

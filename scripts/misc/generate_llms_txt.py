@@ -124,12 +124,12 @@ def generate_llms_txt(articles: list[dict]) -> str:
     lines.append("> Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.")
     lines.append("")
     lines.append("## Quick Links")
-    lines.append(f"- Landing Page: https://ling71671.github.io/open-reverselab/")
-    lines.append(f"- Knowledge Base: https://ling71671.github.io/open-reverselab/kb/")
-    lines.append(f"- MCP Tools: https://ling71671.github.io/open-reverselab/mcp-tools/")
-    lines.append(f"- FAQ: https://ling71671.github.io/open-reverselab/faq.html")
-    lines.append(f"- GitHub: https://github.com/LING71671/open-reverselab")
-    lines.append(f"- Full LLM dump: https://ling71671.github.io/open-reverselab/llms-full.txt")
+    lines.append("- Landing Page: https://ling71671.github.io/open-reverselab/")
+    lines.append("- Knowledge Base: https://ling71671.github.io/open-reverselab/kb/")
+    lines.append("- MCP Tools: https://ling71671.github.io/open-reverselab/mcp-tools/")
+    lines.append("- FAQ: https://ling71671.github.io/open-reverselab/faq.html")
+    lines.append("- GitHub: https://github.com/LING71671/open-reverselab")
+    lines.append("- Full LLM dump: https://ling71671.github.io/open-reverselab/llms-full.txt")
     lines.append("")
 
     # 按板块分组
@@ -152,7 +152,7 @@ def generate_llms_txt(articles: list[dict]) -> str:
                 lines.append(f"  {summary[:200]}")
         lines.append("")
 
-    lines.append(f"---")
+    lines.append("---")
     lines.append(f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}")
     lines.append(f"Total articles: {len(articles)}")
     return "\n".join(line.rstrip() for line in lines)
@@ -168,14 +168,14 @@ def generate_llms_full(articles: list[dict]) -> str:
     lines.append("")
 
     for a in articles:
-        lines.append(f"---")
+        lines.append("---")
         lines.append(f"## [{a['board']}] {a['title']}")
         if a["title_en"]:
             lines.append(f"### {a['title_en']}")
         lines.append(f"URL: {a['url']}")
         lines.append(f"Source: {a['github_url']}")
         if a["summary"]:
-            lines.append(f"")
+            lines.append("")
             lines.append(f"> {a['summary']}")
         lines.append("")
 

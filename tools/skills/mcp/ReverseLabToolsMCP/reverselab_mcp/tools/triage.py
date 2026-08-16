@@ -188,7 +188,7 @@ def rizin_strings(path: str, limit: int = 300) -> dict[str, Any]:
 
 def triage_pe(path: str, write_markdown: bool = False) -> dict[str, Any]:
     target = resolve_file(path)
-    result = {
+    result: dict[str, Any] = {
         "hashes": hashes(target),
         "die_scan": die_json(target, ["-j"]),
         "die_entropy": die_json(target, ["-j", "-e"]),

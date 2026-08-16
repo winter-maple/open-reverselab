@@ -11,9 +11,12 @@ import os
 import shlex
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
+from typing import Any
 
-from ..config import REVERSE_ROOT, SCRIPTS_DIR, TOOLS_DIR
+from ..config import REVERSE_ROOT, SCRIPTS_DIR
 from ..paths import ensure_under
 
 # ── KB roots for all boards ──
@@ -39,9 +42,6 @@ BURP_DIR = CTF_TOOLS_DIR / "burp"
 def http_probe(url: str, timeout: int = 15) -> dict:
     """Probe a URL: GET headers, body preview, cookies, server fingerprint."""
     try:
-        import urllib.request
-        import urllib.error
-
         req = urllib.request.Request(url, headers={
             "User-Agent": "ReverseLab/1.0",
             "Accept": "text/html,application/json,*/*",
@@ -204,7 +204,7 @@ def kb_catalog(board: str = "") -> dict:
     board 参数可选：不传则列出所有板块。
     """
     boards = [board] if board else list(KB_ROOTS.keys())
-    all_catalogs = {}
+    all_catalogs: dict[str, Any] = {}
 
     for b in boards:
         if b not in KB_ROOTS:
@@ -340,7 +340,7 @@ def ctf_autopilot_round(
         return {"error": f"timeout after {timeout}s", "manifest": str(resolved)}
 
     try:
-        payload = json.loads(result.stdout)
+        payload: dict[str, Any] = json.loads(result.stdout)
     except json.JSONDecodeError:
         payload = {
             "stdout": result.stdout[-8192:],
@@ -569,7 +569,7 @@ def burp_launch(extra_args: str = "", launch: bool = False) -> dict:
     except ValueError as e:
         return {"error": f"cannot parse extra_args: {e}"}
     cmd = ["java", "-jar", str(jars[0]), *arg_list]
-    response = {
+    response: dict[str, Any] = {
         "jar": str(jars[0].relative_to(REVERSE_ROOT)),
         "command": cmd,
         "proxy": "http://127.0.0.1:8080",

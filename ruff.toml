@@ -1,0 +1,10 @@
+# Ruff lint config for repo-owned Python code.
+# Vendored tool installs (tools/common/**, tools/windows/**, ...) are git-ignored
+# and excluded automatically because ruff respects .gitignore by default.
+line-length = 120
+target-version = "py310"
+
+[lint]
+# Default rule set: pyflakes (F) + pycodestyle subset (E4/E7/E9).
+# Extend selectively when the codebase is ready for more.
+select = ["E4", "E7", "E9", "F"]

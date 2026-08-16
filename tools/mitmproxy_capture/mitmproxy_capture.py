@@ -215,7 +215,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
     print(f"[capture] filter host: {filter_host or '(all)'}", file=sys.stderr)
     print(f"[capture] output: {out_path.resolve()}", file=sys.stderr)
     print(f"[capture] duration: {args.timeout}s (Ctrl+C to stop earlier)", file=sys.stderr)
-    print(f"[capture] CA cert: %USERPROFILE%/.mitmproxy/", file=sys.stderr)
+    print("[capture] CA cert: %USERPROFILE%/.mitmproxy/", file=sys.stderr)
     print("", file=sys.stderr)
     print("[capture] 客户端代理设置: http://127.0.0.1:{args.port}".format(args=args), file=sys.stderr)
 

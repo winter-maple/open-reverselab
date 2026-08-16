@@ -23,17 +23,29 @@ CORE_FILES = [
     "scripts/misc/ai_context.py", "scripts/misc/ai_tool.py",
     "tools/skills/mcp/ReverseLabToolsMCP/pyproject.toml",
 ]
-SKIP_PYTHON_COMPILE_DIRS = {
-    Path("tools/ctf-website/exploitdb"),
-    Path("tools/common/ghidra_12.1.2_PUBLIC"),
+# tools/ 下默认是第三方工具安装（ghidra、Il2CppDumper、exploitdb 等），其中
+# Ghidra Jython 脚本使用合法 Python 2 语法，不属于仓库代码，不做 Python 3 检查；
+# 按版本号枚举安装目录（如 ghidra_12.1.2_PUBLIC）会随本机安装漂移失效。
+# 仓库自有代码目录除外。
+TOOLS_REPO_CODE_DIRS = {
+    Path("tools/bin"),
+    Path("tools/skills"),
+    Path("tools/mitmproxy_capture"),
+    Path("tools/proxy_pool"),
 }
+
+
+def _is_under(rel_path: Path, root: Path) -> bool:
+    return rel_path == root or root in rel_path.parents
 
 
 def should_compile_python_file(rel_path: Path) -> bool:
     parts = set(rel_path.parts)
     if parts & {".git", ".venv", "venv", "node_modules"}:
         return False
-    return not any(rel_path == skip or skip in rel_path.parents for skip in SKIP_PYTHON_COMPILE_DIRS)
+    if rel_path.parts and rel_path.parts[0] == "tools":
+        return any(_is_under(rel_path, root) for root in TOOLS_REPO_CODE_DIRS)
+    return True
 
 
 def compile_python_file(path: Path) -> None:

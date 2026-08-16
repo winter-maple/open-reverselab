@@ -26,10 +26,10 @@ def _record_line(record: dict[str, Any]) -> str:
     op = record.get("operation_id", "")
     source = record.get("source_path", "")
     destination = record.get("destination_path", "")
-    offset = record.get("file_offset", record.get("offset", ""))
+    offset: Any = record.get("file_offset", record.get("offset", ""))
     old_bytes = record.get("old_bytes_hex", "")
     new_bytes = record.get("new_bytes_hex", "")
-    address = record.get("address")
+    address: Any = record.get("address")
     address_type = record.get("address_type", "")
     section = record.get("section", "")
     details = []
