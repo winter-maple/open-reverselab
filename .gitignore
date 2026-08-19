@@ -201,3 +201,6 @@ scripts/ghidra/ExtractFunctions.py
 scripts/tmp/
 docs/superpowers/plans/
 projects/android/android-yxy-utopia-super-bypass-20260704/
+
+# Local screenshot helper (machine-specific absolute path)
+scripts/cc_unlock_ui.ps1
