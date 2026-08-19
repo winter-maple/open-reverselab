@@ -201,3 +201,6 @@ scripts/ghidra/ExtractFunctions.py
 scripts/tmp/
 docs/superpowers/plans/
 projects/android/[removed-private-case]/
+
+# Local screenshot helper (machine-specific absolute path)
+scripts/cc_unlock_ui.ps1
