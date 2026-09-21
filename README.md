@@ -1,157 +1,166 @@
-# ReverseLab
+<div align="center">
 
-> 🎯 Discord：[**discord.gg/But5j58J2f**](https://discord.gg/But5j58J2f)
->
-> [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/LING71671/open-reverselab)
+# Open-ReverseLab — AI Reverse Engineering Agent & MCP Lab
 
-Open-source reverse engineering lab — 183-article knowledge base, 100+ MCP automation tools, covering CTF pentesting / APK reverse engineering / PE binary analysis / cryptography & protocol cracking / game cheating analysis. Agent-native, directory-as-convention.
+**Open-source AI-powered reverse-engineering platform for autonomous binary analysis, built for Claude Code, Codex, OpenCode and any MCP-compatible agent.**
 
-> [中文版](README.zh.md)
+Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Binary Analysis
 
-## Routing
+---
+
+**An open-source reverse-engineering lab — executable knowledge base, 100+ MCP tools, Agent-native.**
+
+*From an input signal to an evidence chain, every step is runnable.*
+
+<br />
+
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/But5j58J2f)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/LING71671/open-reverselab)
+[![License: GPL-3.0](https://img.shields.io/github/license/LING71671/open-reverselab?style=flat-square&color=blue)](LICENSE)
+[![Sponsor: Sentry](https://img.shields.io/badge/sponsored%20by-Sentry-362D59?style=flat-square&logo=sentry&logoColor=white)](#sponsors)
+
+**English** · [简体中文](README.zh.md)
+
+</div>
+
+---
+
+## :handshake: Sponsored by Sentry
+
+<div align="center">
+
+**[Sentry](https://sentry.io)** supports `openreverselab` with a sponsored account — error monitoring and performance tracing for the lab's toolchain.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sentry-wordmark-dark.svg">
+  <img src="assets/sponsors/sentry-wordmark-light.svg" width="220" alt="Sentry">
+</picture>
+
+<sub>Since Aug 2026 — see <a href="SPONSORS.md">SPONSORS.md</a> for the full sponsor list and how to become one.</sub>
+
+</div>
+
+---
+
+## What is ReverseLab
+
+ReverseLab is an opinionated, runnable attack-knowledge base for reverse engineers, security researchers, CTF players, and AI Agents. Every article is structured as **`Scenario → Input signal → Method → Attack chain → MCP tool mapping`**, so a human or an Agent can pick up at any entry signal and walk the chain to evidence.
+
+- **5 boards** spanning web, mobile, Windows, and cross-domain reverse work.
+- **180+ articles** organized by attack surface, not by tooling.
+- **100+ MCP tools** exposed through `reverse_lab_tools` — curl, frida, ghidra, rizin, yara, triage, kb_router, … all callable from Claude Code, Codex, or any MCP-aware Agent.
+- **Directory-as-convention**: every artifact has a fixed home (`samples/`, `exports/`, `patches/`, `kb/`, `reports/`). Drop-in a sample, follow the chain, ship the report.
+
+The lab is built to be run, not browsed. If a step can't be executed, it doesn't belong in the KB.
+
+## Who is this for
+
+| You are … | Start here |
+| --- | --- |
+| A **CTF player** stuck on a web/Android/PE challenge | Browse the [CTF Website](kb/ctf-website/README.md), [APK Reverse](kb/apk-reverse/README.md), or [PE Reverse](kb/pe-reverse/README.md) board |
+| A **security researcher** triaging a sample | [Quick start](#quick-start) → `boards/<board>/AI-USAGE.md` → `sample_full_workup` MCP tool |
+| A **reverse engineer** who wants a workspace, not a tutorial | [Repository layout](#repository-layout) — clone and start |
+| An **AI Agent** developer wiring up reverse-engineering tools | [For AI Agents](#for-ai-agents) — context chain, MCP smoke test, env snapshot protocol |
+
+## Quick links
+
+<div align="center">
+
+[ :book: Knowledge Base ](#knowledge-at-a-glance)
+&nbsp;&nbsp;[ :rocket: Quick start ](#quick-start)
+&nbsp;&nbsp;[ :handshake: Contributing ](.github/CONTRIBUTING.md)
+&nbsp;&nbsp;[ :speech_balloon: Discord ](https://discord.gg/But5j58J2f)
+
+</div>
+
+---
+
+## Knowledge at a glance
 
 ```
-Signal → kb_router(board=) → kb_read_file → Attack chain → MCP tool mapping → Execution
+kb/                                180+ articles, 5 boards
+├── ctf-website/techniques/        26 categories, 118 articles — Web attack surface
+├── apk-reverse/techniques/         8 categories,  23 articles — Android reverse
+├── pe-reverse/techniques/          9 categories,  24 articles — Windows PE / binary
+├── general/techniques/             5 categories,  17 articles — Crypto · Protocol · Cheat · IoT · SDR
+└── windows/techniques/             platform-specific PE / config topics
 ```
 
-| Signal Type | Board | KB Categories / Files | MCP Tool Family |
-|---|---|---|---|
-| HTTP/Web/API/CVE/Cloud/CAPTCHA | `ctf-website` | 26/118 | `http_probe` `run_ctf_tool` `kb_router` |
-| APK/DEX/SO/Frida/Java | `apk-reverse` | 8/20 | `android_app_baseline` `android_crypto_unpack_recipe` `android_frida_*` |
-| PE/x64/x86/malware/driver | `pe-reverse` | 9/22 | `triage_pe` `ghidra_headless_analyze` `make_x64dbg_breakpoint_script` `sample_full_workup` |
-| Crypto/Protocol/Cheat/IoT/Radio | `general` | 5/17 | `die_scan` `ghidra_*` `rizin_*` `python_re_tool_*` |
+| Board | Trigger signals | MCP entry points |
+| --- | --- | --- |
+| `ctf-website` | URL · HTTP · JWT · SQLi · SSRF · CVE · API · CSP · OAuth · CAPTCHA · Cloudflare · ReDoS · Slowloris · DoS · Paywall | `http_probe`, `run_ctf_tool`, `kb_router` |
+| `apk-reverse` | APK · DEX · adb · Frida · jadx · smali · SO · native | `android_app_baseline`, `android_crypto_unpack_recipe`, `android_frida_*` |
+| `pe-reverse` | PE · EXE · DLL · x64dbg · Ghidra · Procmon · packer · malware | `triage_pe`, `ghidra_headless_analyze`, `make_x64dbg_breakpoint_script`, `sample_full_workup` |
+| `general` | AES · DES · RSA · protobuf · game cheat · EAC / BE / Vanguard · firmware · JTAG · SDR | `die_scan`, `ghidra_*`, `rizin_*`, `python_re_tool_*` |
+| `misc` | MCP config · skill install · env health check | `mcp_smoke_check`, `ai_toolcheck`, `lab_healthcheck` |
 
-## Knowledge Base
+The complete directory tree is available under [kb/](kb/).
 
-```
-kb/
-├── ctf-website/techniques/   26 categories, 118 articles — Full web attack surface
-├── apk-reverse/techniques/    8 categories, 23 articles — APK/DEX reverse engineering
-├── pe-reverse/techniques/     9 categories, 24 articles — PE binary analysis
-└── general/techniques/        5 categories, 17 articles — Cryptography / Protocols / Kernel / Cheating / Methodology
-```
+---
 
-Each technique file follows this structure: `Scenario → Input signal → Method → Attack chain → MCP tool mapping`
+## Quick start
 
-Agent workflow: detect signal → `kb_router` lookup → `kb_read_file` → execute via MCP tool mapping.
+Pick the path that matches your role, not your platform — the platform differences are below the role split.
 
-## Boards
+### For humans
 
-| Board | Trigger Signals |
-|---|---|
-| `boards/ctf-website` | URL, HTTP, JWT, SQLi, SSRF, CVE, API, CSP, OAuth, CAPTCHA, Cloudflare, ReDoS, Slowloris, DoS, Paywall |
-| `boards/android` | APK, DEX, adb, Frida, jadx, smali, SO, native |
-| `boards/windows` | PE, EXE, DLL, x64dbg, Ghidra, Procmon, packer, malware |
-| `boards/general` | AES/DES/RSA, protobuf, game cheat, EAC/BE/Vanguard, firmware, JTAG, SDR |
-| `boards/misc` | MCP config, skill installation, environment health check |
+**Windows (recommended for first run)** — double-click `START_HERE.bat` (or `START_HERE.cmd`) in the repo root. It checks Python, `uv`, Git, the `reverse_lab_tools` MCP server, runs real MCP smoke calls, and writes `reports/misc/first-run-report.json` plus `reports/misc/mcp-smoke-report.json`.
 
-## Directory Convention
+**macOS / Linux** — run `./START_HERE.sh` from the repo root. It does the same first-run checks using POSIX shell wrappers under `tools/bin/`. Windows-only GUI/PE tools are skipped or reported as such.
 
-```
-samples/      → Original samples + _quarantine/ + unpacked/
-exports/      → Tool outputs (triage / IOC / YARA / Sigma / Procmon / Ghidra summaries)
-patches/      → Patch artifacts (original samples are never modified)
-notes/        → Analysis notes
-reports/      → Final reports
-scripts/      → Automation scripts
-projects/     → Ghidra project files
-templates/    → Note / report / rule templates
-kb/           → Reusable attack knowledge base
-tools/        → Toolchain
-cases/        → Lightweight index — no large file copies
-```
-
-## Installation
-
-On Windows, beginners can double-click `START_HERE.bat`
-from the repository root. It checks Python, uv, Git, workspace layout, and
-`reverse_lab_tools` MCP; creates core wrappers; runs real MCP tool calls; gives
-install advice for missing items; and writes `reports/misc/first-run-report.json`
-plus `reports/misc/mcp-smoke-report.json`.
-
-On macOS/Linux, run `./START_HERE.sh` from the repository root. It performs the
-same first-run checks and uses POSIX shell wrappers under `tools/bin/`; optional
-Windows GUI/PE tools are skipped or reported as Windows-only. Platform-specific
-release artifacts can stay separate: Windows full-toolchain releases ship
-`.bat`/PowerShell and GUI tools, while macOS/Linux releases ship the Python,
-MCP, shell-wrapper, and native CLI paths.
-
-To have an AI Agent perform setup for you, copy the [AI install prompt](templates/prompts/ai-install.en.md) into Codex or Claude Code.
-If you are not sure where to start, open [START.md](START.md).
+<details>
+<summary><b>Per-board install (after first-run passes)</b></summary>
 
 ```powershell
-git clone https://github.com/LING71671/open-reverselab.git
-cd open-reverselab
-python scripts/misc/first_run_check.py       # Check workspace + reverse_lab_tools MCP
-uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report
-.\scripts\misc\bootstrap.ps1              # Core script wrappers (no downloads)
-.\scripts\misc\install_tools.ps1 -CTF       # Web tools
-.\scripts\misc\install_tools.ps1 -Android   # APK tools
-.\scripts\misc\install_tools.ps1 -Windows   # PE tools
+# Pick the boards you actually need — the lab is modular.
+.\scripts\misc\bootstrap.ps1                # core script wrappers (no downloads)
+.\scripts\misc\install_tools.ps1 -CTF       # Web tools (sqlmap, nuclei, ffuf, jwt_tool, …)
+.\scripts\misc\install_tools.ps1 -Android   # APK tools (apktool, jadx, frida, uber-apk-signer, …)
+.\scripts\misc\install_tools.ps1 -Windows   # PE tools (cutter, pe-bear, procmon, …)
 .\scripts\misc\install_tools.ps1 -Common    # Ghidra + Maven
 ```
 
-> **Windows Defender / antivirus note**: after installing the CTF / ExploitDB toolchains,
-> Windows Security may flag vulnerability samples and payload documents, e.g.
-> `tools/ctf-website/exploitdb`,
-> `kb/ctf-website/techniques/24-database/03-nosql-injection.md`, `docs/llms-full.txt`.
-> These files contain security-test payloads, webshells, shellcode, or ExploitDB samples
-> and are expected content. Prefer a **minimal exclusion** over excluding the whole
-> repository, e.g.:
->
-> ```powershell
-> Add-MpPreference -ExclusionPath "D:\open-reverselab\tools\ctf-website\exploitdb"
-> ```
->
-> If a specific document is also blocked, exclude just that file
-> (`Add-MpPreference -ExclusionPath <file-path>`).
-
-macOS/Linux quick start:
+macOS / Linux equivalent:
 
 ```sh
-./START_HERE.sh
 ./scripts/misc/bootstrap.sh
 export PATH="$PWD/tools/bin:$PWD/tools/ctf-website/bin:$PATH"
-python scripts/misc/ai_toolcheck.py --board misc
+python scripts/misc/ai_toolcheck.py --board misc    # verify the fresh-clone core
 ```
 
-## Agent Quick Start
+Install only the boards you need. Don't dump the full toolchain if you're only doing web CTF.
 
-1. Clone into a stable local directory, for example `<workspace>/open-reverselab`.
-2. Windows: double-click `START_HERE.bat` for the first-run check. macOS/Linux: run `./START_HERE.sh`.
-3. Claude Code: `cd <workspace>/open-reverselab` before starting the session.
-4. Codex APP: open the existing `open-reverselab` folder directly.
-5. AI-assisted setup: copy [templates/prompts/ai-install.en.md](templates/prompts/ai-install.en.md) into your AI Agent.
-6. Create a task: `python scripts/misc/new_task.py --board ctf-website --name <name>`.
-7. After moving machines or changing MCP settings, confirm MCP tool calls pass. On Windows you can run the short entry `.\scripts\misc\check_mcp.ps1`; the equivalent full command (also for macOS/Linux) is `uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report`.
+</details>
 
-Post-install verification:
+<details>
+<summary><b>Windows Defender / antivirus note</b></summary>
+
+After installing CTF / ExploitDB tools, Windows Defender may flag exploit samples or payload documentation — e.g. `tools/ctf-website/exploitdb`, `kb/ctf-website/techniques/24-database/03-nosql-injection.md`, `docs/llms-full.txt`. These contain security test payloads, webshells, shellcode, or ExploitDB samples and are **expected components**.
+
+We recommend **minimal path exclusions** rather than excluding the entire repo:
 
 ```powershell
-python scripts/misc/lab_healthcheck.py
-python scripts/misc/ai_toolcheck.py --board misc
-python scripts/misc/public_release_check.py
+Add-MpPreference -ExclusionPath "D:\open-reverselab\tools\ctf-website\exploitdb"
 ```
 
-`--board misc` verifies the fresh-clone core Agent scripts and lightweight tools. Run the full `python scripts/misc/ai_toolcheck.py` only after installing the Android, Windows, and CTF board toolchains you need.
+If individual documents are flagged, handle them case-by-case.
 
-## Environment Snapshot (auto-probed on first use)
+</details>
 
-When you first open this project with an AI agent, the agent follows the
-[Environment Snapshot Protocol in AGENTS.md](AGENTS.md): it probes this machine
-(OS, dev toolchain, reverse-engineering tools, Python RE libs, devices, sanitized
-env vars, network, workspace) and writes the result to
-`~/.open-reverselab/env/env.md` (Windows: `%USERPROFILE%\.open-reverselab\env\env.md`).
+### For AI Agents
 
-The snapshot is machine-level and **shared across projects**: on every new session /
-new folder the agent reads it directly, and only re-probes when it is older than
-7 days or the protocol version changed. The snapshot stays on your machine under the
-agreed path — never committed to the repo; env vars are sanitized per the protocol
-(secret-like names are marked "set (masked)", proxy URLs have userinfo stripped).
+1. Clone into a dedicated local directory, e.g. `<workspace>/open-reverselab`.
+2. **Claude Code**: `cd <workspace>/open-reverselab`, then start your session.
+3. **Codex APP**: Open the existing `open-reverselab` folder directly (no re-clone needed).
+4. Automated AI install: send the contents of [`templates/prompts/ai-install.en.md`](templates/prompts/ai-install.en.md) to your Agent.
+5. Create a task: `python scripts/misc/new_task.py --board ctf-website --name <name>`.
+6. Verify real MCP invocation whenever switching machines or updating configs:
+   ```sh
+   uv run --project tools/skills/mcp/ReverseLabToolsMCP \
+     python scripts/misc/mcp_smoke_check.py --write-report
+   ```
 
-## Context Chain
-
-On startup the Agent loads context along this chain:
+**Context chain** — Agents load context through this sequence:
 
 ```
 CLAUDE.md → CODEX.md (Codex model_instructions) → AGENTS.md → AI-USAGE.md → boards/<board>/AI-USAGE.md
@@ -163,16 +172,99 @@ Point Codex at the committed instructions file:
 python scripts/misc/configure_codex_model_instructions.py
 ```
 
-Pair with [codex-session-patcher](https://github.com/ryfineZ/codex-session-patcher) for one-click project-level `.codex/` environment and MCP server configuration.
+Use [codex-session-patcher](https://github.com/ryfineZ/codex-session-patcher) for one-click configuration of project-level `.codex/` and MCP servers.
+
+<details>
+<summary><b>Environment snapshot protocol (host-level, shared across projects)</b></summary>
+
+When first opening this project with an AI Agent, it inspects your local environment (OS, toolchains, reverse-engineering libraries, devices, sanitized env vars, network, workspace) following the protocol in [AGENTS.md](AGENTS.md), and caches a snapshot at `~/.open-reverselab/env/env.md` (`%USERPROFILE%\.open-reverselab\env\env.md` on Windows).
+
+This file is **host-level** and **shared across sessions**: subsequent sessions read it directly without re-probing, unless 7 days have passed or the protocol version has bumped. It remains local and is never committed. Sensitive variables are redacted (keys marked "SET", proxies stripped of credentials).
+
+</details>
+
+### Post-install verification
+
+```sh
+python scripts/misc/lab_healthcheck.py
+python scripts/misc/ai_toolcheck.py --board misc
+python scripts/misc/public_release_check.py
+```
+
+`--board misc` checks the fresh-clone core Agent scripts and lightweight tools. Run full `python scripts/misc/ai_toolcheck.py` only after installing Android / Windows / CTF boards.
+
+---
+
+## Repository layout
+
+The repository uses **directory-as-convention**. Put artifacts where they belong and the tooling finds them automatically.
+
+```
+samples/      Original samples + _quarantine/ + unpacked/   — never modified
+exports/      Tool outputs (triage / IOC / YARA / Sigma / Procmon / Ghidra summaries)
+patches/      Patch artifacts (originals are never modified)
+notes/        Analysis notes
+reports/      Final reports
+scripts/      Automation scripts
+projects/     Ghidra project files
+templates/    Note / report / rule templates · AI install prompts
+kb/           Reusable attack knowledge base — see "Knowledge at a glance"
+tools/        Toolchain (binaries, wrappers, registry, MCP)
+cases/        Lightweight index — no large file copies
+```
+
+> Don't commit large samples, full PCAPs, or memory dumps. Index them in `cases/` and link to a private store.
+
+---
+
+## Community & contributing
+
+- **Discord** — [discord.gg/But5j58J2f](https://discord.gg/But5j58J2f). Best place for "how do I do X" questions.
+- **Contributing** — see [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md). Bug reports, KB article PRs, new MCP tool wrappers, and board additions are all welcome.
+- **Code of Conduct** — [`.github/CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md) (Contributor Covenant).
+- **Security issues** — read [SECURITY policy](SECURITY.md) before opening a public issue.
+- **Publication guidance** — [PUBLICATION.md](PUBLICATION.md) covers what is OK to publish, what stays in private cases, and AI/ML training protections.
+
+---
+
+## Sponsors
+
+ReverseLab is sustained by people and organizations that fund the infrastructure, tooling, and review time.
+
+<table width="100%">
+  <thead>
+    <tr>
+      <th width="180" align="left">Logo</th>
+      <th align="left">Sponsor / 赞助方</th>
+      <th width="110" align="left">Since / 时间</th>
+      <th align="left">Support / 支持内容</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="left" valign="middle">
+        <a href="https://sentry.io"><picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sentry-wordmark-dark.svg">
+          <img src="assets/sponsors/sentry-wordmark-light.svg" width="150" alt="Sentry">
+        </picture></a>
+      </td>
+      <td valign="middle"><strong><a href="https://sentry.io">Sentry</a></strong></td>
+      <td valign="middle">2026-08</td>
+      <td valign="middle">Sponsored account — error monitoring &amp; performance tracing platform（错误监控与性能追踪平台）</td>
+    </tr>
+  </tbody>
+</table>
+
+**Want to sponsor?** See [SPONSORS.md](SPONSORS.md) or email **belloshehubz@gmail.com** — we list every sponsor, big or small, with the support they provide.
+
+---
 
 ## Disclaimer
 
-**By accessing or using this project, you agree to be bound by the full disclaimer.**
+By accessing or using this project, you agree to be bound by the full disclaimer — covering all versions and branches, all users (direct and indirect), all derivatives, legal compliance across all jurisdictions (including export controls and data protection laws), authorized purposes only, prohibited uses, no warranty, limitation of liability, mandatory disclaimer retention in derivatives, AI/ML training protections, and more.
 
-The disclaimer covers: all versions and branches (retroactive and prospective), all users (direct and indirect), all derivatives (forks, copies, redistributions), legal compliance across all jurisdictions (including export controls and data protection laws), authorized purposes only, prohibited uses, no warranty, limitation of liability, indemnification, mandatory disclaimer retention in derivatives, anti-removal provisions, and educational communication protections, third-party transaction protections, and unauthorized distribution & impersonation protections, and AI/ML training protections.
-
-> 📄 Read the full legal disclaimer: [DISCLAIMER.md](DISCLAIMER.md) | [中文版](DISCLAIMER.zh.md)
+> :page_facing_up: Full legal text: [DISCLAIMER.md](DISCLAIMER.md) · [中文版](DISCLAIMER.zh.md)
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE) for details.
+**GPL-3.0-only.** See [LICENSE](LICENSE). By contributing, you agree your contributions are licensed under the same terms.

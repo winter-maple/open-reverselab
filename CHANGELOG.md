@@ -2,6 +2,65 @@
 
 All notable changes to the open-reverseLab project will be documented in this file.
 
+## [1.2.1] - 2026-09-07
+
+单一 release 标签 `v1.2.1`。本版本为纯文档 / 品牌变更，无分平台产物差异，也不需要重新下载工具链。
+
+### Changed — README 重设计
+
+- `docs(readme)`：重写 `README.md` 与 `README.zh.md`，对用户 / 赞助者 / 维护者三类受众都更友好：
+  - 顶部居中 hero + 一句话定位 + 5 个浅色徽章（Docs / Discord / DeepWiki / License / Sponsor）
+  - **新增「Sponsored by Sentry」赞助位**，紧跟 hero，使用 `<picture>` 暗 / 亮双 wordmark 显著展示
+  - 新增「What is ReverseLab / 这是什么」「Who is this for / 适合谁」定位与受众说明
+  - 「快速开始」按角色拆分为「For humans / 给真人」与「For AI Agents / 面向 AI Agent」两段，长命令用 `<details>` 折叠
+  - 知识库统计改为「180+ 篇文章」口径，避免每次新增文章都要改单元格
+  - 链接到 `reverselab.int0.cc` 文档站作为权威信息源（站点是每次部署重新生成的）
+  - 「Sponsors」独立区块，二次露出 Sentry 并附赞助入口（`SPONSORS.md` + 邮箱）
+- `feat(assets)`：新增 `assets/sponsors/sentry-wordmark-light.svg` 与 `sentry-wordmark-dark.svg`（Sentry 品牌色 `#362D59` + 自适配暗色）
+- `docs(readme)`：**中文改为默认语言** —— `README.md` 现为中文版，英文版移至 `README.en.md`，原 `README.zh.md` 移除（与 v1.2.0「后续以中文为主 + EN/ZH 双版并存」的方向一致）；两版顶部均加语言切换行（`简体中文 · English`）
+- `docs(sponsors)`：赞助方表格由 markdown 表格改为 `<table width="100%">` HTML 表格并新增 Logo 列（Sentry wordmark 直接入表），解决宽屏下表格不撑满、内容单薄的问题；`README.md` / `README.en.md` / `SPONSORS.md` 三处同步
+- `docs(sponsors)`：赞助联系邮箱更新为 **belloshehubz@gmail.com**（原 `lingmoumou53@gmail.com`），`README.md` / `README.en.md` / `SPONSORS.md` 三处同步
+
+### Fixed
+
+- README 中所有引用文件均已对照 git 索引（`START.md` / `START_HERE.bat` / `START_HERE.cmd` / `START_HERE.sh` / `.github/CONTRIBUTING.md` / `.github/CODE_OF_CONDUCT.md` / `SPONSORS.md`），不再有指向不存在文件的链接
+
+## [1.2.0] - 2026-09-06
+
+单一 release 标签 `v1.2.0`（本版本无分平台产物差异）。
+
+### Added — 文档站点与知识库
+
+**VitePress 站点上线（Cloudflare Pages）**
+- `feat(site)`：站点部署至 `reverselab.int0.cc`，含工具页、FAQ、自定义 404 与社交预览图
+- CI 自动部署（`deploy-site.yml`）；social preview 生成脚本跨平台化，PNG 直接入库
+- 板块徽章移除 emoji，改用色点标识
+
+**知识库扩充**
+- `feat(kb)`：新增 VMP 虚拟化与反虚拟化技术覆盖
+- 新增 license-keygen 技术分类（10 分类 / 31 篇）
+- 集成 reverse-skills workflows
+
+**项目文档**
+- English README 设为默认、中文版移至 `README.zh.md`（后续以中文为主 + EN/ZH 双版并存）
+- 新增 DeepWiki badge、`SPONSORS.md`（Sentry 致谢）、Contributor Covenant Code of Conduct、非商业声明
+- AI 环境快照协议（首次运行 `env.md` 探测）
+- Discord 风格 22 主题渐变切换器
+- 清理：移除 QQ 群、仅保留 Discord 邀请链接；修复死链并恢复 JSHookLocal 上游
+- prompts：平台感知的 AI 安装提示，并忽略嵌套项目
+
+### Fixed — Windows CI / 中文输出
+
+- 全局设置 `PYTHONIOENCODING=utf-8`；`ai_context` / `ai_toolcheck` 强制 UTF-8 stdout（修复 CJK 上下文 JSON 异常）
+- `kb_router` 返回 POSIX 风格路径（Windows CI 测试修复）
+- toolcheck 失败详情截断上限提升至 1500 字符（便于 CI 排障）
+- 处理 Windows 首次运行 UX 建议（issue #13）
+- 忽略本地 `.reasonix` 目录与生成的社交预览图
+
+### Notes
+
+- 英文站点（`site/en`）工作仍在进行中，未纳入本版本。
+
 ## [1.1.0] - 2026-07-08
 
 分平台 release 标签：
