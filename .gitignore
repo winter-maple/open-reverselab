@@ -74,6 +74,7 @@ notes/**
 !notes/*/
 !notes/*/README.md
 !notes/*/.gitkeep
+notes/vps_connection*
 projects/**
 !projects/
 !projects/README.md
