@@ -122,3 +122,59 @@ def test_gate_scans_extensionless_text_but_skips_binary(tmp_path):
         leak.relative_to(ROOT).as_posix() in joined
     ), failures
     assert blob.relative_to(ROOT).as_posix() not in joined, failures
+
+
+# ── 凭据赋值启发式：源码 vs 配置文件 ──
+
+
+def test_code_exts_are_declared():
+    for suffix in (".ts", ".tsx", ".vue", ".py", ".js", ".go", ".rs"):
+        assert suffix in public_release_check.CODE_EXTS, suffix
+    # 配置文件不属于源码：.env 的值通常不带引号，必须继续按裸赋值判定
+    for suffix in (".env", ".json", ".yml", ".toml"):
+        assert suffix not in public_release_check.CODE_EXTS, suffix
+
+
+def test_credential_heuristic_splits_code_and_config(tmp_path):
+    """源码里 `x = y` 是常态，裸赋值判定必然误报（desktop 的
+    `this.apiKey = key;` 就被误判过）；但 .env 的无引号凭据不能漏。
+    """
+    probe = tmp_path / "cred_probe"
+    probe.mkdir()
+
+    benign_code = probe / "service.ts"
+    benign_code.write_text("this.apiKey = key;\nconst t = config.token;\n", encoding="utf-8")
+
+    # 硬编码密钥在运行时拼接，避免测试文件自身命中门禁规则
+    literal = "sk-" + "abcdefghijklmnopqrstuvwxyz012345"
+    leaks_code = probe / "hardcoded.ts"
+    leaks_code.write_text('const apiKey = "' + literal + '";\n', encoding="utf-8")
+
+    dotenv = probe / "creds.env"
+    dotenv.write_text("API_TOKEN=" + "realsecretvalue123" + "\n", encoding="utf-8")
+
+    paths_file = tmp_path / "paths.txt"
+    paths_file.write_text(
+        "\n".join(p.relative_to(ROOT).as_posix() for p in (benign_code, leaks_code, dotenv)),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--paths-from", str(paths_file)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    failures = json.loads(proc.stdout)["failures"]
+
+    def flagged(path) -> bool:
+        # 失败信息里的相对路径在 Windows 下用反斜杠，统一后再比对
+        rel = path.relative_to(ROOT).as_posix()
+        return any(rel in f.replace("\\", "/") for f in failures)
+
+    assert not flagged(benign_code), failures
+    assert flagged(leaks_code), failures
+    assert flagged(dotenv), failures

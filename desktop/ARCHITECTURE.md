@@ -47,7 +47,7 @@ graph TD
         TAURI[Tauri v2 本地管道]
         MCP[4 大 MCP 服务 pe/apk/ctf/general]
         TOOLS[Ghidra / Frida / x64dbg / Python]
-        KB[kb/ 183 篇攻击网与技术规范]
+        KB[kb/ 191 篇攻击网与技术规范]
     end
 
     PC -->|executeHarness| CTX

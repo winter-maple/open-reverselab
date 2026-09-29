@@ -4,7 +4,7 @@
 
 ## 1. 什么是 ReverseLab？
 
-ReverseLab 是一个开源逆向工程实验环境，包含 **183 篇深度技术文章**组成的知识库、**100+ MCP (Model Context Protocol) 自动化工具**、以及 CTF/APK/PE 全链路自动化工作流。项目采用"目录即约定"设计，专为 AI Agent 辅助分析而构建。
+ReverseLab 是一个开源逆向工程实验环境，包含 **191 篇深度技术文章**组成的知识库、**100+ MCP (Model Context Protocol) 自动化工具**、以及 CTF/APK/PE 全链路自动化工作流。项目采用"目录即约定"设计，专为 AI Agent 辅助分析而构建。
 
 ## 2. ReverseLab 的知识库覆盖哪些领域？
 
