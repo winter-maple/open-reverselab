@@ -44,7 +44,15 @@ def test_allow_nonzero_command_is_warning_not_failure():
     assert "nonzero allowed" in result["detail"]
 
 
-def test_command_output_uses_replacement_for_non_utf8_bytes():
+def test_command_output_survives_non_utf8_bytes_without_crashing():
+    """端到端：工具输出含非 UTF-8 字节时不该崩，后续内容仍要可见。
+
+    这里刻意不断言具体的替换字符。decode_process_output 在 UTF-8 失败后会按
+    locale 编码回退（Windows 工具常用 ANSI 码页输出，中文工具即 GBK）；
+    0xFF 在 cp1252 下是合法的 'ÿ'，只有在 cp936 这类编码下非法才被换成 U+FFFD。
+    断言替换字符会让结果取决于运行机器的码页：CI 英文 runner 是 cp1252，
+    中文开发机是 cp936，同一份代码两边结论相反。
+    """
     result = ai_toolcheck.check_command(
         {
             "command": sys.executable,
@@ -54,7 +62,35 @@ def test_command_output_uses_replacement_for_non_utf8_bytes():
     )
 
     assert result["status"] == "FOUND"
-    assert "�bad" in result["detail"]
+    assert "bad" in result["detail"]
+
+
+def test_decode_process_output_falls_back_then_replaces(monkeypatch):
+    """解码契约用固定编码链来测，与宿主码页无关。"""
+
+    class _Ascii:
+        @staticmethod
+        def getpreferredencoding(*_args, **_kwargs):
+            return "ascii"
+
+    class _Cp1252:
+        @staticmethod
+        def getpreferredencoding(*_args, **_kwargs):
+            return "cp1252"
+
+    # 合法 UTF-8 直接解出；空输入返回空串（不进任何解码分支）
+    assert ai_toolcheck.decode_process_output("攻击面".encode()) == "攻击面"
+    assert ai_toolcheck.decode_process_output(b"") == ""
+    assert ai_toolcheck.decode_process_output(None) == ""
+
+    # 非 UTF-8 但在 locale 编码里合法 -> 走回退，不产生替换字符
+    monkeypatch.setattr(ai_toolcheck, "locale", _Cp1252)
+    assert ai_toolcheck.decode_process_output(b"\xffbad") == "\xffbad"
+
+    # UTF-8 与 locale 都解不出 -> 用替换字符兜底（ascii 让 0xFF 必然非法）
+    monkeypatch.setattr(ai_toolcheck, "locale", _Ascii)
+    assert ai_toolcheck.decode_process_output(b"\xffbad") == "\ufffdbad"
+
 
 
 def test_render_md_includes_board_summary():
