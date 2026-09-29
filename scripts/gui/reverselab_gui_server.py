@@ -26,7 +26,6 @@ from urllib.parse import parse_qs, unquote, urlparse
 ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = ROOT / "gui" / "app" / "web"
 TECHNIQUES_DIR = ROOT / "kb" / "ctf-website" / "techniques"
-KB_INDEX = TECHNIQUES_DIR / "kb-index.json"
 ATTACK_NETWORK = TECHNIQUES_DIR / "attack-network.md"
 CTF_AI_USAGE = ROOT / "boards" / "ctf-website" / "AI-USAGE.md"
 GLOBAL_AI_USAGE = ROOT / "AI-USAGE.md"
@@ -57,46 +56,44 @@ def under(path: Path, root: Path) -> bool:
         return False
 
 
-def load_kb_entries() -> list[dict]:
-    data = json.loads(KB_INDEX.read_text(encoding="utf-8"))
-    entries = data.get("entries", [])
-    return entries if isinstance(entries, list) else []
-
-
-def score_entry(query: str, entry: dict) -> int:
-    query_lower = query.lower()
-    score = 0
-    if query_lower in str(entry.get("id", "")).lower():
-        score += 5
-    for signal in entry.get("signals", []) or []:
-        signal_lower = str(signal).lower()
-        if signal_lower in query_lower or query_lower in signal_lower:
-            score += 10
-    for file_name in entry.get("files", []) or []:
-        if query_lower in str(file_name).lower():
-            score += 3
-    return score
-
-
 def route_signal(query: str) -> list[dict]:
-    results = []
-    for entry in load_kb_entries():
-        score = score_entry(query, entry)
-        if score <= 0:
-            continue
-        item = dict(entry)
-        item["score"] = score
-        item["files"] = [
+    """信号路由：委托给 MCP 的 kb_router，再适配成前端契约。
+
+    这里原本是第三份独立打分实现（自己读索引、自己算分），缺空 query 守卫、
+    同样只按 score 排序 —— 与 MCP/CLI 的行为静默分叉。改为委托后 GUI 与 MCP
+    自动一致，打分规则只有一处定义（reverselab_mcp.tools.web_ctf）。
+    """
+    try:
+        result = web_ctf_module().kb_router(query, "ctf-website")
+    except Exception:
+        return []
+
+    items = []
+    for entry in result.get("top", []):
+        files = []
+        for abs_path in entry.get("files", []):
+            try:
+                # 前端 data-technique 必须是相对 techniques 的路径（会回传为 techniquePath）
+                rel = Path(abs_path).relative_to(TECHNIQUES_DIR).as_posix()
+            except ValueError:
+                continue
+            files.append(
+                {
+                    "path": rel,
+                    "display": f"kb/ctf-website/techniques/{rel}",
+                    "exists": Path(abs_path).is_file(),
+                }
+            )
+        items.append(
             {
-                "path": file_name,
-                "display": f"kb/ctf-website/techniques/{file_name}",
-                "exists": (TECHNIQUES_DIR / str(file_name)).is_file(),
+                "id": entry.get("id", ""),
+                "priority": entry.get("priority", 0),
+                "score": entry.get("score", 0),
+                "signals": entry.get("signals", []),
+                "files": files,
             }
-            for file_name in entry.get("files", []) or []
-        ]
-        results.append(item)
-    results.sort(key=lambda item: item.get("score", 0), reverse=True)
-    return results[:10]
+        )
+    return items
 
 
 def parse_mcp_mapping(content: str) -> list[dict]:
@@ -212,6 +209,10 @@ def run_kb_router_raw(query: str) -> dict:
         [sys.executable, str(ROOT / "scripts" / "ctf-website" / "kb_router.py"), query],
         cwd=str(ROOT),
         text=True,
+        # kb_router 在非 tty 下按 UTF-8 输出；这里必须显式对齐，
+        # 否则 Windows 会用 locale (cp936) 解码，中文信号和 Signals 行变成乱码。
+        encoding="utf-8",
+        errors="replace",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=30,

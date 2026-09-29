@@ -12,6 +12,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -196,7 +198,41 @@ def generate_llms_full(articles: list[dict]) -> str:
     return "\n".join(line.rstrip() for line in lines)
 
 
+def _stream_is_tty(stream) -> bool:
+    try:
+        return bool(stream is not None and stream.isatty())
+    except Exception:
+        return False
+
+
+# 产物里嵌了 "Generated: <UTC 日期>"，比对时必须归一化，
+# 否则跨天后 --check 会必然误报 STALE（内容没变、只是日期变了）。
+GENERATED_DATE_RE = re.compile(r"^Generated: \d{4}-\d{2}-\d{2}$", re.MULTILINE)
+
+
+def _comparable(text: str) -> str:
+    return GENERATED_DATE_RE.sub("Generated: <date>", text)
+
+
+def _configure_stdio() -> None:
+    """让编码错误永不致命。
+
+    Windows 管道/重定向下 stdout 是 locale 编码 (cp936)，打印对勾字符 (U+2713)
+    会抛 UnicodeEncodeError 并以退出码 1 中断；非 tty 时改用 UTF-8，真控制台保持原生编码。
+    配合下面的 ASCII 标记，任何终端/管道下都不会再崩。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if _stream_is_tty(stream):
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main() -> int:
+    _configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="检查文件是否过期")
     args = parser.parse_args()
@@ -208,26 +244,31 @@ def main() -> int:
 
     print(f"Found {len(articles)} articles across {len(set(a['board'] for a in articles))} boards")
 
-    if args.check:
-        llms_txt = DOCS / "llms.txt"
-        llms_full = DOCS / "llms-full.txt"
-        ok = True
-        for f in [llms_txt, llms_full]:
-            if not f.exists():
-                print(f"MISSING: {f.name}")
-                ok = False
-        print("OK" if ok else "NEEDS REGENERATION")
-        return 0 if ok else 1
-
-    # 生成 llms.txt
+    # 先在内存里生成两份内容，再落盘：否则任何生成期/编码期异常都会留下
+    # "llms.txt 已更新、llms-full.txt 仍是旧版" 的互不一致半成品状态。
     llms_content = generate_llms_txt(articles)
-    (DOCS / "llms.txt").write_text(llms_content, encoding="utf-8")
-    print(f"  ✓ docs/llms.txt ({len(llms_content)} chars)")
-
-    # 生成 llms-full.txt
     full_content = generate_llms_full(articles)
+
+    if args.check:
+        # 真正的过期检查：比对内容，而不是只看文件是否存在。
+        # （旧实现只检查 exists()，所以内容早已过期的文件依然报 OK。）
+        stale = []
+        for name, expected in (("llms.txt", llms_content), ("llms-full.txt", full_content)):
+            path = DOCS / name
+            if not path.exists():
+                print(f"MISSING: {name}")
+                stale.append(name)
+            elif _comparable(path.read_text(encoding="utf-8")) != _comparable(expected):
+                print(f"STALE: {name}")
+                stale.append(name)
+        print("OK" if not stale else "NEEDS REGENERATION")
+        return 0 if not stale else 1
+
+    (DOCS / "llms.txt").write_text(llms_content, encoding="utf-8")
+    print(f"  [OK] docs/llms.txt ({len(llms_content)} chars)")
+
     (DOCS / "llms-full.txt").write_text(full_content, encoding="utf-8")
-    print(f"  ✓ docs/llms-full.txt ({len(full_content)} chars)")
+    print(f"  [OK] docs/llms-full.txt ({len(full_content)} chars)")
 
     return 0
 

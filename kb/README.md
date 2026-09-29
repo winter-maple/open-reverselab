@@ -8,5 +8,9 @@ Reusable knowledge lives here. Unlike `notes/`, this is not per-case evidence; i
 |---|---|---|
 | Web CTF | [ctf-website](ctf-website/README.md) | 26 类 118 篇 — Web 攻击全表面 + 云原生 + CVE 实战 + DoS |
 | APK Reverse | [apk-reverse](apk-reverse/README.md) | 8 类 23 篇 — APK/DEX 逆向 |
-| PE Reverse | [pe-reverse](pe-reverse/README.md) | 9 类 24 篇 — Windows 本地代码执行 + PE 分析 |
-| General | [general](general/README.md) | 5 类 17 篇 — 密码学/协议/内核漏洞/方法论 |
+| PE Reverse | [pe-reverse](pe-reverse/README.md) | 10 类 31 篇 — Windows 本地代码执行 + PE 分析 |
+| Windows | [windows](windows/README.md) | 1 篇 — Windows 生态攻击面（应用配置注入等，非 PE 二进制） |
+| General | [general](general/README.md) | 5 类 18 篇 — 密码学/协议/内核漏洞/方法论 |
+
+篇数以 `python scripts/misc/generate_llms_txt.py --check` 的输出为准（该检查已进 CI）；
+新增文章后需同步本表，否则 `--check` 会报 STALE。

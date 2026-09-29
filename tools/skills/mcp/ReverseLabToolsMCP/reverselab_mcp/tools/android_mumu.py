@@ -75,12 +75,58 @@ def _serial(serial: str = "") -> str:
 
 
 def _is_default_mumu_serial(serial: str) -> bool:
+    """True when the mumu-cli fallback can actually serve this serial.
+
+    A 127.0.0.1:* endpoint looks like MuMu, but the CLI is what provides the
+    fallback; without it the caller must surface the original adb error instead
+    of failing later with a confusing 'mumu-cli not found'.
+    """
+    if not _mumu_cli_available():
+        return False
     candidate = serial.strip() or _serial("")
     return candidate.startswith("127.0.0.1:")
 
 
+def _mumu_cli_available() -> bool:
+    return IS_WINDOWS and MUMU_CLI_EXE.exists()
+
+
 def _mumu_vmindex() -> str:
     return "0"
+
+
+# Device `su` dialects differ: toybox/MuMu su takes `su -c "cmd"`, while AOSP
+# su is `su [WHO [COMMAND...]]` and parses `-c` as a target user name. Try the
+# last known-good form first, then fall through the rest, and remember whichever
+# one actually produced root.
+_ROOT_SU_DIALECTS: dict[str, str] = {}
+_ROOT_SU_DIALECTS_ORDER = ("su_c", "su_who", "su_root_c")
+
+
+def _root_shell_candidates(command: str, serial: str = "") -> list[tuple[str, str]]:
+    """Return (dialect_name, shell_command) pairs, best-known dialect first."""
+    key = serial.strip() or _serial("")
+    preferred = _ROOT_SU_DIALECTS.get(key)
+    order = list(_ROOT_SU_DIALECTS_ORDER)
+    # 显式收窄 str | None：`preferred in order` 不会让类型检查器收窄，
+    # pyrefly 会报 list.remove/insert 收到 str | None。语义与原来一致
+    # （None in order 本就是 False）。
+    if preferred is not None and preferred in order:
+        order.remove(preferred)
+        order.insert(0, preferred)
+    escaped = command.replace('"', '\\"')
+    single_quoted = command.replace("'", "'\\''")
+    forms = {
+        "su_c": f'su -c "{escaped}"',
+        "su_who": f"su 0 sh -c '{single_quoted}'",
+        "su_root_c": f'su root -c "{escaped}"',
+    }
+    return [(name, forms[name]) for name in order]
+
+
+def _is_su_dialect_error(stderr: str) -> bool:
+    text = (stderr or "").lower()
+    return "invalid uid/gid" in text or "failed to exec" in text or "not found" in text and "su" in text
 
 
 def _mumu_cli(args: list[str], timeout: int = 60, check: bool = True) -> tuple[int, str, str]:
@@ -111,15 +157,20 @@ def _shell(command: str, serial: str = "", as_root: bool = False, timeout: int =
     stdout = ""
     stderr = ""
     try:
-        args = ["shell"]
         if as_root:
-            escaped = command.replace('"', '\\"')
-            args.append(f'su -c "{escaped}"')
+            for dialect, candidate in _root_shell_candidates(command, serial=serial):
+                code, stdout, stderr = _adb(["shell", candidate], serial=serial, timeout=timeout, check=False)
+                if code == 0:
+                    _ROOT_SU_DIALECTS[serial.strip() or _serial("")] = dialect
+                    break
+                if not _is_su_dialect_error(stderr or stdout):
+                    break
+            else:
+                raise ToolError(f"root shell failed: {stderr or stdout}")
         else:
-            args.append(command)
-        code, stdout, stderr = _adb(args, serial=serial, timeout=timeout, check=True)
+            code, stdout, stderr = _adb(["shell", command], serial=serial, timeout=timeout, check=True)
     except Exception:
-        if not IS_WINDOWS or not _is_default_mumu_serial(serial):
+        if not _is_default_mumu_serial(serial):
             raise
         escaped = command.replace('"', '\\"')
         wrapped = command if as_root else f'su -c "{escaped}"'
@@ -1037,35 +1088,25 @@ def _android_frida_ensure_server_adb(serial: str, version: str, arch: str, remot
     check_tool(ADB_EXE, "adb")
     if ":" in serial:
         run([str(ADB_EXE), "connect", serial], timeout=30)
-    _adb(["shell", "su -c 'pkill frida-server >/dev/null 2>&1 || true'"], serial=serial, timeout=30, check=False)
-    push_code, push_stdout, push_stderr = _adb(["push", str(binary), remote_path], serial=serial, timeout=180, check=True)
-    chmod_code, chmod_stdout, chmod_stderr = _adb(["shell", f"su -c 'chmod 755 {remote_path}'"], serial=serial, timeout=30, check=True)
-    start_code, start_stdout, start_stderr = _adb(
-        ["shell", f"su -c '{remote_path} >/dev/null 2>&1 &'"],
-        serial=serial,
-        timeout=30,
-        check=False,
-    )
-    time.sleep(2)
-    ps_code, ps_stdout, ps_stderr = _adb(
-        ["shell", "su -c 'ps -A | grep frida-server'"],
-        serial=serial,
-        timeout=30,
-        check=False,
-    )
+    _shell("pkill frida-server >/dev/null 2>&1 || true", serial=serial, as_root=True, timeout=30)
+    push_code, push_stdout, push_stderr = _adb(["push", str(binary), remote_path], serial=serial, timeout=300, check=True)
+    chmod_result = _shell(f"chmod 755 {remote_path}", serial=serial, as_root=True, timeout=30)
+    start_result = _shell(f"nohup {remote_path} >/dev/null 2>&1 &", serial=serial, as_root=True, timeout=30)
+    time.sleep(3)
+    ps_result = _shell("ps -A | grep frida-server", serial=serial, as_root=True, timeout=30)
     return {
         "binary_path": str(binary),
         "remote_path": remote_path,
         "push_returncode": push_code,
-        "chmod_returncode": chmod_code,
-        "start_returncode": start_code,
-        "ps_returncode": ps_code,
-        "stdout": "\n".join([push_stdout, chmod_stdout, start_stdout, ps_stdout]).strip(),
-        "stderr": "\n".join([push_stderr, chmod_stderr, start_stderr, ps_stderr]).strip(),
+        "chmod_returncode": chmod_result["returncode"],
+        "start_returncode": start_result["returncode"],
+        "ps_returncode": ps_result["returncode"],
+        "stdout": "\n".join([push_stdout, chmod_result["stdout"], start_result["stdout"], ps_result["stdout"]]).strip(),
+        "stderr": "\n".join([push_stderr, chmod_result["stderr"], start_result["stderr"], ps_result["stderr"]]).strip(),
     }
 
 
-def android_frida_ensure_server(serial: str = "", version: str = "17.9.8", arch: str = "android-x86_64") -> dict[str, Any]:
+def android_frida_ensure_server(serial: str = "", version: str = "17.17.0", arch: str = "android-x86_64") -> dict[str, Any]:
     target = _serial(serial)
     remote_path = "/data/local/tmp/frida-server"
     script = (REVERSE_ROOT / "scripts" / "android" / "install_frida_server.ps1").resolve()
@@ -1180,6 +1221,66 @@ print(json.dumps({{"device": {{"id": dev.id, "name": dev.name, "type": dev.type}
     return result
 
 
+_FRIDA_PRELUDE_MARKER = "__rlFindExport"
+
+
+def _frida_export_helper_js() -> str:
+    """Version-tolerant export lookup.
+
+    Frida 17 removed `Module.findExportByName` / `Module.getExportByName` /
+    `Module.findBaseAddress` in favour of `Module.findGlobalExportByName` and
+    `Process.findModuleByName`. Templates run against both API generations.
+    """
+    return (
+        "function __rlFindExport(moduleName, exportName) {\n"
+        "  if (typeof Module.findGlobalExportByName === 'function') {\n"
+        "    if (moduleName) {\n"
+        "      var mod = (typeof Process.findModuleByName === 'function')\n"
+        "        ? Process.findModuleByName(moduleName) : null;\n"
+        "      if (!mod) return null;\n"
+        "      if (typeof mod.findExportByName === 'function') return mod.findExportByName(exportName);\n"
+        "      var exp = mod.enumerateExports().filter(function (e) { return e.name === exportName; })[0];\n"
+        "      return exp ? exp.address : null;\n"
+        "    }\n"
+        "    return Module.findGlobalExportByName(exportName);\n"
+        "  }\n"
+        "  return Module.findExportByName(moduleName, exportName);\n"
+        "}\n"
+    )
+
+
+def _frida_bridge_prelude() -> str:
+    """Lazy `Java`/`ObjC` globals for Frida 17+.
+
+    Frida 17 unbundled the runtime bridges; a plain `session.create_script()`
+    no longer exposes `Java`. The host answers `frida:load-bridge` with the
+    bridge source, which we evaluate and bind to a global — the same mechanism
+    frida-tools uses for the REPL.
+    """
+    return (
+        "function __rlBridge(name) {\n"
+        "  var cached = null;\n"
+        "  Object.defineProperty(globalThis, name, {\n"
+        "    enumerable: true,\n"
+        "    configurable: true,\n"
+        "    get: function () {\n"
+        "      if (cached !== null) return cached;\n"
+        "      send({ type: 'frida:load-bridge', name: name });\n"
+        "      recv('frida:bridge-loaded', function (msg) {\n"
+        "        cached = Script.evaluate('/frida/bridges/' + msg.filename,\n"
+        "          '(function () { ' + msg.source + '\\n'\n"
+        "          + \"Object.defineProperty(globalThis, '\" + name + \"', { value: bridge });\" + '\\n'\n"
+        "          + 'return bridge; })();');\n"
+        "      }).wait();\n"
+        "      return cached;\n"
+        "    },\n"
+        "  });\n"
+        "}\n"
+        "if (typeof Java === 'undefined') { __rlBridge('Java'); }\n"
+        "if (typeof ObjC === 'undefined') { __rlBridge('ObjC'); }\n"
+    )
+
+
 def android_frida_run_script(
     target: str,
     script_source: str,
@@ -1198,13 +1299,23 @@ def android_frida_run_script(
     target_serial = _serial(serial)
     duration = max(1, min(int(duration_seconds), 120))
     destination = _android_output_path(output_path, f"frida-run-{slug(target)}", ".json")
+    # render_template already returns a self-contained script; only prepend when
+    # the caller supplied a bare script.
+    prelude = "" if _FRIDA_PRELUDE_MARKER in script_source else (_frida_bridge_prelude() + _frida_export_helper_js())
+    combined_source = prelude + "\n" + script_source
     script = f"""
 import frida, json, time
+from pathlib import Path
 serial = {json.dumps(target_serial, ensure_ascii=False)}
 target = {json.dumps(target, ensure_ascii=False)}
-source = {json.dumps(script_source, ensure_ascii=False)}
+source = {json.dumps(combined_source, ensure_ascii=False)}
 mode = {json.dumps(normalized_mode, ensure_ascii=False)}
 duration = {duration}
+try:
+    import frida_tools
+    _BRIDGE_DIR = Path(frida_tools.__file__).parent / "bridges"
+except Exception:
+    _BRIDGE_DIR = Path({json.dumps(str(REVERSE_ROOT / 'tools' / 'android' / 'mobile' / 'frida' / 'bridges'))})
 mgr = frida.get_device_manager()
 dev = next((d for d in mgr.enumerate_devices() if d.id == serial), None)
 if dev is None:
@@ -1231,6 +1342,18 @@ else:
         session = dev.attach(resolved_pid)
 messages = []
 def on_message(message, data):
+    # Frida 17 unbundled the runtime bridges; the agent requests them at runtime
+    # and the host is expected to answer with the bridge source.
+    if message.get("type") == "send":
+        payload = message.get("payload")
+        if isinstance(payload, dict) and payload.get("type") == "frida:load-bridge":
+            name = str(payload.get("name", "")).lower()
+            path = _BRIDGE_DIR / f"{{name}}.js"
+            if path.exists():
+                script_obj.post({{"type": "frida:bridge-loaded", "filename": path.name, "source": path.read_text(encoding="utf-8")}})
+            else:
+                messages.append({{"type": "error", "description": f"bridge not found: {{name}}"}})
+            return
     item = dict(message)
     if data is not None:
         item["data_hex"] = data.hex()
@@ -1892,7 +2015,7 @@ Process.enumerateModules().forEach(function (module) {
   if (matchesTarget(module)) emitModule('already_loaded', targetLibrary, module);
 });
 ['android_dlopen_ext', 'dlopen'].forEach(function (loaderName) {
-  var address = Module.findExportByName(null, loaderName);
+  var address = __rlFindExport(null, loaderName);
   if (!address) {
     send({event: 'native_module.loader_unavailable', loader: loaderName});
     return;
@@ -1921,7 +2044,7 @@ Process.enumerateModules().forEach(function (module) {
         "title": "Hook android_dlopen_ext",
         "description": "记录 so 加载行为。",
         "placeholders": [],
-        "script": """var addr = Module.findExportByName(null, 'android_dlopen_ext') || Module.findExportByName(null, 'dlopen');
+        "script": """var addr = __rlFindExport(null, 'android_dlopen_ext') || __rlFindExport(null, 'dlopen');
 if (addr) {
   Interceptor.attach(addr, {
     onEnter: function (args) {
@@ -1940,7 +2063,7 @@ if (addr) {
         "description": "记录 native 内存映射和权限变化，适合定位 unpack 后可执行内存。",
         "placeholders": [],
         "script": """function hookExport(name) {
-  var addr = Module.findExportByName(null, name);
+  var addr = __rlFindExport(null, name);
   if (!addr) {
     send({event: name, error: 'export not found'});
     return;
@@ -2045,7 +2168,7 @@ if (rn) {
         "placeholders": ["library_name", "export_name"],
         "script": """var libraryName = "{library_name}";
 var exportName = "{export_name}";
-var addr = Module.findExportByName(libraryName, exportName);
+var addr = __rlFindExport(libraryName, exportName);
 if (addr) {
   Interceptor.attach(addr, {
     onEnter: function (args) {
@@ -2105,7 +2228,10 @@ def android_frida_render_template(template_id: str, substitutions_json: str = ""
         "title": template["title"],
         "description": template["description"],
         "placeholders": list(template["placeholders"]),
-        "script_source": script,
+        # Rendered output is self-contained: the bridge loader (Frida 17+) and
+        # the export-lookup shim are prepended so the script also runs outside
+        # android_frida_run_script (frida CLI, host Python API).
+        "script_source": _frida_bridge_prelude() + _frida_export_helper_js() + script,
     }
 
 

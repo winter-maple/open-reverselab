@@ -80,6 +80,55 @@ def sort_key(name: str) -> tuple[int, str]:
     return (10_000, name)
 
 
+# 落地页，不是文章：不计入篇数、也不作为导航项。
+# attack-network.md 目前只有 4 个板块有（windows 没有）。
+LANDING_STEMS = {"README", "attack-network"}
+
+
+def article_files(directory: Path) -> list[Path]:
+    """目录下（不含子目录）的文章 .md，按文件名排序。"""
+    return sorted(
+        (md for md in directory.glob("*.md") if md.stem not in LANDING_STEMS),
+        key=lambda p: sort_key(p.name),
+    )
+
+
+def count_articles(directory: Path) -> int:
+    """递归统计文章数：KB 允许二级分类（如 02-auth/jwt/）。
+
+    旧实现只看一层 cat.glob("*.md")，导致
+      - 二级分类整段丢失（ctf-website 的 10 篇 JWT 文章完全不在站点导航里）
+      - 分类内的 README.md 被当成文章（标题显示为 "README"）并计入篇数
+    """
+    total = len(article_files(directory))
+    for sub in directory.iterdir():
+        if sub.is_dir():
+            total += count_articles(sub)
+    return total
+
+
+def sidebar_items(directory: Path, rel_prefix: str) -> list[dict]:
+    """该目录下的导航项：文章链接 + 递归的二级分类分组。"""
+    items: list[dict] = [
+        {"text": title_of(md), "link": f"{rel_prefix}/{md.name}"}
+        for md in article_files(directory)
+    ]
+    for sub in sorted((d for d in directory.iterdir() if d.is_dir()), key=lambda p: p.name):
+        sub_items = sidebar_items(sub, f"{rel_prefix}/{sub.name}")
+        if not sub_items:
+            continue
+        sub_m = CATEGORY_RE.match(sub.name)
+        label = sub_m.group(2) if sub_m else sub.name
+        items.append(
+            {
+                "text": f"{label}（{count_articles(sub)}）",
+                "collapsed": True,
+                "items": sub_items,
+            }
+        )
+    return items
+
+
 def build_sidebar() -> dict[str, list]:
     """Return { board: [ { text, link, collapsed, items } ] }."""
     sidebar: dict[str, list] = {}
@@ -91,17 +140,16 @@ def build_sidebar() -> dict[str, list]:
             for cat in sorted(techniques.iterdir(), key=lambda p: p.name):
                 if not cat.is_dir():
                     continue
-                cat_m = CATEGORY_RE.match(cat.name)
-                items = []
-                for md in sorted(cat.glob("*.md"), key=lambda p: sort_key(p.name)):
-                    rel = f"/kb/{board}/techniques/{cat.name}/{md.name}"
-                    items.append({"text": title_of(md), "link": rel})
+                # recursive: 二级分类（如 02-auth/jwt/）作为嵌套分组，
+                # README/attack-network 不再被当成文章
+                items = sidebar_items(cat, f"/kb/{board}/techniques/{cat.name}")
                 if not items:
                     continue
+                cat_m = CATEGORY_RE.match(cat.name)
                 label = cat_m.group(2) if cat_m else cat.name
                 groups.append(
                     {
-                        "text": f"{label}（{len(items)}）",
+                        "text": f"{label}（{count_articles(cat)}）",
                         "collapsed": True,
                         "items": items,
                     }
@@ -109,9 +157,7 @@ def build_sidebar() -> dict[str, list]:
             # Articles sitting directly under techniques/ (no category dir),
             # e.g. kb/windows/techniques/*.md. README/attack-network are
             # landing pages, not articles.
-            for md in sorted(techniques.glob("*.md"), key=lambda p: sort_key(p.name)):
-                if md.stem in {"README", "attack-network"}:
-                    continue
+            for md in article_files(techniques):
                 bare_articles.append(
                     {
                         "text": title_of(md),
@@ -120,10 +166,12 @@ def build_sidebar() -> dict[str, list]:
                 )
         # Board README as the board landing page
         landing = f"/kb/{board}/README"
-        root_items = [
-            {"text": "板块总览", "link": landing},
-            {"text": "攻击网", "link": f"/kb/{board}/techniques/attack-network"},
-        ]
+        root_items = [{"text": "板块总览", "link": landing}]
+        # 只有确实存在 attack-network.md 的板块才加"攻击网"入口。
+        # windows 板块没有这个落地页（只有顶层文章 + 板块 README），
+        # 无条件加会生成指向不存在页面的侧边栏链接，被发布到站点上。
+        if (techniques / "attack-network.md").is_file():
+            root_items.append({"text": "攻击网", "link": f"/kb/{board}/techniques/attack-network"})
         if bare_articles:
             root_items.append({"text": "板块文章", "items": bare_articles})
         sidebar[board] = [{"text": meta["name"], "items": root_items}, *groups]
@@ -131,23 +179,27 @@ def build_sidebar() -> dict[str, list]:
 
 
 def board_counts() -> dict:
-    """{ board: { articles, categories, total } } with real numbers."""
+    """{ board: { articles, categories } } with real numbers.
+
+    与 generate_llms_txt.py 的口径保持一致：排除 README/attack-network，
+    并递归计入二级分类（如 02-auth/jwt/）。旧实现漏掉二级分类、又把分类
+    README 当文章，导致 ctf-website 站点显示 113 而实际是 118。
+    """
     out = {}
     for board in BOARDS:
         techniques = KB / board / "techniques"
         articles = 0
         categories = 0
         if techniques.is_dir():
-            for cat in techniques.iterdir():
-                if cat.is_dir():
-                    n = len(list(cat.glob("*.md")))
-                    if n:
-                        categories += 1
-                        articles += n
+            for cat in sorted(techniques.iterdir(), key=lambda p: p.name):
+                if not cat.is_dir():
+                    continue
+                n = count_articles(cat)
+                if n:
+                    categories += 1
+                    articles += n
             # bare articles under techniques/ root
-            for md in techniques.glob("*.md"):
-                if md.stem not in {"README", "attack-network"}:
-                    articles += 1
+            articles += len(article_files(techniques))
         out[board] = {"articles": articles, "categories": categories}
     return out
 

@@ -92,7 +92,9 @@ def main(argv: list[str]) -> int:
     result = test_proxy(args.proxy, args.test_url, args.timeout)
 
     if not args.json_only:
-        status = "✓ ALIVE" if result["ok"] else "✗ DEAD"
+        # ASCII 标记：Windows 管道/重定向下 stdout 是 locale 编码 (cp936)，
+        # 打印对勾/叉号字符 (U+2713 / U+2717) 会抛 UnicodeEncodeError 并以退出码 1 中断。
+        status = "[OK] ALIVE" if result["ok"] else "[--] DEAD"
         print(f"{status}  {result['proxy']}")
         if result["ok"]:
             print(f"  Latency:   {result['latency_ms']} ms")

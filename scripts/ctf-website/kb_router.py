@@ -5,79 +5,446 @@ Knowledge Base Router — 按信号搜索相关技术文件。
 Usage:
     python scripts/ctf-website/kb_router.py "jwt"
     python scripts/ctf-website/kb_router.py "sql injection"
+    python scripts/ctf-website/kb_router.py --board pe-reverse "脱壳 VMP"
+    python scripts/ctf-website/kb_router.py --board apk-reverse,pe-reverse "rc4"
+    python scripts/ctf-website/kb_router.py --all "protobuf"
+    python scripts/ctf-website/kb_router.py --list
+    python scripts/ctf-website/kb_router.py --json "jwt"
+
+Exit codes:
+    0  有命中
+    1  无命中
+    2  用法 / 参数错误（含空 query、过短 query、未知 board）
+    3  索引不可用（kb-index.json 缺失或损坏）
+
+约定：传了 --json 时 stdout 恒为合法 JSON（含无命中与索引不可用两种失败），
+语义只由退出码表达，机器消费方可以直接 json.loads()。
+
+输出编码契约：非 tty（管道 / 重定向 / subprocess 捕获）下 stdout 是 UTF-8，
+消费方必须按 UTF-8 解码；真控制台沿用原生编码。--json 恒为纯 ASCII，
+任何编码下都能安全解析，不确定时优先用 --json。
+
+Windows 说明：非 tty（管道 / 重定向 / agent 捕获）强制 UTF-8 输出，真控制台沿用原生编码；
+两者都把编码错误降级为替换，不再抛 UnicodeEncodeError。--json 恒为纯 ASCII。
 """
 
-import sys
+from __future__ import annotations
+
+import argparse
 import json
 import os
+import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
-KB_INDEX = os.path.join(ROOT, "kb", "ctf-website", "techniques", "kb-index.json")
-TECHNIQUES_DIR = os.path.join(ROOT, "kb", "ctf-website", "techniques")
 
+KB_ROOT = os.path.join(ROOT, "kb")
+# 板块清单必须与以下两处保持一致（有 parity 测试与 test_all_boards_have_loadable_index 守着）：
+#   - tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp/tools/web_ctf.py 的 KB_ROOTS
+#   - scripts/misc/generate_llms_txt.py 的 BOARDS（文档生成器）
+BOARDS = {
+    "ctf-website": os.path.join(KB_ROOT, "ctf-website", "techniques"),
+    "apk-reverse": os.path.join(KB_ROOT, "apk-reverse", "techniques"),
+    "pe-reverse": os.path.join(KB_ROOT, "pe-reverse", "techniques"),
+    "general": os.path.join(KB_ROOT, "general", "techniques"),
+    "windows": os.path.join(KB_ROOT, "windows", "techniques"),
+}
+DEFAULT_BOARD = "ctf-website"
+
+# 向后兼容：旧调用方（tests/test_kb_router.py、GUI）直接引用这两个常量
+TECHNIQUES_DIR = BOARDS[DEFAULT_BOARD]
+KB_INDEX = os.path.join(TECHNIQUES_DIR, "kb-index.json")
+
+# 打分权重与排序规则必须与 MCP 的 _search_kb 一致：那里是同一套规则的
+# 另一份实现（GUI 已改为委托 MCP）。改任何一处都要同步另一处，
+# tests/test_kb_router.py::test_cli_and_mcp_scoring_stay_in_parity 会拦住漂移。
 SCORE_SIGNAL = 10
 SCORE_ID = 5
 SCORE_FILE = 3
 
+# 低于这个长度视为无效信号：否则 query in signal 恒真，"" 会命中全库
+MIN_QUERY_LEN = 2
+TOP_DEFAULT = 10
+TOP_MAX = 50
 
-def load_index():
-    if not os.path.exists(KB_INDEX):
-        print(f"kb-index.json not found at {KB_INDEX}")
+EXIT_OK = 0
+EXIT_NO_MATCH = 1
+EXIT_USAGE = 2
+EXIT_INDEX = 3
+
+OK_MARK = "[OK]"
+MISS_MARK = "[--]"
+
+
+class IndexUnavailable(RuntimeError):
+    """kb-index.json 缺失或损坏。
+
+    旧版这里静默 return []，调用方无法把它和"信号无命中"区分开；
+    现在显式抛出，由 main() 映射成退出码 3。
+    """
+
+
+def _stream_is_tty(stream) -> bool:
+    try:
+        return bool(stream is not None and stream.isatty())
+    except Exception:
+        return False
+
+
+def _configure_stdio() -> None:
+    """按消费方选择输出编码，并让编码错误永不致命。
+
+    Windows 上 PEP 528 让真实控制台走 UTF-8，只有重定向/管道才回落 locale (cp936)
+    —— 而管道恰好是 agent、GUI、workflow 捕获输出的场景。因此：
+      - 非 tty（管道 / 重定向）→ 强制 UTF-8：消费方普遍按 UTF-8 解码，
+        中文不再乱码，原本的对勾/叉号字符 (U+2713 / U+2717) 也不会再触发
+        UnicodeEncodeError；
+      - 真 tty → 保持原生编码（Windows 已是 UTF-8），只把编码错误降级为替换。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if _stream_is_tty(stream):
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+def _emit(text: str = "") -> None:
+    """绝不因编码问题抛出异常的 print。"""
+    if sys.stdout is None:
+        return
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+        print(text.encode(enc, errors="replace").decode(enc, errors="replace"))
+
+
+def index_path(board: str = DEFAULT_BOARD) -> str:
+    if board not in BOARDS:
+        raise ValueError(f"unknown board: {board!r} (expected one of {', '.join(BOARDS)})")
+    return os.path.join(BOARDS[board], "kb-index.json")
+
+
+def load_index(board: str = DEFAULT_BOARD):
+    """读取指定 board 的索引条目。
+
+    Raises:
+        ValueError: board 名称未知。
+        IndexUnavailable: 索引文件缺失、不可读或 JSON 结构损坏。
+    """
+    path = index_path(board)
+    if not os.path.exists(path):
+        raise IndexUnavailable(f"kb-index.json not found at {path}")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise IndexUnavailable(f"cannot read {path}: {exc}") from exc
+    entries = data.get("entries", [])
+    if not isinstance(entries, list):
+        raise IndexUnavailable(f"malformed kb-index.json at {path}: 'entries' is not a list")
+    return entries
+
+
+def _score_entry(query_lower: str, entry: dict) -> int:
+    """按 id / signals / files 打分。
+
+    空字符串 signal 或 file 一律跳过（'' in query 恒真，会把全库拉进来）。
+    """
+    score = 0
+    entry_id = entry.get("id", "")
+    if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
+        score += SCORE_ID
+    for sig in entry.get("signals") or []:
+        if not isinstance(sig, str) or not sig:
+            continue
+        sig_lower = sig.lower()
+        if sig_lower in query_lower or query_lower in sig_lower:
+            score += SCORE_SIGNAL
+    for rel in entry.get("files") or []:
+        if isinstance(rel, str) and rel and query_lower in rel.lower():
+            score += SCORE_FILE
+    return score
+
+
+def search_scored(query: str, entries, board: str = DEFAULT_BOARD):
+    """返回 [{"score", "priority", "entry", "board"}]，按 (score, priority) 降序。
+
+    priority 现在真正参与排序：旧版把它打印出来却只用 score 排序，导致展示的
+    priority 看起来像排序键，实际是死字段。
+    """
+    if not isinstance(query, str):
         return []
-    with open(KB_INDEX, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    return data.get("entries", [])
-
-
-def search(query, entries):
-    query_lower = query.lower()
+    query_lower = query.strip().lower()
+    if len(query_lower) < MIN_QUERY_LEN:
+        return []
     results = []
     for entry in entries:
-        score = 0
-        # Match against entry id
-        if query_lower in entry.get("id", "").lower():
-            score += SCORE_ID
-        # Match against signals
-        for sig in entry.get("signals", []):
-            if sig.lower() in query_lower or query_lower in sig.lower():
-                score += SCORE_SIGNAL
-        # Match against file paths
-        for f in entry.get("files", []):
-            if query_lower in f.lower():
-                score += SCORE_FILE
+        if not isinstance(entry, dict):
+            continue
+        score = _score_entry(query_lower, entry)
         if score > 0:
-            results.append((score, entry))
-    results.sort(key=lambda x: x[0], reverse=True)
-    return [r[1] for r in results]
+            results.append(
+                {
+                    "score": score,
+                    "priority": entry.get("priority", 0) or 0,
+                    "entry": entry,
+                    "board": board,
+                }
+            )
+    results.sort(key=lambda r: (-r["score"], -r["priority"]))
+    return results
 
 
-def main():
-    if len(sys.argv) < 2:
-        print(__doc__)
-        return
+def search(query: str, entries, board: str = DEFAULT_BOARD):
+    """向后兼容入口：返回 entry 列表（tests/test_kb_router.py 依赖这个形状）。"""
+    return [r["entry"] for r in search_scored(query, entries, board)]
 
-    query = sys.argv[1]
-    entries = load_index()
-    if not entries:
-        return
 
-    results = search(query, entries)
+def collect(query: str, boards):
+    """跨 board 收集结果。
+
+    Returns:
+        (results, unavailable): unavailable 是 {board: 原因}，单个 board 挂掉
+        不会中断其它 board 的搜索。
+    """
+    results = []
+    unavailable = {}
+    for board in boards:
+        try:
+            entries = load_index(board)
+        except (IndexUnavailable, ValueError) as exc:
+            unavailable[board] = str(exc)
+            continue
+        results.extend(search_scored(query, entries, board))
+    results.sort(key=lambda r: (-r["score"], -r["priority"]))
+    return results, unavailable
+
+
+def _display_path(board: str, rel: str) -> str:
+    return f"kb/{board}/techniques/{rel}".replace("\\", "/")
+
+
+def _entry_doc(board: str) -> str:
+    """该板块的入口文档路径（供"无命中"提示使用）。
+
+    优先 techniques/attack-network.md；没有就回退到板块 README。
+    目前 windows 板块没有 attack-network.md，硬写那个路径会指向不存在的文件。
+    """
+    attack_network = os.path.join(BOARDS[board], "attack-network.md")
+    if os.path.exists(attack_network):
+        return f"kb/{board}/techniques/attack-network.md"
+    board_readme = os.path.join(KB_ROOT, board, "README.md")
+    if os.path.exists(board_readme):
+        return f"kb/{board}/README.md"
+    return f"kb/{board}/techniques/"
+
+
+def _print_results(query, boards, results, unavailable, top, show_board):
+    _emit(f"\nResults for '{query}' ({len(results)} found) [boards={', '.join(boards)}]:\n")
+
+    for idx, item in enumerate(results[:top], 1):
+        entry = item["entry"]
+        tag = f" board={item['board']}" if show_board else ""
+        _emit(
+            f"  {idx}. [{entry.get('id', '')}]{tag} "
+            f"priority={item['priority']} score={item['score']}"
+        )
+        signals = [s for s in (entry.get("signals") or []) if isinstance(s, str)]
+        _emit(f"     Signals: {', '.join(signals[:5])}")
+        for rel in entry.get("files") or []:
+            if not isinstance(rel, str):
+                continue
+            full = os.path.join(BOARDS[item["board"]], rel)
+            mark = OK_MARK if os.path.exists(full) else MISS_MARK
+            _emit(f"     {mark} {_display_path(item['board'], rel)}")
+        _emit()
+
+    if len(results) > top:
+        _emit(f"  ... {len(results) - top} more (use --top to show more)")
+
+    if unavailable:
+        for board, reason in unavailable.items():
+            _emit(f"  [warn] board '{board}' skipped: {reason}")
+
+
+def _print_json(query, boards, results, unavailable, top):
+    payload = {
+        "query": query,
+        "boards": list(boards),
+        "unavailable": unavailable,
+        "total": len(results),
+        "shown": min(len(results), top),
+        "results": [
+            {
+                "board": item["board"],
+                "id": item["entry"].get("id", ""),
+                "priority": item["priority"],
+                "score": item["score"],
+                "signals": [s for s in (item["entry"].get("signals") or []) if isinstance(s, str)],
+                "files": [
+                    {
+                        "path": _display_path(item["board"], rel),
+                        "exists": os.path.exists(os.path.join(BOARDS[item["board"]], rel)),
+                    }
+                    for rel in (item["entry"].get("files") or [])
+                    if isinstance(rel, str)
+                ],
+            }
+            for item in results[:top]
+        ],
+    }
+    # ensure_ascii=True：JSON 输出恒为纯 ASCII，任何终端/管道编码下都合法
+    _emit(json.dumps(payload, ensure_ascii=True, indent=2))
+
+
+def _parse_boards(spec: str):
+    boards = [b.strip() for b in spec.split(",") if b.strip()]
+    unknown = [b for b in boards if b not in BOARDS]
+    if unknown:
+        raise ValueError(
+            f"unknown board(s): {', '.join(unknown)}; expected one of {', '.join(BOARDS)}"
+        )
+    return boards
+
+
+def _build_parser():
+    parser = argparse.ArgumentParser(
+        prog="kb_router.py",
+        description="Knowledge Base Router — 按信号搜索相关技术文件。",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=f"可用板块: {', '.join(BOARDS)}\n默认板块: {DEFAULT_BOARD}",
+    )
+    parser.add_argument("query", nargs="*", help="攻击信号；多个词会拼成一个查询")
+    # --all 与 --board 互斥：否则 --all 会静默覆盖 --board，
+    # 打错板块名 + 带 --all 时会悄悄搜全库，非法名永远暴露不出来。
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--board", "-b", default=None,
+        help=f"板块，逗号分隔可多选（默认 {DEFAULT_BOARD}）",
+    )
+    scope.add_argument("--all", "-a", action="store_true", help="搜索全部板块")
+    parser.add_argument(
+        "--top", "-n", type=int, default=TOP_DEFAULT,
+        help=f"最多显示几条（默认 {TOP_DEFAULT}，上限 {TOP_MAX}，下限 1）",
+    )
+    parser.add_argument("--json", action="store_true", help="输出 JSON，供 GUI / workflow 消费")
+    parser.add_argument("--list", action="store_true", help="列出所有板块及其索引条目数")
+    return parser
+
+
+def main(argv=None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.list:
+        healthy = 0
+        _emit("")
+        for board in BOARDS:
+            try:
+                count = len(load_index(board))
+            except (IndexUnavailable, ValueError) as exc:
+                _emit(f"  [--]  {board:<12} UNAVAILABLE  {exc}")
+                continue
+            healthy += 1
+            _emit(f"  [OK]  {board:<12} {count} entries")
+        _emit("")
+        return EXIT_OK if healthy else EXIT_INDEX
+
+    if args.all:
+        boards = list(BOARDS)
+    elif args.board:
+        try:
+            boards = _parse_boards(args.board)
+        except ValueError as exc:
+            _emit(f"error: {exc}")
+            return EXIT_USAGE
+    else:
+        boards = [DEFAULT_BOARD]
+
+    # --board 可能是纯分隔符（如 "," 或 " "），_parse_boards 会丢空段得到空列表。
+    # 此时一个 board 都不会被搜，若继续走下去就会打印"No matches"并以 1 退出 ——
+    # 正是本次要消灭的静默假阴性，必须报用法错误。
+    if not boards:
+        _emit(f"error: --board 未指定有效板块（收到 {args.board!r}）。")
+        _emit(f"可用板块: {', '.join(BOARDS)}；多个用逗号分隔，如 --board apk-reverse,pe-reverse。")
+        return EXIT_USAGE
+
+    query = " ".join(args.query).strip()
+    if not query:
+        _emit("error: 缺少信号参数。")
+        _emit('usage: python scripts/ctf-website/kb_router.py [--board BOARD] "<signal>"')
+        _emit(f"提示：先用 --list 查看可用板块（{', '.join(BOARDS)}）。")
+        return EXIT_USAGE
+    if len(query) < MIN_QUERY_LEN:
+        _emit(f"error: 信号过短（{query!r}）。")
+        _emit(f"少于 {MIN_QUERY_LEN} 个字符会被当作子串通配命中全库，请给出更有区分度的信号。")
+        return EXIT_USAGE
+    # 下限报错而不是静默钳到 1：否则 --top 0 与 --top -5 输出完全相同且都成功，
+    # 非法输入无法被发现。上限 TOP_MAX 是显示上限，按 help 文档静默截断。
+    if args.top < 1:
+        _emit(f"error: --top 必须 >= 1（收到 {args.top}）。")
+        return EXIT_USAGE
+
+    top = min(args.top, TOP_MAX)
+    results, unavailable = collect(query, boards)
+
     if not results:
-        print(f"\nNo matches for '{query}'.")
-        print("Try broader keywords, or check kb/ctf-website/techniques/attack-network.md")
-        return
+        if boards and len(unavailable) == len(boards):
+            # 契约：只要传了 --json，stdout 就必须是合法 JSON，
+            # 语义由退出码承载；否则机器消费方 json.loads() 会撞上错误文本。
+            if args.json:
+                _print_json(query, boards, results, unavailable, top)
+            else:
+                for board, reason in unavailable.items():
+                    _emit(f"error: board '{board}' index unavailable: {reason}")
+            return EXIT_INDEX
+        if args.json:
+            _print_json(query, boards, results, unavailable, top)
+        else:
+            _emit(f"\nNo matches for '{query}'.")
+            # 入口文档按板块解析：不能硬写 attack-network.md —— windows 板块没有这个
+            # 文件（它只有一篇顶层文章 + 板块 README），硬写会给出不存在的路径。
+            hints = [_entry_doc(b) for b in boards if b not in unavailable]
+            if len(hints) == 1:
+                _emit(f"Try broader keywords, or check {hints[0]}")
+            elif hints:
+                _emit("Try broader keywords, or check the board entry docs:")
+                for hint in hints:
+                    _emit(f"  - {hint}")
+            for board, reason in unavailable.items():
+                _emit(f"  [warn] board '{board}' skipped: {reason}")
+        return EXIT_NO_MATCH
 
-    print(f"\nResults for '{query}' ({len(results)} found):\n")
-    for i, entry in enumerate(results[:10], 1):
-        print(f"  {i}. [{entry.get('id', '')}] priority={entry.get('priority', 0)}")
-        print(f"     Signals: {', '.join(entry.get('signals', [])[:5])}")
-        for f in entry.get("files", []):
-            full = os.path.join(TECHNIQUES_DIR, f)
-            exists = "✓" if os.path.exists(full) else "✗"
-            print(f"     {exists} kb/ctf-website/techniques/{f}")
-        print()
+    if args.json:
+        _print_json(query, boards, results, unavailable, top)
+    else:
+        _print_results(query, boards, results, unavailable, top, show_board=len(boards) > 1)
+    return EXIT_OK
+
+
+def _run_cli() -> int:
+    """CLI 入口：stdio 配置只发生在这里。
+
+    放在 main() 外面是有意的 —— main() 可以被同进程代码/测试直接调用，
+    不该顺手改掉调用方的全局 sys.stdout / sys.stderr。
+    """
+    _configure_stdio()
+    try:
+        return main()
+    except BrokenPipeError:
+        # 下游提前关闭管道（如 `| head`）：静默退出而不是抛 traceback。
+        # 把 stdout 换成 devnull，避免解释器关闭阶段再次 flush 失败。
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except Exception:
+            pass
+        return EXIT_OK
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(_run_cli())

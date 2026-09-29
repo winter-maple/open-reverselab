@@ -20,7 +20,7 @@ phase('KB 路由')
 const kb = await agent(
   `为 client-side 攻击读取 KB。必须运行：
 \`\`\`bash
-python3 scripts/ctf-website/kb_router.py "xss cors csp csrf postmessage websocket web crypto admin bot"
+python scripts/ctf-website/kb_router.py "xss cors csp csrf postmessage websocket web crypto admin bot" || python3 scripts/ctf-website/kb_router.py "xss cors csp csrf postmessage websocket web crypto admin bot"
 \`\`\`
 读取 07-client、18-cors-csp-advanced。`,
   { label: 'client-kb', phase: 'KB 路由' },

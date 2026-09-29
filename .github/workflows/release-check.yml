@@ -38,9 +38,14 @@ jobs:
         run: python scripts/misc/add_frontmatter.py --verify
       - name: SEO audit
         run: python scripts/misc/seo_audit.py
+      # 生成的制品（docs/llms.txt、docs/llms-full.txt）此前没有任何门禁看着，
+      # 会在 KB 长文后静默过期（曾出现 183 篇 vs 实际 191 篇）。
+      # --check 比对内容并忽略 "Generated: <date>" 行，所以跨天不会误报。
+      - name: LLM docs freshness
+        run: python scripts/misc/generate_llms_txt.py --check
       - name: Python unit tests
         run: |
-          python -m pip install pytest
+          python -m pip install pytest pyyaml
           python -m pytest
       - name: Ruff lint
         run: |

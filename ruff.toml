@@ -4,6 +4,15 @@
 line-length = 120
 target-version = "py310"
 
+# 例外：这两个 vendored MCP server 目录里各自跟踪了一份 README.md，
+# 目录本身因此不被 .gitignore 剪枝，上游 Python 载荷会被 ruff 扫到，
+# 造成本地 `ruff check .` 与 CI（干净检出无这些文件）结果不一致。
+# 这里显式排除，让两边一致；目录下只跟踪 README.md，无仓库自研 Python。
+extend-exclude = [
+  "tools/skills/mcp/GhidraMCP",
+  "tools/skills/mcp/JSHookLocal",
+]
+
 [lint]
 # Default rule set: pyflakes (F) + pycodestyle subset (E4/E7/E9).
 # Extend selectively when the codebase is ready for more.

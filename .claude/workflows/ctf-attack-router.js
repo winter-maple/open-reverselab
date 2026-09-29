@@ -65,7 +65,7 @@ ${allowedWorkerIds.map(id => `- ${id}`).join('\n')}
 ## 规则
 
 1. 先读 \`kb/ctf-website/techniques/attack-network.md\`。
-2. 为每个信号运行 \`python3 scripts/ctf-website/kb_router.py "<signal>"\`。
+2. 为每个信号运行 \`python scripts/ctf-website/kb_router.py "<signal>" || python3 scripts/ctf-website/kb_router.py "<signal>"\`（Windows 用 python，Linux/macOS 用 python3）。退出码 1=无命中，2=信号无效，3=索引不可用。
 3. 本轮 worker 数量参数：${maxWorkflows || 'all allowed workers'}；优先能通向 Credential/DB/Admin/RCE/Flag 的路径。
 4. 输出 JSON，routes 数组只使用允许的 worker id：
 

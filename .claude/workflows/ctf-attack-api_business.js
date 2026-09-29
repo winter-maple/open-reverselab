@@ -20,7 +20,7 @@ phase('KB 路由')
 const kb = await agent(
   `为 API/business 攻击读取 KB。必须运行：
 \`\`\`bash
-python3 scripts/ctf-website/kb_router.py "api idor bac mass assignment rate limit payment signature replay nonce"
+python scripts/ctf-website/kb_router.py "api idor bac mass assignment rate limit payment signature replay nonce" || python3 scripts/ctf-website/kb_router.py "api idor bac mass assignment rate limit payment signature replay nonce"
 \`\`\`
 读取 14-idor、15-mass-assignment、16-rate-limit、17-api-attacks、12-payment、13-signature。`,
   { label: 'api-business-kb', phase: 'KB 路由' },

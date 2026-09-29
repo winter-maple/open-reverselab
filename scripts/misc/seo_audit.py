@@ -153,7 +153,10 @@ def main() -> int:
     print(f"SEO Audit — {total_failures} issues found\n")
 
     for category, failures in results.items():
-        status = "✓" if not failures else f"✗ ({len(failures)})"
+        # ASCII 标记：Windows 管道/重定向下 stdout 是 locale 编码 (cp936)，
+        # 打印对勾/叉号字符 (U+2713 / U+2717) 会抛 UnicodeEncodeError 并以退出码 1
+        # 中断整轮审计。
+        status = "[OK]" if not failures else f"[!!] ({len(failures)})"
         print(f"  {status} {category}")
         for f in failures[:5]:  # 最多显示 5 条
             print(f"      {f}")
