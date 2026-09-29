@@ -4,7 +4,6 @@
 2) DEFAULT_FREE_MODELS: add big-pickle entry
 3) pricing table: add big-pickle at $0
 """
-import sys
 
 p = '/opt/zen-proxy/app/server.py'
 src = open(p, newline='').read()

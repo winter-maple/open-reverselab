@@ -20,11 +20,14 @@ from ..config import REVERSE_ROOT, SCRIPTS_DIR
 from ..paths import ensure_under
 
 # ── KB roots for all boards ──
+# 板块清单必须与 scripts/ctf-website/kb_router.py 的 BOARDS 及
+# scripts/misc/generate_llms_txt.py 的 BOARDS 保持一致（有 parity 测试守着）。
 KB_ROOTS = {
     "ctf-website": REVERSE_ROOT / "kb" / "ctf-website" / "techniques",
     "apk-reverse": REVERSE_ROOT / "kb" / "apk-reverse" / "techniques",
     "pe-reverse": REVERSE_ROOT / "kb" / "pe-reverse" / "techniques",
     "general": REVERSE_ROOT / "kb" / "general" / "techniques",
+    "windows": REVERSE_ROOT / "kb" / "windows" / "techniques",
 }
 
 KB_INDEX = REVERSE_ROOT / "kb" / "ctf-website" / "techniques" / "kb-index.json"
@@ -75,59 +78,95 @@ def http_probe(url: str, timeout: int = 15) -> dict:
 
 # ── KB Router (all boards) ──
 
-def _search_kb(query: str, board: str) -> list[dict]:
-    """Search a single KB board's index and return scored results."""
+# 打分权重：与 scripts/ctf-website/kb_router.py 保持一致（有 parity 测试守着）。
+SCORE_SIGNAL = 10
+SCORE_ID = 5
+SCORE_FILE = 3
+
+# 低于此长度视为无效信号：否则 query in signal 恒真，"" 会命中全库。
+MIN_QUERY_LEN = 2
+
+
+def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
+    """Search a single KB board's index.
+
+    Returns (results, unavailable_reason)。unavailable_reason 非空表示索引本身
+    不可用，调用方必须把它与"信号无命中"区分开 —— 旧实现两者都返回空列表，
+    会把"索引挂了"静默降级成"知识库没覆盖"。
+    """
     techniques_dir = KB_ROOTS[board]
     index_path = techniques_dir / "kb-index.json"
     if not index_path.exists():
-        return []
-
-    with open(index_path, encoding="utf-8") as f:
-        data = json.load(f)
+        return [], f"kb-index.json not found at {index_path}"
+    try:
+        with open(index_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        return [], f"cannot read {index_path}: {exc}"
 
     entries = data.get("entries", [])
-    query_lower = query.lower()
-    results = []
+    if not isinstance(entries, list):
+        return [], f"malformed kb-index.json at {index_path}"
 
+    query_lower = query.strip().lower()
+    if len(query_lower) < MIN_QUERY_LEN:
+        return [], ""
+
+    results = []
     for entry in entries:
+        if not isinstance(entry, dict):
+            continue
         score = 0
-        if query_lower in entry.get("id", "").lower():
-            score += 5
-        for sig in entry.get("signals", []):
-            if sig.lower() in query_lower or query_lower in sig.lower():
-                score += 10
-        for f in entry.get("files", []):
-            if query_lower in f.lower():
-                score += 3
+        entry_id = entry.get("id", "")
+        if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
+            score += SCORE_ID
+        for sig in entry.get("signals") or []:
+            # 空字符串 signal 会让 `sig in query` 恒真，把全库拉进来
+            if not isinstance(sig, str) or not sig:
+                continue
+            sig_lower = sig.lower()
+            if sig_lower in query_lower or query_lower in sig_lower:
+                score += SCORE_SIGNAL
+        for f in entry.get("files") or []:
+            if isinstance(f, str) and f and query_lower in f.lower():
+                score += SCORE_FILE
         if score > 0:
             results.append({
                 "board": board,
                 "id": entry["id"],
-                "priority": entry.get("priority", 0),
+                "priority": entry.get("priority", 0) or 0,
                 "score": score,
-                "signals": entry.get("signals", [])[:8],
+                "signals": [s for s in (entry.get("signals") or []) if isinstance(s, str)][:8],
                 "files": [
-                    (techniques_dir / f).as_posix() for f in entry.get("files", [])
+                    (techniques_dir / f).as_posix()
+                    for f in entry.get("files") or []
+                    if isinstance(f, str)
                 ],
             })
 
-    results.sort(key=lambda r: r["score"], reverse=True)
-    return results
+    # priority 参与排序：旧实现把它带在结果里却只按 score 排，等于展示了一个假排序键。
+    results.sort(key=lambda r: (-r["score"], -r["priority"]))
+    return results, ""
 
 
 def kb_router(query: str, board: str = "") -> dict:
     """按攻击信号搜索知识库（支持所有板块），返回匹配的技术文件和路径。
 
-    board 参数可选：'ctf-website' | 'apk-reverse' | 'pe-reverse' | ''（全部搜索）
+    board 参数可选：'ctf-website' | 'apk-reverse' | 'pe-reverse' | 'general' | 'windows'
+    | ''（全部搜索）
     """
     boards = [board] if board else list(KB_ROOTS.keys())
-    all_results = []
+    all_results: list[dict] = []
+    unavailable: dict[str, str] = {}
     for b in boards:
         if b in KB_ROOTS:
-            all_results.extend(_search_kb(query, b))
+            results, reason = _search_kb(query, b)
+            if reason:
+                unavailable[b] = reason
+            all_results.extend(results)
 
-    # Sort across boards by score
-    all_results.sort(key=lambda r: r["score"], reverse=True)
+    # Sort across boards by (score, priority)
+    all_results.sort(key=lambda r: (-r["score"], -r["priority"]))
 
     # Group by board for clarity
     by_board = {}
@@ -137,6 +176,7 @@ def kb_router(query: str, board: str = "") -> dict:
     return {
         "query": query,
         "boards_searched": boards,
+        "unavailable": unavailable,
         "total": len(all_results),
         "by_board": by_board,
         "top": all_results[:10],
@@ -149,6 +189,7 @@ def kb_read_file(technique_path: str, board: str = "") -> dict:
     路径格式如 '02-auth/jwt/01-alg-none.md'（ctf-website）
     或 '04-crypto/01-game-encryption-patterns.md'（apk-reverse）
     或 '01-triage/01-aob-signature-scan.md'（pe-reverse）
+    或 'notepadpp-config-injection.md'（windows，该板块文章在 techniques 顶层）
     """
     # Auto-detect board from path if not specified
     if not board:

@@ -205,3 +205,24 @@ projects/android/[removed-private-case]/
 
 # Local screenshot helper (machine-specific absolute path)
 scripts/cc_unlock_ui.ps1
+
+# Private lab workspace: samples, vendor artifacts, VPS ops scripts (never publish)
+lab/
+
+# CTF 题目源码与附件（真实目标数据，按 PUBLICATION.md 只留本地）
+src_ctf/
+
+# 与仓库无关的根目录散落文件
+/pelican_bicycle.html
+
+# 改动前备份（保留原件用，永不提交）
+*.work
+*.bak
+
+# Vendored MCP server 载荷：只跟踪我们自己的 README.md，上游代码 / 依赖 /
+# 截图 / 示例配置留在本地（与 tools/common、tools/windows 同一策略）。
+# 用 `dir/*` 而非 `dir/`：整目录被忽略时，!README.md 的否定规则不会生效。
+tools/skills/mcp/GhidraMCP/*
+!tools/skills/mcp/GhidraMCP/README.md
+tools/skills/mcp/JSHookLocal/*
+!tools/skills/mcp/JSHookLocal/README.md

@@ -22,7 +22,7 @@ const kb = await agent(
 
 必须运行：
 \`\`\`bash
-python3 scripts/ctf-website/kb_router.py "recon fingerprint route api subdomain takeover"
+python scripts/ctf-website/kb_router.py "recon fingerprint route api subdomain takeover" || python3 scripts/ctf-website/kb_router.py "recon fingerprint route api subdomain takeover"
 \`\`\`
 然后读取 top 技术文档，尤其是 01-recon、17-api-attacks、19-dns-email。`,
   { label: 'recon-kb', phase: 'KB 路由' },

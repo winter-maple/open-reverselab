@@ -20,7 +20,7 @@ phase('KB 路由')
 const kb = await agent(
   `为 injection 攻击读取 KB。必须运行：
 \`\`\`bash
-python3 scripts/ctf-website/kb_router.py "sqli nosqli ssti graphql hpp crlf prototype pollution grpc"
+python scripts/ctf-website/kb_router.py "sqli nosqli ssti graphql hpp crlf prototype pollution grpc" || python3 scripts/ctf-website/kb_router.py "sqli nosqli ssti graphql hpp crlf prototype pollution grpc"
 \`\`\`
 读取 03-injection 与 24-database 相关文件。`,
   { label: 'injection-kb', phase: 'KB 路由' },

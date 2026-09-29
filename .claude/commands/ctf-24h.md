@@ -63,8 +63,9 @@ python3 scripts/misc/setup_unattended_ctf_runner.py --overwrite
    ```
 5. 每发现一个信号，立即查知识库：
    ```bash
-   python3 scripts/ctf-website/kb_router.py "<signal>"
+   python scripts/ctf-website/kb_router.py "<signal>" || python3 scripts/ctf-website/kb_router.py "<signal>"
    ```
+   （Windows 用 `python`，Linux/macOS 用 `python3`；退出码 1=无命中，2=信号无效，3=索引不可用）
 6. 按攻击网并行推进，不要只走单链：
    - Recon / route discovery / JS endpoint mining
    - Auth/session/JWT

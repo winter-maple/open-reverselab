@@ -20,7 +20,7 @@ phase('KB 路由')
 const kb = await agent(
   `为 auth 攻击读取 KB。必须运行：
 \`\`\`bash
-python3 scripts/ctf-website/kb_router.py "jwt oauth saml host header ldap session cookie"
+python scripts/ctf-website/kb_router.py "jwt oauth saml host header ldap session cookie" || python3 scripts/ctf-website/kb_router.py "jwt oauth saml host header ldap session cookie"
 \`\`\`
 读取 JWT 子库、OAuth/OIDC、SAML、Host Header、LDAP、session/cookie 技术文件。`,
   { label: 'auth-kb', phase: 'KB 路由' },

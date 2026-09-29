@@ -59,6 +59,7 @@ def test_shell_mumu_fallback_escapes_quotes_without_python_312_syntax(monkeypatc
 
     monkeypatch.setattr(android_mumu, "IS_WINDOWS", True)
     monkeypatch.setattr(android_mumu, "_is_default_mumu_serial", lambda serial: True)
+    monkeypatch.setattr(android_mumu, "_mumu_cli_available", lambda: True)
     monkeypatch.setattr(android_mumu, "_adb", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("adb unavailable")))
     monkeypatch.setattr(
         android_mumu,
@@ -69,6 +70,123 @@ def test_shell_mumu_fallback_escapes_quotes_without_python_312_syntax(monkeypatc
     android_mumu._shell('echo "quoted"', as_root=False)
 
     assert 'su -c "echo \\"quoted\\""' in called["args"]
+
+
+def test_mumu_fallback_gate_is_disabled_when_cli_is_absent(monkeypatch):
+    monkeypatch.setattr(android_mumu, "IS_WINDOWS", True)
+    monkeypatch.setattr(android_mumu, "MUMU_CLI_EXE", Path("C:/definitely/not/here/mumu-cli.exe"))
+    monkeypatch.setattr(android_mumu, "_adb", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("adb unavailable")))
+    monkeypatch.setattr(
+        android_mumu,
+        "_mumu_cli",
+        lambda args, **kwargs: (_ for _ in ()).throw(AssertionError("mumu-cli must not be invoked")),
+    )
+
+    # A 127.0.0.1:* serial looks like MuMu, but the CLI is what serves the
+    # fallback; without it the original adb error must surface.
+    assert android_mumu._is_default_mumu_serial("127.0.0.1:5555") is False
+    try:
+        android_mumu._shell("id")
+    except RuntimeError as exc:
+        assert "adb unavailable" in str(exc)
+    else:
+        raise AssertionError("adb failure must propagate when mumu-cli is unavailable")
+
+
+def test_root_shell_candidates_prefer_known_dialect_then_fall_through():
+    android_mumu._ROOT_SU_DIALECTS.clear()
+
+    default_order = android_mumu._root_shell_candidates("id", serial="127.0.0.1:5555")
+    assert [name for name, _ in default_order] == list(android_mumu._ROOT_SU_DIALECTS_ORDER)
+    assert default_order[0][1] == 'su -c "id"'
+
+    android_mumu._ROOT_SU_DIALECTS["127.0.0.1:5555"] = "su_who"
+    preferred_order = android_mumu._root_shell_candidates("id", serial="127.0.0.1:5555")
+    assert preferred_order[0][0] == "su_who"
+    assert preferred_order[0][1] == "su 0 sh -c 'id'"
+    # every dialect is still attempted as a fallback
+    assert {name for name, _ in preferred_order} == set(android_mumu._ROOT_SU_DIALECTS_ORDER)
+
+    android_mumu._ROOT_SU_DIALECTS.clear()
+
+
+def test_root_shell_candidates_escape_embedded_quotes():
+    android_mumu._ROOT_SU_DIALECTS.clear()
+
+    candidates = dict(android_mumu._root_shell_candidates("echo 'a b' && echo \"c\"", serial="127.0.0.1:5555"))
+
+    assert candidates["su_c"].endswith('"') and '\\"c\\"' in candidates["su_c"]
+    assert "'\\''a b'\\''" in candidates["su_who"]
+
+    android_mumu._ROOT_SU_DIALECTS.clear()
+
+
+def test_su_dialect_errors_are_distinguished_from_command_failures():
+    assert android_mumu._is_su_dialect_error("su: invalid uid/gid '-c'")
+    assert android_mumu._is_su_dialect_error("su: failed to exec -c: No such file or directory")
+    assert not android_mumu._is_su_dialect_error("")
+    assert not android_mumu._is_su_dialect_error("grep: no such file")
+
+
+def test_bridge_prelude_defines_lazy_globals_without_eager_bridge_load():
+    prelude = android_mumu._frida_bridge_prelude()
+
+    # globals are defined via getters so the bridge is only fetched on first use
+    assert "Object.defineProperty(globalThis, name" in prelude
+    assert "__rlBridge('Java')" in prelude
+    assert "__rlBridge('ObjC')" in prelude
+    # the request/response round trip matches what frida-tools answers
+    assert "frida:load-bridge" in prelude
+    assert "frida:bridge-loaded" in prelude
+    # assignment must happen inside the recv callback; recv().wait() yields no payload
+    assert "recv('frida:bridge-loaded', function (msg) {" in prelude
+    assert "cached = Script.evaluate(" in prelude
+
+
+def test_export_helper_supports_both_frida_api_generations():
+    helper = android_mumu._frida_export_helper_js()
+
+    assert "Module.findGlobalExportByName" in helper      # Frida 17+
+    assert "Process.findModuleByName" in helper           # Frida 17+ module lookup
+    assert "Module.findExportByName(moduleName, exportName)" in helper  # legacy fallback
+
+
+def test_rendered_templates_are_self_contained():
+    rendered = android_mumu.android_frida_render_template("native_dlopen")["script_source"]
+
+    assert android_mumu._FRIDA_PRELUDE_MARKER in rendered
+    assert "__rlBridge('Java')" in rendered
+    # no legacy-only lookups may survive in template bodies
+    for removed in ("Module.findExportByName(null", "Module.getExportByName(", "Module.findBaseAddress("):
+        assert removed not in rendered
+
+
+def test_run_script_does_not_double_prepend_prelude(monkeypatch):
+    captured = {}
+
+    def fake_host(source: str):
+        captured["source"] = source
+        return {"device": {}, "target": "x", "mode": "attach", "resolved_pid": 1, "spawned_pid": None, "messages": [], "message_count": 0}
+
+    monkeypatch.setattr(android_mumu, "_host_frida_json", fake_host)
+    monkeypatch.setattr(android_mumu, "_serial", lambda serial="": "127.0.0.1:5555")
+    monkeypatch.setattr(android_mumu, "append_audit", lambda payload: {"operation_id": "test"})
+    # 从模块自身常量派生，不要硬编码机器绝对路径（会带出用户名并被
+    # public_release_check 判为泄露，且换机器即失效）。
+    monkeypatch.setattr(
+        android_mumu,
+        "_android_output_path",
+        lambda *a, **k: android_mumu.ANDROID_EXPORTS_DIR / "_test.json",
+    )
+
+    rendered = android_mumu.android_frida_render_template("native_dlopen")["script_source"]
+    android_mumu.android_frida_run_script(target="com.example", script_source=rendered, duration_seconds=1)
+
+    assert captured["source"].count("function __rlFindExport") == 1
+
+    android_mumu.android_frida_run_script(target="com.example", script_source="send({a:1});", duration_seconds=1)
+
+    assert captured["source"].count("function __rlFindExport") == 1
 
 
 def test_crypto_recipe_templates_are_registered():

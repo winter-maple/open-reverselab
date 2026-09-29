@@ -20,7 +20,7 @@ phase('KB 路由')
 const kb = await agent(
   `为 CVE/cloud/supply/DoS/database 攻击读取 KB。必须运行：
 \`\`\`bash
-python3 scripts/ctf-website/kb_router.py "cve cloud kubernetes lambda ci cd dependency confusion dos database backup config"
+python scripts/ctf-website/kb_router.py "cve cloud kubernetes lambda ci cd dependency confusion dos database backup config" || python3 scripts/ctf-website/kb_router.py "cve cloud kubernetes lambda ci cd dependency confusion dos database backup config"
 \`\`\`
 读取 09-cve、10-cloud、11-supply-chain、22-dos、24-database。`,
   { label: 'cve-cloud-dos-kb', phase: 'KB 路由' },

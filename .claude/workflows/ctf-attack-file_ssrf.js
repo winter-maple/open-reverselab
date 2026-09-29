@@ -25,7 +25,7 @@ phase('KB 路由')
 const kb = await agent(
   `为 file/SSRF 攻击读取 KB。必须运行：
 \`\`\`bash
-python3 scripts/ctf-website/kb_router.py "lfi path traversal file upload xxe ssrf open redirect"
+python scripts/ctf-website/kb_router.py "lfi path traversal file upload xxe ssrf open redirect" || python3 scripts/ctf-website/kb_router.py "lfi path traversal file upload xxe ssrf open redirect"
 \`\`\`
 读取 04-ssrf、06-file-attacks、08-infra 相关文件。`,
   { label: 'file-ssrf-kb', phase: 'KB 路由' },

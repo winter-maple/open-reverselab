@@ -1,6 +1,6 @@
 # ReverseLab — Open-Source Reverse Engineering Lab & MCP Tool Ecosystem
 
-> 183-article knowledge base, 100+ MCP automation tools for reverse engineering.
+> 191-article knowledge base, 100+ MCP automation tools for reverse engineering.
 > Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.
 
 ## Quick Links
@@ -299,7 +299,7 @@
 - [Signature and Integrity Check Bypass](https://ling71671.github.io/open-reverselab/kb/apk-reverse/08-patch-repack/02-signature-integrity-bypass/)
   >
 
-## PE Reverse — Windows 二进制分析 (24 articles)
+## PE Reverse — Windows 二进制分析 (31 articles)
 
 - [AOB Signature Scanning](https://ling71671.github.io/open-reverselab/kb/pe-reverse/01-triage/01-aob-signature-scan/)
   >
@@ -349,8 +349,22 @@
   >
 - [AI-Driven Antivirus Evasion: Shellcode Processing + Loader Development](https://ling71671.github.io/open-reverselab/kb/pe-reverse/09-av-evasion/01-ai-powered-evasion/)
   >
+- [License Mechanism Classification and Attack Path Selection](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/01-license-mechanism-classification/)
+  >
+- [Locating the License Validation Function](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/02-validation-function-location/)
+  >
+- [License Key Algorithm Recovery and Keygen Replication](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/03-key-algorithm-recovery/)
+  >
+- [Signature Chain Validation and Public Key Swap](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/04-signature-chain-pubkey-swap/)
+  >
+- [Keygen Verification Loop with In-Process Frida Swap](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/05-keygen-frida-verification-loop/)
+  >
+- [Cloud License Identification and Frida Hook Alternatives](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/06-cloud-license-frida-hook/)
+  >
+- [Self-Referencing Signature Embedding and One-Shot Iterative Convergence](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/07-self-referencing-signature-convergence/)
+  >
 
-## General — 跨领域逆向工程 (17 articles)
+## General — 跨领域逆向工程 (18 articles)
 
 - [Linux Kernel Page-Cache Write Family: Copy Fail / Dirty Frag / Fragnesia](https://ling71671.github.io/open-reverselab/kb/general/01-kernel/01-page-cache-write-family/)
   >
@@ -371,6 +385,8 @@
 - [Anti-Cheat System Bypass](https://ling71671.github.io/open-reverselab/kb/general/cheating/04-anti-cheat-bypass/)
   >
 - [Speedhack / Time Manipulation](https://ling71671.github.io/open-reverselab/kb/general/cheating/05-speedhack-time-manipulation/)
+  >
+- [Anti-Cheat Detection Mechanism Analysis](https://ling71671.github.io/open-reverselab/kb/general/cheating/06-anti-cheat-detection-mechanisms/)
   >
 - [Blind Algorithm Identification: Inferring Encryption/Hash/Compression from Byte Features](https://ling71671.github.io/open-reverselab/kb/general/crypto/01-algorithm-identification/)
   >
@@ -393,5 +409,5 @@
   >
 
 ---
-Generated: 2026-08-09
-Total articles: 183
+Generated: 2026-09-29
+Total articles: 191

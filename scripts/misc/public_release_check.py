@@ -13,7 +13,20 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TEXT_EXTS = {".md", ".py", ".ps1", ".json", ".toml", ".yaml", ".yml", ".js", ".txt", ".env"}
+# 快速通道：明确已知的文本后缀。除此之外一律走 sniff_text() 内容嗅探，
+# 避免"新后缀 = 自动漏扫"的盲区（实测曾漏掉 .html/.bat/.sh/.vue 以及 68 个无后缀文件）。
+TEXT_EXTS = {
+    ".md", ".py", ".ps1", ".json", ".toml", ".yaml", ".yml", ".js", ".txt", ".env",
+    ".html", ".htm", ".css", ".sh", ".bash", ".bat", ".cmd", ".mjs", ".cjs",
+    ".mts", ".ts", ".tsx", ".jsx", ".vue", ".c", ".h", ".cc", ".cpp", ".hpp",
+    ".cs", ".java", ".php", ".rb", ".go", ".rs", ".xml", ".svg", ".ini", ".cfg",
+    ".conf", ".jsonc", ".jsonl", ".jsonld", ".yar", ".yara", ".patch", ".diff", ".sql",
+}
+# 扫描时只看开头这么多字节做二进制判定，避免为判类型读整个大文件。
+SNIFF_BYTES = 8192
+# 除 \t(09) \n(0a) \r(0d) 之外的控制字符；二进制文件里这些占比很高。
+_CONTROL_BYTES = bytes([*range(0x00, 0x09), *range(0x0E, 0x20)])
+_CONTROL_TOLERANCE = 0.05
 SECRET_PATTERNS = {
     "private key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     "GitHub token": re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
@@ -41,6 +54,25 @@ def is_allowed_public_skeleton(rel: Path) -> bool:
     if rel.name in LOCAL_EVIDENCE_ALLOWED_NAMES:
         return True
     return False
+
+
+def sniff_text(path: Path) -> bool:
+    """按内容判断是否文本。
+
+    后缀白名单必然滞后（新语言、无后缀文件、.env 变体……），凡是没命中的
+    一律嗅探开头字节：含 NUL 或控制字符占比过高即视为二进制，跳过。
+    """
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(SNIFF_BYTES)
+    except OSError:
+        return False
+    if not head:
+        return True  # 空文件没有可泄露内容，按文本处理
+    if b"\x00" in head:
+        return False
+    control = sum(1 for byte in head if byte in _CONTROL_BYTES)
+    return control / len(head) < _CONTROL_TOLERANCE
 
 
 def tracked_files(staged: bool = False) -> list[Path]:
@@ -85,8 +117,11 @@ def main() -> int:
         if not is_allowed_public_skeleton(rel):
             failures.append(f"local evidence or workspace artifact must not be public: {rel}")
             continue
+        # 后缀已知 → 直接扫；否则嗅探内容，是文本才扫。
+        # 旧实现只认后缀白名单，导致 .html/.bat/无后缀源码等"看得见却跳过"。
         if path.suffix.lower() not in TEXT_EXTS and path.name not in {"LICENSE", ".env.example"}:
-            continue
+            if not sniff_text(path):
+                continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for label, pattern in SECRET_PATTERNS.items():
             if pattern.search(text):
