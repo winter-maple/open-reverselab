@@ -33,6 +33,14 @@ TOOLS_REPO_CODE_DIRS = {
     Path("tools/mitmproxy_capture"),
     Path("tools/proxy_pool"),
 }
+# Gitignored scratch is not repo code: work/ holds local RE output (decompiled
+# Py2 fixtures, third-party clones) and samples/ocsjs/ is a vendored upstream
+# repo. Both legitimately contain non-Python-3 sources.
+GITIGNORED_SCRATCH_DIRS = {
+    Path("work"),
+    Path("samples/ocsjs"),
+    Path(".worktrees"),
+}
 
 
 def _is_under(rel_path: Path, root: Path) -> bool:
@@ -42,6 +50,8 @@ def _is_under(rel_path: Path, root: Path) -> bool:
 def should_compile_python_file(rel_path: Path) -> bool:
     parts = set(rel_path.parts)
     if parts & {".git", ".venv", "venv", "node_modules"}:
+        return False
+    if any(_is_under(rel_path, root) for root in GITIGNORED_SCRATCH_DIRS):
         return False
     if rel_path.parts and rel_path.parts[0] == "tools":
         return any(_is_under(rel_path, root) for root in TOOLS_REPO_CODE_DIRS)

@@ -457,14 +457,14 @@
       "board": "android",
       "name": "frida-server android x86_64",
       "launch_mode": "file_probe",
-      "command": "tools\\android\\mobile\\frida\\frida-server-17.9.8-android-x86_64",
+      "command": "tools\\android\\mobile\\frida\\frida-server-17.17.0-android-x86_64",
       "args": [],
       "safe_probe": {
         "type": "file",
-        "path": "tools\\android\\mobile\\frida\\frida-server-17.9.8-android-x86_64"
+        "path": "tools\\android\\mobile\\frida\\frida-server-17.17.0-android-x86_64"
       },
       "ai_callable": false,
-      "notes": "Android target binary; push with scripts/android/install_frida_server.ps1."
+      "notes": "Android target binary; push with scripts/android/install_frida_server.ps1. Version must match the host frida client major.minor."
     },
     {
       "id": "windows.pe_bear",

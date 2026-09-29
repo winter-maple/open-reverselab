@@ -12,6 +12,26 @@
 - Ghidra + 兼容 Java: Native SO 静态分析首选，需可运行 `analyzeHeadless`
 - IDA Pro / Hex-Rays: 可选的人工复核工具；不属于本项目 MCP 或 CI 依赖
 
+### frida 版本约束
+
+frida 的 host client 与 device server 必须 **major.minor 相同**，否则握手直接失败（`frida-server` 17.9.8 配 client 17.17.0 不可用）。部署前先确认两端版本：
+
+```powershell
+python -c "import frida; print(frida.__version__)"              # host
+adb -s <serial> shell /data/local/tmp/frida-server --version    # device
+```
+
+版本不一致时用 `android_frida_ensure_server(version="<host 版本>")` 或 `install_frida_server.ps1 -Version <host 版本>` 重新部署；脚本会在版本不匹配时发出 warning。大文件（>10MB）推送在 emulator 上会导致 adbd 断连，脚本已改为分块推送 + sha256 校验。
+
+### Frida 17 API 变化
+
+Frida 17 有两处破坏性变更，MCP 已内置兼容层：
+
+1. **bridge 不再打包进 agent**。`session.create_script("Java.perform(...)")` 会抛 `ReferenceError: 'Java' is not defined`。`android_frida_run_script` 现在注入 lazy bridge loader，agent 通过 `frida:load-bridge` 消息向 host 请求 bridge 源码；bridge 文件从 `frida_tools/bridges/` 读取（回退到 `tools/android/mobile/frida/bridges/`）。
+2. **`Module.findExportByName` 等被移除**。替换为 `Module.findGlobalExportByName` / `Process.findModuleByName`。模板通过 `__rlFindExport()` 兼容层调用，两代 API 都能跑。
+
+`android_frida_render_template` 返回的 `script_source` 是自包含的（已带 bridge loader + export shim），可直接丢给 `frida` CLI 或 host Python API 运行。
+
 ## 分析流程
 
 1. 先用 apktool 解包 APK
@@ -29,10 +49,26 @@
 
 | MCP 工具 | 作用 |
 |---|---|
-| `android_mumu_instance_info` | 读取 MuMu 当前实例状态和 adb 可达性 |
+| `android_mumu_instance_info` | 读取 MuMu 当前实例状态和 adb 可达性（MuMu 未安装时返回空 `mumu_info`，不影响 adb 路径） |
 | `android_adb_connect` | 连接 MuMu/Android ADB 端点 |
 | `android_adb_devices` | 列出当前 adb devices |
 | `android_device_info` | 读取设备 model/sdk/abi/fingerprint/root 状态 |
+
+设备可以是 MuMu 实例、真机、或 AOSP/Google APIs AVD。serial 解析顺序：显式传入 → `mumu-cli` 上报的 `adb_port` → `MUMU_SERIAL`（默认 `127.0.0.1:16384`）→ `127.0.0.1:5555`。用 AVD 时先 `adb connect 127.0.0.1:5555` 注册 transport，工具即可自动选中；MuMu 未安装时所有走 `mumu-cli` 的降级路径会自动跳过，不会中断 adb 流程。
+
+root 获取按设备能力自动降级：优先 `adb root`（emulator/userdebug 镜像），否则探测 `su` 方言（toybox `su -c` / AOSP `su 0 sh -c` / `su root -c`），命中结果按 serial 缓存。
+
+### 本地 AVD 参考配置
+
+```powershell
+# rootable 镜像（google_apis，非 playstore）
+sdkmanager "system-images;android-35;google_apis;x86_64"
+avdmanager create avd -n reverselab -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+emulator -avd reverselab -no-snapshot-load -no-window -gpu swiftshader_indirect
+adb connect 127.0.0.1:5555     # 注册 transport，MCP 才能自动解析 serial
+adb root                        # adbd 提权，后续 shell 直通 root
+```
+
 
 ### 包管理
 
