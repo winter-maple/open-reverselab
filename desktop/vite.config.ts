@@ -25,6 +25,21 @@ export default defineConfig(() => ({
           port: 1421,
         }
       : undefined,
+    proxy: {
+      "/api/llm": {
+        target: "https://tokenrhythm.studio",
+        changeOrigin: true,
+        secure: false,
+        rewrite: (path) => path.replace(/^\/api\/llm/, ""),
+        configure: (proxy) => {
+          proxy.on("proxyReq", (proxyReq) => {
+            // Strip origin and referer headers to prevent TokenRhythm CSRF_INVALID rejection
+            proxyReq.removeHeader("origin");
+            proxyReq.removeHeader("referer");
+          });
+        },
+      },
+    },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],
