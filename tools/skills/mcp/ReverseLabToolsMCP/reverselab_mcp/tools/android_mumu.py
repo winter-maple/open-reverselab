@@ -95,6 +95,12 @@ def _mumu_vmindex() -> str:
     return "0"
 
 
+# frida 的 host client 与 device server 必须 major.minor 相同，否则握手失败。
+# 这个版本号只能有一处定义：MCP 工具包装层（reverse_lab_tools_mcp.py）也引用它，
+# 否则两处各写一份就会漂移——曾出现包装层停留在 17.9.8 而实现已升到 17.17.0，
+# 导致 agent 不显式传版本时部署旧版并握手失败。
+DEFAULT_FRIDA_VERSION = "17.17.0"
+
 # Device `su` dialects differ: toybox/MuMu su takes `su -c "cmd"`, while AOSP
 # su is `su [WHO [COMMAND...]]` and parses `-c` as a target user name. Try the
 # last known-good form first, then fall through the rest, and remember whichever
@@ -1106,7 +1112,9 @@ def _android_frida_ensure_server_adb(serial: str, version: str, arch: str, remot
     }
 
 
-def android_frida_ensure_server(serial: str = "", version: str = "17.17.0", arch: str = "android-x86_64") -> dict[str, Any]:
+def android_frida_ensure_server(
+    serial: str = "", version: str = DEFAULT_FRIDA_VERSION, arch: str = "android-x86_64"
+) -> dict[str, Any]:
     target = _serial(serial)
     remote_path = "/data/local/tmp/frida-server"
     script = (REVERSE_ROOT / "scripts" / "android" / "install_frida_server.ps1").resolve()
