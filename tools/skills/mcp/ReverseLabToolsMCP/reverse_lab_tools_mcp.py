@@ -394,9 +394,15 @@ def android_package_info(package_name: str, serial: str = "", output_path: str =
 
 
 @mcp.tool()
-def android_frida_ensure_server(serial: str = "", version: str = "17.9.8", arch: str = "android-x86_64") -> dict[str, Any]:
-    """在 MuMu/Android root 设备上部署并启动 frida-server。"""
-    return _safe_call(android_mumu.android_frida_ensure_server, serial, version, arch)
+def android_frida_ensure_server(serial: str = "", version: str = "", arch: str = "android-x86_64") -> dict[str, Any]:
+    """在 MuMu/Android root 设备上部署并启动 frida-server。
+
+    version 留空 = 用实现里的默认值（必须与 host frida client 的 major.minor 一致）。
+    这里刻意不再复制一份版本号：曾出现包装层停留在 17.9.8 而实现已升到 17.17.0，
+    不显式传版本时会部署旧版并握手失败。
+    """
+    resolved = version or android_mumu.DEFAULT_FRIDA_VERSION
+    return _safe_call(android_mumu.android_frida_ensure_server, serial, resolved, arch)
 
 
 @mcp.tool()
