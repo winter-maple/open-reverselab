@@ -112,7 +112,10 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
     if len(query_lower) < MIN_QUERY_LEN:
         return [], ""
 
-    results = []
+    # 显式标注为 list[dict[str, Any]]：不标注时 pyrefly 会把 dict 的值推断成
+    # str | list[str] | int 的联合类型，下面排序键里的 -r["score"] 就会报
+    # "Unary `-` is not supported on `list[str]`"。
+    results: list[dict[str, Any]] = []
     for entry in entries:
         if not isinstance(entry, dict):
             continue
