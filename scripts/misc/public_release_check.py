@@ -24,6 +24,12 @@ TEXT_EXTS = {
 }
 # 扫描时只看开头这么多字节做二进制判定，避免为判类型读整个大文件。
 SNIFF_BYTES = 8192
+# 源码后缀：这些文件里 `x = y` 是常态，凭据赋值判定必须更严格（只认带引号的字面量）。
+CODE_EXTS = {
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".vue",
+    ".cs", ".java", ".c", ".h", ".cc", ".cpp", ".hpp", ".php", ".rb", ".go", ".rs",
+    ".sh", ".bash", ".ps1", ".bat", ".cmd",
+}
 # 除 \t(09) \n(0a) \r(0d) 之外的控制字符；二进制文件里这些占比很高。
 _CONTROL_BYTES = bytes([*range(0x00, 0x09), *range(0x0E, 0x20)])
 _CONTROL_TOLERANCE = 0.05
@@ -134,11 +140,23 @@ def main() -> int:
         # token/key patterns enabled everywhere, but apply assignment heuristics
         # only to executable/config content to avoid treating examples as leaks.
         rel_parts = rel.parts
-        if "kb" not in rel_parts and rel.as_posix() not in KB_DERIVED_FILES and re.search(
-            r"(?im)^[^#\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*=[ \t]*[^\s#]+",
-            text,
-        ):
-            failures.append(f"non-empty credential assignment: {path.relative_to(ROOT)}")
+        if "kb" not in rel_parts and rel.as_posix() not in KB_DERIVED_FILES:
+            if rel.suffix.lower() in CODE_EXTS:
+                # 源码里 `x = y` / `this.apiKey = key` 是常态，裸赋值必然误报
+                # （desktop 的 llmService.ts 就是这样被误判的）。源码只认带引号的
+                # 字符串字面量赋值，真正的硬编码密钥仍会被抓到。
+                credential = re.search(
+                    r"""(?im)^[^#\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*[:=][ \t]*['"]([^'"\n]{8,})['"]""",
+                    text,
+                )
+            else:
+                # 配置文件（.env/.json/.toml/.yml…）的值通常不带引号，保持原判定
+                credential = re.search(
+                    r"(?im)^[^#\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*=[ \t]*[^\s#]+",
+                    text,
+                )
+            if credential:
+                failures.append(f"non-empty credential assignment: {path.relative_to(ROOT)}")
 
     if not scoped:
         for rel in CRITICAL_FILES:

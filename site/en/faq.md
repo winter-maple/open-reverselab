@@ -4,7 +4,7 @@ Answers to common questions about the ReverseLab project, its MCP tools, the kno
 
 ## 1. What is ReverseLab?
 
-ReverseLab is an open-source reverse engineering lab that combines a knowledge base of **183 in-depth technical articles**, **100+ MCP (Model Context Protocol) automation tools**, and end-to-end automated workflows for CTF / APK / PE analysis. The project follows a "conventions as contracts" design and is built for AI-agent-assisted analysis.
+ReverseLab is an open-source reverse engineering lab that combines a knowledge base of **191 in-depth technical articles**, **100+ MCP (Model Context Protocol) automation tools**, and end-to-end automated workflows for CTF / APK / PE analysis. The project follows a "conventions as contracts" design and is built for AI-agent-assisted analysis.
 
 ## 2. Which areas does the ReverseLab knowledge base cover?
 
