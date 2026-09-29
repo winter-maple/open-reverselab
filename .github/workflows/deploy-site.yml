@@ -46,6 +46,11 @@ jobs:
         run: npm run build
 
       - name: Deploy to Cloudflare Pages
+        # 只有持有 Cloudflare 项目与 secret 的上游仓库才部署。
+        # fork 上这一步会因为缺少 CLOUDFLARE_API_TOKEN 直接报红叉，但它并不代表代码有问题；
+        # 用 if 跳过即可——构建步骤在 fork 上照常运行，起到"站点能否构建"的校验作用。
+        # fork 若想自行部署：把下面的仓库名改成自己的，或设置仓库变量 ENABLE_SITE_DEPLOY=true。
+        if: github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

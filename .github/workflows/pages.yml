@@ -40,6 +40,9 @@ jobs:
 
       - name: Setup Pages
         id: pages
+        # fork 上没有 Pages 站点，enablement 还会尝试去"启用 Pages"（多余副作用）；
+        # 跳过它，构建步骤会用下面的 '/' 回退值，fork 仍能得到构建校验。
+        if: github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true'
         uses: actions/configure-pages@v5
         with:
           enablement: true
@@ -61,6 +64,9 @@ jobs:
           path: site/.vitepress/dist
 
   deploy:
+    # fork 上 deploy-pages 会因为未启用 Pages 而失败（同样是红叉噪声）。
+    # 整 job 跳过比只跳步骤干净：GitHub 会显示为 skipped 而非 failed。
+    if: github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
