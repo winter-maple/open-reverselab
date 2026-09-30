@@ -9,7 +9,7 @@ Generated: 2026-09-29
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/00-workflow/24h-loop-orchestration/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/00-workflow/24h-loop-orchestration.md
 
-> >
+> 面向 Claude Code / Codex 的 24 小时 Web CTF 循环编排，使用 manifest checkpoint、kb_router、攻击网和 MCP 工具把每轮路径推进写回可恢复状态。
 
 # 24h Loop Orchestration
 
@@ -137,7 +137,7 @@ manifest 恢复点
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/01-recon/captcha-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/01-recon/captcha-bypass.md
 
-> >
+> 系统讲解各类验证码（滑块、点选、图形、短信、无感）的识别方法与绕过策略，涵盖 OCR 识别、打码平台 API 集成、Token 重用、Playwright 自动化及客户端逻辑绕过等七大方法，用于渗透测试中突破人机验证防护。
 
 # 验证码绕过技术与自动化
 
@@ -425,7 +425,7 @@ page.evaluate("() => { delete window.chrome.runtime }")
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/01-recon/cloudflare-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/01-recon/cloudflare-bypass.md
 
-> >
+> 介绍七种绕过 Cloudflare CDN/WAF 保护的方法，包括 DNS 历史记录查询、SSL 证书搜索、子域名爆破、邮件头分析、Cloudflare 配置缺陷利用、互联网存档检索及 CDN IP 段排除，帮助定位真实源服务器进行直连攻击。
 
 # Cloudflare 绕过：寻找真实源服务器 IP
 
@@ -664,7 +664,7 @@ def compare_origin(domain, ips):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/01-recon/fofa-hunting/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/01-recon/fofa-hunting.md
 
-> >
+> 介绍 FOFA 网络空间测绘搜索引擎的核心语法与四大实战模式：批量弱口令狩猎、漏洞版本快速定位、配置错误发现及同类资产关联拓展。覆盖从资产测绘到批量漏洞验证的完整攻击链，用于渗透测试中的大规模目标发现。
 
 # FOFA 资产测绘与漏洞狩猎
 
@@ -1032,7 +1032,7 @@ def rank_fofa_csv(path):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/01-recon/recon-routing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/01-recon/recon-routing.md
 
-> >
+> 系统介绍 HTTP Header Fuzzing、路径绕过字典、HTTP Method 矩阵、代理/CDN 差异检测和技术栈指纹识别等侦察技术。包含参数发现、API Schema 提取和强制浏览常见隐藏路径的完整工具链，用于 Web 应用的信息收集与路由绕过。
 
 # Recon & 路由绕过
 
@@ -1333,7 +1333,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/01-recon/version-fingerprinting/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/01-recon/version-fingerprinting.md
 
-> >
+> 介绍从 HTTP Header、HTML Meta、JS Bundle、静态文件 Hash、错误页面到锁文件的多层次版本指纹识别方法。包含 Wappalyzer 级指纹数据库和 fingerprint-to-CVE 联动工作流，用于精确识别目标技术栈及已知漏洞版本。
 
 # 版本指纹识别
 
@@ -1635,7 +1635,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/host-header/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/host-header.md
 
-> >
+> 介绍 Host 头注入的攻击面与利用方法，包括密码重置劫持、Host 头注入变体、Host-to-SSRF 链、鉴权绕过及 Cache Poisoning 链。覆盖多种 Host override header 的 fuzzing payload 和完整攻击链。
 
 # Host Header 攻击
 
@@ -1898,7 +1898,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/00-overview/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/00-overview.md
 
-> >
+> JWT 攻击全景导航，涵盖签名绕过、密钥攻击、逻辑缺陷和 Token 窃取四大攻击面的结构速览、攻击面地图、手法索引表和快速决策树。帮助渗透测试者快速定位 JWT 实现中的薄弱环节并选择对应攻击手法。
 
 # JWT 攻击全景
 
@@ -2123,7 +2123,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/01-alg-none/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/01-alg-none.md
 
-> >
+> 介绍利用 JWT 规范中 alg:none 算法实现签名绕过的攻击方法。当服务端未显式禁用 none 算法时，攻击者可将 Header 的 alg 改为 none，Payload 任意伪造，Signature 留空，服务端跳过签名验证直接接受 Token。
 
 # JWT `alg: none` 无签名绕过
 
@@ -2367,7 +2367,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/02-algorithm-confusion/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/02-algorithm-confusion.md
 
-> >
+> 利用服务端信任客户端指定的算法且将非对称密钥用于对称验证的缺陷，实现 JWT 签名绕过。核心原理是将 RS256 公钥当作 HS256 的 HMAC 密钥使用，用公钥重新签名即可通过验证。涵盖从 JWKS 获取公钥到伪造 Token 的完整攻击脚本。
 
 # JWT 算法混淆 (Algorithm Confusion)
 
@@ -2640,7 +2640,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/03-weak-key-bruteforce/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/03-weak-key-bruteforce.md
 
-> >
+> 介绍对 HS256/HS384/HS512 JWT 进行离线密钥爆破的攻击方法。当 HMAC 密钥强度不足时，攻击者可拿到一个合法 Token 后通过 hashcat、john 或自定义脚本离线暴力破解出密钥，之后无限伪造任意 Token。
 
 # JWT 弱 HMAC 密钥爆破
 
@@ -2928,7 +2928,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/04-kid-injection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/04-kid-injection.md
 
-> >
+> 介绍利用 JWT Header 中 kid 参数进行注入攻击的三种路径：路径穿越读取任意文件作为密钥、SQL 注入控制返回的密钥值以及命令注入执行系统命令。当服务端将 kid 未净化地用于文件路径、SQL 查询或系统命令时即可利用。
 
 # JWT `kid` 参数注入
 
@@ -3238,7 +3238,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/05-jku-x5u-abuse/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/05-jku-x5u-abuse.md
 
-> >
+> 介绍利用 JWT Header 中 jku 和 x5u 字段劫持密钥来源的攻击方法。攻击者生成自己的密钥对，将 jku/x5u 指向自己控制的 JWKS 或证书服务器，用对应私钥签名即可通过服务端验证。涵盖 URL 白名单绕过、开放重定向利用及 SSRF 链。
 
 # JWT `jku` / `x5u` 密钥源劫持
 
@@ -3544,7 +3544,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/06-claim-missing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/06-claim-missing.md
 
-> >
+> 介绍 JWT Claim 验证缺失的两大攻击面：exp/nbf/iss/aud 等标准 Claim 未验证导致的 Token 永久有效和跨服务混用，以及 ID Token/Access Token/Refresh Token 类型混淆导致的权限绕过。包含逐 Claim 攻击探测脚本。
 
 # JWT Claim 验证缺失 & Token 混用
 
@@ -3892,7 +3892,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/07-theft-replay/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/07-theft-replay.md
 
-> >
+> JWT 是 Bearer Token，拿到即可作为身份材料进入业务接口。本篇围绕 token 落点枚举、URL/Referer/日志泄露、XSS 与前端状态捕获、登出后重放、跨设备/跨 IP/跨会话重放、刷新链持久化，给出可运行的提取、分类和 oracle 脚本。
 
 # JWT 窃取、重放与持久化
 
@@ -4179,7 +4179,7 @@ if __name__ == "__main__":
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/08-cve-library/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/08-cve-library.md
 
-> >
+> JWT 依赖库问题不能只按 CVE 名称背表，要先通过错误信息、响应头、依赖文件、JWKS/OIDC 元数据和 token 行为确定语言/库/版本，再把 alg=none、RS/HS confusion、kid/jku、key callback、claim parsing 等路径接到具体 oracle。本篇给出指纹矩阵、路由脚本和版本证据模板。
 
 # JWT 依赖库 CVE 与指纹路由
 
@@ -4414,7 +4414,7 @@ if __name__ == "__main__":
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/jwt/09-toolchain-operations/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/jwt/09-toolchain-operations.md
 
-> >
+> 汇总 JWT 攻击链的工具组合、五阶段操作流程、payload 生成器、批量 oracle、证据模板和结果矩阵。目标是让 Agent 从一个 token 出发，按 alg/kid/jku/claim/secret/CVE 信号自动分流，并把每个变体的成功与失败样本落成可复查证据。
 
 # JWT 工具链、操作流程与结果矩阵
 
@@ -4621,7 +4621,7 @@ curl -s https://target.example/.well-known/jwks.json
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/ldap-injection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/ldap-injection.md
 
-> >
+> 介绍 LDAP 过滤器注入的攻击原理，包括认证绕过、盲注逐字符提取属性值、LDAP-to-JNDI 反序列化链及 OpenLDAP 匿名绑定攻击。覆盖完整的 LDAP filter 注入 payload 字典和盲注脚本。
 
 # LDAP Injection
 
@@ -4891,7 +4891,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/oauth-sso/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/oauth-sso.md
 
-> >
+> 全面覆盖 OAuth 2.0 和 OpenID Connect 流程中的九大攻击面：redirect_uri 开放重定向、state/nonce CSRF、code 复用、邮箱关联账户劫持、PKCE 缺失、ID Token 混淆、Implicit Flow 攻击、Client Secret 提取及 Device Code Flow 滥用。
 
 # OAuth 2.0 / OIDC 攻击实战
 
@@ -5227,7 +5227,7 @@ def force_i
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/02-auth/saml-attacks/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/02-auth/saml-attacks.md
 
-> >
+> 介绍 SAML 2.0 单点登录协议的攻击技术，包括 XML Signature Wrapping (XSW) 签名绕过、Void Canonicalization 完全绕过签名、Round-Trip 解析器差异攻击及 SAML Response 重放。覆盖从拦截修改到伪造断言的完整攻击链。
 
 # SAML 2.0 攻击
 
@@ -5481,7 +5481,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/03-injection/graphql/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/03-injection/graphql.md
 
-> >
+> 全面覆盖 GraphQL API 的 12 种攻击方法，包括 Introspection 拖 Schema、字段级授权绕过、Batch Query 绕过速率限制、Alias 滥用、Fragment 越权、深度递归 DoS、底层注入、WebSocket Subscription 攻击、Persisted Queries 滥用及 Field Suggestions 信息泄露。
 
 # GraphQL 攻击实战
 
@@ -5836,7 +5836,7 @@ CTF 常见错配：网关按 hash 放行，后端仍执行 body 里的 `query`�
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/03-injection/grpc-protobuf/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/03-injection/grpc-protobuf.md
 
-> >
+> gRPC/Protobuf 的关键不是只会改 Base64，而是还原 service/method/schema/metadata/compression/frame/field number 的完整 oracle。本篇覆盖 reflection 与盲枚举、gRPC-Web 解码、字段注入、unknown field 保留、metadata 认证差分、HTTP/2 trailer 状态、Protoscope 十六进制 diff 和 Evidence 模板。
 
 # gRPC / Protobuf 攻击
 
@@ -6033,7 +6033,7 @@ gRPC 入口
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/03-injection/hpp-crlf/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/03-injection/hpp-crlf.md
 
-> >
+> HPP/CRLF 的价值来自解析差异和头部边界差异：WAF、中间件、业务框架、代理、缓存、邮件网关可能读取不同的参数或 header。本篇给出 duplicate parameter 取值矩阵、JSON 重复键、分号/数组/编码差分、CRLF 响应头注入、Location/Set-Cookie/Cache/Email sink、可运行 oracle 和 Evidence 模板。
 
 # HPP / CRLF Injection / Header Injection
 
@@ -6236,7 +6236,7 @@ CRLF SSRF URL
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/03-injection/prototype-pollution/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/03-injection/prototype-pollution.md
 
-> >
+> 原型链污染实战不是只打 `__proto__`，而是沿 source、parser、merge、polluted key、sink、业务 oracle 串起来验证。本篇给出 JSON/QS/Form/Fragment 输入矩阵、污染 key 变体、EJS/Pug/Handlebars/child_process/鉴权默认值等 sink 路由、服务端与客户端探测脚本、成功/失败样本和 Evidence 模板。
 
 # Prototype Pollution (原型链污染)
 
@@ -6442,7 +6442,7 @@ parser/source 命中
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/03-injection/redos-timing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/03-injection/redos-timing.md
 
-> >
+> ReDoS/Timing 的难点是把网络抖动、排队、缓存、限速与真正的正则回溯或非恒定时间比较分开。本篇给出正则输入增长曲线、并发事件循环 oracle、WAF 超时分叉、逐字节 timing 统计、trimmed mean/median 判定、成功/失败样本和 Evidence 模板。
 
 # ReDoS & 时序攻击
 
@@ -6662,7 +6662,7 @@ Timing
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/03-injection/sqli-nosqli/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/03-injection/sqli-nosqli.md
 
-> >
+> 高阶数据库注入实战指南，涵盖 SQLi WAF 绕过技巧（双写、宽字节、注释替代）、无回显盲注并发爆破、NoSQL 注入（MongoDB $regex/$ne 利用）、OOB 数据外带、二次注入、堆叠查询、多数据库专属技巧，以及支付/订单账本场景中的 SQLi 到权益链路。
 
 # SQLi & NoSQLi (数据库注入高阶实战)
 
@@ -6996,7 +6996,7 @@ MONGO_OPS = {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/03-injection/ssti/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/03-injection/ssti.md
 
-> >
+> 服务器端模板注入完整指南，覆盖模板引擎指纹识别决策树、Jinja2/Twig/Thymeleaf/Velocity/FreeMarker/Tornado/Smarty/ERB 等多引擎 RCE 利用链，以及点号/下划线/引号过滤绕过、无回显 OOB 外带和 WAF 绕过等高级技巧。
 
 # SSTI (Server-Side Template Injection)
 
@@ -7331,7 +7331,7 @@ SSTI → Thymeleaf → Runtime.exec → RC
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/04-ssrf/open-redirect/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/04-ssrf/open-redirect.md
 
-> >
+> 开放重定向的实战价值在 URL parser 差分和链式跳转：登录回跳、OAuth redirect_uri、SSRF follow-redirect、cache key、meta refresh 与 JS location 可能采用不同解析规则。本篇给出参数发现、URL 变体矩阵、OAuth code 回收、SSRF 跟随、CRLF/缓存二跳和 Evidence 模板。
 
 # Open Redirect & Redirect Chain Attacks
 
@@ -7501,7 +7501,7 @@ Open Redirect
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/04-ssrf/ssrf/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/04-ssrf/ssrf.md
 
-> >
+> 服务端请求伪造（SSRF）完整攻击指南，聚焦Gopher协议接管内网Redis/MySQL/Memcached等组件、DNS重绑定绕过IP白名单、URL解析器不一致性绕过、云Metadata端点利用，以及2024-2025年高级绕过技术（IMDSv2、IPv6嵌入、0.0.0.0/8绕过）。
 
 # SSRF (Server-Side Request Forgery)
 
@@ -7802,7 +7802,7 @@ frame
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/05-deserialization/deserialization/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/05-deserialization/deserialization.md
 
-> >
+> 反序列化题面的重点是先识别格式、入口、类路径/依赖、可触发魔术方法和回显/回连 oracle，再选择 PHP/Pickle/Node/Java/.NET/YAML/Hessian/Jackson 等 gadget 路线。本篇给出 magic bytes 识别、格式路由矩阵、最小 harmless marker、DNS/HTTP callback、gadget 选择、成功/失败样本和 Evidence 模板。
 
 # Deserialization Vulnerabilities
 
@@ -7979,7 +7979,7 @@ blob 识别
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/06-file-attacks/file-upload-xxe-lfi/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/06-file-attacks/file-upload-xxe-lfi.md
 
-> >
+> 文件攻击四大类完整指南：文件上传绕过（扩展名双写、MIME伪造、图片马、Zip Slip路径穿越）、XXE漏洞利用（文件读取、内网SSRF、Blind XXE OOB外带、SVG/Office文件场景）、LFI路径穿越（编码绕过、PHP wrapper全集、Session Upload Progress竞态包含），以及PDF生成RCE和Node.js路径穿越特有手法。
 
 # File Upload / XXE / LFI / Path Traversal
 
@@ -8309,7 +8309,7 @@ def fuzz_lfi(target: str, param: str = "file"):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/07-client/admin-bot-xss/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/07-client/admin-bot-xss.md
 
-> >
+> Admin Bot 题面的核心是让带高权限状态的浏览器访问可控页面，再按 CSP、cookie 属性、前端存储、同源 API、内网页面和 bot 行为差异选择外带或同源读取路线。本篇给出入口判定矩阵、外带通道选择器、bot 提交脚本、CSP gadget 选择、内网端口探测和 Evidence 模板。
 
 # Admin Bot / XSS 实战
 
@@ -8506,7 +8506,7 @@ XSS 注入
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/07-client/cors-csrf/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/07-client/cors-csrf.md
 
-> >
+> CORS/CSRF 题面的核心是把 Origin、credentials、preflight、ACAO/ACAC、SameSite、CSRF token 与业务副作用放在同一个 oracle 中比较。本篇给出跨域读取判定矩阵、Origin 变体生成器、preflight 探测、CSRF token 单变量突变、SameSite Lax 状态动作、JSON/text/plain CSRF 和 Evidence 模板。
 
 # CORS / CSRF 高级攻击
 
@@ -8742,7 +8742,7 @@ CSRF simple request
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/07-client/js-runtime/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/07-client/js-runtime.md
 
-> >
+> 前端 JS 逆向的实战目标是把混淆 bundle、运行时请求、签名函数、crypto 参数、WASM 导出和状态存储还原成可复现脚本。本篇给出入口信号、bundle 路由矩阵、导航前 hook、fetch/XHR/WebSocket/WebCrypto/CryptoJS 打点、AST 去混淆脚手架、签名复现和 Evidence 模板。
 
 # JS Runtime / Browser Reversing
 
@@ -9010,7 +9010,7 @@ bundle/chunk 枚举
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/07-client/postmessage/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/07-client/postmessage.md
 
-> >
+> postMessage 题面的关键是枚举 message handler、origin/source 判断、数据 schema、回包通道和业务动作。本篇覆盖 null origin、event.source 劫持、OAuth token 泄露、prototype pollution、structured clone 侧效应、iframe/opener race，并提供 handler 探测和批量 payload 发送脚本。
 
 # PostMessage / 跨域通信攻击
 
@@ -9190,7 +9190,7 @@ handler 定位
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/07-client/web-crypto-abuse/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/07-client/web-crypto-abuse.md
 
-> >
+> Web Crypto 题面通常不是破解标准算法，而是抓 key material、PRNG、JWK、key_ops、extractable、mode/iv/nonce、前端封装库和加解密 oracle 的实现偏差。本篇给出运行时 hook、CryptoJS 模式识别、Math.random token 预测、JWK/key_ops 差分、RSA/JWE 材料抽取和 Evidence 矩阵。
 
 # Web Crypto API 滥用
 
@@ -9408,7 +9408,7 @@ if __name__ == "__main__":
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/07-client/websocket/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/07-client/websocket.md
 
-> >
+> WebSocket协议攻击完整指南，涵盖消息捕获与字段篡改重放、CSWSH跨域WebSocket劫持、并发竞态攻击、消息注入（SQLi/NoSQLi/prototype pollution/SSTI）、Socket.IO房间越权与事件重放、MQTT物联网协议主题越权，以及wsrepl/websocat/wscat等工具链。
 
 # WebSocket 攻击实战
 
@@ -9732,7 +9732,7 @@ sio.connect('https://target.com', transpo
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/08-infra/http2-attacks/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/08-infra/http2-attacks.md
 
-> >
+> HTTP/2 协议层攻击技术手册。HPACK 压缩表填充导致内存耗尽（HPACK Bomb），Stream 多路复用拒绝服务。适用于发现目标支持 HTTP/2 后的进一步利用。
 
 # HTTP/2 攻击
 
@@ -9925,7 +9925,7 @@ python3 exploit/exploit.py --host 127.0.0.1 --port 80 --no-tls \
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/08-infra/race-cache-smuggling/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/08-infra/race-cache-smuggling.md
 
-> >
+> 基础设施层三大高级攻击技术完整指南：条件竞争（Turbo Intruder并发模板、优惠码/转账/邀请码等十大竞态场景）、缓存投毒（Unkeyed Headers探测、X-Forwarded-Host毒化）、请求走私（CL.TE/TE.CL差异探测、TE.TE混淆、H2.CL降级攻击），以及更多竞态与缓存投毒进阶手法。
 
 # Race Condition / Cache Poisoning / Request Smuggling
 
@@ -10251,7 +10251,7 @@ def te_te(host):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/08-infra/web-cache-deception/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/08-infra/web-cache-deception.md
 
-> >
+> Web缓存欺骗攻击完整指南，利用CDN将动态页面以静态扩展名（.css/.js/.json）缓存，泄露认证后的敏感数据。涵盖基础Payload、分隔符变体绕过路径规范化（Spring ;分号、NUL字节截断）、Stored XSS via Cache Deception，以及与Cache Poisoning的核心区别对比。
 
 # Web Cache Deception
 
@@ -10530,7 +10530,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/01-browser-sandbox-escape/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/01-browser-sandbox-escape.md
 
-> >
+> Chromium Blink渲染引擎UAF漏洞分析，CSSFontFeatureValuesMap迭代器持有HashMap原始指针，迭代过程中delete()+set()触发rehash导致悬空指针。涵盖受影响版本范围、根因分析（迭代器持有原始指针vs修复后的值拷贝）、PoC触发流程与堆布局整理，以及UAF到完整RCE所需的条件链。
 
 # Blink UAF：CSSFontFeatureValuesMap 迭代器悬空指针（CVE-2026-2441）
 
@@ -10717,7 +10717,7 @@ UAF 本身导致渲染进程崩溃（DoS）。要实现完整 RCE，需要：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/02-redis-zipmap-rce/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/02-redis-zipmap-rce.md
 
-> >
+> Redis/Valkey RESTORE命令zipmap处理漏洞分析，zipmapValidateIntegrity（校验）和zipmapNext（迭代）对overlong长度前缀前进步长不一致，差4字节导致第二次迭代时堆越界读。涵盖zipmap长度编码规则、RDB type 9沿用原因、触发载荷构造、完整调用链，以及通过canonical检查拒绝overlong编码的Patch 原理。
 
 # Redis/Valkey RESTORE：zipmap 长度前缀步长不一致（CVE-2026-25243）
 
@@ -10886,7 +10886,7 @@ valkey-cli ACL SETUSER <user> -RESTORE
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/03-cpanel-caldav-traversal/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/03-cpanel-caldav-traversal.md
 
-> >
+> cPanel CalDAV三层漏洞链分析：第一层CalDAV附件读取路径预认证可达、第二层正则校验先于URL解码导致%2F绕过、第三层权限降级对象生命周期错误导致root权限读取文件。完整攻击链路通过SMTP投递邮件创建Maildir目录→cpdavd路径穿越→root读取/etc/shadow。
 
 # cPanel CalDAV 预认证路径穿越（CVE-2026-29205）
 
@@ -11028,7 +11028,7 @@ CALDAV_DEFAULT_WAIT_LADDER = [5, 10, 20, 30]  # 秒
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/04-nezha-path-traversal-jwt/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/04-nezha-path-traversal-jwt.md
 
-> >
+> 哪吒监控Nezha Monitoring漏洞链分析：Go语言前缀匹配（HasPrefix）非路径段匹配导致路径遍历绕过，TrimPrefix制造真正的../穿越读取config.yaml和sqlite.db，泄露HS256 JWT密钥后伪造管理员token实现完整接管。涵盖三层绕过原理、完整攻击链和路径变体。
 
 # Nezha Monitoring：路径遍历 + JWT 伪造管理员接管（CVE-2026-53519）
 
@@ -11164,7 +11164,7 @@ python3 CVE-2026-53519.py http://127.0.0.1:8008 <jwt_secret> <user_id>
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/05-litellm-privesc/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/05-litellm-privesc.md
 
-> >
+> LiteLLM三层授权防线失效分析：第一层/key/generate未验证allowed_routes与角色匹配导致低权限用户生成通配符key、第二层路由授权回退到API key的allowed_routes匹配、第三层/user/update允许自修改角色。internal_user通过通配符key自提权为proxy_admin实现完全管理接口接管。
 
 # LiteLLM：API Key 生成绕过角色限制 + 自提权（CVE-2026-47101）
 
@@ -11302,7 +11302,7 @@ curl -s -X GET http://localhost:4000/user/list \
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/06-nginx-rewrite-heapoverflow/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/06-nginx-rewrite-heapoverflow.md
 
-> >
+> NGINX rewrite模块漏洞分析，rewrite将URI改写到带?的内部路径触发转义状态，set指令按原始捕获内容长度申请堆缓冲区但复制时展开URI转义（+→%2B），导致堆溢出。涵盖受影响版本、长度计算与复制语义不一致的核心矛盾、Docker复现环境、PoC堆喷射与伪结构体构造。注意此PoC非通用一键打（依赖ASLR关闭和地址硬编码）。
 
 # NGINX rewrite 模块：set 缓冲区长度错配堆溢出（CVE-2026-42945）
 
@@ -11473,7 +11473,7 @@ python3 exploit/exp.py \
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/cve-correlation-graph/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/cve-correlation-graph.md
 
-> >
+> CVE关联网分析方法论，将CTF中的版本指纹到CVE映射从单点查询升级为关系图分析。涵盖NVD/EPSS/KEV/GitHub Advisory四大数据源、has_cwe/affects/referenced_by等八种关系类型，以及同产品/同CWE/高EPSS/KEV优先验证的高级聚类策略。
 
 # CVE Correlation Graph（CVE 关联网）
 
@@ -11563,7 +11563,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/cve-workflow/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/cve-workflow.md
 
-> >
+> 世界级Web CTF中的CVE工作流程方法论，强调从“运行PoC”升级为“指纹识别→适用性验证→适配→证明”的系统化流程。涵盖NVD/EPSS/KEV权威数据源、六步标准工作流（指纹→生态映射→候选CVE富化→适用性证明→Exploit适配→干净状态重放），以及七类常见Web CTF CVE类型与验证标准。
 
 # CVE Workflow For World-Class Web CTF
 
@@ -11649,7 +11649,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/multi-cve-chain-playbook/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/09-cve/multi-cve-chain-playbook.md
 
-> >
+> 多CVE组合联合利用方法论，将单个CVE视作primitive并通过链式组合实现突破。涵盖八种primitive分类（info_leak/file_read/ssrf/auth_bypass/xss/sqli/file_write_upload/rce）、五种常见组合模式（Info Leak→Auth Bypass→RCE等），以及fingerprint→CVE candidates→primitive mapping→chain hypothesis→staged validation→flag的完整工作流。
 
 # Multi-CVE Chain Playbook（多 CVE 组合联合利用）
 
@@ -11760,7 +11760,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/aws-iam-privesc/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/10-cloud/aws-iam-privesc.md
 
-> >
+> AWS IAM 攻击面技术卡片，覆盖凭证来源确认、sts:GetCallerIdentity 身份定位、策略模拟、可利用权限识别、PassRole/AssumeRole/UpdateFunctionCode 等常见提权边，以及从 SSRF、CI/CD、Lambda、K8s IRSA 凭证到云资源访问的证据闭环。
 
 # AWS IAM 权限枚举与提权路径
 
@@ -11889,7 +11889,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/ci-cd-pipeline/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/10-cloud/ci-cd-pipeline.md
 
-> >
+> CI/CD 流水线攻击实战 playbook，覆盖 workflow 触发源、PR/title/body/branch 注入、Jenkins/GitLab/GitHub Actions 执行面、self-hosted runner 信任边界、OIDC 云角色交换、artifact/cache poisoning、Docker 镜像污染，以及和依赖混淆的供应链下一跳。
 
 # CI/CD Pipeline 攻击
 
@@ -12142,7 +12142,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/container-runtime-escape/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/10-cloud/container-runtime-escape.md
 
-> >
+> 容器运行时逃逸技术卡片，覆盖容器内环境识别、capabilities/seccomp/AppArmor 检查、Docker socket 暴露、privileged/hostPID/hostPath、runc/containerd 版本命中，以及从容器 shell 到宿主机路径的实战打点流程。
 
 # 容器运行时逃逸打点
 
@@ -12264,7 +12264,7 @@ CI container → mounted workspace + cloud env → CI secret → cloud IAM
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/github-actions-abuse-paths/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/10-cloud/github-actions-abuse-paths.md
 
-> >
+> GitHub Actions 攻击面技术卡片，覆盖不可信上下文注入、pull_request_target 误用、GITHUB_TOKEN 权限过大、self-hosted runner 暴露、缓存投毒、artifact 泄露和 OIDC 云角色信任配置，提供 workflow 入口打点、利用分叉和下一跳。
 
 # GitHub Actions 滥用路径
 
@@ -12374,7 +12374,7 @@ OIDC trust 过宽 → 任意 branch 获取云临时凭证 → Terraform apply
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/k8s-rbac-attack-paths/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/10-cloud/k8s-rbac-attack-paths.md
 
-> >
+> Kubernetes RBAC 攻击路径技术卡片，覆盖 Pod 内身份确认、SelfSubjectAccessReview 权限枚举、RoleBinding/ClusterRoleBinding 关系分析、pods/exec、pods/create、secrets/get、serviceaccounts/token 等高价值权限，以及从最小权限到集群控制的证据闭环。
 
 # Kubernetes RBAC 攻击路径
 
@@ -12493,7 +12493,7 @@ K8s service account → IRSA → AWS AssumeRoleWithWebIdentity → 云资源访�
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/kubernetes-container/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/10-cloud/kubernetes-container.md
 
-> >
+> Kubernetes 与容器逃逸实战 playbook，覆盖 Pod 内信号采集、ServiceAccount Token 与 RBAC oracle、pods/exec 与 pods/create 分叉、privileged/hostPath/hostPID 逃逸、kubelet/etcd 直连、runc fd leak、metadata/IAM 下一跳，以及可复查 Evidence 模板。
 
 # Kubernetes & 容器逃逸
 
@@ -12782,7 +12782,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/serverless-lambda/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/10-cloud/serverless-lambda.md
 
-> >
+> Serverless/Lambda 实战 playbook，覆盖 Runtime API 与环境变量基线、事件源投毒、Function URL/API Gateway 参数污染、SSRF 到 metadata/STS、IAM 权限分叉、Layer/Extension 持久化、/tmp 冷启动状态错位，以及账本式 Evidence。
 
 # Serverless / Lambda 攻击
 
@@ -13059,7 +13059,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/terraform-state-secrets/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/10-cloud/terraform-state-secrets.md
 
-> >
+> Terraform State 与 IaC 攻击面技术卡片，覆盖 tfstate 泄露来源、远端后端配置、state 中的敏感输出、云资源拓扑还原、CI artifact 泄露、Plan 文件审计，以及从 IaC 元数据到云凭证和资源访问的证据闭环。
 
 # Terraform State 与 IaC 凭证泄露
 
@@ -13164,7 +13164,7 @@ tfvars leak → provider credential → sts:GetCallerIdentity → 云资源枚�
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/11-dos/01-valkey-resp-dos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/11-dos/01-valkey-resp-dos.md
 
-> >
+> Valkey 9.0.0-9.0.2 的 RESP 协议状态机存在 reqtype 残留缺陷。空 multibulk 请求后，reqtype 未清零，后续 PING 被误解析为 multibulk，触发断言失败导致进程 abort。预认证即可触发。
 
 # Valkey RESP 协议：预认证断言失败 DoS（CVE-2026-27623）
 
@@ -13296,7 +13296,7 @@ python3 exploit/exp.py
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/11-supply-chain/dependency-confusion/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/11-supply-chain/dependency-confusion.md
 
-> >
+> 依赖混淆与供应链攻击实战 playbook，覆盖内部包名枚举、scope/registry/lockfile 判定、npm/PyPI 私有源错位、manifest/tarball 不一致、typosquatting、install script 到 CI/CD secrets/OIDC 的链路，以及可复查 Evidence。
 
 # Dependency Confusion & 供应链攻击
 
@@ -13594,7 +13594,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/payment-bypass.md
 
-> >
+> 涵盖参数篡改、类型混淆、精度攻击、状态机绕过、Mass Assignment、优惠券利用、并发竞态等全方位支付绕过技术， 针对不同后端语言的类型系统差异进行深度利用，实现零元购、低价支付和权益绕过。
 
 # Payment Bypass — 支付绕过深度技术手册
 
@@ -13939,7 +13939,7 @@ ORDERS = {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-callback-async/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/payment-callback-async.md
 
-> >
+> 系统覆盖支付回调签名绕过、回调伪造、幂等性绕过、时序竞态（TOCTOU）、消息队列攻击、Webhook SSRF、DNS Rebinding 等异步支付场景的全攻击面，每条技术链路均配有自动化攻击路径脚本。
 
 # Payment Callback & Async Attack — 支付回调与异步攻击深度手册
 
@@ -14278,7 +14278,7 @@ PAYPAL_CALLBACK = {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-digital-goods/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/payment-digital-goods.md
 
-> >
+> 覆盖 iOS App Store 收据验证绕过、Google Play 内购攻击、Steam 微交易、License Key 算法逆向、 卡密系统漏洞、虚拟货币铸币及发货幂等绕过等数字商品全攻击面。
 
 # Payment Digital Goods & IAP — 虚拟商品/内购攻击手册
 
@@ -14675,7 +14675,7 @@ def cdkey_attacks():
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-email-bounce-idor/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/payment-email-bounce-idor.md
 
-> >
+> 利用退信（NDR/Bounce）逻辑中的信息泄露和授权绕过漏洞，通过构造不存在邮箱触发退信， 结合订单号 IDOR 批量提取数据库中的卡密和优惠券码。
 
 # 退信滥用 + 订单号授权绕过窃取卡密
 
@@ -14954,7 +14954,7 @@ AI Agent 可调用以下 MCP 工具自动检测上述漏洞：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-logic/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/payment-logic.md
 
-> >
+> 支付类 CTF 题目的进阶技术手册，涵盖路由与参数发现、金额篡改、状态机绕过、回调签名伪造、 幂等并发、订单 IDOR、优惠券组合、SSRF，以及 SQLi/NoSQLi 驱动的订单账本错位攻击链。
 
 # Payment Logic Attacks — 支付类 Web CTF 技术手册
 
@@ -15321,7 +15321,7 @@ def try_status(order_id):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-php/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/payment-php.md
 
-> >
+> 针对 PHP 支付系统的专项攻击手册，覆盖 PHP Type Juggling（magic hash、strcmp数组绕过、in_array 越权）、 反序列化 Gadget Chain、Session 攻击、Laravel Cashier、ThinkPHP、WooCommerce 等框架特定漏洞。
 
 # PHP Payment Attacks — PHP 支付专项攻击手册
 
@@ -15653,7 +15653,7 @@ def laravel_cashier_attacks():
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-race-lost-update/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/payment-race-lost-update.md
 
-> >
+> 聚焦余额、quota 或积分系统中 read-modify-write 非原子操作导致的 lost update 竞态漏洞， 提供差分实验方法论、可运行攻击路径脚本和白盒定位点，不依赖盲目高并发。
 
 # Payment Race / Lost Update — 余额扣减丢失更新
 
@@ -16007,7 +16007,7 @@ XFF 信任错误 → 绕过限流 → 扩大 race 窗口
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-subscription/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/payment-subscription.md
 
-> >
+> 针对订阅系统的深度攻击手册：免费试用滥用、计划升降级按比例计费漏洞、自动续费金额操纵、 计量计费绕过、礼品卡算法攻击、Seat 管理绕过及 Stripe Webhook 事件伪造。
 
 # Payment Subscription — 订阅/定期付款攻击深度手册
 
@@ -16437,7 +16437,7 @@ STRIPE_FORGERY = {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/platform-fingerprints/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/platform-fingerprints.md
 
-> >
+> 从实战案例中积累的 PHP 发卡及电商平台识别指纹库，覆盖 acg-faka、dujiaoka、Annie Mall、XYCMS、Emlog 等主流平台的特征路径、JS 标记、API 端点和已知漏洞模式，用于快速 CMS 识别、支付插件定位、订单/卡密/回调链路选择。
 
 # PHP 发卡/电商平台指纹库
 
@@ -16748,7 +16748,7 @@ curl -sI https://target | grep -iE 'server|x-powered-by|set-cookie'
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/ticket-rush-api-reversing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/12-payment/ticket-rush-api-reversing.md
 
-> >
+> 以 bilibili 票务系统为案例，逆向分析 detail → prepare → create → pay 的完整状态机， 解析 order token 的二进制编码结构和 ctoken 风控字段，提供 JSHook 定位和枚举方法。
 
 # Ticket Rush API Reversing — 票务抢购状态机、Token 与风控参数
 
@@ -17100,7 +17100,7 @@ beforeunload/openWindow, m5, timer(2B), timediff(2B), m6..m9
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/13-signature/00-overview/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/13-signature/00-overview.md
 
-> >
+> 签名攻击全景概览与决策树手册，覆盖支付回调、JWT、API 签名、文件完整性、Cookie 签名等十类场景的 算法降级、实现缺陷、密钥攻击、规范化绕过、长度扩展和重放攻击等六大攻击维度。
 
 # Signature Forgery — 签名伪造与验证绕过全景手册
 
@@ -17352,7 +17352,7 @@ def decide_tree(base_url: str, sample_body: dict = None):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/13-signature/01-algorithm/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/13-signature/01-algorithm.md
 
-> >
+> 深度覆盖签名算法降级（sign_type 切换）、None 算法攻击（alg:none 及通用 none 变体）、 算法混淆（RS256→HS256 公钥混淆、MD5/HMAC-MD5 混淆）、多算法回退和签名编码攻击。
 
 # Signature Algorithm Attacks — 签名算法降级/混淆/None 攻击深度手册
 
@@ -17638,7 +17638,7 @@ def wechat_downgrade_test(prepay_id: str):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/13-signature/02-implementation/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/13-signature/02-implementation.md
 
-> >
+> 覆盖 PHP（strcmp 数组绕过、magic hash、extract 变量覆盖）、Python（hmac.compare_digest 误用、 异常默认 allow）、Node.js（== vs ===、Buffer 比较）、Java（String.equals 时序）等各语言 签名验证实现缺陷，含支付回调落点、跨语言判定矩阵、状态差分、完整时序攻击脚本恢复 HMAC 签名。
 
 # Signature Implementation Bugs — 签名实现缺陷深度手册
 
@@ -17880,7 +17880,7 @@ AFFECTED_FUNCTIONS = {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/13-signature/03-key-attacks/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/13-signature/03-key-attacks.md
 
-> >
+> 覆盖签名密钥全生命周期攻击：弱密钥字典爆破、框架默认密钥、JS Bundle 密钥扫描、Source Map 泄露提取、 .env 暴露、Redis 密钥枚举、HMAC 多进程/GPU 爆破、密钥预测（PRNG 种子/时间基/顺序模式）及环境间重用。
 
 # Key Attacks — 签名密钥攻击深度技术手册
 
@@ -18232,7 +18232,7 @@ def generate_keys_from_timestamp(
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/13-signature/04-canonicalization/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/13-signature/04-canonicalization.md
 
-> >
+> 系统覆盖签名规范化全攻击面：参数排序差异（跨语言 ksort/sorted/Object.keys）、URL 编码差异（space=+/%20）、 JSON 规范化（key 顺序/空白/数字表示/重复 key）、XML C14N 命名空间注入、多部分拼接注入和 HPP 参数污染。
 
 # Canonicalization Attacks — 签名规范化绕过
 
@@ -18583,7 +18583,7 @@ def double_encode_exploit():
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/13-signature/05-length-extension/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/13-signature/05-length-extension.md
 
-> >
+> 利用 MD5/SHA1/SHA2 的 Merkle-Damgard 结构缺陷，在不知道密钥的情况下扩展合法签名。 覆盖支付回调签名扩展、API 签名扩展、Flask Session 伪造、文件完整性扩展、secret length 爆破、canonicalization 分叉，以及 hashpumpy/hlextend 实战。
 
 # Hash Length Extension 攻击 — 深度技术手册
 
@@ -18934,7 +18934,7 @@ API 签名模式：
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/13-signature/06-replay-nonce/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/13-signature/06-replay-nonce.md
 
-> >
+> 全面覆盖重放攻击技术：纯重放、跨用户/跨上下文重放、Nonce 预测（递增/时间戳/弱随机）、 Nonce 绕过（缺失/null/数组/耗尽）、时间戳操纵（epoch/负数/时区偏移）、支付回调幂等绕过及并发窗口竞态。
 
 # Replay / Nonce / Timestamp — 重放攻击深度技术手册
 
@@ -19289,7 +19289,7 @@ def exploit_sequential_nonce():
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/14-idor/01-idor-enumeration/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/14-idor/01-idor-enumeration.md
 
-> >
+> IDOR 深度实战方法论，覆盖 ID 类型识别与预测（自增/UUID v1/Hashids）、多步 IDOR 链利用、 跨租户 IDOR（SaaS Multi-Tenant）、GraphQL 别名批量越权、REST 批量端点越权及真实 CVE 深度分析。
 
 # IDOR 深度枚举与利用 — 水平/垂直越权实战方法论
 
@@ -19578,7 +19578,7 @@ class TenantIDORScanner:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/14-idor/02-bac-business-logic/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/14-idor/02-bac-business-logic.md
 
-> >
+> BAC 深度实战方法论，覆盖隐藏端点发现矩阵（JS Source Map/字典枚举/robots）、HTTP 方法覆写绕过、 API 版本鉴权差异、多步流程步骤跳过、角色矩阵测试和 Spring Boot Actuator 端点利用。
 
 # 功能级访问控制缺失 (BAC) — 垂直越权与业务逻辑绕过
 
@@ -19869,7 +19869,7 @@ def test_method_override(base_url, endpoint, session):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/15-mass-assignment/01-mass-assignment/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/15-mass-assignment/01-mass-assignment.md
 
-> >
+> 覆盖 Laravel（$fillable/$guarded 绕过）、Rails（strong_parameters 绕过）、Django（ModelForm/Serializer）、 Spring Boot（@ModelAttribute 绑定）、PHP 函数级漏洞（extract/parse_str/$$）和 GraphQL Mutation 字段注入的完整利用链。
 
 # 批量赋值与属性注入深度利用手册
 
@@ -20162,7 +20162,7 @@ DJANGO_MASS_ASSIGN_PAYLOADS = {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/15-mass-assignment/02-parameter-tampering/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/15-mass-assignment/02-parameter-tampering.md
 
-> >
+> 覆盖价格操纵全类型向量（零值/负值/NaN/科学计数法）、数量库存操爆、优惠券全生命周期攻击（批量领取/预测码/叠加/竞态）、 货币汇率混淆及 TOCTOU 竞态利用（GrandNode CVE-2025-10216 实战），含完整可运行攻击脚本。
 
 # 参数篡改全链 — 价格/数量/优惠券/竞态深度攻击
 
@@ -20497,7 +20497,7 @@ class CouponLifecycleAttack:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/16-rate-limit/01-rate-limit-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/16-rate-limit/01-rate-limit-bypass.md
 
-> >
+> 全面覆盖速率限制绕过技术：IP Header 注入（X-Forwarded-For 等）、IPv6 /64 子网轮换、CDN 源站发现、 参数轮换（用户名 padding/密码后缀）、并发竞态绕过、API Key 轮换及验证码绕过（Token 重放/OCR/逻辑降级）。
 
 # 速率限制绕过 — IP 轮换、Header 操纵与应用层绕过
 
@@ -20865,7 +20865,7 @@ class RateLimitRaceBypass:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/16-rate-limit/02-brute-force-tactics/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/16-rate-limit/02-brute-force-tactics.md
 
-> >
+> 现代暴力破解方法论：凭证喷洒（1密码×N用户）、MFA 疲劳攻击（Push Bombing）、 时间侧信道用户名枚举、凭证复用（Credential Stuffing）和 Windows Hash 攻击链（PtH/Kerberoasting/AS-REP Roasting）， 含 Uber/MGM 真实入侵案例分析。
 
 # 高级暴力破解 — 凭证喷洒、MFA 疲劳、Hash 策略
 
@@ -21193,7 +21193,7 @@ class TimingBasedEnumeration:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/17-api-attacks/01-api-discovery-leak/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/17-api-attacks/01-api-discovery-leak.md
 
-> >
+> 系统化收集 Web 应用的 API 端点，涵盖 Swagger/OpenAPI 文档枚举、GraphQL Introspection 探测、JavaScript Source Map 反解、APK 逆向提取等多种发现渠道。适用于 API 攻击面测绘，通过发现隐藏端点建立攻击入口。
 
 # API 发现与信息泄露 — Swagger、GraphQL、Source Map 与移动端提取
 
@@ -21510,7 +21510,7 @@ def graphql_error_field_discovery(base_url, endpoint="/graphql"):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/17-api-attacks/02-api-key-leak/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/17-api-attacks/02-api-key-leak.md
 
-> >
+> 通过 GitHub 代码搜索、JS Source Map 反解、APK 逆向等渠道发现泄露的 API 密钥，区分公开密钥与秘密密钥，并自动化验证各平台密钥有效性。覆盖 Stripe、AWS、Firebase、GitHub、Slack 等主流服务的密钥滥用链。
 
 # API 密钥泄露与利用 — GitHub Dorking、客户端密钥链、云服务滥用
 
@@ -21768,7 +21768,7 @@ class GitHubDorker:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/18-cors-csp-advanced/01-csp-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/18-cors-csp-advanced/01-csp-bypass.md
 
-> >
+> 全面覆盖 Content-Security-Policy 绕过技术，包括 JSONP 端点滥用、CDN 白名单绕过与脚本小工具狩猎、框架特定绕过、DOM Clobbering、Base 标签注入、CSS 注入外带、strict-dynamic 绕过、Nonce/Hash 特定绕过等。每种绕过均附可执行 PoC。
 
 # CSP 绕过全技术栈
 
@@ -22094,7 +22094,7 @@ const CDN_GADGETS = {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/18-cors-csp-advanced/02-xs-leaks-browser-sidechannels/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/18-cors-csp-advanced/02-xs-leaks-browser-sidechannels.md
 
-> >
+> 利用浏览器侧信道机制在不破坏同源策略的前提下检测跨域资源内部状态。涵盖 Frame Counting、Cache Probing 定时攻击、CORP/CORB 绕过、Performance API 泄露、XS-Search 推断、Web Locks API 等多种信息窃取技术。
 
 # XS-Leaks 浏览器侧信道攻击
 
@@ -22452,7 +22452,7 @@ class XSSearchEngine:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/19-dns-email/01-subdomain-takeover/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/19-dns-email/01-subdomain-takeover.md
 
-> >
+> 当目标组织 DNS 记录指向已删除或未认领的第三方云服务时，攻击者可注册该服务资源来完全控制子域名。覆盖 30+ 云服务指纹库、Dangling DNS 检测、CNAME/NS/MX 记录接管、CloudFront/Azure CDN 特定接管及邮件拦截等全面技术。
 
 # 子域名接管深度
 
@@ -22780,7 +22780,7 @@ TAKEOVER_SIGNATURES = {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/19-dns-email/02-email-spoofing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/19-dns-email/02-email-spoofing.md
 
-> >
+> 当目标域名缺乏正确的邮件认证配置时，攻击者可伪造来源邮件。深入剖析 SPF 配置缺陷、DKIM 弱密钥与 l= 标签滥用、DMARC 策略漏洞、显示名伪造、Reply-To 注入、SMTP 头注入等完整攻击面。附综合邮件认证评分器。
 
 # 邮件伪造与 SPF / DKIM / DMARC
 
@@ -23108,7 +23108,7 @@ def parse_auth_results(header):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/20-oauth-deep/01-oauth-attack-chains/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/20-oauth-deep/01-oauth-attack-chains.md
 
-> >
+> 全面覆盖 OAuth 2.0 协议实现中的安全漏洞，包括 PKCE 绕过与降级攻击、State 参数 CSRF、redirect_uri 白名单绕过、response_type 切换、Scope 权限提升、Authorization Code 拦截和 Token 窃取等。附完整 OAuth 安全测试框架。
 
 # OAuth 2.0 攻击全链
 
@@ -23433,7 +23433,7 @@ class RedirectURIBypass:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/20-oauth-deep/02-session-fixation-attacks/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/20-oauth-deep/02-session-fixation-attacks.md
 
-> >
+> 当目标会话管理存在漏洞时，攻击者可通过预置 Session ID、预测 Remember-me Token、利用 JWT 无状态特性绕过注销等方式劫持用户会话。深入覆盖 SSO 环境下的跨应用会话传播、Redis Session 未授权访问、Session Puzzling 提权及 SameSite Cookie 绕过等攻击链。
 
 # Session 固定与 SSO 劫持
 
@@ -23769,7 +23769,7 @@ class RememberMeTokenAnalyzer:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/21-mobile-bridge/01-webview-attacks/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/21-mobile-bridge/01-webview-attacks.md
 
-> >
+> 移动应用中 WebView 特有的安全漏洞全技术覆盖：Android addJavascriptInterface RCE、iOS WKScriptMessageHandler 桥接滥用、自定义 URL Scheme 劫持与 Deeplink 注入、file:// 协议文件读取、SSL Pinning 绕过、CookieManager 注入及 WebView Bridge 自动化 Fuzzer。
 
 # WebView 攻击全技术
 
@@ -24129,7 +24129,7 @@ def fuzz_deeplink(scheme: str, host: str, activity: str):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/21-mobile-bridge/02-cordova-reactnative/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/21-mobile-bridge/02-cordova-reactnative.md
 
-> >
+> 覆盖 Cordova 插件漏洞与 InAppBrowser 滥用、React Native NativeModules 攻击与 Metro Bundler 泄露、Flutter FFI/MethodChannel 漏洞、Electron nodeIntegration 绕过与 preload 脚本滥用等跨平台混合应用框架的攻击面全技术。
 
 # 跨平台框架攻击面 — Cordova / React Native / Flutter / Electron
 
@@ -24509,7 +24509,7 @@ def detect_flutter_build_type(apk_path):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/01-application-layer-dos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/01-application-layer-dos.md
 
-> >
+> 攻击者利用HTTP/1.1、HTTP/2、WebSocket、GraphQL等应用层协议的语义缺陷，以极低带宽消耗耗尽服务器连接池、线程池或Worker进程。核心方法包括Slowloris不完全请求、RUDY慢速POST、HTTP/2 Rapid Reset、WebSocket连接洪泛和GraphQL别名轰炸。
 
 # Application-Layer DoS
 
@@ -24861,7 +24861,7 @@ class H2RapidReset:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/02-resource-exhaustion/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/02-resource-exhaustion.md
 
-> >
+> 利用数据结构、算法或系统资源的已知弱点，以合法请求触发服务器CPU满载、内存OOM或文件描述符耗尽。涵盖HashDoS碰撞攻击、XML Bomb实体展开、Zip Bomb递归解压、文件描述符耗尽、数据库连接池攻击、线程池饥饿和JSON解析器炸弹。
 
 # Resource Exhaustion & Algorithm Complexity Attacks
 
@@ -25213,7 +25213,7 @@ class XMLBombGenerator:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/03-amplification-drdos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/03-amplification-drdos.md
 
-> >
+> 利用UDP无连接特性伪造源IP地址，向公共服务（DNS、NTP、Memcached、CLDAP）发送小请求，使放大后的响应发送到受害目标。放大系数可达50,000x（Memcached），单台反射器可产生数十Gbps流量。
 
 # Amplification / DRDoS Attacks
 
@@ -25600,7 +25600,7 @@ class NTPAmplificationScanner:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/04-redos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/04-redos.md
 
-> >
+> 攻击者构造特定输入字符串触发正则引擎进入指数级回溯，单次请求仅几十字节即可消耗数秒乃至数分钟CPU。核心漏洞在于嵌套量词、重叠交替和可选段重叠三种危险模式，影响Python re、Java NFA、PHP PCRE等主流引擎。
 
 # ReDoS — 正则表达式拒绝服务
 
@@ -25913,7 +25913,7 @@ Rust     regex       DFA 引擎                 极低
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/05-http2-continuation/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/05-http2-continuation.md
 
-> >
+> 利用HTTP/2帧协议和HPACK头部压缩机制的底层漏洞进行拒绝服务攻击。CONTINUATION Flood（CVE-2024-27316）通过永不结束的HEADERS帧使服务器内存持续增长至OOM，HPACK Bomb利用动态表引用解压放大，Stream Priority饥饿使合法请求带宽几乎归零。
 
 # HTTP/2 CONTINUATION Flood & H2/H3 高级攻击
 
@@ -26244,7 +26244,7 @@ function quic_cid_exhaust(target, cid_count=1000000):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/06-tcp-state-exhaustion/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/06-tcp-state-exhaustion.md
 
-> >
+> 利用TCP状态机特性，以极小代价消耗内核socket buffer、连接跟踪表和TIME_WAIT槽位，使服务器无法接受新连接。涵盖SYN Flood变种、Sockstress零窗口攻击、TIME_WAIT耗尽、conntrack表洪泛和Socket Buffer内存压力攻击。
 
 # TCP 协议栈状态耗尽
 
@@ -26549,7 +26549,7 @@ function tcp_buffer_pressure(target, port=80, connections=500):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/07-dns-dos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/07-dns-dos.md
 
-> >
+> 以DNS服务器本身为攻击目标，包括Water Torture随机子域攻击耗尽权威DNS、NXDOMAIN Flood查询不存在域名、Phantom Domain攻击利用静默权威DNS卡住递归器，以及DNS Cache Poisoning和DNSSEC放大等向量。
 
 # DNS 拒绝服务攻击
 
@@ -26886,7 +26886,7 @@ DNSSEC DoS:    攻击 DNS 服务器本身
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/08-tls-exhaustion/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/08-tls-exhaustion.md
 
-> >
+> 利用TLS握手计算不对称性（客户端RSA公钥加密 vs 服务端RSA私钥解密，成本差异5-50倍），迫使服务器持续执行昂贵操作。涵盖TLS Handshake Flood、Renegotiation DoS（CVE-2011-1473）、大ClientHello洪泛、证书链验证放大和Session Ticket内存耗尽。
 
 # TLS/SSL 握手耗尽
 
@@ -27307,7 +27307,7 @@ Layer 3 - Session Cache 抖动:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/09-cache-cdn-dos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/09-cache-cdn-dos.md
 
-> >
+> 利用CDN和缓存层的特性进行拒绝服务攻击，包括Cache Busting随机参数穿透缓存直达源站、源站真实IP暴露绕过CDN保护、Range Header缓存穿透、Cache Poison投毒注入恶意缓存内容，以及CDN边缘节点资源耗尽。
 
 # 缓存 / CDN 拒绝服务
 
@@ -27757,7 +27757,7 @@ Phase 1 — 源站暴露:
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/10-api-abuse/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/10-api-abuse.md
 
-> >
+> 攻击者以合法身份调用合法API，但以破坏性方式使用：深度分页遍历触发数据库全表扫描、批量操作放大单请求乘数效应、搜索接口宽泛查询消耗后端资源、Webhook慢速回调耗尽outgoing连接池，以及文件上传端点磁盘/inode耗尽。
 
 # API 滥用拒绝服务
 
@@ -28240,7 +28240,7 @@ function upload_abuse(upload_url, token):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/11-cloud-container-dos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/11-cloud-container-dos.md
 
-> >
+> 利用云原生基础设施的资源抽象层特性进行攻击：Kubernetes ResourceQuota配额耗尽使Pod无法调度、HPA自动扩缩容无限扩容至集群资源枯竭、Serverless计费爆炸通过冷启动和大量调用制造巨额账单，以及云元数据服务IMDS限频和容器逃逸资源压力。
 
 # 云原生 / 容器拒绝服务
 
@@ -28680,7 +28680,7 @@ function container_resource_escape():
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/12-ssrf-dos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/12-ssrf-dos.md
 
-> >
+> SSRF不仅是数据泄露漏洞，更是强大的DoS武器。攻击者通过目标服务器向内部服务发起请求，利用内部网络信任关系和低延迟特性进行放大攻击。涵盖内部服务洪泛、Gopher协议Redis命令注入、递归SSRF自我攻击、云元数据凭证获取后破坏，以及file://协议阻塞。
 
 # SSRF 驱动的拒绝服务
 
@@ -29095,7 +29095,7 @@ function ssrf_file_blocking(ssrf_endpoint):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/22-dos/13-database-dos/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/22-dos/13-database-dos.md
 
-> >
+> 直接在数据库层面瘫痪服务的攻击技术：慢查询注入（笛卡尔积、递归CTE、正则ReDoS）、行锁/死锁构造使正常事务阻塞、连接池耗尽（pg_sleep/SLEEP占满连接）、WAL/Binlog日志膨胀写满磁盘，以及索引退化使查询从O(log n)退化为O(n)。
 
 # 数据库层拒绝服务
 
@@ -29558,7 +29558,7 @@ function index_degradation(db_config):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/23-paywall-bypass/01-paywall-detection-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/23-paywall-bypass/01-paywall-detection-bypass.md
 
-> >
+> Paywall绕过全貌：通过DOM指纹识别（Piano/Poool/Sophi/Zephr等50+平台）、Cookie域探测、分层绕过策略（UA伪装→脚本拦截→JSON-LD提取→archive.is代理→DOM操作），覆盖400+全球新闻网站，从metered到hard paywall的完整攻击面。
 
 # Paywall 检测与绕过总览
 
@@ -29795,7 +29795,7 @@ function getCookieDomain(hostname) {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/23-paywall-bypass/02-http-header-manipulation/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/23-paywall-bypass/02-http-header-manipulation.md
 
-> >
+> 利用搜索引擎爬虫的SEO特权绕过paywall：通过declarativeNetRequest修改User-Agent为Googlebot/Bingbot、设置Referer为google.com、轮换X-Forwarded-For IP，使服务器返回完整无付费墙内容。包含Chrome Extension Manifest V3实现和Python/curl外部脚本两种方案。
 
 # HTTP 请求头伪装
 
@@ -30134,7 +30134,7 @@ UA_GOOGLEBOT_MOBILE = (
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/23-paywall-bypass/03-network-rule-blocking/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/23-paywall-bypass/03-network-rule-blocking.md
 
-> >
+> 通过Manifest V3的declarativeNetRequest在浏览器网络层阻止paywall SDK（Piano/Poool/Sophi/Zephr）加载，使付费墙逻辑永远不执行而正文完整可见。涵盖block规则、CSP注入解除内联脚本限制、AMP页面unhide和URL重定向规则。
 
 # Network 规则拦截 — 阻止 Paywall 脚本加载
 
@@ -30515,7 +30515,7 @@ ext_api.webRequest.onBeforeRequest.addListener(
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/23-paywall-bypass/04-content-extraction/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/23-paywall-bypass/04-content-extraction.md
 
-> >
+> 从SEO结构化数据中提取被paywall隐藏的完整文章内容。JSON-LD的articleBody字段、Next.js的__NEXT_DATA__内嵌数据、内联script变量和archive.is外部存档均包含完整正文。涵盖Chrome Extension contentScript实现和Python爬虫版两种方案。
 
 # 内容提取 — JSON-LD / Next.js / archive.is
 
@@ -30819,7 +30819,7 @@ if (bg2csData.ld_json_source && dompurify_loaded) {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/23-paywall-bypass/05-dom-css-manipulation/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/23-paywall-bypass/05-dom-css-manipulation.md
 
-> >
+> 当正文已在DOM中仅被CSS隐藏或JS截断时，通过注入CSS规则隐藏overlay恢复正文、MutationObserver实时监听并删除动态注入的paywall节点、localStorage/sessionStorage清除重置阅读计数器，以及通过injectImmediately抢占时序在paywall脚本执行前完成操作。
 
 # DOM / CSS / Storage 操作
 
@@ -31195,7 +31195,7 @@ cs_default_bi = function (bg2csData) {
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/00-overview/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/24-database/00-overview.md
 
-> >
+> 数据库攻击全景导航：覆盖应用层SQL/NoSQL注入与ORM注入、配置层默认凭证与连接字符串泄露、运维层备份文件暴露与日志泄露、数据层SSRF内网数据库可达等四大攻击面。提供快速决策树路线：SQL错误→注入基础、WAF拦截→绕过技术、NoSQL端点→NoSQL注入等。
 
 # Database Attack Surface — 数据库攻击全景与决策树
 
@@ -31385,7 +31385,7 @@ def route_signal(text):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/01-sqli-fundamentals/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/24-database/01-sqli-fundamentals.md
 
-> >
+> SQL注入经典技术体系：注入点探测与数据库指纹识别、联合查询UNION SELECT数据提取、报错注入（extractvalue/updatexml）、布尔盲注逐字符提取、时间盲注（SLEEP/BENCHMARK/pg_sleep）、文件读写（LOAD_FILE/INTO OUTFILE）以及WAF绕过速查表。
 
 # SQL Injection Core — SQL 注入基础与全类型覆盖
 
@@ -31746,7 +31746,7 @@ def column_name_expr(table, offset, dbms="mysql"):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/02-sqli-advanced/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/24-database/02-sqli-advanced.md
 
-> >
+> WAF深度绕过、二阶SQL注入、OOB带外注入（DNS/HTTP/SMB）、INSERT/UPDATE/DELETE注入、ORDER BY/LIMIT注入等当基础手法的进阶武器库。涵盖HTTP层绕过（HPP分块传输multipart）、编码绕过（Hex/CHAR/宽字节）和函数等价替换技术。
 
 # Advanced SQLi & WAF Bypass — 高级注入与绕过技术
 
@@ -32140,7 +32140,7 @@ def diff_rounds(oracle, order_id,
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/03-nosql-injection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/24-database/03-nosql-injection.md
 
-> >
+> MongoDB、Redis、Elasticsearch、CouchDB等NoSQL数据库的注入与利用技术：MongoDB $ne/$gt/$regex操作符认证绕过和$where JavaScript代码执行、Redis未授权访问写Webshell/SSH Key/Crontab、Elasticsearch Groovy脚本注入和CouchDB RCE（CVE-2017-12635）。
 
 # NoSQL Injection — NoSQL 注入攻击
 
@@ -32559,7 +32559,7 @@ notify.raw > notify.sign > notify.created_at
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/04-config-exposure/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/24-database/04-config-exposure.md
 
-> >
+> 数据库凭证泄露的常见路径与利用方法：PHP/Java/Python/Node.js应用配置文件路径枚举（.env/config.php/application.properties）、备份文件暴露（.bak/.swp/.old）、Git/SVN版本控制泄露、phpinfo()信息泄露、Spring Boot Actuator环境变量暴露，以及各数据库默认凭证表。
 
 # Database Config Exposure — 数据库配置泄露
 
@@ -32899,7 +32899,7 @@ Evidence 保存 `config_pivot.json`、`db_min_sample.jsonl`、`payment_secret_pr
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/05-backup-log-leak/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/24-database/05-backup-log-leak.md
 
-> >
+> 运维疏忽导致的数据库直接暴露：SQL备份文件（.sql/.dump/.tar.gz）路径枚举与时间戳猜测、MySQL慢查询/通用查询日志泄露完整SQL语句、安装文件残留（install.sql默认管理员密码哈希）、phpMyAdmin/Adminer未授权访问，以及.git源码泄露恢复数据库凭证。
 
 # Database Backup & Log Leak — 数据库备份与日志泄露
 
@@ -33330,7 +33330,7 @@ def build_graph(path):
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/06-card-platform/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/24-database/06-card-platform.md
 
-> >
+> 针对PHP自动发卡/卡密电商平台的完整攻击链：PHP die()/exit()缺失导致全量库存泄露、IDOR无认证订单枚举获取CDK明文和skey、DOM XSS（kminfo/desc字段innerHTML无转义）、支付回调签名缺失可篡改，以及act=getcount无认证信息泄露。
 
 # Card-Selling Platform Exploitation — 自动发卡平台攻击手册
 
@@ -33701,7 +33701,7 @@ Evidence 新增 `card_action_matrix.json`、`card_order_ledger.csv`、`card_call
 URL: https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/07-data-cleaning/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/ctf-website/techniques/24-database/07-data-cleaning.md
 
-> >
+> 从非结构化泄露数据中提取有效信息的系统方法：源数据结构识别（HTML/JSON/纯文本/混合格式）、特征维度提取（长度分布/字符集/前缀聚类/计数器归一化）、锚点映射从可信样本扩展到全量数据、品牌名称关联（拼音/缩写），以及置信度分级和去噪验证。
 
 # Database Dump Cleaning — 泄露数据清洗方法论
 
@@ -34082,7 +34082,7 @@ def main():
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/01-dex-java/01-smali-injection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/01-dex-java/01-smali-injection.md
 
-> >
+> 介绍如何通过修改 smali 字节码向目标 APK 注入 Java 层代码（加载 native 库、修改逻辑、插桩日志），涵盖注入点选择（Application/Activity/static 块）、smali 语法速查、寄存器冲突处理、重打包签名及验证闭环等完整流程。
 
 # Smali 代码注入与 DEX 修改
 
@@ -34241,7 +34241,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/02-native/01-il2cpp-offset-discovery/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/02-native/01-il2cpp-offset-discovery.md
 
-> >
+> 针对 Unity IL2CPP 游戏的静态逆向方法，讲解 global-metadata.dat 结构解析、模块基址获取、指针链偏移追踪、Ghidra/Frida 交叉验证以及版本差异处理，帮助不依赖运行时 dump 定位关键数据结构和函数地址。
 
 # Unity IL2CPP 静态逆向与偏移发现
 
@@ -34366,7 +34366,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/02-native/02-pointer-chain-patterns/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/02-native/02-pointer-chain-patterns.md
 
-> >
+> 讲解游戏逆向中多级对象引用指针链的递归遍历模式（Manager→Container→Entity→Field），覆盖用户态 process_vm_readv 和内核驱动 ioctl 两种内存读取路径，以及在 Unity/UE4/Cocos 引擎中的实战偏移规律与遍历技巧。
 
 # 指针链遍历模式
 
@@ -34484,7 +34484,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/02-native/03-ue4-offset-hunting/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/02-native/03-ue4-offset-hunting.md
 
-> >
+> 针对 Unreal Engine 4 手游的关键属性偏移发现方法，涵盖 UE4 类继承链速查（Actor→Pawn→Character→Weapon）、GWorld/GNames/FName 池静态分析、运行时特征扫描、指针链定位及 Frida 动态验证 Actor 列表遍历。
 
 # UE4 引擎游戏偏移发现
 
@@ -34632,7 +34632,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/02-native/04-kernel-procfs-driver/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/02-native/04-kernel-procfs-driver.md
 
-> >
+> 分析 Linux 内核驱动通过 /proc 文件系统节点实现跨进程内存读写的完整技术链，包括自解压 shell 注入脚本、proc 节点创建（proc_read/proc_write）、用户态 ioctl 通信协议、驱动隐藏方法及多内核版本适配策略。
 
 # Kernel Driver 注入：proc 节点读写
 
@@ -34791,7 +34791,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/02-native/05-virt-phys-memory/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/02-native/05-virt-phys-memory.md
 
-> >
+> 详解通过 /proc/pid/pagemap 完成虚拟地址到物理页帧号（PFN）转换的原理与实战代码，包括 64-bit 页表项解析、bit 63 页面存在位检查、PFN 提取与物理地址计算、批量进程内存读取及 KPTI/KASLR/大页兼容处理。
 
 # 虚拟地址 → 物理地址转换
 
@@ -34960,7 +34960,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/02-native/06-jni-register-natives-tracing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/02-native/06-jni-register-natives-tracing.md
 
-> >
+> 从 Java native 方法、JNI_OnLoad、RegisterNatives 和导出符号还原 APK native 调用链，快速定位加密、校验、协议封包和完整性检查入口。
 
 # JNI RegisterNatives 追踪与 Native 入口还原
 
@@ -35130,7 +35130,7 @@ Java.perform(function () {
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/03-manifest/01-entry-point-tracing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/03-manifest/01-entry-point-tracing.md
 
-> >
+> 追踪未知 APK 从 Application.attachBaseContext 到 Activity 到 native JNI_OnLoad 的完整启动链，分析 AndroidManifest 组件导出风险（exported Provider/Service/Receiver），以 Cocos/Unity 游戏为例演示真实启动路径。
 
 # 入口点追踪与组件分析
 
@@ -35282,7 +35282,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/04-crypto/01-game-encryption-patterns/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/04-crypto/01-game-encryption-patterns.md
 
-> >
+> 识别游戏三层加密体系（TLS/SSL Pinning、应用层 AES/DES/RSA/Cipher、内存层 XOR/混淆），提供 Frida Hook 模板抓取 Cipher.init 的 Key/IV/算法，Python 离线解密验证方法，以及常见算法特征速查表。
 
 # 游戏数据加解密识别与绕过
 
@@ -35432,7 +35432,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/04-crypto/02-rc4-custom-crypto/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/04-crypto/02-rc4-custom-crypto.md
 
-> >
+> 识别和逆推自定义 RC4 流加密算法，包括 KSA（256 字节 S-Box 初始化）和 PRGA（XOR 流）静态特征识别、Ghidra 扫描脚本、Frida 动态 Hook dump key/data、Python 复现及常见加密组合模式（RC4+Base64/RC4+md5）分析。
 
 # 自定义对称加密：RC4 与组合模式
 
@@ -35598,7 +35598,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/05-network/01-game-protocol-hook/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/05-network/01-game-protocol-hook.md
 
-> >
+> Hook 游戏网络栈抓取请求/响应明文，覆盖 Java 层 OkHttp/Retrofit Hook 和 Native 层 sendto/recvfrom Hook，结合 Protobuf 协议逆向、Wireshark 流量分析和 redsocks 流量重定向，实现完整封包审计链路。
 
 # 游戏协议 Hook 与封包分析
 
@@ -35775,7 +35775,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/05-network/02-license-verification-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/05-network/02-license-verification-bypass.md
 
-> >
+> 分析三种常见的 APK 在线验证模式（API 签名验证/微验、Telegram 频道验证、网络连通性验证），提供 Frida 通用绕过模板（hook httppost/access/system），包括自建验证服务器和二进制 patch 方案。
 
 # 在线验证系统分析与绕过
 
@@ -35948,7 +35948,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/05-network/03-tls-pinning-unpinning/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/05-network/03-tls-pinning-unpinning.md
 
-> >
+> APK 网络分析中的 TLS pinning 打点卡片，覆盖 OkHttp CertificatePinner、TrustManager、SSLSocketFactory、Conscrypt、Cronet 与 native OpenSSL/BoringSSL 校验证书路径。
 
 # TLS Pinning 定位与 Unpinning
 
@@ -36091,7 +36091,7 @@ Java.perform(function () {
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/06-dynamic/01-memory-rw-hook/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/06-dynamic/01-memory-rw-hook.md
 
-> >
+> 检测并 Hook 跨进程内存读写的三种路径：syscall process_vm_readv/writev、/proc/pid/mem 文件读取、ioctl 内核驱动自定义命令，使用 strace 追踪和 Frida Interceptor 拦截，分析内存访问模式与被调试进程防护。
 
 # 进程内存读写检测与 Hook
 
@@ -36187,7 +36187,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/06-dynamic/02-overlay-rendering-hook/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/06-dynamic/02-overlay-rendering-hook.md
 
-> >
+> 检测和分析 APK 中悬浮窗/覆盖层的完整渲染管线，覆盖 ANativeWindow 窗口创建、OpenGL ES/Vulkan 图形后端选择、ImGui 注入帧循环、Frida Hook eglSwapBuffers/vkQueuePresentKHR 以及 dumpsys SurfaceFlinger 层分析。
 
 # Overlay 渲染与 ImGui 检测
 
@@ -36315,7 +36315,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/06-dynamic/03-touch-input-hook/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/06-dynamic/03-touch-input-hook.md
 
-> >
+> 检测和分析触摸输入注入行为，覆盖 Android 触摸体系三层（/dev/input 事件注入、InputManager.injectInputEvent、AccessibilityService 手势分发），提供自瞄 AI 行为离线判断算法和 Frida Hook 模板。
 
 # 触摸输入 Hook 与注入分析
 
@@ -36476,7 +36476,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/07-packer/01-obfuscation-detection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/07-packer/01-obfuscation-detection.md
 
-> >
+> 识别四种编译期混淆类型（oxorany XOR 常量加密、OLLVM 控制流平坦化、UPX 变种壳、字符串表加密），提供 DiE 检测、Ghidra 静态特征识别、Frida 脱壳 dump 模板及对应的逆向分析策略选择指南。
 
 # 编译期混淆检测与识别
 
@@ -36594,7 +36594,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/07-packer/02-self-extracting-payload/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/07-packer/02-self-extracting-payload.md
 
-> >
+> 分析三种自解压 payload 嵌入模式：Shell 脚本尾部嵌入 gzip 压缩二进制（利用 $LINENO 精确定位边界）、C Header 字节数组嵌入 .ko 驱动、编译产物自动加密包装，以及手动提取和解密方法。
 
 # 自解压 Payload 与脚本嵌入
 
@@ -36757,7 +36757,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/07-packer/03-vmp-dex2c-detection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/07-packer/03-vmp-dex2c-detection.md
 
-> >
+> 识别 Android 两类 VMP 形态：商业加固 dex2c/VMP 壳（爱加密/梆梆/乐固/易盾等，方法体转自定义字节码由 native 解释器执行）与 VMProtect 商品对 ARM64 so 的虚拟化，给出 jadx/apktool/readelf/DiE 判定命令、nop 比例统计脚本、与抽取壳的区分表及判定决策树。
 
 # VMP/dex2c 加固识别与形态判定
 
@@ -36904,7 +36904,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/07-packer/04-vmp-dump-trace-recovery/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/07-packer/04-vmp-dump-trace-recovery.md
 
-> >
+> 商业 VMP/dex2c 壳下 dump 类工具失效的机理与判定，frida-dexdump/BlackDex/FART/Youpk 适用场景对比，unidbg 指令 trace 还原解释器语义的完整流程（Java 配置骨架），Frida Stalker trace dispatch 脚本，handler 映射表构建方法与 dex2c 还原现状说明。
 
 # VMP 脱壳与语义还原（Dump/Trace/Recovery）
 
@@ -37073,7 +37073,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/07-packer/05-vmp-anti-debug-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/07-packer/05-vmp-anti-debug-bypass.md
 
-> >
+> VMP 加固应用常见的反调试手段（TracerPid、ptrace 双进程守护、/proc/self/maps 与 Frida 检测、时间差检测、syscall 直读）及对应绕过：frida-server 改端口、spawn 早注入、hook 检测点读取、inline patch，附可直接运行的 Frida 绕过脚本与 TracerPid/双进程处理流程。
 
 # Android 反调试检测与绕过（VMP 场景）
 
@@ -37227,7 +37227,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/08-patch-repack/01-so-injection-repack/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/08-patch-repack/01-so-injection-repack.md
 
-> >
+> 完整的 APK native 库注入与重打包工作流，包括 apktool 解包、多架构 SO 放置、smali 层 System.loadLibrary 注入、JNI_OnLoad 入口实现与 constructor 自动执行、重打包签名及完整性校验绕过方案。
 
 # Native SO 注入与 APK 重打包
 
@@ -37401,7 +37401,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/apk-reverse/08-patch-repack/02-signature-integrity-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/apk-reverse/techniques/08-patch-repack/02-signature-integrity-bypass.md
 
-> >
+> APK patch/repack 后启动失败、功能锁定或闪退时，定位签名证书、包体 hash、classes.dex hash、so hash、Installer 来源和 Play Integrity 相关检查的打点路径。
 
 # 签名与完整性检查绕过
 
@@ -37556,7 +37556,7 @@ effect: repack 后启动进入主界面
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/01-triage/01-aob-signature-scan/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/01-triage/01-aob-signature-scan.md
 
-> >
+> 针对 ASLR 导致硬编码地址失效的场景，介绍通过特征码（Array of Bytes）在运行时跨版本定位代码/数据的方法，涵盖特征码提取原则、全模块扫描实现、偏移定位、按节区扫描优化及 Python 辅助生成特征码。
 
 # AOB 特征码扫描
 
@@ -37758,7 +37758,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/02-pe-structure/01-pe-header-parsing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/02-pe-structure/01-pe-header-parsing.md
 
-> >
+> 介绍手动解析 PE 文件 DOS/NT 头、节区表、导入导出表的完整实现，涵盖按名称定位节区、导入表遍历（IAT/INT）、导出表函数查找及 PE 结构速查图。
 
 # PE 头解析与节区定位
 
@@ -37962,7 +37962,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/02-pe-structure/02-tls-callback-analysis/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/02-pe-structure/02-tls-callback-analysis.md
 
-> >
+> PE TLS Directory 与 TLS Callback 分析卡片，覆盖入口点前执行、反调试、解密 stub、OEP 跳转和 x64dbg/Ghidra 打点路径。
 
 # TLS Callback 定位与早期执行链
 
@@ -38099,7 +38099,7 @@ EntryPoint 前退出 / OEP 不落地
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/03-static-analysis/01-struct-reconstruction/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/03-static-analysis/01-struct-reconstruction.md
 
-> >
+> 从汇编模式反推 C/C++ 结构体定义的方法论，涵盖字段类型推断（汇编指令到类型映射）、指针链与内嵌对象区分、已知值反推、链表遍历及 Frida 辅助验证，附游戏 Entity 实战重建示例。
 
 # 内存结构体逆向重建
 
@@ -38315,7 +38315,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/03-static-analysis/02-disasm-jit-asm/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/03-static-analysis/02-disasm-jit-asm.md
 
-> >
+> 介绍 Zydis 反汇编引擎解码 x64 指令与 Xbyak 运行时生成机器码的核心用法，涵盖单条/范围反汇编、跳板代码生成、常见指令速查、手动字节构造及反汇编确定 Hook 安全边界的实战技巧。
 
 # 反汇编（Zydis）与 JIT 汇编（Xbyak）
 
@@ -38575,7 +38575,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/03-static-analysis/03-x64dbg-breakpoints/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/03-static-analysis/03-x64dbg-breakpoints.md
 
-> >
+> 系统梳理 x64dbg 断点类型（软件/硬件/内存/条件/日志），提供关键 API 断点集（反调试、内存分配、进程操作、模块加载）、条件断点表达式、日志断点脚本、壳行为追踪及调试目标修改的完整策略。
 
 # x64dbg 断点策略
 
@@ -38760,7 +38760,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/03-static-analysis/04-reclass-reconstruction/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/03-static-analysis/04-reclass-reconstruction.md
 
-> >
+> 介绍使用 ReClass 工具在运行时交互式构建 C++ 结构体的工作流，涵盖字段类型速查、向量/指针/数组识别技巧、与 Cheat Engine 和 Ghidra 的配合方法，以及导出 C++ 代码的完整流程。
 
 # ReClass 结构体实时重建
 
@@ -38944,7 +38944,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/03-static-analysis/05-dynamic-api-resolution/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/03-static-analysis/05-dynamic-api-resolution.md
 
-> >
+> PE 样本通过 PEB 遍历、hash API、LoadLibrary/GetProcAddress、手写 export parser 隐藏导入表时，恢复 API 名称、hash 常量、调用表和动态断点路径。
 
 # 动态 API 解析链还原
 
@@ -39110,7 +39110,7 @@ Import Table 稀疏 / 行为与导入不匹配
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/01-dll-injection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/04-dynamic-analysis/01-dll-injection.md
 
-> >
+> 介绍三种 DLL 注入模式：经典的 CreateRemoteThread + LoadLibrary、进程快照枚举定位 PID、注入 DLL 的自我弹出与 DllMain 线程委派模式，附完整代码实现和注入检查清单。
 
 # DLL 注入三模式
 
@@ -39303,7 +39303,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/02-trampoline-detour/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/04-dynamic-analysis/02-trampoline-detour.md
 
-> >
+> 详解 Trampoline Hook 的实现原理与完整代码，涵盖跳板内存分配、寄存器保存/恢复、JMP 偏移计算、原始字节保存与恢复、x86/x64 差异对比及 NOP 填充模式，实现在不破坏原始功能前提下的函数劫持。
 
 # Trampoline Hook（函数劫持）
 
@@ -39523,7 +39523,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/03-external-memory-rw/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/04-dynamic-analysis/03-external-memory-rw.md
 
-> >
+> 介绍从独立进程通过 Windows API（ReadProcessMemory/WriteProcessMemory）跨进程读写目标内存的完整链路，涵盖多级指针链解析（FindDMAAddy）、ExternalMemory 封装类、内部 vs 外部对比及可执行内存分配。
 
 # 外部进程内存读写
 
@@ -39725,7 +39725,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/04-naked-function-hook/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/04-dynamic-analysis/04-naked-function-hook.md
 
-> >
+> 介绍使用 __declspec(naked) 实现最小开销的函数 Hook，涵盖 x86/x64 Naked 函数声明、Gateway 分配模式、寄存器保存/恢复、Detour32 安装、热键驱动开关及与 Trampoline Hook 的对比分析。
 
 # Naked 函数 Hook（内联汇编）
 
@@ -39970,7 +39970,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/05-anti-debug-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/04-dynamic-analysis/05-anti-debug-bypass.md
 
-> >
+> 系统梳理 6 种常见反调试技术（PEB.BeingDebugged、IsDebuggerPresent、NtGlobalFlag、NtQueryInformationProcess、时间差检测、硬件断点检测）及其绕过方法，附 Frida 通用反调试脚本和 Patch 模式汇总。
 
 # 反调试检测与绕过
 
@@ -40210,7 +40210,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/06-manual-map-injection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/04-dynamic-analysis/06-manual-map-injection.md
 
-> >
+> 介绍绕过 LoadLibrary 检测的手动映射 DLL 注入技术，完整实现 PE header 解析、节区复制、重定位处理、导入表手动填充及 Shellcode 调用 DllMain，模拟 Windows Loader 实现无痕注入。
 
 # 手动映射 DLL 注入
 
@@ -40458,7 +40458,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/07-direct-syscall/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/04-dynamic-analysis/07-direct-syscall.md
 
-> >
+> 当 ntdll.dll 被安全软件 Hook 时，通过直接执行 syscall 指令绕过用户态拦截。涵盖 syscall 号动态提取、完整 stub 实现、Hell's Gate/Halos Gate 技术及运行时生成 syscall stub 的代码方案。
 
 # Direct Syscall：绕过用户态 Hook
 
@@ -40668,7 +40668,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/08-procmon-patterns/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/04-dynamic-analysis/08-procmon-patterns.md
 
-> >
+> 介绍使用 Procmon 对目标进程进行非侵入式行为监控的方法，涵盖四大实战场景过滤集（文件落盘、注册表持久化、进程注入、网络连接）、时间线分析技巧及 Python 聚合统计导出。
 
 # Procmon 行为监控与过滤
 
@@ -40846,7 +40846,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/05-crypto-unpack/01-pe-unpack-dump/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/05-crypto-unpack/01-pe-unpack-dump.md
 
-> >
+> 针对 UPX/ASPack/VMProtect/Themida 等加壳 PE，介绍壳行为模型、脱壳时机选择及四种 dump 方法（x64dbg+Scylla、Frida 运行时 dump、ProcDump 全进程 dump、API Hook 自动 dump），附 IAT 修复和 DiE 壳检测指南。
 
 # PE 脱壳与内存 Dump
 
@@ -41044,7 +41044,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/05-crypto-unpack/02-vmp-virtualization-analysis/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/05-crypto-unpack/02-vmp-virtualization-analysis.md
 
-> >
+> VMProtect 虚拟化保护原理（VM entry/VM context/dispatcher/handler 轮换/加密字节码/VM exit）、VMP 2.x 与 3.x 差异、版本识别、VM entry 定位四步法（上下文保存序列、间接跳转表、VM key、断点策略）以及 VMP SDK 自检反调试绕过，附 x64dbg 特征搜索、Frida 自检 Hook 和 IDAPython 定位脚本。
 
 # VMP 虚拟化原理与 VM Entry 定位
 
@@ -41224,7 +41224,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/05-crypto-unpack/03-vmp-devirtualization-toolchain/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/05-crypto-unpack/03-vmp-devirtualization-toolchain.md
 
-> >
+> VMP 去虚拟化三级降级策略：NoVmp/NoVmpy 静态 devirtualization（VTIL 流水线）→ Triton 符号执行 DSE→LLVM → trace 语义折叠，附各外部工具的安装方式、可运行脚本骨架、handler 指纹思路与输入输出等价性验证，明确区分 ReverseLab 已集成工具与需自行安装的外部开源工具。
 
 # VMP 去虚拟化工具链（Devirtualization）
 
@@ -41374,7 +41374,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/06-ioc-extraction/01-ioc-extraction/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/06-ioc-extraction/01-ioc-extraction.md
 
-> >
+> 系统讲解从 PE 中提取五类 IOC（网络、文件路径、注册表、互斥体/管道、User-Agent）的方法，涵盖 strings 正则提取、Ghidra 脚本自动化、三层置信度标注（confirmed/probable/possible）及 MISP 格式输出。
 
 # IOC 提取技巧
 
@@ -41585,7 +41585,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/06-ioc-extraction/02-persistence-startup-chain/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/06-ioc-extraction/02-persistence-startup-chain.md
 
-> >
+> PE 行为分析中的持久化路径卡片，覆盖 Run Key、服务、计划任务、启动目录、WMI Event、IFEO、AppInit_DLLs 与 Procmon/x64dbg 证据落盘。
 
 # 持久化与启动链 IOC 提取
 
@@ -41721,7 +41721,7 @@ return code:
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/07-yara-sigma/01-yara-rule-writing/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/07-yara-sigma/01-yara-rule-writing.md
 
-> >
+> 从逆向分析视角介绍 YARA 规则编写，涵盖规则结构、四类优质特征提取（PE 结构、导入表、字符串、AOB 代码特征）、实战 DLL 注入器规则示例、规则测试命令及从 v1.0 到 v2.0 的规则演化策略。
 
 # YARA 规则编写（逆向视角）
 
@@ -41928,7 +41928,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/08-patch/01-code-patching/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/08-patch/01-code-patching.md
 
-> >
+> 介绍五种代码 Patch 模式（NOP 填充、强制条件分支、立即数修改、函数返回值劫持、Xbyak 生成复杂 Patch），涵盖 VirtualProtect 改页保护、Patch 安装/卸载模板、防御性验证及完整攻击链。
 
 # 代码 Patch 与字节修改
 
@@ -42157,7 +42157,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/09-av-evasion/01-ai-powered-evasion/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/09-av-evasion/01-ai-powered-evasion.md
 
-> >
+> 全链路免杀方案：从 shellcode 同义指令替换和花指令注入（Patch）、多层加密（XOR/RC4/S-Box）、UUID/IPv4/MAC 混淆伪装，到反沙箱/VEH/Syscall Loader 模板编写，附编译命令参考和验证闭环标准。
 
 # AI 驱动免杀：Shellcode 处理 + Loader 编写
 
@@ -42505,7 +42505,7 @@ def main():
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/01-license-mechanism-classification/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/10-license-keygen/01-license-mechanism-classification.md
 
-> >
+> 攻击者视角的许可证机制分类法：纯本地算法、签名链、自引用签名嵌入、云端校验四类， 每类给出可观察特征、攻击路径决策树与对应武器（keygen / 公钥替换 / 逻辑 patch / Frida hook）。正确分类是后续一切动作的第一步——选错路径等于浪费时间。
 
 # 许可证机制分类与攻击路径选择
 
@@ -42659,7 +42659,7 @@ key 有效性由厂商服务器判定（激活时 POST key → 服务器验库/�
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/02-validation-function-location/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/10-license-keygen/02-validation-function-location.md
 
-> >
+> 攻击者视角的校验函数定位手册：静态信号（字符串、导入表、控件事件回调、xrefs 反查） 与动态手段（输入 API 断点、Frida 调用栈回溯、探针分化）相结合， 在数分钟内把"校验函数"从目标程序中挖出来，并给出校验函数的三条典型形态特征。
 
 # 许可证校验函数定位
 
@@ -42829,7 +42829,7 @@ sys.stdin.read()
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/03-key-algorithm-recovery/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/10-license-keygen/03-key-algorithm-recovery.md
 
-> >
+> 攻击者视角的注册码算法还原手册：从校验函数反编译结果中识别位域字段布局、 CRC 截断校验、XOR+移位混淆、自定义哈希链、5-bit 字符集映射五类构件， 并给出可直接套用的 Python 复现模板（parse → verify → generate 三段式 + 自校验断言）。覆盖 A 类本地算法机制的全部攻击路径。
 
 # 注册码算法还原与 keygen 复现
 
@@ -43059,7 +43059,7 @@ if __name__ == "__main__":
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/04-signature-chain-pubkey-swap/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/10-license-keygen/04-signature-chain-pubkey-swap.md
 
-> >
+> 攻击者视角的签名链攻击手册：识别内嵌公钥（Ed25519/RSA/PGP）、提取公钥、生成自持 密钥对、公钥替换 patch 的完整流程，以及库级完整性自检（SHA-256 白名单）的 绕过策略——方法级补丁避开 jar/exe 级白名单。覆盖 B 类机制的完整攻击路径。
 
 # 签名链校验与公钥替换攻击
 
@@ -43203,7 +43203,7 @@ signature = priv.sign(props_text.encode())
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/05-keygen-frida-verification-loop/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/10-license-keygen/05-keygen-frida-verification-loop.md
 
-> >
+> 攻击者视角的 keygen 验收标准：不是"算法自洽"就够了，而是要在程序真实运行上下文 中证明——Frida 把官方 key 替换为自生成 key 后校验函数返回 TRUE、内存注册标志位 翻转、重启状态保持。给出替换脚本模板、标志位监听、硬件指纹绑定（MachineGuid） 处理与配置写入激活路径四件套。
 
 # keygen 实机验证闭环（Frida 进程内替换）
 
@@ -43374,7 +43374,7 @@ cfg.write_text(json.dumps(data, indent=2), encoding="utf-8")  # ② 写回
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/06-cloud-license-frida-hook/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/10-license-keygen/06-cloud-license-frida-hook.md
 
-> >
+> 攻击者视角的云端授权（反 keygen）场景手册：识别云校验特征（无本地公式、证书私钥 在服务端、激活必发包）、判断"纯 keygen 不可行"的依据，然后切换武器—— 本地状态伪造、授权查询函数 Frida 挂钩、试用状态重置三条替代路径， 以及各自的可观测验证方法。
 
 # 云端授权识别与 Frida hook 替代路径
 
@@ -43529,7 +43529,7 @@ Remove-Item "$env:APPDATA\TargetApp\state.dat"
 URL: https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/07-self-referencing-signature-convergence/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/pe-reverse/techniques/10-license-keygen/07-self-referencing-signature-convergence.md
 
-> >
+> 攻击者视角的高级许可证机制：自引用签名嵌入（key 的某切片在冷启动时由程序根据 key 自身重新计算）。无需还原签名算法——利用签名对切片位置的局部不变性， 写入占位 key → 运行抓取程序计算的签名切片 → 回填 → 下次启动必然通过。 给出收敛定理、抓取回填脚本模板与两类典型形态。
 
 # 自引用签名嵌入与单步迭代收敛
 
@@ -43679,7 +43679,7 @@ def backfill(key: str, x_slice: str, pos: int, width: int) -> str:
 URL: https://ling71671.github.io/open-reverselab/kb/general/01-kernel/01-page-cache-write-family/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/01-kernel/01-page-cache-write-family.md
 
-> >
+> 深度分析 4 个基于 splice/vmsplice 零拷贝的 Linux 内核提权漏洞：Copy Fail、Dirty Frag (ESP/RxRPC) 和 Fragnesia，覆盖根因、利用链与受影响发行版对比。
 
 # Linux 内核 Page-Cache 写入家族：Copy Fail / Dirty Frag / Fragnesia
 
@@ -43971,7 +43971,7 @@ gcc -O2 -Wall -Wextra -static exp.c -o fragnesia_exp
 URL: https://ling71671.github.io/open-reverselab/kb/general/01-kernel/02-slab-cross-cache/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/01-kernel/02-slab-cross-cache.md
 
-> >
+> 分析 KFENCE 的 kfence_ksize 返回精确大小如何破坏 skb_kfree_head 启发式路由，触发 kmalloc-1k 对象被释放到 skb_small_head_cache，通过 BPF_PROG_TEST_RUN 稳定复现 SLUB 损坏。
 
 # Slab 跨缓存释放：KFENCE 精确大小报告导致 SKB head 释放到错误缓存（CVE-2026-31429）
 
@@ -44148,7 +44148,7 @@ dmesg | grep -E "warn_free_bad_obj|Wrong slab cache"
 URL: https://ling71671.github.io/open-reverselab/kb/general/01-kernel/03-mm-null-ptrace-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/01-kernel/03-mm-null-ptrace-bypass.md
 
-> >
+> 分析 do_exit() 中 exit_mm 与 exit_files 之间的 mm-NULL 窗口，利用 pidfd_getfd 在 ptrace 检查被绕过时复制已退出进程的敏感 fd，实现 /etc/shadow 和 SSH host key 的窃取。
 
 # 内核 FD Theft：mm-NULL ptrace check bypass（CVE-2026-46333）
 
@@ -44342,7 +44342,7 @@ fd 5 -> /etc/ssh/ssh_host_ed25519_key (round=37 try=812)
 URL: https://ling71671.github.io/open-reverselab/kb/general/01-kernel/04-cifswitch-nss-privesc/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/01-kernel/04-cifswitch-nss-privesc.md
 
-> >
+> 利用 cifs.spnego 缺少 vet_description 钩子，伪造 request-key description 诱导 cifs.upcall 以 root 权限进入攻击者 namespace，通过恶意 NSS 模块注入 sudoers 实现提权。
 
 # CIFSwitch：cifs.spnego 身份混淆 → root 权限 NSS 加载（QVD-2026-29453）
 
@@ -44505,7 +44505,7 @@ rm -rf /tmp/cifs-upcall-sudoers-poc-*/
 URL: https://ling71671.github.io/open-reverselab/kb/general/01-kernel/05-pintheft-io-uring-page-cache/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/01-kernel/05-pintheft-io-uring-page-cache.md
 
-> >
+> 组合 RDS zerocopy 错误路径多释放与 io_uring 的 dangling struct page*，通过偷取 FOLL_PIN 1024 引用、释放页面并让 SUID binary 重占，实现页缓存污染写入 SHELL_ELF 提权。
 
 # RDS zcopy double-free + io_uring dangling struct page*：PinTheft 内核 LPE（QVD-2026-27616）
 
@@ -44650,7 +44650,7 @@ pkill -f "sleep 99999"
 URL: https://ling71671.github.io/open-reverselab/kb/general/cheating/01-memory-hacking/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/cheating/01-memory-hacking.md
 
-> >
+> 覆盖 External/Internal/Kernel/DMA 四层内存攻击面，含指针链解析、SIMD 特征码扫描、多态数据反混淆、ObRegisterCallbacks 绕过与 PCILeech DMA 物理内存读写，面向 BattlEye/EAC/Vanguard 环境。
 
 # 内存搜索与修改
 
@@ -45062,7 +45062,7 @@ Cheat Engine 初步扫描 → 识别加密/混淆模式 → 逆向解密函数
 URL: https://ling71671.github.io/open-reverselab/kb/general/cheating/02-packet-interception/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/cheating/02-packet-interception.md
 
-> >
+> 覆盖 Windows/Linux 多层次的封包劫持方案：IAT/VMT Hook send/recv、LD_PRELOAD、NFQUEUE 中间人、SSL 证书固定绕过、协议结构推断、校验和逆向与 Scapy 重放攻击，含服务器端检测规避策略。
 
 # 封包拦截与修改
 
@@ -45443,7 +45443,7 @@ class PacketReplayer:
 URL: https://ling71671.github.io/open-reverselab/kb/general/cheating/03-esp-wallhack-rendering/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/cheating/03-esp-wallhack-rendering.md
 
-> >
+> 深入 D3D11/DX12 渲染管线劫持全链路：Present VMT Hook、视投影矩阵定位与 World-to-Screen、DrawIndexed 对象过滤着色器替换、Chams 深度禁用穿透、External Overlay 透明覆盖窗口与 ImGui 集成菜单。
 
 # 透视/ESP 渲染技术
 
@@ -45835,7 +45835,7 @@ HRESULT __stdcall HookedPresent(IDXGISwapChain* swapChain, ...) {
 URL: https://ling71671.github.io/open-reverselab/kb/general/cheating/04-anti-cheat-bypass/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/cheating/04-anti-cheat-bypass.md
 
-> >
+> 系统分析 EAC/BattlEye/Vanguard/Ricochet 四套商业反作弊架构：ObRegisterCallbacks 绕过、Thread Hiding、Manual Map 注入、Direct Syscall、ETW Patching 及 VGK.sys VTL1 保护绕过思路，覆盖用户态到硬件级对抗。
 
 # 反作弊系统绕过
 
@@ -46230,7 +46230,7 @@ DWORD GetSyscallNumber(const char* name) {
 URL: https://ling71671.github.io/open-reverselab/kb/general/cheating/05-speedhack-time-manipulation/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/cheating/05-speedhack-time-manipulation.md
 
-> >
+> 覆盖多时间源 Hook 实现游戏加速：GetTickCount/QueryPerformanceCounter/RDTSC/timeGetTime 协同插值、Unity Time.timeScale 修改、Unreal TimeDilation 劫持及服务器端多源交叉校验绕过与 Tick 操纵回滚攻击。
 
 # 加速/时间操控
 
@@ -46646,7 +46646,7 @@ public:
 URL: https://ling71671.github.io/open-reverselab/kb/general/cheating/06-anti-cheat-detection-mechanisms/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/cheating/06-anti-cheat-detection-mechanisms.md
 
-> >
+> 从检测者视角系统分析现代反作弊：启动信任链、用户态/内核态采集面、内存与完整性校验、句柄/线程/调用链取证、遥测与服务端行为/ML 检测，以及 EAC/BattlEye/Vanguard/Ricochet/移动端 AC 的实现差异和逆向验证方法。
 
 # 反作弊与检测机制分析
 
@@ -47014,7 +47014,7 @@ ML 检测不是单一特征，而是把大量事件组合成特征向量：
 URL: https://ling71671.github.io/open-reverselab/kb/general/crypto/01-algorithm-identification/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/crypto/01-algorithm-identification.md
 
-> >
+> 系统性的算法盲识别方法论，覆盖 S-box 指纹数据库匹配、魔数识别、滑动窗口熵分析、ECB/CBC/CTR 操作模式检测、Kasiski 检验与重合指数分析，实现从原始字节反推密码学实现。
 
 # 算法盲识别：从字节特征反推加密/哈希/压缩算法
 
@@ -47382,7 +47382,7 @@ COMPRESSION_HEURISTIC = {
 URL: https://ling71671.github.io/open-reverselab/kb/general/crypto/02-custom-obfuscation-reverse/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/crypto/02-custom-obfuscation-reverse.md
 
-> >
+> 覆盖黑盒到白盒四层方法论：XOR 模式自动探测、Frida 动态插桩拦截、白盒 AES 查找表检测、angr 符号执行约束求解及 Z3 密钥恢复，适用于魔法改加密、游戏保护与 DRM 白盒密码分析。
 
 # 自定义混淆/加密还原方法论
 
@@ -47764,7 +47764,7 @@ function dump_sbox_from_memory(sboxAddr, sboxSize, label) {
 URL: https://ling71671.github.io/open-reverselab/kb/general/crypto/03-prng-randomness-cracking/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/crypto/03-prng-randomness-cracking.md
 
-> >
+> 覆盖 LCG 参数恢复、MT19937 624 输出状态克隆、V8 XorShift128+ 破解、Java Random 种子爆破、PHP mt_rand 种子恢复及 ECDSA nonce 重用私钥泄露攻击，含完整 Python 实现与标准库参数速查。
 
 # 伪随机数生成器(PRNG)破解 — 从输出恢复内部状态与种子
 
@@ -48179,7 +48179,7 @@ def v8_double_to_state_value(d: float) -> int:
 URL: https://ling71671.github.io/open-reverselab/kb/general/methodology/01-reverse-checklist-first-30-min/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/methodology/01-reverse-checklist-first-30-min.md
 
-> >
+> 分钟级结构化样本初筛清单：哈希与文件类型确认、壳/混淆检测、节区与导入表分析、入口点与 Main 函数定位、加密/网络/反调试关键函数识别，最终产出动态分析断点计划与完整初筛笔记。
 
 # 拿到样本的前30分钟清单
 
@@ -48628,7 +48628,7 @@ strings suspicious.exe | head -100
 URL: https://ling71671.github.io/open-reverselab/kb/general/methodology/02-toolchain-decision-tree/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/methodology/02-toolchain-decision-tree.md
 
-> >
+> 基于输入信号的完整工具链路由决策树：文件类型路由、壳/混淆分类决策、加密通信路线选择、反调试绕过策略及 MCP 工具集成全景图，含快速/未知/加密 Stub 三套标准分析路径模板。
 
 # 按信号选工具决策树
 
@@ -49007,7 +49007,7 @@ Obfuscation 类型:
 URL: https://ling71671.github.io/open-reverselab/kb/general/protocol/01-unknown-protocol-reverse/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/protocol/01-unknown-protocol-reverse.md
 
-> >
+> 四阶段协议逆向方法论：基于熵定界的消息切分、字段类型统计推断与 CRC 逆向工程、请求-回复语义依赖映射、状态机转换图推断及结构感知模糊测试，从原始字节流到完整协议规范。
 
 # 未知协议逆向方法论
 
@@ -49377,7 +49377,7 @@ def try_crc_reversing(checksum_bytes: bytes, data: bytes, crc_width: int = 16) -
 URL: https://ling71671.github.io/open-reverselab/kb/general/protocol/02-protobuf-flatbuffers-reverse/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/protocol/02-protobuf-flatbuffers-reverse.md
 
-> >
+> 从 Protobuf wire type 位级解码到 FlatBuffers vtable 结构扫描，覆盖 varint/ZigZag/Fixed 类型推断、.proto 骨架生成、gRPC 反射服务发现及 blackboxprotobuf 自动化工具链，实现零 schema 条件下的完整协议还原。
 
 # Protobuf / FlatBuffers 无 Schema 逆向
 
@@ -49764,7 +49764,7 @@ def print_protobuf_tree(fields: List[dict], indent: int = 0) -> str:
 URL: https://ling71671.github.io/open-reverselab/kb/windows/notepadpp-config-injection/
 Source: https://github.com/LING71671/open-reverselab/blob/main/kb/windows/techniques/notepadpp-config-injection.md
 
-> >
+> Notepad++ v8.9.6及之前版本的config.xml中commandLineInterpreter字段未做白名单校验，攻击者可通过直接写入、恶意.lnk、云同步投毒或社工打包等方式污染配置文件，在受害者执行菜单操作时实现任意程序执行。
 
 # Notepad++ config.xml 命令注入（CVE-2026-48778）
 

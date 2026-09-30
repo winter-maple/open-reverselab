@@ -8,19 +8,19 @@ interface ToolMonitorDrawerProps {
 export function ToolMonitorDrawer({ isOpen, onClose }: ToolMonitorDrawerProps) {
   if (!isOpen) return null;
 
+  // 与仓库 .mcp.json 保持一致：实际只有 reverse_lab_tools 一个 server（109 个工具）。
+  // 旧实现列出 4 个不存在的 server（pe-reverse / apk-reverse / …）且工具数合计恰好
+  // 凑成 109，看起来像真实分端口，实际是虚构数据。
   const mcpServers = [
-    { name: "pe-reverse", status: "ready", tools: 32, label: "Windows PE" },
-    { name: "apk-reverse", status: "ready", tools: 28, label: "Android APK" },
-    { name: "ctf-website", status: "ready", tools: 34, label: "Web CTF" },
-    { name: "general", status: "ready", tools: 15, label: "Crypto / Firmware" },
+    { name: "reverse_lab_tools", status: "ready", tools: 109, label: "ReverseLab 工具集" },
   ];
 
   const hostBinaries = [
-    { name: "Ghidra Headless", path: "tools/ghidra/support/analyzeHeadless.bat" },
-    { name: "Frida CLI / Server", path: "frida (16.2.1)" },
-    { name: "x64dbg", path: "tools/x64dbg/x64dbg.exe" },
-    { name: "Python 3", path: "A:\\DevEnv\\SDKs\\Miniconda\\python.exe" },
-    { name: "DiE", path: "tools/die/diec.exe" },
+    { name: "Ghidra Headless", path: "tools/common/ghidra_*/support/analyzeHeadless" },
+    { name: "Frida CLI / Server", path: "python_re_tool_status → frida" },
+    { name: "x64dbg", path: "tools/windows/x64dbg/" },
+    { name: "Python 3", path: "由 MCP config.py 自动发现" },
+    { name: "DiE", path: "tools/windows/die/" },
   ];
 
   return (

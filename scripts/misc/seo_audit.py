@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,6 +120,73 @@ def check_sitemap_coverage() -> list[str]:
     return failures
 
 
+def check_kb_counts() -> list[str]:
+    """docs/kb 手写页里的板块篇数/分类数必须与真实 KB 一致。
+
+    这些 HTML 页面是手写的、没有生成器也没有 CI 门禁，篇数会随 KB 增长而漂移
+    （pe-reverse 曾长期标"9 分类 24 篇"而实际是 10 分类 31 篇）。
+    """
+    failures = []
+    for board in ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows"):
+        board_dir = ROOT / "kb" / board / "techniques"
+        if not board_dir.exists():
+            continue
+        articles = [
+            p
+            for p in board_dir.rglob("*.md")
+            if p.name.lower() != "readme.md" and p.name != "attack-network.md"
+        ]
+        # windows 板块没有二级分类目录，只有顶层文章
+        categories = [d for d in board_dir.iterdir() if d.is_dir() and any(d.rglob("*.md"))]
+        article_count = len(articles)
+        category_count = len(categories)
+        # 分类数为 0 表示该板块是"平铺"结构（文章直接在 techniques/ 下），
+        # "N 分类" 的表述对它不适用——跳过分类校验，只校验篇数。
+        check_categories = category_count > 0
+
+        # 板块自己的页面：校验全部 "N 分类 · M 篇"
+        board_page = DOCS / "kb" / board / "index.html"
+        if board_page.exists():
+            html = board_page.read_text(encoding="utf-8", errors="replace")
+            for match in re.finditer(r"(\d+)\s*分类\s*·\s*(\d+)\s*篇", html):
+                claimed_cat, claimed_art = int(match.group(1)), int(match.group(2))
+                if claimed_art != article_count:
+                    failures.append(
+                        f"kb-count-mismatch: docs/kb/{board}/index.html "
+                        f"声称 {claimed_art} 篇，实际 {article_count} 篇"
+                    )
+                if check_categories and claimed_cat != category_count:
+                    failures.append(
+                        f"kb-category-mismatch: docs/kb/{board}/index.html "
+                        f"声称 {claimed_cat} 分类，实际 {category_count} 分类"
+                    )
+
+        # 总览页：按 <a href="<board>/index.html" ...> 卡片块精确切分
+        overview = DOCS / "kb" / "index.html"
+        if overview.exists():
+            html = overview.read_text(encoding="utf-8", errors="replace")
+            card_re = re.compile(
+                r'<a href="' + re.escape(board) + r'/index\.html"[^>]*>.*?</a>',
+                re.S,
+            )
+            for card in card_re.finditer(html):
+                stat = re.search(r"(\d+)\s*分类\s*·\s*(\d+)\s*篇", card.group(0))
+                if not stat:
+                    continue
+                claimed_cat, claimed_art = int(stat.group(1)), int(stat.group(2))
+                if claimed_art != article_count:
+                    failures.append(
+                        f"kb-count-mismatch: docs/kb/index.html "
+                        f"{board} 声称 {claimed_art} 篇，实际 {article_count} 篇"
+                    )
+                if check_categories and claimed_cat != category_count:
+                    failures.append(
+                        f"kb-category-mismatch: docs/kb/index.html "
+                        f"{board} 声称 {claimed_cat} 分类，实际 {category_count} 分类"
+                    )
+    return failures
+
+
 def check_robots() -> list[str]:
     """检查 robots.txt。"""
     robots = DOCS / "robots.txt"
@@ -145,6 +213,7 @@ def main() -> int:
         "pages": check_docs_pages(),
         "meta_tags": check_meta_tags(),
         "sitemap": check_sitemap_coverage(),
+        "kb_counts": check_kb_counts(),
         "robots": check_robots(),
     }
 

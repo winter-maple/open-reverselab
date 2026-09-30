@@ -45,7 +45,7 @@ graph TD
 
     subgraph Host ["基础设施与工具链 (Infrastructure / Host)"]
         TAURI[Tauri v2 本地管道]
-        MCP[4 大 MCP 服务 pe/apk/ctf/general]
+        MCP[reverse_lab_tools MCP（109 工具）]
         TOOLS[Ghidra / Frida / x64dbg / Python]
         KB[kb/ 191 篇攻击网与技术规范]
     end
@@ -79,7 +79,7 @@ graph TD
   * 提供 `info`、`tool`、`evidence`、`warn`、`error` 五大结构化日志通道。
   * 工具调用强制记录 `command` 与 `durationMs`。
 * **`diagnosticService.ts`**：
-  * 纯业务探针，负责检测 Python、Ghidra、Frida、x64dbg、DiE 及 4 大 MCP 服务的连通性。
+  * 纯业务探针，负责检测 Python、Ghidra、Frida、x64dbg、DiE 及 reverse_lab_tools MCP 服务的连通性。
 
 ### 3.3 核心引擎层 (`src/engine/`)
 * **`harnessGraph.ts`**：

@@ -36,32 +36,11 @@ const DEFAULT_DIAGNOSTICS: DiagnosticItem[] = [
     detail: "tools/x64dbg/x64dbg.exe 符号与断点插件就绪",
   },
   {
-    id: "diag-mcp-pe",
+    id: "diag-mcp",
     category: "mcp",
-    name: "PE-Reverse MCP 服务",
+    name: "reverse_lab_tools MCP 服务",
     status: "pass",
-    detail: "32 tools · 注入检测 / 壳分析 / 导入导出表解析",
-  },
-  {
-    id: "diag-mcp-apk",
-    category: "mcp",
-    name: "APK-Reverse MCP 服务",
-    status: "pass",
-    detail: "28 tools · Dex 反编译 / Frida hook 模版生成",
-  },
-  {
-    id: "diag-mcp-ctf",
-    category: "mcp",
-    name: "CTF-Website MCP 服务",
-    status: "pass",
-    detail: "34 tools · JWT / SQLi / SSRF 攻击网自动查表",
-  },
-  {
-    id: "diag-mcp-gen",
-    category: "mcp",
-    name: "General-Reverse MCP 服务",
-    status: "pass",
-    detail: "15 tools · 密码算法还原 / TEA / XOR / 固件分析",
+    detail: "109 tools · 覆盖 PE/APK/CTF/Crypto 全板块（见仓库 .mcp.json）",
   },
   {
     id: "diag-sample",
@@ -120,7 +99,7 @@ export function DiagnosticsPanel({ currentTarget }: DiagnosticsPanelProps) {
             <span>全域诊断中心 (Diagnostics)</span>
           </h2>
           <p className="text-xs font-mono text-zinc-500 mt-0.5">
-            逆向工具链、4 大 MCP 拓扑及分析样本健康自检
+            逆向工具链、MCP 服务及分析样本健康自检
           </p>
         </div>
 

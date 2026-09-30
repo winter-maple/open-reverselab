@@ -104,7 +104,7 @@ kb/                                180+ 篇文章，5 大板块
 
 ### 给真人用户
 
-**Windows（首次运行推荐）** —— 双击仓库根目录的 `START_HERE.bat`（或 `START_HERE.cmd`）。它会自动检查 Python、`uv`、Git、`reverse_lab_tools` MCP，真实调用 MCP 核心工具，并写入 `reports/misc/first-run-report.json` 与 `reports/misc/mcp-smoke-report.json`。
+**Windows（首次运行推荐）** —— 双击仓库根目录的 `START_HERE.bat`。它会自动检查 Python、`uv`、Git、`reverse_lab_tools` MCP，真实调用 MCP 核心工具，并写入 `reports/misc/first-run-report.json` 与 `reports/misc/mcp-smoke-report.json`。
 
 **macOS / Linux** —— 在仓库根目录运行 `./START_HERE.sh`。它做同样的首次检查，并使用 `tools/bin/` 下的 POSIX shell wrapper；Windows 专属的 GUI / PE 工具会被跳过或明确标注。
 
