@@ -31,45 +31,61 @@ pnpm build
 
 ## 2. 如何接入新逆向工具或 MCP
 
-所有逆向工具均按照 **契约优先 (Contract First)** 接入：
+所有逆向工具均按照 **契约优先 (Contract First)** 接入。MCP 工具通过 Tauri 桥
+（`src-tauri/src/mcp.rs` → `mcp_call_tool` 命令）调用，前端只消费解析后的 JSON。
 
-### 步骤 1：在 `src/core/types.ts` 定义数据模型
-如果工具产生特殊的证据结构，在 `GraphStep.evidence` 中声明类型。
+### 步骤 1：确认工具已在 MCP 服务端注册
+```bash
+cd tools/skills/mcp/ReverseLabToolsMCP
+uv run python -c "import reverse_lab_tools_mcp as m; print([t.name for t in m.mcp._tool_manager.list_tools()][:5])"
+```
+服务端在 `reverse_lab_tools_mcp.py` 里以 `@mcp.tool()` 注册；新增工具后 README
+的工具表由 `tests/test_kb_router.py` 的双向断言守着（不得引用未注册的名字）。
 
 ### 步骤 2：在 `src/engine/harnessGraph.ts` 注册状态节点
-在 LangGraph 状态机中新增分析节点：
+节点的证据**必须来自工具返回值**。外部 payload 一律按 `unknown` 收，再用文件里的
+`obj()` / `arr()` / `str()` / `num()` 窄化读取——不要写 `any`，也不要假设平铺字段：
 
 ```typescript
 const decompileNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
-  const step: GraphStep = {
-    id: `node-${Date.now()}`,
-    parentId: state.steps[state.steps.length - 1]?.id || null,
-    agentId: "sub-ghidra",
-    title: "Ghidra Headless 伪代码反编译",
-    status: "running",
-    detail: "执行 ghidra_headless_analyze 脚本...",
-    kbRef: "kb/pe-reverse/techniques/01-static/01-ghidra-decompile.md",
-    timestamp: Date.now(),
-  };
-  emit(step);
+  const step = startStep("sub-ghidra", "Ghidra 反编译", "调用 ghidra_summary_call_focus...",
+                         "kb/pe-reverse/techniques/03-static-analysis/01-struct-reconstruction.md", parentId);
 
-  // 调度工具并记录日志
-  logger.tool("sub-ghidra", "analyzeHeadless.bat ...", 1200);
+  let evidence: Record<string, unknown> = {};
+  let status: GraphStep["status"] = "done";
+  let detail = "";
+  try {
+    const focus = obj(await mcpService.callTool("ghidra_summary_call_focus", { summary_path: "" }, 120));
+    evidence = { items: arr(focus.items).slice(0, 10) };
+    detail = `候选函数 ${arr(focus.items).length} 个`;
+  } catch (err) {
+    status = "failed";
+    detail = `调用失败: ${String(err)}`;
+  }
 
-  // 回填执行证据
-  const doneStep: GraphStep = {
-    ...step,
-    status: "done",
-    evidence: { decompilerOutput: "void check_license() { ... }" },
-  };
+  const doneStep: GraphStep = { ...step, status, detail, evidence };
   emit(doneStep);
-
   return { steps: [...state.steps, doneStep] };
 };
 
-// 将节点挂入图
 graph.addNode("decompile", decompileNode);
 graph.addEdge("kbRouting", "decompile");
+```
+
+要点：
+- **失败即 `failed`**：节点不得在工具报错时伪装成 `done`。
+- **证据即事实**：`detail` 里的数字、路径、哈希都必须来自返回值；LLM 只做归纳。
+- **flag 只能来自证据**：见 `harvestFlags()`——只在已采集数据里正则匹配，不生成。
+
+### 步骤 3：新增 Tauri 命令（仅当需要服务端新能力时）
+`src-tauri/src/mcp.rs` 已有通用 `call_tool`；只有当需要新的传输层语义
+（如长驻订阅、资源读取）时才加命令，并在 `lib.rs` 的
+`invoke_handler!` 里注册。命令一律在 `spawn_blocking` 中跑，避免阻塞 UI 线程。
+
+### 步骤 4：验证
+```bash
+cd desktop && pnpm tsc --noEmit && pnpm build
+cd src-tauri && cargo test && cargo test --lib -- --ignored mcp_live   # 真实握手 + 调用
 ```
 
 ---

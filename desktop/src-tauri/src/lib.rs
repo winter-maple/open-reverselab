@@ -1,14 +1,232 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+//! Tauri backend for the ReverseLab desktop harness.
+//!
+//! The frontend talks to the bundled `reverse_lab_tools` MCP server through the
+//! commands below. The MCP session is a long-lived child process held in
+//! `McpState`; every command that touches it runs on the blocking pool so the
+//! UI thread never stalls on the server's I/O.
+
+mod mcp;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tauri::State;
+
+/// Shared backend state. `client` is `None` until `mcp_connect` succeeds.
+struct McpState {
+    client: Mutex<Option<mcp::McpClient>>,
+    repo_root: Mutex<Option<PathBuf>>,
+    last_error: Mutex<String>,
+}
+
+impl McpState {
+    fn new() -> Self {
+        McpState {
+            client: Mutex::new(None),
+            repo_root: Mutex::new(None),
+            last_error: Mutex::new(String::new()),
+        }
+    }
+}
+
+/// Status payload shared by `mcp_status` and `mcp_connect`.
+fn status_payload(state: &McpState) -> Value {
+    let repo_root = state
+        .repo_root
+        .lock()
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let guard = state.client.lock();
+    match guard.as_ref() {
+        Some(client) => {
+            let status = client.status();
+            json!({
+                "connected": true,
+                "phase": status.phase,
+                "tool_count": status.tool_count,
+                "server_name": status.server_name,
+                "server_version": status.server_version,
+                "error": status.error,
+                "repo_root": repo_root,
+            })
+        }
+        None => json!({
+            "connected": false,
+            "phase": "idle",
+            "tool_count": 0,
+            "server_name": "",
+            "server_version": "",
+            "error": state.last_error.lock().clone(),
+            "repo_root": repo_root,
+        }),
+    }
+}
+
+/// Return the current MCP connection status without touching the server.
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn mcp_status(state: State<'_, Arc<McpState>>) -> Value {
+    status_payload(&state)
+}
+
+/// Locate the open-reverselab checkout without spawning the server.
+#[tauri::command]
+fn mcp_repo_root() -> Value {
+    match mcp::discover_repo_root() {
+        Ok(root) => json!({"ok": true, "repo_root": root.to_string_lossy()}),
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+/// Spawn the MCP server and complete the handshake. Idempotent: an existing
+/// healthy session is reused.
+#[tauri::command]
+async fn mcp_connect(state: State<'_, Arc<McpState>>) -> Result<Value, String> {
+    let st = state.inner().clone();
+
+    // Fast path: already connected and healthy.
+    if st.client.lock().as_ref().map(|c| c.status().phase) == Some(mcp::Phase::Ready) {
+        return Ok(status_payload(&st));
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = mcp::discover_repo_root()?;
+        *st.repo_root.lock() = Some(root.clone());
+
+        // Drop any stale client before reconnecting.
+        *st.client.lock() = None;
+
+        match mcp::McpClient::connect(&root) {
+            Ok(client) => {
+                *st.client.lock() = Some(client);
+                st.last_error.lock().clear();
+                Ok(status_payload(&st))
+            }
+            Err(e) => {
+                *st.last_error.lock() = e.clone();
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("mcp_connect task failed: {e}"))?
+}
+
+/// Drop the MCP session (kills the child process).
+#[tauri::command]
+fn mcp_disconnect(state: State<'_, Arc<McpState>>) -> Value {
+    *state.client.lock() = None;
+    status_payload(&state)
+}
+
+#[derive(Debug, Deserialize)]
+struct ToolCallArgs {
+    name: String,
+    #[serde(default)]
+    arguments: Option<Value>,
+    #[serde(default)]
+    timeout_secs: Option<u64>,
+}
+
+/// Invoke an MCP tool. Connects on demand so callers never have to sequence
+/// `mcp_connect` first.
+#[tauri::command]
+async fn mcp_call_tool(
+    state: State<'_, Arc<McpState>>,
+    name: String,
+    arguments: Option<Value>,
+    timeout_secs: Option<u64>,
+) -> Result<Value, String> {
+    let st = state.inner().clone();
+    let call = ToolCallArgs {
+        name,
+        arguments,
+        timeout_secs,
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_connected(&st)?;
+        let timeout = Duration::from_secs(call.timeout_secs.unwrap_or(120));
+        let mut guard = st.client.lock();
+        let client = guard.as_mut().ok_or("MCP client unavailable")?;
+        client.call_tool(&call.name, call.arguments.unwrap_or_else(|| json!({})), timeout)
+    })
+    .await
+    .map_err(|e| format!("mcp_call_tool task failed: {e}"))?
+}
+
+/// Hash a file through the MCP server. Used by the diagnostics panel so the
+/// sample check reflects real data instead of a hardcoded string.
+#[tauri::command]
+async fn mcp_file_fingerprint(
+    state: State<'_, Arc<McpState>>,
+    path: String,
+) -> Result<Value, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_connected(&st)?;
+        let mut guard = st.client.lock();
+        let client = guard.as_mut().ok_or("MCP client unavailable")?;
+        client.file_fingerprint(&path)
+    })
+    .await
+    .map_err(|e| format!("mcp_file_fingerprint task failed: {e}"))?
+}
+
+/// List tool names registered on the live server.
+#[tauri::command]
+async fn mcp_tool_names(state: State<'_, Arc<McpState>>) -> Result<Vec<String>, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_connected(&st)?;
+        let mut guard = st.client.lock();
+        let client = guard.as_mut().ok_or("MCP client unavailable")?;
+        client.tool_names()
+    })
+    .await
+    .map_err(|e| format!("mcp_tool_names task failed: {e}"))?
+}
+
+/// Connect if there is no ready session. Runs inside the blocking pool.
+fn ensure_connected(st: &Arc<McpState>) -> Result<(), String> {
+    if st.client.lock().as_ref().map(|c| c.status().phase) == Some(mcp::Phase::Ready) {
+        return Ok(());
+    }
+    let root = mcp::discover_repo_root()?;
+    *st.repo_root.lock() = Some(root.clone());
+    *st.client.lock() = None;
+    match mcp::McpClient::connect(&root) {
+        Ok(client) => {
+            *st.client.lock() = Some(client);
+            st.last_error.lock().clear();
+            Ok(())
+        }
+        Err(e) => {
+            *st.last_error.lock() = e.clone();
+            Err(e)
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .manage(Arc::new(McpState::new()))
+        .invoke_handler(tauri::generate_handler![
+            mcp_status,
+            mcp_repo_root,
+            mcp_connect,
+            mcp_disconnect,
+            mcp_call_tool,
+            mcp_file_fingerprint,
+            mcp_tool_names,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

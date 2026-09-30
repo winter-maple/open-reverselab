@@ -4,12 +4,12 @@ ReverseLab Desktop 是专为 `open-reverseLab` 打造的现代化、低耦合 AI
 
 基于 **TypeScript + Tauri v2 + React 19 + LangGraph.js + @xyflow/react** 构建。
 
-> **当前状态：UI / 架构演示（demo harness）。**
-> `src/engine/harnessGraph.ts` 的三个节点目前返回的是硬编码演示数据（示例 triage 特征、
-> 示例偏移与脚本），尚未调用 MCP 工具链；`src-tauri/` 只注册了模板自带的 `greet` 命令，
-> 没有 Tauri ↔ MCP 的 IPC 桥。诊断面板中的工具链条目为静态示例状态，仅 LLM 网关
-> （`llmService.checkHealth()`）是真实探测。把 harness 接入 `reverse_lab_tools` MCP 是
-> 后续工作——见 `DEV_GUIDE.md` 的"如何接入新逆向工具或 MCP"。
+> **MCP 集成已落地。** 三个 harness 节点（初筛 / 攻击网路由 / 深度分析）通过
+> `src-tauri/src/mcp.rs` 的 JSON-RPC stdio 客户端真实调用 `reverse_lab_tools`
+> 服务：`hash_file`、`http_probe`、`kb_router`、`kb_read_file`、`triage_pe`。
+> 诊断面板与工具抽屉读取服务器的实时状态；KB 导航由
+> `scripts/misc/gen_desktop_kb_catalog.py` 从 `kb/` 生成（CI 有 freshness 门禁）。
+> LLM 只负责在**已采集证据**之上做归纳，不再产生任何模拟数据。
 
 ---
 

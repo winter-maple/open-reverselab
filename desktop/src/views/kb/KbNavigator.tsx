@@ -1,214 +1,162 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { BookOpen, FileCode, Search, ExternalLink, ChevronRight } from "lucide-react";
-import { useI18n } from "../../core";
+import { useI18n, KB_CATALOG, KbCatalogEntry } from "../../core";
 
 interface KbNavigatorProps {
   onSelectTechnique?: (ref: string) => void;
 }
 
-interface TechniqueMeta {
-  id: string;
-  board: "pe-reverse" | "apk-reverse" | "ctf-website" | "general";
-  titleZh: string;
-  titleEn: string;
-  category: string;
-  signals: string[];
-  mcpTool: string;
-  docPath: string;
-}
+const BOARD_LABELS: Record<string, { zh: string; en: string }> = {
+  "ctf-website": { zh: "CTF / Web", en: "CTF / Web" },
+  "apk-reverse": { zh: "APK / Android", en: "APK / Android" },
+  "pe-reverse": { zh: "PE / Windows", en: "PE / Windows" },
+  general: { zh: "General 通用", en: "General" },
+  windows: { zh: "Windows 专项", en: "Windows" },
+};
 
+/**
+ * Knowledge base navigator.
+ *
+ * Reads `KB_CATALOG`, generated from the real `kb/` tree by
+ * `scripts/misc/gen_desktop_kb_catalog.py` — the previous hand-written list had
+ * drifted onto paths that no longer existed.
+ */
 export function KbNavigator({ onSelectTechnique }: KbNavigatorProps) {
   const { t, locale } = useI18n();
   const [selectedBoard, setSelectedBoard] = useState<string>("all");
   const [search, setSearch] = useState<string>("");
 
-  const techniques: TechniqueMeta[] = [
-    {
-      id: "pe-triage",
-      board: "pe-reverse",
-      titleZh: "PE 初筛与加壳研判",
-      titleEn: "PE Triage & Packer Analysis",
-      category: "01-triage",
-      signals: ["UPX", "Entropy", "Overlay"],
-      mcpTool: "triage_pe / die_scan",
-      docPath: "kb/pe-reverse/techniques/01-triage/01-aob-signature-scan.md",
-    },
-    {
-      id: "pe-antidebug",
-      board: "pe-reverse",
-      titleZh: "反调试与反虚拟机绕过",
-      titleEn: "Anti-Debug & Anti-VM Bypass",
-      category: "04-dynamic-analysis",
-      signals: ["IsDebuggerPresent", "NtGlobalFlag"],
-      mcpTool: "patch_pe / x64dbg_scaffold",
-      docPath: "kb/pe-reverse/techniques/04-dynamic-analysis/05-anti-debug-bypass.md",
-    },
-    {
-      id: "pe-ghidra",
-      board: "pe-reverse",
-      titleZh: "Ghidra 符号与交叉引用反编译",
-      titleEn: "Ghidra Headless Decompilation",
-      category: "03-static-analysis",
-      signals: ["WinMain", "Xrefs", "ImportTable"],
-      mcpTool: "ghidra_headless_analyze",
-      docPath: "kb/pe-reverse/techniques/03-static-analysis/01-struct-reconstruction.md",
-    },
-    {
-      id: "apk-unpack",
-      board: "apk-reverse",
-      titleZh: "Android 脱壳与内存转储",
-      titleEn: "Android Dex Unpack & Memory Dump",
-      category: "07-packer",
-      signals: ["SecShell", "Legu", "Bangcle"],
-      mcpTool: "android_crypto_unpack_recipe",
-      docPath: "kb/apk-reverse/techniques/07-packer/03-vmp-dex2c-detection.md",
-    },
-    {
-      id: "apk-frida",
-      board: "apk-reverse",
-      titleZh: "Frida 动态插桩与 Hook",
-      titleEn: "Frida Dynamic Instrumentation & Hook",
-      category: "06-dynamic",
-      signals: ["JNI_OnLoad", "Java.use", "Interceptor"],
-      mcpTool: "android_http_observation_recipe",
-      docPath: "kb/apk-reverse/techniques/06-dynamic/01-memory-rw-hook.md",
-    },
-    {
-      id: "ctf-jwt",
-      board: "ctf-website",
-      titleZh: "JWT 密钥爆破与算法混淆",
-      titleEn: "JWT Token Cracking & Algorithm Confusion",
-      category: "02-auth/jwt",
-      signals: ["NoneAlgorithm", "WeakSecret", "JKU"],
-      mcpTool: "jwt_tool / ctf_autopilot",
-      docPath: "kb/ctf-website/techniques/02-auth/jwt/01-alg-none.md",
-    },
-    {
-      id: "gen-crypto",
-      board: "general",
-      titleZh: "对称加解密与哈希算法还原",
-      titleEn: "Symmetric Crypto & Hash Reconstruction",
-      category: "crypto",
-      signals: ["TEA", "XOR", "CRC32", "RC4"],
-      mcpTool: "solve_crypto_from_evidence",
-      docPath: "kb/general/techniques/crypto/01-algorithm-identification.md",
-    },
-  ];
+  const boards = useMemo(
+    () => [
+      { id: "all", label: t.kb.all },
+      ...Object.keys(KB_CATALOG.boards)
+        .filter((id) => KB_CATALOG.boards[id].length > 0)
+        .map((id) => ({ id, label: BOARD_LABELS[id]?.[locale] ?? id })),
+    ],
+    [t.kb.all, locale]
+  );
 
-  const boards = [
-    { id: "all", label: t.kb.all },
-    { id: "pe-reverse", label: "PE" },
-    { id: "apk-reverse", label: "APK" },
-    { id: "ctf-website", label: "CTF" },
-    { id: "general", label: "General" },
-  ];
+  const allEntries = useMemo<KbCatalogEntry[]>(
+    () => Object.values(KB_CATALOG.boards).flat(),
+    []
+  );
 
-  const filtered = techniques.filter((item) => {
-    const matchBoard = selectedBoard === "all" || item.board === selectedBoard;
-    const title = locale === "zh" ? item.titleZh : item.titleEn;
-    const matchSearch =
-      !search.trim() ||
-      title.toLowerCase().includes(search.toLowerCase()) ||
-      item.signals.some((s) => s.toLowerCase().includes(search.toLowerCase())) ||
-      item.mcpTool.toLowerCase().includes(search.toLowerCase());
-    return matchBoard && matchSearch;
-  });
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allEntries
+      .filter((item) => selectedBoard === "all" || item.board === selectedBoard)
+      .filter((item) => {
+        if (!q) return true;
+        const haystack = [
+          item.title,
+          item.titleEn,
+          item.id,
+          item.category,
+          item.summary,
+          ...item.signals,
+        ]
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(q);
+      })
+      .sort((a, b) => b.priority - a.priority);
+  }, [allEntries, selectedBoard, search]);
 
   return (
-    <div className="w-full h-full p-6 flex flex-col gap-4 font-sans select-none overflow-y-auto">
-      {/* Top Header */}
-      <div className="flex items-center justify-between pb-3 border-b border-zinc-900">
-        <div className="flex items-center gap-2">
-          <BookOpen className="w-4 h-4 text-zinc-400" />
-          <h2 className="text-sm font-semibold tracking-wide text-zinc-100">{t.kb.title}</h2>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-mono text-zinc-500">
-            {filtered.length} / {techniques.length}
+    <div className="w-full h-full p-6 flex flex-col gap-4 font-sans select-none overflow-hidden">
+      <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 text-xs font-mono text-zinc-400 uppercase tracking-wider">
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>Knowledge Base</span>
+          <span className="text-zinc-600">
+            {KB_CATALOG.total} entries · {allEntries.length} indexed
           </span>
         </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="flex items-center gap-3">
-        <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="flex-1" />
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
-            type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={t.kb.searchPlaceholder}
-            className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 placeholder-zinc-600 font-mono focus:outline-none focus:border-zinc-700"
+            placeholder="搜索技术 / 信号…"
+            className="pl-8 pr-3 py-1.5 w-64 rounded-lg bg-zinc-950/80 border border-zinc-800 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-700"
           />
-        </div>
-
-        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-zinc-950 border border-zinc-900">
-          {boards.map((b) => (
-            <button
-              key={b.id}
-              onClick={() => setSelectedBoard(b.id)}
-              className={`px-2.5 py-1 rounded text-xs font-mono transition cursor-pointer ${
-                selectedBoard === b.id ? "bg-zinc-800 text-zinc-100" : "text-zinc-500 hover:text-zinc-300"
-              }`}
-            >
-              {b.label}
-            </button>
-          ))}
         </div>
       </div>
 
-      {/* Technique Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
-        {filtered.map((item) => {
-          const title = locale === "zh" ? item.titleZh : item.titleEn;
-          return (
-            <div
-              key={item.id}
-              onClick={() => onSelectTechnique?.(item.docPath)}
-              className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-900 hover:border-zinc-800 transition flex flex-col justify-between gap-3 group cursor-pointer"
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
-                    {item.board}
-                  </span>
-                  <span className="text-[10px] font-mono text-zinc-600 flex items-center gap-1">
-                    <span>{item.category}</span>
-                    <ChevronRight className="w-3 h-3 text-zinc-700 group-hover:text-zinc-400 transition" />
-                  </span>
-                </div>
+      <div className="flex flex-wrap gap-1.5">
+        {boards.map((b) => (
+          <button
+            key={b.id}
+            onClick={() => setSelectedBoard(b.id)}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-mono border transition cursor-pointer ${
+              selectedBoard === b.id
+                ? "bg-zinc-800 border-zinc-700 text-zinc-100"
+                : "bg-zinc-950/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            {b.label}
+          </button>
+        ))}
+      </div>
 
-                <div className="text-xs font-medium text-zinc-200 group-hover:text-white transition">
-                  {title}
+      <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+        {filtered.length === 0 && (
+          <div className="text-xs font-mono text-zinc-500 py-8 text-center">
+            无匹配条目{search ? `：“${search}”` : ""}
+          </div>
+        )}
+        {filtered.map((item) => (
+          <button
+            key={`${item.board}/${item.docPath}`}
+            onClick={() => onSelectTechnique?.(item.docPath)}
+            className="w-full text-left p-3 rounded-xl bg-[#121215] border border-zinc-800/80 hover:border-zinc-700 transition group cursor-pointer"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-mono text-zinc-500 uppercase">
+                    {BOARD_LABELS[item.board]?.[locale] ?? item.board}
+                  </span>
+                  {item.category && (
+                    <span className="text-[10px] font-mono text-zinc-600">{item.category}</span>
+                  )}
                 </div>
-
-                {/* Signals */}
-                <div className="flex flex-wrap gap-1 pt-1">
-                  {item.signals.map((sig, idx) => (
-                    <span
-                      key={idx}
-                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-900/90 text-zinc-400 border border-zinc-800/60"
-                    >
-                      {sig}
-                    </span>
-                  ))}
+                <div className="text-xs font-medium text-zinc-100 mt-1 truncate">
+                  {locale === "zh" ? item.title : item.titleEn || item.title}
                 </div>
+                {item.summary && (
+                  <div className="text-[10px] font-mono text-zinc-500 mt-1 line-clamp-2">
+                    {item.summary.slice(0, 140)}
+                  </div>
+                )}
+                {item.signals.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {item.signals.slice(0, 4).map((sig) => (
+                      <span
+                        key={sig}
+                        className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[9px] font-mono text-zinc-500"
+                      >
+                        {sig}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
-
-              {/* MCP Mapping Footer */}
-              <div className="flex items-center justify-between pt-2 border-t border-zinc-900 text-[11px] font-mono text-zinc-500">
-                <div className="flex items-center gap-1.5">
-                  <FileCode className="w-3 h-3 text-zinc-600" />
-                  <span className="text-zinc-400 truncate max-w-[200px]">{item.mcpTool}</span>
-                </div>
-                <div className="flex items-center gap-1 text-zinc-600 group-hover:text-zinc-400 transition">
-                  <ExternalLink className="w-3 h-3" />
-                  <span className="text-[10px]">{t.kb.techDoc}</span>
-                </div>
+              <div className="shrink-0 flex items-center gap-1 text-zinc-600 group-hover:text-zinc-400">
+                <FileCode className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5" />
               </div>
             </div>
-          );
-        })}
+          </button>
+        ))}
+      </div>
+
+      <div className="text-[10px] font-mono text-zinc-600 flex items-center gap-1.5">
+        <ExternalLink className="w-3 h-3" />
+        <span>
+          目录由 scripts/misc/gen_desktop_kb_catalog.py 从 kb/ 生成 · 点击条目在 Harness 中引用
+        </span>
       </div>
     </div>
   );

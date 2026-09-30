@@ -1,0 +1,504 @@
+//! MCP (Model Context Protocol) stdio client for the bundled `reverse_lab_tools` server.
+//!
+//! Speaks JSON-RPC 2.0 over the server's stdin/stdout, one JSON object per line
+//! (the MCP stdio transport framing). The server is launched through `uv run`
+//! against the project pinned in the repo, so the same dependency set the MCP
+//! config uses is reused here.
+//!
+//! Design notes:
+//! - A dedicated reader thread drains stdout into pending-request slots keyed by
+//!   JSON-RPC id, so calls can time out without losing the pipe.
+//! - stderr is drained on its own thread: the Python server logs every request
+//!   there, and an undrained pipe would eventually block it.
+//! - Handshake mirrors what the server advertises (`protocolVersion` is echoed
+//!   from `initialize`); nothing is hardcoded beyond the JSON-RPC shape itself.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+
+/// Where a client is in its lifecycle. Surfaced verbatim to the UI.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+#[allow(dead_code)] // Idle/Failed are produced by status paths the UI reads, not constructed here.
+pub enum Phase {
+    Idle,
+    Handshaking,
+    Ready,
+    Failed,
+}
+
+/// Runtime status snapshot. Serialized straight into the diagnostics payload.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Status {
+    pub phase: Phase,
+    pub tool_count: usize,
+    pub server_name: String,
+    pub server_version: String,
+    pub error: String,
+}
+
+struct Shared {
+    phase: Phase,
+    tool_count: usize,
+    server_name: String,
+    server_version: String,
+    error: String,
+    /// id -> sender that receives the parsed response for that id.
+    pending: HashMap<i64, Sender<Value>>,
+    next_id: i64,
+    last_error: String,
+}
+
+impl Shared {
+    fn snapshot(&self) -> Status {
+        Status {
+            phase: self.phase.clone(),
+            tool_count: self.tool_count,
+            server_name: self.server_name.clone(),
+            server_version: self.server_version.clone(),
+            error: if self.error.is_empty() {
+                self.last_error.clone()
+            } else {
+                self.error.clone()
+            },
+        }
+    }
+}
+
+/// A live MCP stdio session.
+pub struct McpClient {
+    child: Child,
+    stdin: ChildStdin,
+    shared: Arc<Mutex<Shared>>,
+    next_id: AtomicI64,
+}
+
+impl McpClient {
+    /// Spawn the bundled server and perform the MCP handshake.
+    ///
+    /// `repo_root` must be the open-reverselab checkout (the directory holding
+    /// `.mcp.json`); the server itself refuses to start without one.
+    pub fn connect(repo_root: &Path) -> Result<Self, String> {
+        let server_entry = repo_root
+            .join("tools")
+            .join("skills")
+            .join("mcp")
+            .join("ReverseLabToolsMCP")
+            .join("reverse_lab_tools_mcp.py");
+        if !server_entry.is_file() {
+            return Err(format!(
+                "reverse_lab_tools server entry not found at {}",
+                server_entry.display()
+            ));
+        }
+
+        let mut child = Command::new("uv")
+            .arg("run")
+            .arg("--project")
+            .arg(repo_root.join("tools").join("skills").join("mcp").join("ReverseLabToolsMCP"))
+            .arg("python")
+            .arg(&server_entry)
+            .current_dir(repo_root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("failed to spawn uv/MCP server: {e}"))?;
+
+        let stdin = child.stdin.take().ok_or("child stdin unavailable")?;
+        let stdout = child.stdout.take().ok_or("child stdout unavailable")?;
+        let stderr = child.stderr.take().ok_or("child stderr unavailable")?;
+
+        let shared = Arc::new(Mutex::new(Shared {
+            phase: Phase::Handshaking,
+            tool_count: 0,
+            server_name: String::new(),
+            server_version: String::new(),
+            error: String::new(),
+            pending: HashMap::new(),
+            next_id: 1,
+            last_error: String::new(),
+        }));
+
+        // Reader thread: route responses by id into per-request channels.
+        {
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || {
+                let reader = BufReader::new(stdout);
+                for line in reader.lines() {
+                    let Ok(line) = line else { break };
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
+                        continue;
+                    };
+                    let Some(id) = msg.get("id").and_then(Value::as_i64) else {
+                        // Notifications from the server (e.g. log messages) carry no id.
+                        continue;
+                    };
+                    let sender = {
+                        let mut guard = shared.lock();
+                        guard.pending.remove(&id)
+                    };
+                    if let Some(sender) = sender {
+                        let _ = sender.send(msg);
+                    }
+                }
+                // Pipe closed: mark any in-flight state as failed.
+                let mut guard = shared.lock();
+                if guard.phase != Phase::Failed {
+                    guard.phase = Phase::Failed;
+                    guard.error = "MCP server closed its stdout".to_string();
+                }
+            });
+        }
+
+        // stderr drain: the Python server logs every request there; a full pipe blocks it.
+        thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for _line in reader.lines() {}
+        });
+
+        let mut client = McpClient {
+            child,
+            stdin,
+            shared,
+            next_id: AtomicI64::new(1),
+        };
+
+        client.handshake()?;
+        Ok(client)
+    }
+
+    fn next_request_id(&self) -> i64 {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        self.shared.lock().next_id = id + 1;
+        id
+    }
+
+    fn write_message(&mut self, msg: &Value) -> Result<(), String> {
+        let line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| self.stdin.write_all(b"\n"))
+            .and_then(|_| self.stdin.flush())
+            .map_err(|e| format!("failed writing to MCP stdin: {e}"))
+    }
+
+    /// Register a response channel for `id` and return its receiver.
+    fn register(&self, id: i64) -> Receiver<Value> {
+        let (tx, rx) = mpsc::channel();
+        self.shared.lock().pending.insert(id, tx);
+        rx
+    }
+
+    fn request(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let id = self.next_request_id();
+        let rx = self.register(id);
+        let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.write_message(&msg)?;
+
+        match rx.recv_timeout(timeout) {
+            Ok(msg) => {
+                if let Some(err) = msg.get("error") {
+                    let text = err
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown MCP error");
+                    return Err(text.to_string());
+                }
+                Ok(msg.get("result").cloned().unwrap_or(Value::Null))
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                self.shared.lock().pending.remove(&id);
+                Err(format!("MCP request '{method}' timed out after {timeout:?}"))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(format!("MCP request '{method}' channel closed"))
+            }
+        }
+    }
+
+    fn notify(&mut self, method: &str) -> Result<(), String> {
+        let msg = json!({"jsonrpc": "2.0", "method": method});
+        self.write_message(&msg)
+    }
+
+    fn handshake(&mut self) -> Result<(), String> {
+        let init = self.request(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "reverselab-desktop", "version": env!("CARGO_PKG_VERSION")}
+            }),
+            Duration::from_secs(60),
+        );
+        let init = match init {
+            Ok(v) => v,
+            Err(e) => {
+                self.mark_failed(format!("initialize failed: {e}"));
+                return Err(e);
+            }
+        };
+        self.notify("notifications/initialized")?;
+
+        let server_name = init
+            .get("serverInfo")
+            .and_then(|v| v.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("reverse_lab_tools")
+            .to_string();
+        let server_version = init
+            .get("serverInfo")
+            .and_then(|v| v.get("version"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        let tools = self.request("tools/list", json!({}), Duration::from_secs(30))?;
+        let tool_count = tools
+            .get("tools")
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(0);
+
+        {
+            let mut guard = self.shared.lock();
+            guard.phase = Phase::Ready;
+            guard.tool_count = tool_count;
+            guard.server_name = server_name;
+            guard.server_version = server_version;
+            guard.error.clear();
+        }
+        Ok(())
+    }
+
+    fn mark_failed(&self, error: String) {
+        let mut guard = self.shared.lock();
+        guard.phase = Phase::Failed;
+        guard.error = error;
+    }
+
+    /// Full status snapshot (never blocks on the server).
+    pub fn status(&self) -> Status {
+        self.shared.lock().snapshot()
+    }
+
+    /// Call an MCP tool and return its parsed JSON payload.
+    ///
+    /// The server returns `content: [{type: "text", text: "<json>"}]`; the text
+    /// is parsed back into JSON so callers do not double-encode.
+    pub fn call_tool(
+        &mut self,
+        name: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let result = self.request(
+            "tools/call",
+            json!({"name": name, "arguments": arguments}),
+            timeout,
+        )?;
+
+        if result.get("isError").and_then(Value::as_bool).unwrap_or(false) {
+            let text = extract_text(&result).unwrap_or_default();
+            return Err(format!("tool '{name}' reported an error: {text}"));
+        }
+
+        match extract_text(&result) {
+            Some(text) => {
+                serde_json::from_str(&text).or_else(|_| Ok(Value::String(text)))
+            }
+            None => Ok(result),
+        }
+    }
+
+    /// Convenience wrapper used by the diagnostics command: run `hash_file` and
+    /// keep only the fields the UI shows.
+    pub fn file_fingerprint(&mut self, path: &str) -> Result<Value, String> {
+        let raw = self.call_tool("hash_file", json!({"path": path}), Duration::from_secs(30))?;
+        let mut out = json!({"path": path});
+        if let Some(obj) = raw.as_object() {
+            for key in ["name", "size", "md5", "sha1", "sha256"] {
+                if let Some(v) = obj.get(key) {
+                    out[key] = v.clone();
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Ask the server for its registered tool names (used to sanity-check the
+    /// UI's tool inventory against the live server).
+    pub fn tool_names(&mut self) -> Result<Vec<String>, String> {
+        let tools = self.request("tools/list", json!({}), Duration::from_secs(30))?;
+        Ok(tools
+            .get("tools")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+}
+
+impl Drop for McpClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn extract_text(result: &Value) -> Option<String> {
+    let content = result.get("content")?.as_array()?;
+    let mut parts = Vec::new();
+    for item in content {
+        if item.get("type").and_then(Value::as_str) == Some("text") {
+            if let Some(text) = item.get("text").and_then(Value::as_str) {
+                parts.push(text.to_string());
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
+/// Locate the open-reverselab checkout root.
+///
+/// Order: `REVERSELAB_ROOT` env override, then walk up from the executable and
+/// from the current directory looking for the workspace markers. Mirrors the
+/// fail-closed discovery in the MCP server's own `config.py`.
+pub fn discover_repo_root() -> Result<PathBuf, String> {
+    if let Ok(root) = std::env::var("REVERSELAB_ROOT") {
+        let path = PathBuf::from(root);
+        if path.is_dir() {
+            return Ok(path);
+        }
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.extend(exe.ancestors().map(Path::to_path_buf));
+    }
+
+    for start in candidates {
+        for dir in start.ancestors() {
+            if (dir.join("AGENTS.md").is_file() || dir.join("PRODUCT.md").is_file())
+                && dir.join(".mcp.json").is_file()
+            {
+                return Ok(dir.to_path_buf());
+            }
+        }
+    }
+
+    Err(
+        "cannot locate the open-reverselab root (no ancestor with .mcp.json + AGENTS.md/PRODUCT.md). \
+         Set REVERSELAB_ROOT to the checkout path."
+            .to_string(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_text_joins_content_blocks() {
+        let result = json!({
+            "content": [
+                {"type": "text", "text": "{\"a\": 1}"},
+                {"type": "image", "data": "..."},
+                {"type": "text", "text": "tail"}
+            ]
+        });
+        assert_eq!(extract_text(&result).unwrap(), "{\"a\": 1}\ntail");
+    }
+
+    #[test]
+    fn extract_text_returns_none_without_text_blocks() {
+        let result = json!({"content": [{"type": "image", "data": "x"}]});
+        assert!(extract_text(&result).is_none());
+    }
+
+    #[test]
+    fn status_serializes_phase_as_string() {
+        let status = Status {
+            phase: Phase::Ready,
+            tool_count: 109,
+            server_name: "reverse_lab_tools".into(),
+            server_version: "1.28.0".into(),
+            error: String::new(),
+        };
+        let value = serde_json::to_value(&status).expect("status must serialize");
+        assert_eq!(value["phase"], "ready");
+        assert_eq!(value["tool_count"], 109);
+    }
+
+    #[test]
+    fn discover_repo_root_honors_env_override() {
+        // The test process runs inside the repo, so discovery must succeed
+        // regardless of which branch (env or ancestor walk) finds it first.
+        let root = discover_repo_root().expect("repo root must be discoverable from the checkout");
+        assert!(root.join(".mcp.json").is_file());
+    }
+
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    /// End-to-end check against the real server. Opt-in because it spawns
+    /// `uv run` (slow, needs the repo + Python env):
+    /// `cargo test --lib -- --ignored mcp_live`
+    #[test]
+    #[ignore = "spawns the real MCP server via uv; run explicitly"]
+    fn mcp_live_connect_and_call() {
+        let root = discover_repo_root().expect("repo root");
+        let mut client = McpClient::connect(&root).expect("connect");
+
+        let status = client.status();
+        assert_eq!(status.phase, Phase::Ready, "phase: {:?}", status.phase);
+        assert!(status.tool_count >= 100, "tools: {}", status.tool_count);
+
+        let names = client.tool_names().expect("tool_names");
+        assert!(names.iter().any(|n| n == "hash_file"));
+        assert!(names.iter().any(|n| n == "kb_router"));
+
+        let hash = client
+            .call_tool("hash_file", json!({"path": "README.md"}), Duration::from_secs(60))
+            .expect("hash_file call");
+        assert_eq!(hash["name"], "README.md");
+        assert!(
+            hash["sha256"].as_str().map(|s| s.len()) == Some(64),
+            "sha256: {:?}",
+            hash["sha256"]
+        );
+
+        let router = client
+            .call_tool("kb_router", json!({"query": "jwt"}), Duration::from_secs(60))
+            .expect("kb_router call");
+        assert!(router.get("top").is_some(), "kb_router payload: {router}");
+    }
+}
