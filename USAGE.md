@@ -140,6 +140,21 @@ python scripts/misc/mcp_smoke_check.py --write-report    # MCP 连通性
 python scripts/misc/public_release_check.py              # 发布前隐私扫描
 ```
 
+### MCP 配置：两份，各司其职
+
+`reverse_lab_tools` 在两处定义，**这不是重复，是有意分工**：
+
+| 配置 | 位置 | 路径 | 用途 |
+|---|---|---|---|
+| **全局** | `~/.omp/agent/mcp.json` | 绝对路径 + 显式 `cwd` | omp 在**任意目录**都能用 |
+| **项目** | `<repo>/.mcp.json` | 相对路径 | Claude Code / Codex **可移植**（clone 即用） |
+
+- 全局那份带 `PYTHONIOENCODING=utf-8`，避免 Windows 管道乱码
+- 项目那份用相对路径，换机器/换目录不会失效
+- 两者不冲突（实测只启动一组 MCP 进程）
+
+> ⚠️ **移动或重命名仓库目录后**，需同步更新全局配置里的绝对路径。
+
 ### 隐私门禁（三层防线）
 
 提交含机器路径/凭据的文件会被拦下。三层依次生效：
