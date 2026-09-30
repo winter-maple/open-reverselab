@@ -102,6 +102,8 @@ The complete directory tree is available under [kb/](kb/).
 
 Pick the path that matches your role, not your platform — the platform differences are below the role split.
 
+> **New here?** Read **[USAGE.md](USAGE.md)** first — the human-facing manual: three ways to use the lab, directory conventions, command reference, and troubleshooting.
+
 ### For humans
 
 **Windows (recommended for first run)** — double-click `START_HERE.bat` in the repo root. It checks Python, `uv`, Git, the `reverse_lab_tools` MCP server, runs real MCP smoke calls, and writes `reports/misc/first-run-report.json` plus `reports/misc/mcp-smoke-report.json`.

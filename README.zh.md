@@ -102,6 +102,8 @@ kb/                                180+ 篇文章，5 大板块
 
 按你的角色选路径，平台差异在下面分别给出。
 
+> **第一次来？** 先读 **[USAGE.md](USAGE.md)** —— 面向人的实操手册：三种用法、目录约定、命令速查、故障排查。
+
 ### 给真人用户
 
 **Windows（首次运行推荐）** —— 双击仓库根目录的 `START_HERE.bat`。它会自动检查 Python、`uv`、Git、`reverse_lab_tools` MCP，真实调用 MCP 核心工具，并写入 `reports/misc/first-run-report.json` 与 `reports/misc/mcp-smoke-report.json`。

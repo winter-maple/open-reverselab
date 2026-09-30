@@ -208,6 +208,14 @@ projects/android/android-yxy-utopia-super-bypass-20260704/
 # Local screenshot helper (machine-specific absolute path)
 scripts/cc_unlock_ui.ps1
 
+# MCP 工具生成物：x64dbg 断点脚本 / Procmon 过滤计划落在这里，
+# 内容含样本名与机器绝对路径（public_release_check 会拦），只保留 .gitkeep。
+# 规则放在 scripts/tmp/ 等既有条目之后、且不与其冲突。
+scripts/windows/debug/*
+!scripts/windows/debug/.gitkeep
+scripts/windows/procmon/*
+!scripts/windows/procmon/.gitkeep
+
 # Private lab workspace: samples, vendor artifacts, VPS ops scripts (never publish)
 lab/
 
