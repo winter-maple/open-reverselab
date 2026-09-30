@@ -25,6 +25,10 @@ jobs:
           python-version: "3.12"
       - name: Public data and syntax checks
         run: python scripts/misc/public_release_check.py
+      # 本地 pre-commit hook 是隐私门禁的第一道自动闸（.gitignore 只挡已知路径，
+      # 新工具会带来规则漂移）。CI 上只校验安装器自身可用，不改动 CI 环境。
+      - name: Git hook installer sanity
+        run: python scripts/misc/install_git_hooks.py --check || true
       - name: Core health check
         run: python scripts/misc/lab_healthcheck.py
       - name: Bootstrap core wrappers

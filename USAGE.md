@@ -140,6 +140,26 @@ python scripts/misc/mcp_smoke_check.py --write-report    # MCP 连通性
 python scripts/misc/public_release_check.py              # 发布前隐私扫描
 ```
 
+### 隐私门禁（三层防线）
+
+提交含机器路径/凭据的文件会被拦下。三层依次生效：
+
+| 层 | 机制 | 何时生效 |
+|---|---|---|
+| 1 | `.gitignore` 规则 | `git add` 时（文件根本进不了暂存区） |
+| 2 | **pre-commit hook** | `git commit` 时（扫描暂存区内容） |
+| 3 | CI `public_release_check` | push 后 |
+
+**安装第 2 层**（每个 clone 一次，hook 在 `.git/hooks/` 不入库）：
+
+```bash
+python scripts/misc/install_git_hooks.py           # 安装
+python scripts/misc/install_git_hooks.py --check   # 查看状态
+python scripts/misc/install_git_hooks.py --remove  # 卸载
+```
+
+单次绕过：`git commit --no-verify`（有正当理由时才用）。
+
 ### 知识库
 
 ```bash
@@ -257,6 +277,8 @@ Playwright         判断是否新增       kb/ 技术文档      git commit
 | 桌面 App 无 MCP 数据 | 纯浏览器模式无 Tauri 桥 | 用 `pnpm dev:desktop`（需 Rust + VS2022 BuildTools） |
 | kb_router 输出乱码 | 管道下编码 | 脚本已强制 UTF-8；用 `--json` 最稳 |
 | 生成物过期告警 | 改了 `kb/` 没重生成 | 跑对应生成器（见 §4） |
+| 提交被 pre-commit 拦下 | 暂存文件含机器路径/凭据 | 按报错修文件；确认无误才用 `--no-verify` |
+| 工具产物污染工作树 | 新工具写进未忽略的目录 | 给该目录加 `.gitignore` 规则（保留 `.gitkeep`） |
 
 ---
 
