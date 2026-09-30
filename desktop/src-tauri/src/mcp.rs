@@ -320,7 +320,16 @@ impl McpClient {
 
         match extract_text(&result) {
             Some(text) => {
-                serde_json::from_str(&text).or_else(|_| Ok(Value::String(text)))
+                let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+                // The server's `_safe_call` wraps failures as {"error": "..."} without
+                // setting isError, so a failed tool would otherwise look like success
+                // and the UI would render empty fields as if they were real data.
+                if let Some(err) = parsed.get("error").and_then(Value::as_str) {
+                    if parsed.as_object().map(|o| o.len() == 1).unwrap_or(false) {
+                        return Err(format!("tool '{name}' failed: {err}"));
+                    }
+                }
+                Ok(parsed)
             }
             None => Ok(result),
         }
@@ -453,6 +462,28 @@ mod tests {
         let value = serde_json::to_value(&status).expect("status must serialize");
         assert_eq!(value["phase"], "ready");
         assert_eq!(value["tool_count"], 109);
+    }
+
+
+    #[test]
+    fn tool_error_payload_is_detected() {
+        // The server wraps failures as {"error": "..."} with isError unset.
+        let payload: Value = serde_json::from_str(r#"{"error": "cannot read file"}"#).unwrap();
+        let is_bare_error = payload
+            .get("error")
+            .and_then(Value::as_str)
+            .is_some()
+            && payload.as_object().map(|o| o.len() == 1).unwrap_or(false);
+        assert!(is_bare_error, "bare error payload must be treated as failure");
+
+        // A successful payload that happens to carry extra keys is not an error.
+        let ok: Value = serde_json::from_str(r#"{"error": "", "name": "x.exe"}"#).unwrap();
+        let ok_is_bare = ok
+            .get("error")
+            .and_then(Value::as_str)
+            .is_some()
+            && ok.as_object().map(|o| o.len() == 1).unwrap_or(false);
+        assert!(!ok_is_bare, "payload with extra keys must not be flagged");
     }
 
     #[test]
