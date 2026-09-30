@@ -44,7 +44,7 @@ graph TD
     end
 
     subgraph Host ["基础设施与工具链 (Infrastructure / Host)"]
-        TAURI[Tauri v2 本地管道]
+        TAURI[Tauri v2 / mcp.rs JSON-RPC stdio]
         MCP[reverse_lab_tools MCP（109 工具）]
         TOOLS[Ghidra / Frida / x64dbg / Python]
         KB[kb/ 191 篇攻击网与技术规范]
@@ -53,12 +53,15 @@ graph TD
     PC -->|executeHarness| CTX
     CTX -->|invoke| LG
     LG --> Triage --> KBRouting --> SubAgents --> Loot
-    SubAgents -->|Tauri Command / MCP| MCP
+    SubAgents -->|invoke mcp_call_tool| TAURI
+    Triage -->|hash_file / http_probe| TAURI
+    KBRouting -->|kb_router / kb_read_file| TAURI
+    TAURI -->|stdin/stdout| MCP
     MCP --> TOOLS
-    KBRouting --> KB
+    MCP --> KB
     LG -->|Node Event| CTX
     LG -->|Structured Log| LOG
-    DIAG -->|Probe| TOOLS
+    DIAG -->|python_re_tool_status / toolbox_list| TAURI
     DIAG -->|Health Check| MCP
     CTX -->|Steps / State| CG
     LOG -->|Live Stream| LC

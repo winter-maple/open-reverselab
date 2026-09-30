@@ -73,7 +73,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   const currentSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
 
   const handleGraphEvent = useCallback(
-    (event: { type: "NODE_EVENT" | "LOOT_REVEAL"; step?: GraphStep; deliverables?: any }) => {
+    (event: { type: "NODE_EVENT" | "LOOT_REVEAL"; step?: GraphStep; deliverables?: Deliverables }) => {
       if (event.type === "NODE_EVENT" && event.step) {
         const step = event.step;
         setSteps((prev) => {

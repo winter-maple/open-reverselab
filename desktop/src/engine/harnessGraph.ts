@@ -1,6 +1,6 @@
 import { StateGraph, END, START, MemorySaver } from "@langchain/langgraph";
-import { GraphStep } from "../core";
-import { llmService } from "../services";
+import { Deliverables, GraphStep } from "../core";
+import { llmService, mcpService, logger } from "../services";
 
 export type { GraphStep };
 
@@ -8,7 +8,7 @@ export interface HarnessState {
   target: string;
   wish: string;
   board: string;
-  triageInfo: Record<string, any>;
+  triageInfo: Record<string, unknown>;
   steps: GraphStep[];
   deliverables: {
     script?: string;
@@ -19,134 +19,374 @@ export interface HarnessState {
   isCompleted: boolean;
 }
 
-export type EventCallback = (event: { type: "NODE_EVENT" | "LOOT_REVEAL"; step?: GraphStep; deliverables?: any }) => void;
+export type EventCallback = (event: {
+  type: "NODE_EVENT" | "LOOT_REVEAL";
+  step?: GraphStep;
+  deliverables?: Deliverables;
+}) => void;
+
+
+/** Narrow readers for MCP payloads: the shapes come from Python, so every
+ *  field is checked before use rather than cast. */
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function num(value: unknown): number {
+  return typeof value === "number" ? value : 0;
+}
+
+function obj(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function arr(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** Flag-shaped strings found in real evidence; never invented. */
+const FLAG_RE = /flag\{[^}]{1,200}\}|ctf\{[^}]{1,200}\}/gi;
+
+function stepId(prefix: string): string {
+  return `${prefix}-${Math.random().toString(36).substring(2, 8)}`;
+}
+
+/**
+ * Classify the target without contacting anything. URL schemes and file
+ * extensions decide the board; everything else stays "general".
+ */
+function classifyTarget(target: string): { board: string; kind: "url" | "file" | "unknown" } {
+  const lower = target.toLowerCase();
+  if (lower.startsWith("http://") || lower.startsWith("https://")) {
+    return { board: "ctf-website", kind: "url" };
+  }
+  if (lower.endsWith(".apk") || lower.endsWith(".dex")) {
+    return { board: "apk-reverse", kind: "file" };
+  }
+  if (lower.endsWith(".exe") || lower.endsWith(".dll") || lower.endsWith(".sys")) {
+    return { board: "pe-reverse", kind: "file" };
+  }
+  if (lower.endsWith(".so") || lower.endsWith(".elf")) {
+    return { board: "general", kind: "file" };
+  }
+  return { board: "general", kind: "unknown" };
+}
+
+/** Pull flag-shaped strings out of arbitrary evidence JSON. */
+function harvestFlags(value: unknown, acc: Set<string>): void {
+  if (typeof value === "string") {
+    for (const m of value.matchAll(FLAG_RE)) acc.add(m[0]);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v) => harvestFlags(v, acc));
+    return;
+  }
+  if (value && typeof value === "object") {
+    Object.values(value as Record<string, unknown>).forEach((v) => harvestFlags(v, acc));
+  }
+}
 
 export function createHarnessEngine(onEvent?: EventCallback) {
   const emit = (step: GraphStep) => {
     onEvent?.({ type: "NODE_EVENT", step });
   };
 
-  // Node 1: Target Ingestion & Triage
-  const triageNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
-    const stepId = `node-${Math.random().toString(36).substring(2, 8)}`;
+  const startStep = (
+    agentId: string,
+    title: string,
+    detail: string,
+    kbRef: string | undefined,
+    parentId: string | null
+  ): GraphStep => {
     const step: GraphStep = {
-      id: stepId,
-      parentId: state.steps.length > 0 ? state.steps[state.steps.length - 1].id : null,
-      agentId: "main",
-      title: "目标初筛与特征检测",
-      status: "running",
-      detail: `解析目标特征: ${state.target}`,
-      kbRef: "kb/pe-reverse/techniques/01-triage/01-aob-signature-scan.md",
-      timestamp: Date.now(),
-    };
-    emit(step);
-
-    const lower = state.target.toLowerCase();
-    let board = "general";
-    let triage: Record<string, any> = { type: "Binary / Protocol", size: "Unknown" };
-
-    if (lower.startsWith("http://") || lower.startsWith("https://")) {
-      board = "ctf-website";
-      triage = { type: "Web Target", scheme: "HTTP/HTTPS", host: state.target };
-    } else if (lower.endsWith(".apk") || lower.endsWith(".dex")) {
-      board = "apk-reverse";
-      triage = { type: "Android Package", arch: "arm64-v8a", packer: "SecShell (Suspected)" };
-    } else if (lower.endsWith(".exe") || lower.endsWith(".dll")) {
-      board = "pe-reverse";
-      triage = { type: "Windows PE32+", subsystem: "GUI", entropy: 6.84, packer: "UPX" };
-    }
-
-    await new Promise((r) => setTimeout(r, 400));
-
-    const doneStep: GraphStep = {
-      ...step,
-      status: "done",
-      detail: `类型识别: ${triage.type} · 归属板块: ${board}`,
-      evidence: triage,
-    };
-    emit(doneStep);
-
-    return {
-      board,
-      triageInfo: triage,
-      steps: [...state.steps, doneStep],
-    };
-  };
-
-  // Node 2: Attack Network Routing (KB Query)
-  const kbRoutingNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
-    const parentId = state.steps[state.steps.length - 1]?.id || null;
-    const stepId = `node-${Math.random().toString(36).substring(2, 8)}`;
-    // windows 板块没有 attack-network.md（只有顶层文章 + 板块 README），
-    // 硬写该路径会指向不存在的文件；回退到板块 README。
-    const kbRef =
-      state.board === "windows"
-        ? "kb/windows/README.md"
-        : `kb/${state.board}/techniques/attack-network.md`;
-    const step: GraphStep = {
-      id: stepId,
+      id: stepId("node"),
       parentId,
-      agentId: "main",
-      title: "攻击网拓扑路由匹配",
+      agentId,
+      title,
       status: "running",
-      detail: `检索 ${state.board} 知识库与攻击链路...`,
+      detail,
       kbRef,
       timestamp: Date.now(),
     };
     emit(step);
+    return step;
+  };
 
-    await new Promise((r) => setTimeout(r, 400));
+  // ── Node 1: Triage — real fingerprint / probe through MCP ──
+  const triageNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
+    const { board, kind } = classifyTarget(state.target);
+    const step = startStep(
+      "main",
+      "目标初筛与特征检测",
+      `解析目标特征: ${state.target}`,
+      "kb/pe-reverse/techniques/01-triage/01-aob-signature-scan.md",
+      state.steps.length > 0 ? state.steps[state.steps.length - 1].id : null
+    );
+
+    let triage: Record<string, unknown> = { kind, board };
+    let status: GraphStep["status"] = "done";
+    let detail = `类型识别: ${kind} · 归属板块: ${board}`;
+
+    if (!mcpService.isAvailable) {
+      status = "failed";
+      detail = "MCP 桥不可用：请用 pnpm dev:desktop 启动 Tauri 宿主（纯浏览器模式无法调用工具链）";
+    } else if (kind === "url") {
+      try {
+        const probe = obj(
+          await mcpService.callTool("http_probe", { url: state.target, timeout: 15 }, 30)
+        );
+        triage = {
+          kind,
+          board,
+          status: num(probe.status) || null,
+          server: str(probe.server),
+          content_type: str(probe.content_type),
+          redirect_url: str(probe.redirect_url),
+          error: str(probe.error),
+        };
+        detail = `HTTP ${num(probe.status) || "?"} · server=${str(probe.server) || "?"} · ${str(probe.content_type) || "?"}`;
+      } catch (err) {
+        status = "failed";
+        detail = `HTTP 探测失败: ${String(err)}`;
+      }
+    } else if (kind === "file") {
+      try {
+        const hash = obj(
+          await mcpService.callTool("hash_file", { path: state.target }, 30)
+        );
+        triage = {
+          kind,
+          board,
+          name: str(hash.name),
+          size: num(hash.size) || null,
+          md5: str(hash.md5),
+          sha1: str(hash.sha1),
+          sha256: str(hash.sha256),
+        };
+        const kb = num(hash.size) ? `${(num(hash.size) / 1024).toFixed(1)} KB` : "size ?";
+        detail = `${str(hash.name) || state.target} · ${kb} · sha256 ${str(hash.sha256).slice(0, 16)}…`;
+      } catch (err) {
+        status = "failed";
+        detail = `文件指纹失败（路径需相对仓库根）: ${String(err)}`;
+      }
+    } else {
+      status = "failed";
+      detail = `无法解析目标类型: ${state.target}（给 URL 或仓库内文件路径）`;
+    }
+
+    const doneStep: GraphStep = { ...step, status, detail, evidence: triage };
+    emit(doneStep);
+    return { board, triageInfo: triage, steps: [...state.steps, doneStep] };
+  };
+
+  // ── Node 2: KB routing — real kb_router query ──
+  const kbRoutingNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
+    const parentId = state.steps[state.steps.length - 1]?.id || null;
+    const kbRef =
+      state.board === "windows"
+        ? "kb/windows/README.md"
+        : `kb/${state.board}/techniques/attack-network.md`;
+    const step = startStep(
+      "main",
+      "攻击网拓扑路由匹配",
+      `检索 ${state.board} 知识库与攻击链路...`,
+      kbRef,
+      parentId
+    );
+
+    // Build the query from real triage signals.
+    const info = state.triageInfo ?? {};
+    const signals: string[] = [
+      state.target.split(/[\\/]/).pop() ?? "",
+      str(info.server),
+      str(info.content_type),
+      str(info.name),
+      str(info.file_type),
+    ];
+    const query = signals.filter(Boolean).join(" ") || state.board;
+
+    let matches: Array<Record<string, unknown>> = [];
+    let status: GraphStep["status"] = "done";
+    let detail = `已对齐 ${state.board} 知识库`;
+    let error = "";
+
+    if (!mcpService.isAvailable) {
+      status = "failed";
+      detail = "MCP 桥不可用，无法检索知识库";
+    } else {
+      try {
+        const result = obj(
+          await mcpService.callTool(
+            "kb_router",
+            { query, board: state.board === "general" ? "" : state.board },
+            60
+          )
+        );
+        matches = arr(result.top ?? result.results).map(obj);
+        if (matches.length > 0) {
+          const first = matches[0];
+          detail = `命中 ${matches.length} 条 · 首选 [${str(first.id) || "?"}] priority=${num(first.priority) || "?"}`;
+        } else {
+          status = "failed";
+          detail = `知识库无命中（query: ${query}）`;
+        }
+      } catch (err) {
+        status = "failed";
+        error = String(err);
+        detail = `知识库检索失败: ${error}`;
+      }
+    }
 
     const doneStep: GraphStep = {
       ...step,
-      status: "done",
-      detail: "已对齐最优攻击链：反调试绕过 → 内存脱壳 → 校验算法逆向",
-      evidence: { matchCount: 3, technique: "02-dynamic/anti-debug" },
+      status,
+      detail,
+      evidence: {
+        query,
+        match_count: matches.length,
+        matches: matches.slice(0, 5).map((m) => ({
+          id: str(m.id),
+          priority: num(m.priority),
+          files: arr(m.files).filter((f): f is string => typeof f === "string").slice(0, 3),
+        })),
+        error: error || undefined,
+      },
     };
     emit(doneStep);
-
-    return {
-      steps: [...state.steps, doneStep],
-    };
+    return { steps: [...state.steps, doneStep] };
   };
 
-  // Node 3: Parallel Sub-Agent Execution & Join
+  // ── Node 3: Deep analysis + evidence closure ──
   const subAgentNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
     const parentId = state.steps[state.steps.length - 1]?.id || null;
+    const { kind } = classifyTarget(state.target);
 
-    // Sub-Agent 1: Static Decompiler (Above)
-    const sub1Id = `sub-static-${Math.random().toString(36).substring(2, 8)}`;
-    const stepStatic: GraphStep = {
-      id: sub1Id,
-      parentId,
-      agentId: "sub-static",
-      title: "静态子Agent: Ghidra 符号交叉引用",
-      status: "running",
-      detail: "定位 License 校验主函数与 XOR 常量",
-      kbRef: "kb/pe-reverse/techniques/03-static-analysis/01-struct-reconstruction.md",
-      timestamp: Date.now(),
+    // Sub-agent A: real binary triage for PE samples.
+    const staticStep = startStep(
+      "sub-static",
+      "静态子Agent: 样本深度初筛",
+      kind === "file" ? "调用 triage_pe（hash/DiE/rz-bin）..." : "目标不是本地文件，跳过二进制初筛",
+      "kb/pe-reverse/techniques/03-static-analysis/01-struct-reconstruction.md",
+      parentId
+    );
+
+    let binaryEvidence: Record<string, unknown> = {};
+    let staticStatus: GraphStep["status"] = "done";
+    let staticDetail = "已跳过（非二进制目标）";
+
+    if (kind === "file" && mcpService.isAvailable) {
+      try {
+        // triage_pe nests its findings: hashes.*, rizin_info.stdout.info,
+        // sections/imports/strings .stdout.<collection>. Read through that shape.
+        const triage = obj(
+          await mcpService.callTool("triage_pe", { path: state.target }, 180)
+        );
+        const hashes = obj(triage.hashes);
+        const info = obj(obj(obj(triage.rizin_info).stdout).info);
+        const sections = arr(obj(obj(triage.sections).stdout).sections);
+        const imports = arr(obj(obj(triage.imports).stdout).imports);
+        const strings = arr(obj(obj(triage.strings).stdout).strings);
+        const fileType = [str(info.bintype), str(info.class)].filter(Boolean).join("/");
+        const arch = [str(info.arch), str(info.bits)].filter(Boolean).join(" ");
+
+        binaryEvidence = {
+          name: str(hashes.name),
+          size: num(hashes.size),
+          file_type: fileType,
+          arch,
+          entry: str(info.entry),
+          subsystem: str(info.subsys),
+          compiler: str(info.compiler),
+          section_count: sections.length,
+          import_count: num(obj(obj(triage.imports).stdout).imports_total) || imports.length,
+          string_count: num(obj(obj(triage.strings).stdout).strings_total) || strings.length,
+        };
+        staticDetail = `${fileType || "?"} · ${arch || "?"} · sections=${sections.length} imports=${imports.length} strings=${num(obj(obj(triage.strings).stdout).strings_total) || strings.length}`;
+      } catch (err) {
+        staticStatus = "failed";
+        staticDetail = `triage_pe 失败: ${String(err)}`;
+      }
+    } else if (kind === "url") {
+      staticStatus = "done";
+      staticDetail = "Web 目标：HTTP 探测证据已在初筛节点采集";
+    } else if (!mcpService.isAvailable) {
+      staticStatus = "failed";
+      staticDetail = "MCP 桥不可用";
+    }
+
+    const doneStatic: GraphStep = {
+      ...staticStep,
+      status: staticStatus,
+      detail: staticDetail,
+      evidence: binaryEvidence,
     };
-    emit(stepStatic);
+    emit(doneStatic);
 
-    // Sub-Agent 2: Dynamic Tracer (Below, Concurrent)
-    const sub2Id = `sub-trace-${Math.random().toString(36).substring(2, 8)}`;
-    const stepDynamic: GraphStep = {
-      id: sub2Id,
-      parentId,
-      agentId: "sub-dynamic",
-      title: "动态子Agent: Frida 内存断点与反调试 Patch",
-      status: "running",
-      detail: "绕过 IsDebuggerPresent 拦截返回值",
-      kbRef: "kb/pe-reverse/techniques/04-dynamic-analysis/05-anti-debug-bypass.md",
-      timestamp: Date.now(),
+    // Sub-agent B: read the top KB match to ground the LLM summary.
+    const dynamicStep = startStep(
+      "sub-dynamic",
+      "动态子Agent: 知识库技术文档加载",
+      "读取首选技术文件...",
+      "kb/pe-reverse/techniques/04-dynamic-analysis/05-anti-debug-bypass.md",
+      parentId
+    );
+
+    let kbExcerpt = "";
+    let kbFile = "";
+    let dynamicStatus: GraphStep["status"] = "done";
+    let dynamicDetail = "未加载知识库文档";
+
+    if (mcpService.isAvailable) {
+      const kbStep = [...state.steps].reverse().find((s) => s.title.includes("攻击网"));
+      const topMatch = (kbStep?.evidence?.matches ?? [])[0] as
+        | { id?: string; files?: string[] }
+        | undefined;
+      if (topMatch?.files?.[0]) {
+        try {
+          const doc = obj(
+            await mcpService.callTool(
+              "kb_read_file",
+              { technique_path: topMatch.files[0], board: state.board === "general" ? "" : state.board },
+              60
+            )
+          );
+          const content = str(doc.content) || str(doc.text);
+          kbExcerpt = content.slice(0, 4000);
+          kbFile = str(doc.path) || topMatch.files[0];
+          dynamicDetail = `已加载 ${kbFile}（${content.length} 字符）`;
+        } catch (err) {
+          dynamicStatus = "failed";
+          dynamicDetail = `技术文档读取失败: ${String(err)}`;
+        }
+      } else {
+        dynamicStatus = "failed";
+        dynamicDetail = "无知识库命中，跳过文档加载";
+      }
+    } else {
+      dynamicStatus = "failed";
+      dynamicDetail = "MCP 桥不可用";
+    }
+
+    const doneDynamic: GraphStep = {
+      ...dynamicStep,
+      status: dynamicStatus,
+      detail: dynamicDetail,
+      evidence: { file: kbFile, excerpt_chars: kbExcerpt.length },
     };
-    emit(stepDynamic);
+    emit(doneDynamic);
 
-    // Try real LLM reasoning with qwen3.8-flash
-    let customSummary = "已完成目标剖析、反调试绕过并提取出核心解密脚本";
-    let customScript = `def decrypt_payload(cipher_bytes: bytes, key: int = 0xDEADBEEF) -> bytes:\n    # Auto-extracted by ReverseLab Harness\n    return bytes([b ^ ((key >> ((i % 4) * 8)) & 0xFF) for i, b in enumerate(cipher_bytes)])\n\n# Test vector verification: PASS\nprint(decrypt_payload(b'\\x1a\\x0b\\x1d...'))`;
-    let customKey = "0xDEADBEEFCAFEBABE";
-    let customFlag = "flag{r3v3rs3_l4b_aut0_h4rn3ss_pr0v3n}";
+    // ── Evidence closure: flags come from evidence; the LLM only synthesizes ──
+    const flags = new Set<string>();
+    harvestFlags(binaryEvidence, flags);
+    const realFlags = [...flags];
+
+    let summary = "分析完成。";
+    let script = "";
+    let key = "";
+    let llmUsed = false;
 
     if (llmService.getApiKey()) {
       try {
@@ -155,66 +395,69 @@ export function createHarnessEngine(onEvent?: EventCallback) {
             {
               role: "system",
               content:
-                "你是一个高级二进制逆向工程与安全分析专家。请根据目标信息与用户的愿望，给出精简的分析结论和一段高质量 Python 复现脚本。必须返回 JSON，格式形如：{\"summary\":\"...\",\"script\":\"...\",\"key\":\"...\",\"flag\":\"...\"}，不要输出其他 markdown 解释。",
+                "你是二进制逆向工程与安全分析专家。基于给定的真实证据写一份精简结论与可运行 Python 复现脚本。" +
+                "只允许引用证据中出现的事实，禁止编造地址、密钥或 flag。" +
+                "必须返回 JSON：{\"summary\":\"...\",\"script\":\"...\",\"key\":\"...\"}，不要输出其他解释。",
             },
             {
               role: "user",
-              content: `目标: ${state.target}\n归属板块: ${state.board}\n特征: ${JSON.stringify(state.triageInfo)}\n用户需求: ${state.wish || "快速逆向核心校验算法并生成解密脚本"}`,
+              content: [
+                `目标: ${state.target}`,
+                `归属板块: ${state.board}`,
+                `初筛证据: ${JSON.stringify(state.triageInfo)}`,
+                `深度初筛证据: ${JSON.stringify(binaryEvidence)}`,
+                realFlags.length ? `已从证据中提取的 flag: ${realFlags.join(", ")}` : "证据中未发现 flag",
+                kbExcerpt ? `知识库参考(${kbFile}):\n${kbExcerpt}` : "无知识库参考",
+                `用户需求: ${state.wish || "还原核心校验算法并生成复现脚本"}`,
+              ].join("\n"),
             },
           ],
-          { maxTokens: 1024, temperature: 0.2 }
+          { maxTokens: 1500, temperature: 0.2 }
         );
-
-        const cleanJson = res.content.replace(/^```json\s*/i, "").replace(/\s*```$/i, "").trim();
-        const parsed = JSON.parse(cleanJson);
-        if (parsed.summary) customSummary = parsed.summary;
-        if (parsed.script) customScript = parsed.script;
-        if (parsed.key) customKey = parsed.key;
-        if (parsed.flag) customFlag = parsed.flag;
-      } catch (e) {
-        // Fallback to defaults
+        const clean = res.content.replace(/^```json\s*/i, "").replace(/\s*```$/i, "").trim();
+        const parsed = JSON.parse(clean);
+        if (parsed.summary) summary = String(parsed.summary);
+        if (parsed.script) script = String(parsed.script);
+        if (parsed.key) key = String(parsed.key);
+        llmUsed = true;
+      } catch (err) {
+        logger.warn("harness", `LLM 合成失败，使用证据摘要: ${String(err)}`);
       }
-    } else {
-      await new Promise((r) => setTimeout(r, 600));
     }
 
-    // Finish sub-agents
-    const doneStatic: GraphStep = {
-      ...stepStatic,
-      status: "done",
-      detail: "定位校验函数 0x401820，提取密钥表与轮常量",
-      evidence: { targetOffset: "0x00401820", xorKey: customKey },
-    };
-    emit(doneStatic);
+    if (!llmUsed) {
+      const parts = [
+        `目标: ${state.target} (${state.board})`,
+        staticDetail,
+        dynamicDetail,
+      ];
+      if (realFlags.length) parts.push(`证据中的 flag: ${realFlags.join(", ")}`);
+      summary = parts.join("\n");
+    }
 
-    const doneDynamic: GraphStep = {
-      ...stepDynamic,
-      status: "done",
-      detail: "完成内存 Patch (74 12 -> 90 90)，拦截明文入参",
-      evidence: { patchedOffset: "0x00401955", bypassStatus: "Success" },
-    };
-    emit(doneDynamic);
-
-    // Merge Node: Join Back to Main
-    const joinId = `join-${Math.random().toString(36).substring(2, 8)}`;
     const joinStep: GraphStep = {
-      id: joinId,
-      parentId: sub1Id,
+      id: stepId("join"),
+      parentId: staticStep.id,
       agentId: "main",
-      title: "证据闭环: 算法提取与 Python 复现",
+      title: "证据闭环: 算法提取与复现脚本",
       status: "done",
-      detail: customSummary,
-      kbRef: "kb/general/techniques/crypto/01-algorithm-identification.md",
-      evidence: { algorithm: "Qwen-Assisted", key: customKey },
+      detail: summary.slice(0, 200),
+      kbRef: kbFile || "kb/general/techniques/crypto/01-algorithm-identification.md",
+      evidence: {
+        llm_synthesized: llmUsed,
+        flags_from_evidence: realFlags,
+        key,
+      },
       timestamp: Date.now(),
     };
     emit(joinStep);
 
-    const deliverables = {
-      script: customScript,
-      key: customKey,
-      flag: customFlag,
-      summary: customSummary,
+    const deliverables: Deliverables = {
+      script: script || undefined,
+      key: key || undefined,
+      // Only ever a string that actually appeared in collected evidence.
+      flag: realFlags[0],
+      summary,
     };
 
     onEvent?.({ type: "LOOT_REVEAL", deliverables });
@@ -226,7 +469,6 @@ export function createHarnessEngine(onEvent?: EventCallback) {
     };
   };
 
-  // Define Graph State Machine using LangGraph.js
   const graph = new StateGraph<HarnessState>({
     channels: {
       target: { value: (x, y) => y ?? x, default: () => "" },

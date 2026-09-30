@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Generate the desktop KB navigator catalog from the real knowledge base.
+
+The desktop app (`desktop/src/views/kb/KbNavigator.tsx`) used to carry a
+hand-written list of 13 techniques with paths that had drifted away from the
+actual `kb/` layout. This generator derives that list from the same sources the
+rest of the tooling uses:
+
+  * `kb/<board>/techniques/kb-index.json` — curated signal -> file routing
+  * `kb/<board>/techniques/**/*.md`      — actual article frontmatter
+
+Output: `desktop/src/core/kbCatalog.generated.ts`
+
+Usage:
+    python scripts/misc/gen_desktop_kb_catalog.py
+    python scripts/misc/gen_desktop_kb_catalog.py --check   # CI: fail if stale
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+KB_ROOT = ROOT / "kb"
+OUT_PATH = ROOT / "desktop" / "src" / "core" / "kbCatalog.generated.ts"
+
+# Board order matches kb_router.py / web_ctf.py / generate_llms_txt.py.
+BOARDS = ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows")
+
+# Keep the catalog navigable: cap articles per board, highest priority first.
+MAX_PER_BOARD = 24
+
+FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.S)
+FIELD_RE = re.compile(r'^(title|title_en|category|difficulty|last_updated):\s*"?(.*?)"?\s*$', re.M)
+
+
+def _frontmatter_fields(text: str) -> dict[str, str]:
+    match = FRONTMATTER_RE.match(text.lstrip())
+    if not match:
+        return {}
+    return {k: v for k, v in FIELD_RE.findall(match.group(1))}
+
+
+def _block_scalar(text: str, field: str) -> str:
+    """Read a `field: >` block scalar out of the frontmatter."""
+    match = FRONTMATTER_RE.match(text.lstrip())
+    if not match:
+        return ""
+    lines = match.group(1).splitlines()
+    for idx, line in enumerate(lines):
+        if line.strip().startswith(f"{field}:"):
+            collected: list[str] = []
+            for cont in lines[idx + 1:]:
+                if not cont.strip():
+                    continue
+                if cont[0] not in " \t":
+                    break
+                collected.append(cont.strip())
+            return " ".join(collected)
+    return ""
+
+
+def _signal_list(text: str) -> list[str]:
+    """Read the `signals:` list out of the frontmatter."""
+    match = FRONTMATTER_RE.match(text.lstrip())
+    if not match:
+        return []
+    lines = match.group(1).splitlines()
+    signals: list[str] = []
+    in_signals = False
+    for line in lines:
+        if re.match(r"^signals:\s*$", line):
+            in_signals = True
+            continue
+        if in_signals:
+            m = re.match(r"^\s+-\s+\"?(.*?)\"?\s*$", line)
+            if m:
+                signals.append(m.group(1))
+            elif line and not line.startswith((" ", "\t")):
+                break
+    return signals
+
+
+def collect_board(board: str) -> list[dict]:
+    board_dir = KB_ROOT / board / "techniques"
+    if not board_dir.exists():
+        return []
+
+    index_path = board_dir / "kb-index.json"
+    priorities: dict[str, int] = {}
+    if index_path.is_file():
+        try:
+            data = json.loads(index_path.read_text(encoding="utf-8"))
+            for entry in data.get("entries", []):
+                for rel in entry.get("files", []):
+                    priorities[rel] = max(priorities.get(rel, 0), int(entry.get("priority", 0) or 0))
+        except (OSError, ValueError, TypeError):
+            pass
+
+    items: list[dict] = []
+    for path in sorted(board_dir.rglob("*.md")):
+        if path.name.lower() == "readme.md" or path.name == "attack-network.md":
+            continue
+        rel = path.relative_to(board_dir).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        fields = _frontmatter_fields(text)
+        category = rel.rsplit("/", 1)[0] if "/" in rel else ""
+        items.append(
+            {
+                "id": path.stem,
+                "board": board,
+                "category": category,
+                "title": fields.get("title", "") or path.stem,
+                "titleEn": fields.get("title_en", ""),
+                "summary": _block_scalar(text, "summary"),
+                "signals": _signal_list(text)[:6],
+                "docPath": f"kb/{board}/techniques/{rel}",
+                "priority": priorities.get(rel, 0),
+            }
+        )
+
+    # Priority desc, then stable by path so regeneration is deterministic.
+    items.sort(key=lambda i: (-i["priority"], i["docPath"]))
+    return items[:MAX_PER_BOARD]
+
+
+def build_catalog() -> dict:
+    boards: dict[str, list[dict]] = {}
+    total = 0
+    for board in BOARDS:
+        items = collect_board(board)
+        boards[board] = items
+        total += len(items)
+    return {"version": 1, "total": total, "boards": boards}
+
+
+def render(catalog: dict) -> str:
+    """Emit a TypeScript module. Deterministic: no timestamps."""
+    payload = json.dumps(catalog, ensure_ascii=False, indent=2)
+    return (
+        "// AUTO-GENERATED by scripts/misc/gen_desktop_kb_catalog.py — do not edit by hand.\n"
+        "// Regenerate with: python scripts/misc/gen_desktop_kb_catalog.py\n"
+        "// Source: kb/<board>/techniques/kb-index.json + article frontmatter.\n"
+        "\n"
+        "export interface KbCatalogEntry {\n"
+        "  id: string;\n"
+        "  board: string;\n"
+        "  category: string;\n"
+        "  title: string;\n"
+        "  titleEn: string;\n"
+        "  summary: string;\n"
+        "  signals: string[];\n"
+        "  docPath: string;\n"
+        "  priority: number;\n"
+        "}\n"
+        "\n"
+        "export interface KbCatalog {\n"
+        "  version: number;\n"
+        "  total: number;\n"
+        "  boards: Record<string, KbCatalogEntry[]>;\n"
+        "}\n"
+        "\n"
+        f"export const KB_CATALOG: KbCatalog = {payload};\n"
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="fail if the committed catalog is stale")
+    args = parser.parse_args(argv)
+
+    catalog = build_catalog()
+    rendered = render(catalog)
+
+    if args.check:
+        if not OUT_PATH.exists():
+            print(f"MISSING: {OUT_PATH.relative_to(ROOT)}")
+            return 1
+        current = OUT_PATH.read_text(encoding="utf-8")
+        if current != rendered:
+            print(f"STALE: {OUT_PATH.relative_to(ROOT)} (regenerate with the script)")
+            return 1
+        print(f"OK: {OUT_PATH.relative_to(ROOT)} ({catalog['total']} entries)")
+        return 0
+
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    OUT_PATH.write_text(rendered, encoding="utf-8")
+    per_board = ", ".join(f"{b}={len(v)}" for b, v in catalog["boards"].items())
+    print(f"[OK] {OUT_PATH.relative_to(ROOT)} ({catalog['total']} entries: {per_board})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
