@@ -198,15 +198,25 @@ export function createHarnessEngine(onEvent?: EventCallback) {
     );
 
     // Build the query from real triage signals.
+    // The KB index is keyed by technique topics (triage / static-analysis / …),
+    // not filenames — querying with the sample name returns nothing. Build the
+    // query from observed characteristics plus the board's own vocabulary.
     const info = state.triageInfo ?? {};
+    const fileType = str(info.file_type);
+    const topicHints: string[] = [];
+    if (fileType.includes("PE")) topicHints.push("triage", "pe-structure");
+    if (fileType.includes("ELF") || fileType.includes("MACH")) topicHints.push("static-analysis");
+    if (info.packer) topicHints.push("crypto-unpack");
+    if (info.server || info.content_type) topicHints.push("recon");
+    if (!topicHints.length) topicHints.push("methodology", "triage");
+
     const signals: string[] = [
-      state.target.split(/[\\/]/).pop() ?? "",
+      ...topicHints,
       str(info.server),
       str(info.content_type),
-      str(info.name),
-      str(info.file_type),
+      str(info.compiler),
     ];
-    const query = signals.filter(Boolean).join(" ") || state.board;
+    const query = signals.filter(Boolean).join(" ");
 
     let matches: Array<Record<string, unknown>> = [];
     let status: GraphStep["status"] = "done";
@@ -217,18 +227,28 @@ export function createHarnessEngine(onEvent?: EventCallback) {
       status = "failed";
       detail = "MCP 桥不可用，无法检索知识库";
     } else {
+      const boardArg = state.board === "general" ? "" : state.board;
       try {
-        const result = obj(
-          await mcpService.callTool(
-            "kb_router",
-            { query, board: state.board === "general" ? "" : state.board },
-            60
-          )
-        );
+        let result = obj(await mcpService.callTool("kb_router", { query, board: boardArg }, 60));
         matches = arr(result.top ?? result.results).map(obj);
+
+        // Fallback: the specific topic missed, but the board itself always has
+        // entry points. Retry with the board's broadest vocabulary so the chain
+        // still grounds itself in real documents.
+        if (matches.length === 0) {
+          const broad = state.board === "pe-reverse" ? "pe" : state.board === "apk-reverse" ? "dex" : "methodology";
+          result = obj(await mcpService.callTool("kb_router", { query: broad, board: boardArg }, 60));
+          matches = arr(result.top ?? result.results).map(obj);
+          if (matches.length > 0) {
+            detail = `按主题查询未命中，回退到板块入口 · 命中 ${matches.length} 条`;
+          }
+        }
+
         if (matches.length > 0) {
           const first = matches[0];
-          detail = `命中 ${matches.length} 条 · 首选 [${str(first.id) || "?"}] priority=${num(first.priority) || "?"}`;
+          detail = detail.startsWith("按主题")
+            ? detail
+            : `命中 ${matches.length} 条 · 首选 [${str(first.id) || "?"}] priority=${num(first.priority) || "?"}`;
         } else {
           status = "failed";
           detail = `知识库无命中（query: ${query}）`;

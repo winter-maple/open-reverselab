@@ -9,24 +9,24 @@ interface LauncherProps {
 }
 
 export function Launcher({ isRunning, onLaunch, onReset, activeCount }: LauncherProps) {
-  const [target, setTarget] = useState("samples/challenge_auth.exe");
+  const [target, setTarget] = useState("samples/calme/calme.exe");
   const [wish, setWish] = useState("脱壳并还原校验算法，生成解密脚本");
   const [isDragOver, setIsDragOver] = useState(false);
 
   const presets = [
     {
       title: "PE 样本分析",
-      target: "samples/challenge_auth.exe",
+      target: "samples/calme/calme.exe",
       wish: "脱壳并还原校验算法，生成解密脚本",
     },
     {
       title: "CTF 靶场探测",
-      target: "http://target.ctf.local:8080",
+      target: "http://127.0.0.1:1420/",
       wish: "自动探测并提取 Flag",
     },
     {
       title: "APK Native 逆向",
-      target: "samples/mobile_banking.apk",
+      target: "samples/android/app-release.apk",
       wish: "定位 JNI 校验函数并提取密钥",
     },
   ];
