@@ -26,50 +26,62 @@ uv sync
 
 ## 工具列表
 
+完整工具以服务器实际注册为准（`@mcp.tool()` 共 109 个）。下表按类别列出主要工具：
+
 | 类别 | 工具 | 说明 |
 |---|---|---|
 | **样本管理** | `hash_file` | 计算 MD5/SHA1/SHA256 |
-| | `sample_status` / `sample_set_status` | 样本生命周期 |
-| | `sample_quarantine` | 移入隔离区 |
-| | `unpack_intake` | 解包产物入库 |
-| **PE 分析** | `pe_info` | PE 结构解析（节表/导入表/入口点） |
+| | `import_sample` / `copy_sample` / `move_sample` / `rename_sample` | 样本入库与整理 |
+| | `list_samples` | 列出 samples 下样本 |
+| | `quarantine_sample` / `delete_sample` | 隔离 / 删除（默认 dry_run） |
+| | `copy_sample_to_patches` | 复制到 patches（原样本不动） |
+| **PE 分析** | `triage_pe` | 组合 hash/DiE/rz-bin 的只读初筛 |
 | | `die_scan` | Detect It Easy 文件类型识别 |
-| | `strings_extract` | 字符串提取 |
-| **Ghidra** | `ghidra_headless_analyze` | 后台自动分析 |
-| | `ghidra_summary_import` | 导入已有分析摘要 |
-| | `ghidra_function_list` | 函数列表 |
-| | `ghidra_strings` | 字符串引用 |
-| | `ghidra_xrefs` | 交叉引用 |
-| | `ghidra_decompile` | 反编译函数 |
-| | `ghidra_entry_points` | 入口点分析 |
-| | `ghidra_call_graph` | 调用图导出 |
-| **Patch** | `mcp_pattern_patch_smoke` | 模式补丁测试 |
-| | `mcp_pe_patch_smoke` | PE 补丁测试 |
-| | `mcp_rizin_write_smoke` | Rizin 写入测试 |
-| | `mcp_mutation_smoke` | 变异测试 |
-| **IOC** | `ioc_extract` | 从行为日志提取 IOC |
-| | `yara_scan` / `yara_compile` | YARA 规则 |
-| | `sigma_stub` | Sigma 规则存根 |
-| **Procmon** | `procmon_filter` / `procmon_filter_preset` | 过滤器生成 |
-| **工作流** | `triage_sample` | 一键样本 triage |
-| | `crypto_unpack` | 加密算法识别和 unpack |
-| | `debug_script` | 调试断点脚本生成 |
-| | `analysis_note` | 自动生成分析笔记 |
+| | `pe_address_to_offset` | file offset / RVA / VA 互转 |
+| | `search_pattern` | 十六进制 pattern 搜索（`??` 通配） |
+| **Ghidra** | `ghidra_headless_analyze` | 后台自动分析并导出 JSON 摘要 |
+| | `ghidra_summary_list` / `ghidra_summary_overview` | 摘要列举与总览 |
+| | `ghidra_summary_functions` / `ghidra_summary_function_detail` | 函数过滤与单函数证据 |
+| | `ghidra_summary_imports` / `ghidra_summary_strings` | 导入表 / 字符串过滤 |
+| | `ghidra_summary_call_focus` | 函数阅读优先级打分 |
+| **Patch** | `patch_bytes` / `patch_pattern` / `patch_pe_bytes` | 副本字节 patch（原样本不动） |
+| | `rizin_assemble_bytes` / `rizin_assemble_patch` | 汇编→机器码 / 汇编后 patch |
+| | `rizin_write_bytes` | Rizin raw write |
+| | `generate_patch_report` | 从 mutation audit log 生成报告 |
+| **IOC / 检测** | `extract_iocs_from_summary` | 从摘要提取 IOC |
+| | `refine_ioc_sources` | IOC 来源分层 |
+| | `make_yara_stub` / `make_sigma_stub` | YARA / Sigma 草案生成 |
+| **Procmon** | `make_procmon_filters` | 生成过滤计划 |
+| | `procmon_start_capture` / `procmon_stop_capture` / `procmon_export_csv` | 捕获生命周期与导出 |
+| **工作流** | `sample_full_workup` | 一键全流程（triage→Ghidra→IOC→YARA/Sigma） |
+| | `sample_autopilot_round` | 从 battleplan manifest 规划/执行下一轮 |
+| | `triage_to_notes` | 生成分析笔记骨架 |
+| | `make_x64dbg_breakpoint_script` / `make_pe_crypto_unpack_plan` | 断点脚本 / 脱壳计划 |
+| | `mutation_audit_tail` | 读取 mutation audit 尾部 |
+| **Android** | `android_app_baseline` | 安装/启动 + 基线收集 |
+| | `android_adb_connect` / `android_adb_devices` / `android_mumu_instance_info` | ADB / MuMu 端点 |
+| | `android_frida_*`（9 个） | frida-server 部署、进程枚举、模板、脚本运行 |
+| | `android_crypto_unpack_recipe` | 解密/去壳 runtime recipe |
+| | `android_http_observation_recipe` / `android_runtime_file_watch_recipe` | HTTP 观察 / 文件快照 |
+| | `android_package_*` / `android_pull_*` / `android_push_file` | 包信息、路径、回拉、推送 |
+| | `android_install_apk` / `android_start_package` / `android_force_stop` / `android_uninstall_package` | 安装与生命周期 |
+| | `android_capture_screenshot` / `android_logcat_dump` / `android_clear_logcat` | 截图与日志 |
+| **Crypto** | `parse_android_crypto_unpack_result` / `postprocess_frida_crypto_result` | Frida crypto 结果解析/后处理 |
+| | `extract_frida_buffers` / `carve_payloads_from_dump` | buffer 落盘 / payload carve |
+| | `solve_crypto_from_evidence` / `make_crypto_replay_scaffold` | 自动求解 / 复现脚本 |
 | **Web CTF** | `http_probe` | HTTP 探测（header/body/cookie/指纹） |
-| | `kb_router` | 按信号搜索知识库技术文件 |
-| | `kb_read_file` | 读取技术文件完整内容 |
-| | `kb_catalog` | 列出 KB 全部分类统计 |
-| | `ctf_new_challenge` | 创建 CTF 题目 case |
-| | `run_ctf_tool` | 运行 sqlmap/dirsearch/jwt_tool/tplmap |
-| | `ctf_tool_status` | 检查 CTF 工具安装状态 |
-| | `ctf_save_request` | 保存 raw HTTP request，供 Burp Repeater/Intruder 或 sqlmap `-r` 复用 |
-| | `run_sqlmap_request` | 对已保存 request 文件运行 sqlmap |
-| | `burp_status` | 检查 Burp JAR、wrapper 和默认代理状态（不启动 GUI） |
-| | `burp_launch` | 生成或显式启动 Burp Suite 命令，默认不弹窗 |
-| **工具** | `toolbox_list` | 列出可用二进制工具 |
-| | `toolbox_run` | 运行工具 |
-| | `mcp_self_update` | 更新自身配置 |
-| **项目设置** | `project_skills_status` | 检查 skills/MCP 安装状态 + 推荐安装命令 |
+| | `kb_router` / `kb_read_file` / `kb_catalog` | 知识库检索/读取/统计 |
+| | `ctf_new_challenge` / `ctf_autopilot_round` | case 创建 / autopilot 轮次 |
+| | `run_ctf_tool` / `run_sqlmap_request` / `ctf_save_request` / `ctf_tool_status` | CTF 工具链 |
+| | `burp_status` / `burp_launch` | Burp 状态 / 显式启动（默认不弹窗） |
+| **工具链** | `toolbox_list` / `toolbox_version` / `toolbox_launch` | allowlist 工具箱 |
+| | `python_re_tool_status` / `python_re_tool_version` / `python_re_tool_install` | Python 逆向库 |
+| | `rizin_bin_info` / `rizin_sections` / `rizin_imports` / `rizin_strings` | Rizin 信息 |
+| **工作区** | `workspace_read_text` / `workspace_write_text` | notes/reports/scripts/exports 文本读写 |
+| | `workspace_copy_artifact` / `workspace_move_artifact` / `workspace_delete_artifact` | 产物管理（删除默认 dry_run） |
+| | `list_generated_artifacts` / `delete_generated_artifact` | 生成物列举/删除 |
+| **运维** | `mcp_update_audit` | MCP 依赖上游更新/弃用审计 |
+| | `project_skills_status` | skills/MCP 安装状态 |
 
 ## 路径约定
 

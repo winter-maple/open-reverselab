@@ -36,7 +36,7 @@ export function createHarnessEngine(onEvent?: EventCallback) {
       title: "目标初筛与特征检测",
       status: "running",
       detail: `解析目标特征: ${state.target}`,
-      kbRef: "kb/pe-reverse/techniques/00-triage/00-triage-pe.md",
+      kbRef: "kb/pe-reverse/techniques/01-triage/01-aob-signature-scan.md",
       timestamp: Date.now(),
     };
     emit(step);
@@ -77,6 +77,12 @@ export function createHarnessEngine(onEvent?: EventCallback) {
   const kbRoutingNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
     const parentId = state.steps[state.steps.length - 1]?.id || null;
     const stepId = `node-${Math.random().toString(36).substring(2, 8)}`;
+    // windows 板块没有 attack-network.md（只有顶层文章 + 板块 README），
+    // 硬写该路径会指向不存在的文件；回退到板块 README。
+    const kbRef =
+      state.board === "windows"
+        ? "kb/windows/README.md"
+        : `kb/${state.board}/techniques/attack-network.md`;
     const step: GraphStep = {
       id: stepId,
       parentId,
@@ -84,7 +90,7 @@ export function createHarnessEngine(onEvent?: EventCallback) {
       title: "攻击网拓扑路由匹配",
       status: "running",
       detail: `检索 ${state.board} 知识库与攻击链路...`,
-      kbRef: `kb/${state.board}/techniques/attack-network.md`,
+      kbRef,
       timestamp: Date.now(),
     };
     emit(step);
@@ -117,7 +123,7 @@ export function createHarnessEngine(onEvent?: EventCallback) {
       title: "静态子Agent: Ghidra 符号交叉引用",
       status: "running",
       detail: "定位 License 校验主函数与 XOR 常量",
-      kbRef: "kb/pe-reverse/techniques/01-static/00-ghidra-headless.md",
+      kbRef: "kb/pe-reverse/techniques/03-static-analysis/01-struct-reconstruction.md",
       timestamp: Date.now(),
     };
     emit(stepStatic);
@@ -131,7 +137,7 @@ export function createHarnessEngine(onEvent?: EventCallback) {
       title: "动态子Agent: Frida 内存断点与反调试 Patch",
       status: "running",
       detail: "绕过 IsDebuggerPresent 拦截返回值",
-      kbRef: "kb/pe-reverse/techniques/02-dynamic/00-anti-debug-bypass.md",
+      kbRef: "kb/pe-reverse/techniques/04-dynamic-analysis/05-anti-debug-bypass.md",
       timestamp: Date.now(),
     };
     emit(stepDynamic);
@@ -198,7 +204,7 @@ export function createHarnessEngine(onEvent?: EventCallback) {
       title: "证据闭环: 算法提取与 Python 复现",
       status: "done",
       detail: customSummary,
-      kbRef: "kb/general/techniques/00-crypto/01-custom-xor-tea.md",
+      kbRef: "kb/general/techniques/crypto/01-algorithm-identification.md",
       evidence: { algorithm: "Qwen-Assisted", key: customKey },
       timestamp: Date.now(),
     };

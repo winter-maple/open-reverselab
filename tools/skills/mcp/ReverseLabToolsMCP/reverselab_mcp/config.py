@@ -11,14 +11,35 @@ IS_WINDOWS = os.name == "nt"
 
 # ── Project root discovery ──
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-REVERSE_ROOT = next(
-    (
-        parent
-        for parent in [PACKAGE_ROOT, *PACKAGE_ROOT.parents]
-        if (parent / "AGENTS.md").exists() and (parent / ".mcp.json").exists()
-    ),
-    PACKAGE_ROOT.parents[4],
-)
+
+# 结构位：<root>/tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp/config.py
+# 从 PACKAGE_ROOT (= ReverseLabToolsMCP) 上溯 3 层即仓库根。
+_STRUCTURAL_ROOT = PACKAGE_ROOT.parents[3]
+
+
+def _discover_root() -> Path:
+    """定位仓库根：marker 探测优先，结构位兜底，两者都不成立则拒绝启动。
+
+    安全边界依赖 REVERSE_ROOT —— samples/exports/patches 的白名单全部从它派生。
+    旧实现兜底到 PACKAGE_ROOT.parents[4]，实测等于当前用户主目录，
+    等于把路径白名单静默放大到整个 profile。宁可启动失败，也不放宽边界。
+    """
+    for parent in [PACKAGE_ROOT, *PACKAGE_ROOT.parents]:
+        if (parent / "AGENTS.md").exists() and (parent / ".mcp.json").exists():
+            return parent
+    if (_STRUCTURAL_ROOT / ".mcp.json").exists():
+        return _STRUCTURAL_ROOT
+    raise RuntimeError(
+        "cannot locate the ReverseLab workspace root: no ancestor of "
+        f"{PACKAGE_ROOT} contains both AGENTS.md and .mcp.json, and the "
+        f"structural fallback {_STRUCTURAL_ROOT} has no .mcp.json. "
+        "Refusing to start with an unbounded file whitelist — set the "
+        "REVERSELAB_ROOT environment variable to the repo root instead."
+    )
+
+
+_env_root = os.environ.get("REVERSELAB_ROOT")
+REVERSE_ROOT = Path(_env_root).resolve() if _env_root else _discover_root()
 
 # ── Directory shortcuts ──
 TOOLS_DIR = REVERSE_ROOT / "tools"

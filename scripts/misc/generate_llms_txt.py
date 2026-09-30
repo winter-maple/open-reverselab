@@ -45,34 +45,41 @@ def _strip_frontmatter(text: str) -> str:
     return text
 
 
+# YAML 块标量指示符（summary: > / |- 等）：值在后续缩进行里，不在同一行。
+_BLOCK_SCALAR_RE = re.compile(r"^[>|][+-]?$")
+
+
 def _get_frontmatter_field(text: str, field: str) -> str:
-    """从 frontmatter 中提取字段值。"""
+    """从 frontmatter 中提取字段值，支持单行值与 `>`/`|` 块标量。
+
+    块标量必须走收集分支：若单行分支先命中 `summary: >`，会把指示符本身
+    `>` 当值返回——llms.txt 曾因此输出 191 条空摘要，且 --check 因两侧
+    同样坏而恒等通过（两边都是同一个生成器写的）。
+    """
     t = text.lstrip()
     if not t.startswith("---"):
         return ""
     end = t.find("---", 3)
     if end == -1:
         return ""
-    fm = t[3:end]
-    for line in fm.splitlines():
+    lines = t[3:end].splitlines()
+    for idx, line in enumerate(lines):
         stripped = line.strip()
-        if stripped.startswith(f"{field}:"):
-            val = stripped[len(f"{field}:"):].strip().strip('"')
-            return val
-    # 多行字段 (summary: >)
-    in_multiline = False
-    lines_collected = []
-    for line in fm.splitlines():
-        stripped = line.strip()
-        if stripped == f"{field}: >":
-            in_multiline = True
+        if not stripped.startswith(f"{field}:"):
             continue
-        if in_multiline:
-            if stripped.startswith("#") or stripped.startswith("-"):
+        raw = stripped[len(f"{field}:"):].strip()
+        if not _BLOCK_SCALAR_RE.match(raw):
+            return raw.strip('"')
+        # 块标量：收集后续缩进行；列 0 的行 = 下一个键，停止。
+        collected = []
+        for cont in lines[idx + 1:]:
+            if not cont.strip():
+                continue
+            if cont[0] not in " \t":
                 break
-            if stripped:
-                lines_collected.append(stripped)
-    return " ".join(lines_collected)
+            collected.append(cont.strip())
+        return " ".join(collected)
+    return ""
 
 
 def collect_articles() -> list[dict]:

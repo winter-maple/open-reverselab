@@ -15,6 +15,7 @@ ROOTS = (
     Path("kb/apk-reverse/techniques"),
     Path("kb/pe-reverse/techniques"),
     Path("kb/general/techniques"),
+    Path("kb/windows/techniques"),
 )
 FLOW_RE = re.compile(r"^#{2,3}\s+.*(?:攻击链|攻击网|分析链|调用链|工作流|流程|管线|attack chain|workflow)", re.I | re.M)
 EVIDENCE_RE = re.compile(r"^#{2,3}\s+.*(?:证据|验证|确认标准|判定标准|evidence)", re.I | re.M)

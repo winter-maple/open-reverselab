@@ -31,6 +31,7 @@ Windows 说明：非 tty（管道 / 重定向 / agent 捕获）强制 UTF-8 输�
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import sys
@@ -111,15 +112,32 @@ def _configure_stdio() -> None:
             pass
 
 
+def _raise_broken_pipe(exc: OSError) -> None:
+    """把"下游管道已关闭"的 OSError 归一化成 BrokenPipeError。
+
+    POSIX 写入已关闭管道抛 EPIPE（即 BrokenPipeError）；Windows 抛的是
+    EINVAL（errno 22, "Invalid argument"，实测 3.11/3.12/3.13 一致），
+    不归一化就会在 `| head` 场景抛 traceback + 退出码 1。其它 errno 原样抛出。
+    """
+    if exc.errno in (errno.EPIPE, errno.EINVAL):
+        raise BrokenPipeError(exc.errno, exc.strerror or "broken pipe") from exc
+    raise exc
+
+
 def _emit(text: str = "") -> None:
-    """绝不因编码问题抛出异常的 print。"""
+    """绝不因编码/管道问题抛出异常的 print。"""
     if sys.stdout is None:
         return
     try:
         print(text)
     except UnicodeEncodeError:
         enc = getattr(sys.stdout, "encoding", None) or "utf-8"
-        print(text.encode(enc, errors="replace").decode(enc, errors="replace"))
+        try:
+            print(text.encode(enc, errors="replace").decode(enc, errors="replace"))
+        except OSError as exc:
+            _raise_broken_pipe(exc)
+    except OSError as exc:
+        _raise_broken_pipe(exc)
 
 
 def index_path(board: str = DEFAULT_BOARD) -> str:
@@ -438,6 +456,17 @@ def _run_cli() -> int:
     except BrokenPipeError:
         # 下游提前关闭管道（如 `| head`）：静默退出而不是抛 traceback。
         # 把 stdout 换成 devnull，避免解释器关闭阶段再次 flush 失败。
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except Exception:
+            pass
+        return EXIT_OK
+    except OSError as exc:
+        # Windows 上写入已关闭管道抛 EINVAL 而非 EPIPE，可能从 _emit 之外的
+        # 路径（解释器 flush 前的手工写）冒出来；同样按"管道已断"静默处理。
+        if exc.errno not in (errno.EPIPE, errno.EINVAL):
+            raise
         try:
             devnull = os.open(os.devnull, os.O_WRONLY)
             os.dup2(devnull, sys.stdout.fileno())

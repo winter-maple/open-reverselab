@@ -295,9 +295,16 @@ def test_partial_board_unavailable_with_no_match_reports_no_match(monkeypatch, t
 
 
 def test_broken_pipe_does_not_traceback():
-    """下游提前关闭管道（`| head`）应静默退出，而不是抛 BrokenPipeError。"""
+    """下游提前关闭管道（`| head`）应静默退出，而不是抛 BrokenPipeError/OSError。
+
+    必须用 `-u` 强制子进程无缓冲：否则 Windows 上子进程块缓冲 (8KB)，本例输出
+    只有 ~3KB，会整体在进程退出时一次写出——那时管道句柄还没被父进程关闭，
+    走不到出错路径，测试就变成空过（CI 上曾因此长期假绿）。
+    Windows 写入已关闭管道抛的是 OSError(EINVAL)，不是 BrokenPipeError，
+    所以两种异常都要拦住。
+    """
     proc = subprocess.Popen(
-        [sys.executable, str(CLI), "--all", "pack"],
+        [sys.executable, "-u", str(CLI), "--all", "pack"],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -310,11 +317,33 @@ def test_broken_pipe_does_not_traceback():
 
     assert code == 0, stderr
     assert "BrokenPipeError" not in stderr
+    assert "OSError" not in stderr
     assert "Traceback" not in stderr
 
 
-# ── generate_llms_txt 的日期归一化 ──
+def test_broken_pipe_immediate_close_does_not_traceback():
+    """连第一行都不读、直接关管道（`cmd | head -0` 之类）同样不得抛栈。
 
+    这是比 readline() 更严苛的路径：子进程可能对"从未被读取过的已关闭管道"
+    写第一行。Windows 实测抛 EINVAL，必须与 EPIPE 同样静默处理。
+    """
+    proc = subprocess.Popen(
+        [sys.executable, "-u", str(CLI), "--all", "pack"],
+        cwd=str(ROOT),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    proc.stdout.close()
+    stderr = proc.stderr.read().decode("utf-8", "replace")
+    proc.stderr.close()
+    code = proc.wait(timeout=60)
+
+    assert code == 0, stderr
+    assert "Traceback" not in stderr
+    assert "OSError" not in stderr
+
+
+# ── generate_llms_txt 的日期归一化 ──
 
 def test_generated_date_normalization_ignores_the_date_only():
     """比对 --check 时必须忽略 "Generated: <date>"，否则跨天必然误报 STALE。"""
@@ -328,6 +357,74 @@ def test_generated_date_normalization_ignores_the_date_only():
     assert gen._comparable("Generated: 2026-08-09\nA\n") != gen._comparable(
         "Generated: 2026-08-09\nB\n"
     )
+
+
+# ── frontmatter 块标量解析（空摘要回归） ──
+
+
+def test_block_scalar_field_is_collected_not_returned_as_indicator():
+    """`summary: >` 曾把指示符 `>` 当值返回，产出 191 条空摘要。
+
+    单行分支若先命中，值就是字面量 ">"——truthy 但无语义，且 --check
+    因两侧同坏而恒等通过，CI 抓不到。
+    """
+    gen = load_script_module("scripts/misc/generate_llms_txt.py", "gen_llms_block_test")
+
+    text = (
+        "---\n"
+        "id: \"x/y\"\n"
+        "title: \"标题\"\n"
+        "summary: >\n"
+        "  第一行内容。\n"
+        "  第二行内容。\n"
+        "keywords:\n"
+        "  - a\n"
+        "---\n"
+        "\n# body\n"
+    )
+    val = gen._get_frontmatter_field(text, "summary")
+    assert val == "第一行内容。 第二行内容。", repr(val)
+    # 关键回归点：绝不能是块标量指示符本身
+    assert val != ">"
+
+
+def test_block_scalar_forms_and_fallbacks():
+    """`>` / `|` / 带 +/- 的变体都要被识别；单行与缺失字段行为不变。"""
+    gen = load_script_module("scripts/misc/generate_llms_txt.py", "gen_llms_block2_test")
+
+    def fm(field_line: str, body_lines: list[str]) -> str:
+        joined = "\n".join(f"  {b}" for b in body_lines)
+        return f"---\nid: \"x\"\n{field_line}\n{joined}\nkeywords:\n  - a\n---\n"
+
+    assert gen._get_frontmatter_field(fm("summary: >", ["A", "B"]), "summary") == "A B"
+    assert gen._get_frontmatter_field(fm("summary: |", ["A", "B"]), "summary") == "A B"
+    assert gen._get_frontmatter_field(fm("summary: >-", ["A", "B"]), "summary") == "A B"
+
+    # 单行值（引号 / 裸值）保持原语义
+    assert gen._get_frontmatter_field('---\nid: "x"\nsummary: "inline"\n---\n', "summary") == "inline"
+    assert gen._get_frontmatter_field("---\nid: \"x\"\nsummary: bare\n---\n", "summary") == "bare"
+    # 字段缺失
+    assert gen._get_frontmatter_field('---\nid: "x"\n---\n', "summary") == ""
+    # 无 frontmatter
+    assert gen._get_frontmatter_field("# just body\n", "summary") == ""
+
+
+def test_real_articles_have_nonempty_summaries():
+    """对真实 KB 全量断言：任何一篇文章的 summary 都不得为空或指示符。
+
+    这是把"空摘要"这类整体退化挡在 CI 里的守门测试——比抽样更能反映
+    llms.txt / llms-full.txt 的实际质量。
+    """
+    gen = load_script_module("scripts/misc/generate_llms_txt.py", "gen_llms_real_test")
+
+    articles = gen.collect_articles()
+    assert articles, "KB 为空？"
+    bad = [
+        (a["board"], a["title"], repr(a["summary"])[:60])
+        for a in articles
+        if not a["summary"] or a["summary"].strip() in (">", "|", ">-", "|-")
+    ]
+    assert not bad, f"存在空/无效摘要: {bad[:5]}"
 
 
 # ── 机器可读输出 ──
@@ -465,3 +562,63 @@ def test_gui_route_signal_delegates_to_mcp_scoring():
     assert first["path"] == "02-auth/jwt/00-overview.md"
     assert first["display"] == "kb/ctf-website/techniques/02-auth/jwt/00-overview.md"
     assert first["exists"] is True
+
+
+# ── MCP README 工具表与实现防漂移 ──
+
+MCP_ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+MCP_README = MCP_ROOT / "README.md"
+
+
+def _registered_tool_names() -> set[str]:
+    """从入口源码提取 @mcp.tool() 注册的函数名（无需导入 mcp 依赖）。"""
+    import re
+
+    src = MCP_ENTRY.read_text(encoding="utf-8")
+    return set(re.findall(r"@mcp\.tool\(\)\s*\ndef\s+(\w+)", src))
+
+
+def test_mcp_readme_lists_only_registered_tools():
+    """README 里反引号包裹的 MCP 工具名必须真实存在。
+
+    旧 README 列过 7 个根本不存在的工具（pe_info / toolbox_run / mcp_self_update …），
+    文档与实现严重漂移且无人察觉。这里把"README 提到的工具名"全部对照注册表。
+    """
+    import re
+
+    registered = _registered_tool_names()
+    assert len(registered) >= 100, f"注册表提取异常，只找到 {len(registered)} 个"
+
+    readme = MCP_README.read_text(encoding="utf-8")
+    # 只认工具段里的 `name`；排除已知的非工具标识
+    mentioned = set(re.findall(r"`([a-z][a-z0-9_]{2,})`", readme))
+    non_tools = {
+        "reverse_lab_tools", "mcp_json", "dry_run", "launch", "run", "true", "false",
+        "uv", "pip", "json", "python", "bash",
+    }
+    prefixes = (
+        "android_", "ghidra_", "rizin_", "toolbox_", "workspace_", "kb_", "ctf_",
+        "mcp_", "procmon_", "sample_", "patch_", "pe_", "python_re_", "make_",
+        "solve_", "carve_", "extract_", "postprocess_", "parse_", "generate_",
+        "run_", "burp_", "import_", "list_", "move_", "delete_", "copy_",
+        "rename_", "quarantine_", "refine_", "search_", "die_", "hash_", "http_",
+        "triage_", "project_",
+    )
+    suspicious = {
+        name
+        for name in mentioned - registered - non_tools
+        if name.startswith(prefixes)
+    }
+    assert not suspicious, f"README 引用了不存在的工具: {sorted(suspicious)}"
+
+
+def test_mcp_readme_covers_most_registered_tools():
+    """反向检查：README 至少要提到大多数已注册工具，否则说明表已废弃。"""
+    registered = _registered_tool_names()
+    readme = MCP_README.read_text(encoding="utf-8")
+
+    missing = sorted(name for name in registered if name not in readme)
+    # 允许少量遗漏（表是"主要工具"），但不得超过 15%
+    assert len(missing) <= len(registered) * 0.15, (
+        f"README 未覆盖 {len(missing)}/{len(registered)} 个已注册工具: {missing[:10]}"
+    )
