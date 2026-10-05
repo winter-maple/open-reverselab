@@ -64,11 +64,52 @@ def compile_python_file(path: Path) -> None:
         py_compile.compile(str(path), doraise=True)
 
 
+def skip_worktree_drift() -> list[str]:
+    """List local-only edits hidden by `git update-index --skip-worktree`.
+
+    Such files differ from the index while `git status` stays clean, so a
+    `git checkout` / `reset --hard` can discard them without warning. This is a
+    local advisory only: a fresh clone has no skip-worktree bits, so CI and
+    other checkouts are unaffected.
+    """
+    try:
+        listed = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files", "-v"],
+            text=True,
+            encoding="utf-8",
+            stderr=subprocess.DEVNULL,
+        ).splitlines()
+    except Exception:
+        return []
+    drifted: list[str] = []
+    for line in listed:
+        if not line.startswith("S "):
+            continue
+        rel = line[2:].strip()
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        try:
+            indexed = subprocess.check_output(
+                ["git", "-C", str(ROOT), "show", f":{rel}"],
+                encoding="utf-8",
+                errors="replace",
+            )
+        except Exception:
+            continue
+        # core.autocrlf can rewrite line endings on checkout; compare normalized.
+        worktree = path.read_text(encoding="utf-8", errors="replace")
+        if worktree.replace("\r\n", "\n") != indexed.replace("\r\n", "\n"):
+            drifted.append(rel)
+    return drifted
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--strict-tools", action="store_true", help="also require every registry tool")
     args = ap.parse_args()
     failures: list[str] = []
+    advisories: list[str] = []
 
     for rel in REQUIRED_DIRS:
         if not (ROOT / rel).is_dir():
@@ -100,11 +141,19 @@ def main() -> int:
         if tool_result:
             failures.append("strict tool availability check failed")
 
+    drifted = skip_worktree_drift()
+    if drifted:
+        advisories.append(
+            "local-only edits hidden by skip-worktree (git never reports them; "
+            "back up before checkout/reset): " + ", ".join(drifted)
+        )
+
     payload = {
         "root": str(ROOT),
         "overall": "PASS" if not failures else "FAIL",
         "strict_tools": args.strict_tools,
         "failures": failures,
+        "advisories": advisories,
         "note": "External GUI/CLI tools are optional unless --strict-tools is used.",
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
