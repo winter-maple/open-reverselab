@@ -142,6 +142,7 @@ work/
 .reasonix/
 .claude/settings.local.json
 .claude/skills/
+.claude/.cc-unlock-state/
 .serena/
 .workbuddy/
 
@@ -183,6 +184,10 @@ reports/**
 !reports/*/
 !reports/*/README.md
 !reports/*/.gitkeep
+
+# Real-target analysis kept local-only: the README here is a full report
+# (machine paths + target identifiers), not a stub, so it must not be tracked.
+reports/example-case/
 
 # Local CTF session scripts (never publish — real-target artifacts)
 scripts/ctf-website/img_shell_*.py

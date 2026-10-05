@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from conftest import load_script_module
@@ -43,3 +44,47 @@ def test_compile_python_file_suppresses_syntax_warnings(tmp_path, capsys):
 
     captured = capsys.readouterr()
     assert captured.err == ""
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_skip_worktree_drift_flags_hidden_local_edits(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "noreply@example.com")
+    _git(repo, "config", "user.name", "tester")
+    tracked = repo / "notes.md"
+    tracked.write_text("upstream\n", encoding="utf-8")
+    _git(repo, "add", "notes.md")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "update-index", "--skip-worktree", "notes.md")
+
+    monkeypatch.setattr(lab_healthcheck, "ROOT", repo)
+
+    # Index and worktree agree -> nothing to report.
+    assert lab_healthcheck.skip_worktree_drift() == []
+
+    # Divergence is invisible to `git status`, so it must be reported here.
+    tracked.write_text("local only\n", encoding="utf-8")
+    assert lab_healthcheck.skip_worktree_drift() == ["notes.md"]
+
+
+def test_skip_worktree_drift_ignores_crlf_only_differences(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "noreply@example.com")
+    _git(repo, "config", "user.name", "tester")
+    tracked = repo / "notes.md"
+    tracked.write_text("upstream\n", encoding="utf-8")
+    _git(repo, "add", "notes.md")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "update-index", "--skip-worktree", "notes.md")
+
+    monkeypatch.setattr(lab_healthcheck, "ROOT", repo)
+    tracked.write_bytes(b"upstream\r\n")
+
+    assert lab_healthcheck.skip_worktree_drift() == []
