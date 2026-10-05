@@ -15,6 +15,7 @@
 - `ai_context.py` — 任务上下文生成
 - `ai_finding.py` — 发现记录管理
 - `workspace_audit.py` — 只读工作区审计；统计容量、未跟踪路径、未忽略根目录杂项、board 迁移项和 junction 兼容别名
+- `archive_and_prune.py` — 归档本地产物再删除：不跟随 junction/symlink（`exports/apk-reverse` 等指向 `E:\Reverse\archives\`）、保留 tracked 骨架文件（`.gitkeep`/`README.md`）、清只读位、校验 zip 条目数与解压后字节数；支持 `--dry-run` / `--archive-only`
 - `configure_codex_model_instructions.py` — 将项目 `.codex/*.toml` 的 `model_instructions_file` 指向仓库根 `CODEX.md`
 - `setup_unattended_ctf_runner.py` — 无人值守 runner（调用上一脚本 + approval/sandbox/MCP + Claude local settings）
 - `verify_codex_ctf_profile.ps1` — 校验 Codex 已指向 `../CODEX.md` 且 `CODEX.md` 含关键契约条款
