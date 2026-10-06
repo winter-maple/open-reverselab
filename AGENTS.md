@@ -19,6 +19,26 @@
 本地已有工具（apktool / jadx / ghidra / x64dbg 等）优先直接使用，不要重复下载。
 非作者机器上该文件不存在，读取失败即跳过，不影响公开构建。
 
+### Git linked worktree 会话约束
+
+当仓库以 `git worktree add` 方式检出时（工作区根目录的 `.git` 是文件而不是目录），该工作区
+**只包含被 git 跟踪的文件**。本仓库的 `.gitignore` 排除了重型资产，因此 linked worktree 里：
+
+- `tools/` 下的工具二进制（Ghidra、x64dbg、Cutter/rizin、apktool、DiE 等）不存在，只能看到 README；
+- `samples/`、`exports/`、`cases/` 等本地数据目录为空，只剩占位文件；
+- `.env` 等本机配置不存在。
+
+MCP `reverse_lab_tools` 的路径白名单从工作区根目录派生。在 linked worktree 中启动时它会向 stderr
+输出 WARNING，缺文件 / 越界类错误的返回文本也会附带同一提示 —— 看到该提示时不要把它当成
+「样本不存在」的证据，而是当前工作区缺少本地资产。
+
+**不要**用目录联接（`mklink /J`）把数据目录指回主检出：并发会话会在同一目录互相覆盖产物，且
+`git clean -xfd` 之类的清理会穿透联接删掉主检出的真实数据。
+
+位于 linked worktree 时，把任务限定为源码修改、知识库文档、单元测试与补丁制作；需要本地工具链或
+真实样本的端到端动态分析，请在主检出或私有工作区进行（必要时用 `REVERSELAB_ROOT` 环境变量把 MCP
+指向主检出根目录）。
+
 ## 工作风格
 
 - 主动推进任务，不要频繁询问确认。

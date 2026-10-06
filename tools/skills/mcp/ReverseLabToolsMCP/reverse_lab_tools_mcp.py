@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from typing import Any, Callable
 
 from mcp.server.fastmcp import FastMCP
 
-from reverselab_mcp.config import REVERSE_ROOT, SERVER_NAME
+from reverselab_mcp.config import REVERSE_ROOT, SERVER_NAME, linked_worktree_notice
+from reverselab_mcp.errors import describe_error
 from reverselab_mcp.paths import resolve_file
 from reverselab_mcp.tools import (
     android_mumu,
@@ -45,11 +47,13 @@ from reverselab_mcp.tools import (
 mcp = FastMCP(SERVER_NAME)
 
 
+# linked worktree 里白名单会静默指向空目录：把提示挂到「缺文件 / 越界」类错误上，
+# 否则调用方只看到 not found，容易把「worktree 没有样本」当成「样本不存在」。
 def _safe_call(func: Callable[..., dict[str, Any]], *args: Any, **kwargs: Any) -> dict[str, Any]:
     try:
         return func(*args, **kwargs)
     except Exception as exc:
-        return {"error": str(exc)}
+        return {"error": describe_error(exc)}
 
 
 @mcp.tool()
@@ -1755,6 +1759,10 @@ def main() -> None:
         raise SystemExit(_sample_autopilot_round_test(args.sample_autopilot_round_test, args.sample_autopilot_execute))
     if args.android_mumu_test:
         raise SystemExit(_android_mumu_test())
+
+    notice = linked_worktree_notice()
+    if notice:
+        print(f"[{SERVER_NAME}] WARNING: {notice}", file=sys.stderr, flush=True)
 
     mcp.run()
 
