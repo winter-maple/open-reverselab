@@ -41,6 +41,31 @@ def _discover_root() -> Path:
 _env_root = os.environ.get("REVERSELAB_ROOT")
 REVERSE_ROOT = Path(_env_root).resolve() if _env_root else _discover_root()
 
+
+# ── Linked worktree awareness ──
+# 主检出的 .git 是目录；linked worktree 的 .git 是指向 <主仓库>/.git/worktrees/<name> 的文本文件。
+# worktree 只检出 tracked 文件，tools/ 下的 2 GB 二进制与 samples/、exports/、cases/、work/、.env
+# 全部缺失，而白名单全部从 REVERSE_ROOT 派生 —— 不提示，调用方只会看到 not found，
+# 并把「worktree 里没有样本」误读成「样本不存在」。
+def _is_linked_worktree(root: Path) -> bool:
+    return (root / ".git").is_file()
+
+
+IS_LINKED_WORKTREE = _is_linked_worktree(REVERSE_ROOT)
+REVERSE_ROOT_OVERRIDDEN = _env_root is not None
+
+
+def linked_worktree_notice(root: Path = REVERSE_ROOT, overridden: bool = REVERSE_ROOT_OVERRIDDEN) -> str:
+    """linked worktree 且根目录未被显式覆盖时返回提示，否则返回空串。"""
+    if overridden or not _is_linked_worktree(root):
+        return ""
+    return (
+        f"REVERSE_ROOT={root} is a linked git worktree: gitignored lab assets "
+        "(tools/common, tools/windows, tools/android binaries, samples/, exports/, cases/, .env) "
+        "are absent here. Set REVERSELAB_ROOT to the main checkout if this task needs them."
+    )
+
+
 # ── Directory shortcuts ──
 TOOLS_DIR = REVERSE_ROOT / "tools"
 TOOLS_COMMON_DIR = TOOLS_DIR / "common"
