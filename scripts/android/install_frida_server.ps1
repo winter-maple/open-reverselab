@@ -124,14 +124,50 @@ if ($clientVersion) {
     }
 }
 
-cmd /c "`"$AdbPath`" connect $Serial >nul 2>&1"
+# adb 调用必须带超时。传输掉线时（adb root 重启 adbd、模拟器卡住、并发实例互踩）
+# 裸 cmd /c 会永久挂住，而 MCP 侧是阻塞式调用 —— 一个挂住的 adb 会把整个 MCP
+# 服务器拖死，只能杀进程恢复。这里用 Start-Process + WaitForExit(ms) 兜住。
+# 走 Start-Process 而非 cmd /c 还有一个好处：不经 shell，命令里的 | 和 & 不会被
+# cmd 解析，只有设备端 sh 才看到它们。
+function Invoke-AdbProcess {
+    param([string[]]$AdbArgs, [int]$TimeoutMs = 60000)
+    $argv = @("-s", $Serial) + ($AdbArgs | ForEach-Object {
+        if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+    })
+    $outFile = [System.IO.Path]::GetTempFileName()
+    $errFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $proc = Start-Process -FilePath $AdbPath -ArgumentList $argv -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        if (-not $proc.WaitForExit($TimeoutMs)) {
+            try { $proc.Kill() } catch { }
+            return @{
+                exit_code = -1
+                stdout    = ""
+                stderr    = "adb $($AdbArgs -join ' ') timed out after ${TimeoutMs}ms"
+                timed_out = $true
+            }
+        }
+        return @{
+            exit_code = $proc.ExitCode
+            stdout    = [string](Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue)
+            stderr    = [string](Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue)
+            timed_out = $false
+        }
+    } finally {
+        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
 
 function Invoke-AdbCapture {
-    param([string[]]$AdbArgs)
-    $quoted = ($AdbArgs | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ' '
-    $output = cmd /c "`"$AdbPath`" -s $Serial $quoted 2>&1"
-    return ($output | Out-String)
+    param([string[]]$AdbArgs, [int]$TimeoutMs = 60000)
+    $result = Invoke-AdbProcess -AdbArgs $AdbArgs -TimeoutMs $TimeoutMs
+    return ($result.stdout + $result.stderr)
 }
+
+# MuMu 走 TCP 端点，需要显式 connect；AVD/真机由 adb server 直接托管，
+# 这条会快速失败（已带超时，不会再挂住）。
+$null = Invoke-AdbProcess -AdbArgs @("connect", $Serial) -TimeoutMs 15000
 
 # Emulator/userdebug images expose `adb root`; prefer it so no `su` is needed.
 # Production/user builds keep adbd unprivileged, so fall back to su.
@@ -141,7 +177,7 @@ function Get-ShellId {
         $out = Invoke-AdbCapture @("shell", "id")
         if ($out -match "uid=") { return $out }
         Start-Sleep -Seconds 2
-        cmd /c "`"$AdbPath`" -s $Serial wait-for-device >nul 2>&1"
+        $null = Invoke-AdbProcess -AdbArgs @("wait-for-device") -TimeoutMs 30000
     }
     return ""
 }
@@ -149,9 +185,9 @@ function Get-ShellId {
 $adbdRooted = $false
 $rootProbe = Get-ShellId
 if ($rootProbe -notmatch "uid=0\(root\)") {
-    cmd /c "`"$AdbPath`" -s $Serial root >nul 2>&1"
+    $null = Invoke-AdbProcess -AdbArgs @("root") -TimeoutMs 30000
     Start-Sleep -Seconds 3
-    cmd /c "`"$AdbPath`" -s $Serial wait-for-device >nul 2>&1"
+    $null = Invoke-AdbProcess -AdbArgs @("wait-for-device") -TimeoutMs 30000
     $rootProbe = Get-ShellId
 }
 if ($rootProbe -match "uid=0\(root\)") {
@@ -229,11 +265,15 @@ function Push-Binary {
             try { $partStream.Write($buffer, 0, $read) } finally { $partStream.Dispose() }
             $partRemote = "$staging/p{0:D3}" -f $index
             for ($attempt = 1; $attempt -le 4; $attempt++) {
-                # adb writes progress to stderr; under $ErrorActionPreference='Stop'
-                # PowerShell would treat that as terminating. Route through cmd.
-                cmd /c "`"$AdbPath`" -s $Serial push `"$partLocal`" `"$partRemote`" >nul 2>&1"
+                # Invoke-AdbProcess 用 Start-Process 重定向到文件，不经 cmd，
+                # 因此 adb 写 stderr 的进度输出不会在 $ErrorActionPreference='Stop'
+                # 下被当成终止错误，同时自带超时。
+                $pushResult = Invoke-AdbProcess -AdbArgs @("push", $partLocal, $partRemote) -TimeoutMs 180000
+                if ($pushResult.timed_out) {
+                    throw "chunk $index push timed out after 180000ms (transport dropped?)"
+                }
                 Start-Sleep -Milliseconds 400
-                cmd /c "`"$AdbPath`" -s $Serial wait-for-device >nul 2>&1"
+                $null = Invoke-AdbProcess -AdbArgs @("wait-for-device") -TimeoutMs 30000
                 $remoteSize = (Invoke-RootShell "stat -c %s $partRemote 2>/dev/null || echo 0").Trim()
                 if ($remoteSize -eq "$read") { break }
                 if ($attempt -eq 4) {

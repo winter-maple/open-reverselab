@@ -8,6 +8,9 @@
 - jadx: `tools/android/jadx/`
 - uber-apk-signer: `tools/android/uber-apk-signer/uber-apk-signer.jar`
 - frida-server: 通过 MCP `android_frida_ensure_server` 部署
+- AVD 启动（本机带窗口路径会因缺 `opengl32sw.dll` 崩溃，用无窗口 + SwiftShader）：
+  `emulator -avd reverselab -no-window -no-boot-anim -gpu swiftshader_indirect`
+  数据分区跨实例保留，frida-server 二进制通常不用重推。
 - frida-tools: 桌面端通过 `pip install frida-tools` 安装，版本须与目标端 frida-server 兼容
 - Ghidra + 兼容 Java: Native SO 静态分析首选，需可运行 `analyzeHeadless`
 - IDA Pro / Hex-Rays: 可选的人工复核工具；不属于本项目 MCP 或 CI 依赖
@@ -22,6 +25,13 @@ adb -s <serial> shell /data/local/tmp/frida-server --version    # device
 ```
 
 版本不一致时用 `android_frida_ensure_server(version="<host 版本>")` 或 `install_frida_server.ps1 -Version <host 版本>` 重新部署；脚本会在版本不匹配时发出 warning。大文件（>10MB）推送在 emulator 上会导致 adbd 断连，脚本已改为分块推送 + sha256 校验。
+
+部署行为（2026-10 起）：
+
+- **幂等**：设备端二进制 sha256 与本地缓存一致时跳过推送；一致且服务端已在跑时直接返回，实测 40.5s → 9.1s。要强制整份重推用 `force=True`（脚本侧 `-Force`）。
+- **异步**：部署在后台线程执行。`wait_seconds`（默认 25s）内完成就直接返回结果，否则返回 `job_id`，用 `android_frida_install_status(job_id=...)` 轮询 —— 避免撞上 MCP 客户端 30s 超时导致调用方看不到结果。
+- **所有 adb 调用都带超时**：传输掉线时不再无限挂住（旧实现会把 MCP 服务器一起拖死，只能杀进程恢复）。
+- AVD/真机由 adb server 直接托管，`android_adb_connect` 会直接返回 `already_connected`，不再走 `adb connect`（那条路对 `emulator-5554` 会白等 20s 并塞入 offline 垃圾 transport）。
 
 ### Frida 17 API 变化
 
@@ -105,7 +115,8 @@ adb root                        # adbd 提权，后续 shell 直通 root
 
 | MCP 工具 | 作用 |
 |---|---|
-| `android_frida_ensure_server` | 部署并启动 frida-server |
+| `android_frida_ensure_server` | 部署并启动 frida-server（后台作业；超时返回 `job_id`） |
+| `android_frida_install_status` | 查询部署作业状态；`ensure_server` 返回 job_id 时用它轮询 |
 | `android_frida_status` | 检查 frida-server + 桌面端 Frida 连接状态 |
 | `android_frida_processes` | 枚举设备进程 |
 | `android_frida_template_library` | 列出可复用 Frida JS 模板 |

@@ -5,8 +5,10 @@ import json
 import lzma
 import re
 import socket
+import threading
 import time
 import urllib.request
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -1164,11 +1166,14 @@ def _android_frida_ensure_server_adb(serial: str, version: str, arch: str, remot
     }
 
 
-def android_frida_ensure_server(
-    serial: str = "", version: str = DEFAULT_FRIDA_VERSION, arch: str = "android-x86_64"
+def _android_frida_ensure_server_blocking(
+    serial: str = "",
+    version: str = DEFAULT_FRIDA_VERSION,
+    arch: str = "android-x86_64",
+    remote_path: str = "/data/local/tmp/frida-server",
+    force: bool = False,
 ) -> dict[str, Any]:
     target = _serial(serial)
-    remote_path = "/data/local/tmp/frida-server"
     script = (REVERSE_ROOT / "scripts" / "android" / "install_frida_server.ps1").resolve()
     if IS_WINDOWS and script.exists():
         args = [
@@ -1188,6 +1193,8 @@ def android_frida_ensure_server(
             "-RemotePath",
             remote_path,
         ]
+        if force:
+            args.append("-Force")
         code, stdout, stderr = run(args, timeout=900)
         # 先截断再进响应体：客户端 30s 超时后就不再读 stdio，未截断的大段输出会把
         # 服务端阻塞在管道 write 上，导致后续所有 MCP 调用一起超时。
@@ -1219,6 +1226,93 @@ def android_frida_ensure_server(
         **install_meta,
         "audit_log": str(audit_log_path()),
     }
+
+
+# ── 异步部署作业 ──
+# 部署要跑 10-40s（冷设备还要推 105 MB），而 MCP 客户端默认 30s 超时。旧实现是
+# 阻塞式调用：客户端超时后不再读 stdio，服务端写不出那份响应就永久卡在管道 write
+# 上，之后连 toolbox_list 都超时，只能杀进程恢复。
+# 改为「后台线程 + 作业句柄」：调用方在 wait_seconds 内拿到结果，否则拿 job_id 轮询，
+# 永远不会被客户端超时截断，服务端也不会被一个大响应堵死。
+_INSTALL_JOBS: dict[str, dict[str, Any]] = {}
+_INSTALL_JOBS_LOCK = threading.Lock()
+_INSTALL_JOB_HISTORY = 8
+
+
+def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
+    snapshot: dict[str, Any] = {
+        "job_id": job["job_id"],
+        "status": job["status"],
+        "serial": job["serial"],
+        "version": job["version"],
+        "arch": job["arch"],
+        "elapsed_seconds": round(time.time() - job["started"], 1),
+    }
+    if job["status"] == "finished":
+        snapshot.update(job["result"] or {})
+    elif job["status"] == "failed":
+        snapshot["error"] = job["error"]
+    else:
+        snapshot["next"] = "poll android_frida_install_status with this job_id"
+    return snapshot
+
+
+def android_frida_ensure_server(
+    serial: str = "",
+    version: str = DEFAULT_FRIDA_VERSION,
+    arch: str = "android-x86_64",
+    wait_seconds: int = 25,
+    force: bool = False,
+) -> dict[str, Any]:
+    """部署并启动 frida-server；超过 wait_seconds 未完成则返回 job_id 供轮询。"""
+    target = _serial(serial)
+    job_id = uuid.uuid4().hex[:12]
+    job: dict[str, Any] = {
+        "job_id": job_id,
+        "status": "running",
+        "serial": target,
+        "version": version,
+        "arch": arch,
+        "started": time.time(),
+        "result": None,
+        "error": "",
+    }
+    with _INSTALL_JOBS_LOCK:
+        _INSTALL_JOBS[job_id] = job
+        # 只保留最近若干个已结束的作业，避免长时间运行的服务器无限堆积
+        finished = sorted(
+            (item for item in _INSTALL_JOBS.values() if item["status"] != "running"),
+            key=lambda item: item["started"],
+        )
+        for stale in finished[:-_INSTALL_JOB_HISTORY]:
+            _INSTALL_JOBS.pop(stale["job_id"], None)
+
+    def worker() -> None:
+        try:
+            job["result"] = _android_frida_ensure_server_blocking(target, version, arch, force=force)
+            job["status"] = "finished"
+        except Exception as exc:  # noqa: BLE001 - 失败原因要回传给轮询方
+            job["error"] = str(exc)
+            job["status"] = "failed"
+
+    threading.Thread(target=worker, name=f"frida-install-{job_id}", daemon=True).start()
+
+    deadline = time.time() + max(0, wait_seconds)
+    while job["status"] == "running" and time.time() < deadline:
+        time.sleep(0.2)
+    return _job_snapshot(job)
+
+
+def android_frida_install_status(job_id: str = "") -> dict[str, Any]:
+    """查询 frida-server 部署作业；不传 job_id 时列出最近的作业。"""
+    with _INSTALL_JOBS_LOCK:
+        if job_id:
+            job = _INSTALL_JOBS.get(job_id)
+            if job is None:
+                raise ToolError(f"unknown job_id: {job_id}")
+            return _job_snapshot(job)
+        jobs = sorted(_INSTALL_JOBS.values(), key=lambda item: item["started"], reverse=True)
+        return {"job_count": len(jobs), "jobs": [_job_snapshot(item) for item in jobs]}
 
 
 def _host_frida_json(source: str) -> dict[str, Any]:
