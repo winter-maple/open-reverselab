@@ -81,6 +81,32 @@ def _serial(serial: str = "") -> str:
     return _candidate_serials(serial)[0]
 
 
+def _online_adb_serials() -> list[str]:
+    """已由 adb server 直接托管且 state=device 的 serial 列表。"""
+    code, stdout, stderr = _adb(["devices"], timeout=20, check=False)
+    serials: list[str] = []
+    for line in stdout.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[1] == "device":
+            serials.append(parts[0])
+    return serials
+
+
+_OUTPUT_CLIP_CHARS = 4000
+
+
+def _clip_output(text: str, limit: int = _OUTPUT_CLIP_CHARS) -> str:
+    """长任务的返回体必须截断。
+
+    客户端（omp/Claude Code）默认 30s 超时，超时后就不再读取 stdio；此时若服务端
+    还在写一份几百 KB 的 stdout/stderr，响应会撑爆管道，服务端阻塞在 write 上，
+    之后**所有** MCP 调用一起超时，只能杀进程恢复。
+    """
+    if not isinstance(text, str) or len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n...[truncated {len(text) - limit} chars]"
+
+
 def _is_default_mumu_serial(serial: str) -> bool:
     """True when the mumu-cli fallback can actually serve this serial.
 
@@ -579,6 +605,25 @@ def android_adb_connect(serial: str = "") -> dict[str, Any]:
     last_stdout = ""
     last_stderr = ""
     resolved = _serial(serial)
+    # AVD 与真机由 adb server 直接托管，不需要（也不该）走 `adb connect`：旧实现
+    # 无条件连 TCP 端点，对 emulator-5554 会先白等 20s 超时，再往 adb server 里塞一个
+    # offline 垃圾 transport，污染后续所有 `-s emulator-5554` 命令。
+    explicit = serial.strip()
+    online = _online_adb_serials()
+    managed = explicit if explicit in online else (resolved if resolved in online else "")
+    if managed:
+        return {
+            "serial": managed,
+            "resolved_serial": resolved,
+            "connected": True,
+            "already_connected": True,
+            "returncode": 0,
+            "stdout": f"{managed} is already managed by adb (state=device); no connect needed",
+            "stderr": "",
+            "attempts": attempts,
+            "online_devices": online,
+            "mumu_info": _mumu_info(),
+        }
     for candidate in _candidate_serials(serial):
         tcp_open = _tcp_open(candidate)
         attempt: dict[str, Any] = {"serial": candidate, "tcp_open": tcp_open}
@@ -1144,11 +1189,18 @@ def android_frida_ensure_server(
             remote_path,
         ]
         code, stdout, stderr = run(args, timeout=900)
+        # 先截断再进响应体：客户端 30s 超时后就不再读 stdio，未截断的大段输出会把
+        # 服务端阻塞在管道 write 上，导致后续所有 MCP 调用一起超时。
+        stdout = _clip_output(stdout)
+        stderr = _clip_output(stderr)
         install_meta: dict[str, Any] = {"method": "powershell", "returncode": code, "stdout": stdout, "stderr": stderr}
         if code != 0:
             raise ToolError(f"frida-server install failed: returncode={code}; stderr={stderr or stdout}")
     else:
         install_meta = {"method": "python-adb", **_android_frida_ensure_server_adb(target, version, arch, remote_path)}
+        for key in ("stdout", "stderr"):
+            if isinstance(install_meta.get(key), str):
+                install_meta[key] = _clip_output(install_meta[key])
     audit_record = append_audit(
         {
             "action": "android_frida_ensure_server",

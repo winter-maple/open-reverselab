@@ -7,10 +7,6 @@
     命中第一个存在的即算已安装；候选都没命中时再退回 PATH 查找，避免误报 Missing。
 #>
 
-param(
-    [switch]$SkipVersionProbe
-)
-
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 Write-Host "`n=== CTF Website Tool Check ===`n" -ForegroundColor Cyan
