@@ -75,14 +75,20 @@ function New-PythonWrapper {
         return
     }
 
-    $fullScriptPath = (Resolve-Path -LiteralPath $ScriptPath -ErrorAction SilentlyContinue).Path
-    if (-not $fullScriptPath) {
-        $fullScriptPath = $ScriptPath
+    # 写 %~dp0 相对路径：仓库整体搬迁或工具重装后都不必再改绝对路径。
+    Push-Location $BinDir
+    try {
+        $relScriptPath = Resolve-Path -LiteralPath $ScriptPath -Relative -ErrorAction SilentlyContinue
+    } finally {
+        Pop-Location
+    }
+    if (-not $relScriptPath) {
+        $relScriptPath = $ScriptPath
     }
 
-    $content = "@echo off`r`npython `"$fullScriptPath`" %*"
+    $content = "@echo off`r`npython `"%~dp0$relScriptPath`" %*"
     Set-Content -LiteralPath $batPath -Value $content -Encoding Ascii
-    Write-Host "[OK] Wrapper: $batPath -> $fullScriptPath"
+    Write-Host "[OK] Wrapper: $batPath -> $relScriptPath"
 }
 
 $toolsDir = Join-Path $Root "tools\ctf-website"
