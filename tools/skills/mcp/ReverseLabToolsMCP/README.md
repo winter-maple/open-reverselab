@@ -60,7 +60,7 @@ uv sync
 | | `mutation_audit_tail` | 读取 mutation audit 尾部 |
 | **Android** | `android_app_baseline` | 安装/启动 + 基线收集 |
 | | `android_adb_connect` / `android_adb_devices` / `android_mumu_instance_info` | ADB / MuMu 端点 |
-| | `android_frida_*`（9 个） | frida-server 部署、进程枚举、模板、脚本运行 |
+| | `android_frida_*`（7 个） | frida-server 部署（后台作业 + `android_frida_install_status` 轮询）、进程枚举、模板、脚本运行 |
 | | `android_crypto_unpack_recipe` | 解密/去壳 runtime recipe |
 | | `android_http_observation_recipe` / `android_runtime_file_watch_recipe` | HTTP 观察 / 文件快照 |
 | | `android_package_*` / `android_pull_*` / `android_push_file` | 包信息、路径、回拉、推送 |
