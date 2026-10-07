@@ -224,7 +224,6 @@ cases/        Lightweight index — no large file copies
 - **Discord** — [discord.gg/But5j58J2f](https://discord.gg/But5j58J2f). Best place for "how do I do X" questions.
 - **Contributing** — see [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md). Bug reports, KB article PRs, new MCP tool wrappers, and board additions are all welcome.
 - **Code of Conduct** — [`.github/CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md) (Contributor Covenant).
-- **Security issues** — read [SECURITY policy](SECURITY.md) before opening a public issue.
 - **Publication guidance** — [PUBLICATION.md](PUBLICATION.md) covers what is OK to publish, what stays in private cases, and AI/ML training protections.
 
 ---
