@@ -196,3 +196,26 @@ def test_crypto_recipe_templates_are_registered():
 
     assert requested
     assert set(requested).issubset(template_ids)
+
+
+def test_explicit_non_tcp_serial_is_not_replaced_by_reachable_tcp_candidate(monkeypatch):
+    # emulator-5554 / 真机 serial 不含 ":"，_tcp_open 恒为 False。旧实现让它输给
+    # 任何可达的 TCP 候选端口（AVD 被静默换成 127.0.0.1:5555），frida 匹配不到
+    # 设备，于是服务端明明在跑却报 frida_server_running=false。
+    monkeypatch.setattr(android_mumu, "_mumu_info", lambda: {})
+    monkeypatch.setattr(
+        android_mumu, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
+    )
+
+    assert android_mumu._serial("emulator-5554") == "emulator-5554"
+
+
+def test_unreachable_tcp_serial_still_falls_through_to_open_candidate(monkeypatch):
+    monkeypatch.setattr(android_mumu, "_mumu_info", lambda: {})
+    monkeypatch.setattr(
+        android_mumu, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
+    )
+
+    # 显式 TCP 端点不可达时仍须退回可达候选，否则 MuMu 的自动发现会失效
+    assert android_mumu._serial("127.0.0.1:16384") == "127.0.0.1:5555"
+    assert android_mumu._serial("") == "127.0.0.1:5555"

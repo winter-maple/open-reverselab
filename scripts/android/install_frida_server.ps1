@@ -29,6 +29,56 @@ if (-not $AdbPath -or -not (Test-Path -LiteralPath $AdbPath)) {
     throw "adb not found: pass -AdbPath, or set ANDROID_HOME / ANDROID_SDK_ROOT, or put adb on PATH."
 }
 
+# 客户端解释器必须真的装了 frida。从 MCP 服务器（uv venv）调用时，PATH 上的
+# `python` 是只有 mcp/pycryptodome 的 venv 解释器，裸调用会在 import frida 处
+# 抛 Traceback；而 $ErrorActionPreference='Stop' 会把整个安装流程打死，
+# 报错还停留在版本探测那一行，与真正失败的原因无关。
+function Resolve-FridaPython {
+    $candidates = @()
+    if ($env:REVERSELAB_HOST_PYTHON) { $candidates += $env:REVERSELAB_HOST_PYTHON }
+    $onPath = Get-Command python -ErrorAction SilentlyContinue
+    if ($onPath) { $candidates += $onPath.Source }
+    if ($env:LOCALAPPDATA) {
+        $candidates += (Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\Python") -Filter "Python*\python.exe" -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName })
+    }
+    foreach ($candidate in $candidates) {
+        if (-not $candidate -or -not (Test-Path -LiteralPath $candidate)) { continue }
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $null = & $candidate -c "import frida" 2>$null
+            if ($LASTEXITCODE -eq 0) { return $candidate }
+        } catch {
+        } finally {
+            $ErrorActionPreference = $previous
+        }
+    }
+    return ""
+}
+
+function Get-FridaClientVersion {
+    param([string]$PythonPath)
+    if (-not $PythonPath) { return "" }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & $PythonPath -c "import frida; print(frida.__version__)" 2>$null
+        if ($LASTEXITCODE -ne 0) { return "" }
+        return [string]($out | Select-Object -First 1)
+    } catch {
+        return ""
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
+$fridaPython = Resolve-FridaPython
+if (-not $fridaPython) {
+    Write-Warning "no python with frida found (tried REVERSELAB_HOST_PYTHON, PATH, %LOCALAPPDATA%\Programs\Python); skipping the client/server version cross-check."
+}
+$decompressPython = if ($fridaPython) { $fridaPython } else { "python" }
+
 # 失败诊断要 tail 这个文件，所以启动时的输出必须落到它（见文件末尾）。
 # 与 $RemotePath 绑定，避免两处各写一遍字符串而漂移。
 $remoteLog = "$RemotePath.log"
@@ -56,12 +106,12 @@ from pathlib import Path
 archive = Path(r"$archivePath")
 target = Path(r"$binaryPath")
 target.write_bytes(lzma.decompress(archive.read_bytes()))
-"@ | python -
+"@ | & $decompressPython -
 }
 
 # frida-server versions are pinned per target; the client (frida python/tools)
 # must share the same major.minor or the device handshake fails.
-$clientVersion = (& python -c "import frida; print(frida.__version__)" 2>$null | Select-Object -First 1)
+$clientVersion = Get-FridaClientVersion -PythonPath $fridaPython
 if ($clientVersion) {
     $clientMinor = ($clientVersion -split '\.')[0..1] -join '.'
     $binaryMinor = ($Version -split '\.')[0..1] -join '.'
