@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sys
+import threading
+import time
 from pathlib import Path
 
 
@@ -262,3 +264,73 @@ def test_clip_output_truncates_long_payloads():
     assert len(clipped) < len(long_text)
     assert "truncated 500 chars" in clipped
     assert android_mumu._clip_output("short") == "short"
+
+
+def test_ensure_server_returns_job_handle_when_slow(monkeypatch):
+    # 慢于 wait_seconds 时必须返回 job_id，而不是把调用方挂到 MCP 客户端超时
+    release = threading.Event()
+
+    def slow(serial, version, arch, remote_path="/data/local/tmp/frida-server", force=False):
+        release.wait(10)
+        return {"operation_id": "op-slow", "method": "powershell"}
+
+    monkeypatch.setattr(android_mumu, "_android_frida_ensure_server_blocking", slow)
+    monkeypatch.setattr(android_mumu, "_serial", lambda serial="": "emulator-5554")
+
+    handle = android_mumu.android_frida_ensure_server("emulator-5554", wait_seconds=1)
+
+    assert handle["status"] == "running"
+    assert handle["job_id"]
+    assert "next" in handle
+
+    release.set()
+    snapshot = handle
+    for _ in range(100):
+        snapshot = android_mumu.android_frida_install_status(handle["job_id"])
+        if snapshot["status"] != "running":
+            break
+        time.sleep(0.1)
+
+    assert snapshot["status"] == "finished"
+    assert snapshot["operation_id"] == "op-slow"
+
+
+def test_ensure_server_returns_result_directly_when_fast(monkeypatch):
+    monkeypatch.setattr(
+        android_mumu,
+        "_android_frida_ensure_server_blocking",
+        lambda serial, version, arch, remote_path="/data/local/tmp/frida-server", force=False: {
+            "operation_id": "op-fast",
+            "method": "powershell",
+        },
+    )
+    monkeypatch.setattr(android_mumu, "_serial", lambda serial="": "emulator-5554")
+
+    result = android_mumu.android_frida_ensure_server("emulator-5554", wait_seconds=5)
+
+    assert result["status"] == "finished"
+    assert result["operation_id"] == "op-fast"
+
+
+def test_ensure_server_passes_force_through(monkeypatch):
+    captured = {}
+
+    def fake(serial, version, arch, remote_path="/data/local/tmp/frida-server", force=False):
+        captured["force"] = force
+        return {"operation_id": "op-force", "method": "powershell"}
+
+    monkeypatch.setattr(android_mumu, "_android_frida_ensure_server_blocking", fake)
+    monkeypatch.setattr(android_mumu, "_serial", lambda serial="": "emulator-5554")
+
+    android_mumu.android_frida_ensure_server("emulator-5554", wait_seconds=5, force=True)
+
+    assert captured["force"] is True
+
+
+def test_install_status_rejects_unknown_job():
+    try:
+        android_mumu.android_frida_install_status("does-not-exist")
+    except ToolError as exc:
+        assert "unknown job_id" in str(exc)
+    else:
+        raise AssertionError("unknown job_id must raise")
