@@ -18,6 +18,7 @@ from mcp.server.fastmcp import FastMCP
 from reverselab_mcp.config import REVERSE_ROOT, SERVER_NAME, linked_worktree_notice
 from reverselab_mcp.errors import describe_error
 from reverselab_mcp.paths import resolve_file
+from reverselab_mcp.utils import clip_response
 from reverselab_mcp.tools import (
     android_mumu,
     analysis_notes,
@@ -49,11 +50,12 @@ mcp = FastMCP(SERVER_NAME)
 
 # linked worktree 里白名单会静默指向空目录：把提示挂到「缺文件 / 越界」类错误上，
 # 否则调用方只看到 not found，容易把「worktree 没有样本」当成「样本不存在」。
+# 响应统一在这里做尺寸上限：过大响应会让服务端阻塞在 stdio 管道写操作上。
 def _safe_call(func: Callable[..., dict[str, Any]], *args: Any, **kwargs: Any) -> dict[str, Any]:
     try:
-        return func(*args, **kwargs)
+        return clip_response(func(*args, **kwargs))
     except Exception as exc:
-        return {"error": describe_error(exc)}
+        return clip_response({"error": describe_error(exc)})
 
 
 @mcp.tool()
