@@ -44,3 +44,28 @@ def test_public_skeletons_remain_visible_to_git():
 
 def test_ctf_tool_binaries_are_portably_ignored():
     assert is_ignored("tools/ctf-website/bin/nuclei.exe")
+
+
+def test_mcp_generated_script_outputs_are_ignored():
+    """MCP 生成的 x64dbg / Procmon / Frida / 解密复现脚本落在 scripts/ 下，
+    内容含样本名与机器绝对路径（public_release_check 会拦），必须忽略；
+    只保留 .gitkeep 让骨架可见。"""
+    generated = [
+        "scripts/windows/debug/sample.exe-x64dbg-breakpoints.txt",
+        "scripts/windows/procmon/sample.exe-procmon-filters.csv",
+        "scripts/frida/windows/sample.exe-crypto-unpack.js",
+        "scripts/crypto_replay/sample_replay.py",
+    ]
+    assert all(is_ignored(path) for path in generated), [
+        p for p in generated if not is_ignored(p)
+    ]
+
+    skeletons = [
+        "scripts/windows/debug/.gitkeep",
+        "scripts/windows/procmon/.gitkeep",
+        "scripts/frida/.gitkeep",
+        "scripts/crypto_replay/.gitkeep",
+    ]
+    assert all(not is_ignored(path) for path in skeletons), [
+        p for p in skeletons if is_ignored(p)
+    ]
