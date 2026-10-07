@@ -85,18 +85,53 @@ function New-ToolBat {
     $batDir = Join-Path $toolsDir "bin"
     New-Item -ItemType Directory -Force -Path $batDir | Out-Null
     $batPath = Join-Path $batDir "$Name.bat"
-    $absTarget = (Resolve-Path -Path $Target).Path
-    if ([IO.Path]::GetExtension($absTarget).ToLowerInvariant() -eq ".py") {
-        @"
-@echo off
-python "$absTarget" %*
-"@ | Out-File -FilePath $batPath -Encoding ASCII
-    } else {
-        @"
-@echo off
-"$absTarget" %*
-"@ | Out-File -FilePath $batPath -Encoding ASCII
+    # 写 %~dp0 相对路径：仓库整体搬迁或工具重装后都不必再改绝对路径。
+    Push-Location $batDir
+    try {
+        $relTarget = Resolve-Path -Path $Target -Relative
+    } finally {
+        Pop-Location
     }
+    # .jar 不能直接执行；无扩展名的 #! 脚本（如 exploitdb 的 searchsploit）
+    # 在 cmd 下也不可执行，必须显式交给 bash。
+    $ext = [IO.Path]::GetExtension($relTarget).ToLowerInvariant()
+    $isShebang = $false
+    if (-not $ext -or $ext -eq ".sh") {
+        $stream = [IO.File]::OpenRead($Target)
+        try {
+            $isShebang = ($stream.ReadByte() -eq 0x23 -and $stream.ReadByte() -eq 0x21)
+        } finally {
+            $stream.Close()
+        }
+    }
+    if ($ext -eq ".py") {
+        $prefix = "python "
+    } elseif ($ext -eq ".jar") {
+        $prefix = "java -jar "
+    } elseif ($ext -eq ".sh" -or $isShebang) {
+        $prefix = "bash "
+        # 包装器照生成，但要确认 bash 真能按 Windows 路径访问到脚本：
+        # Git Bash / MSYS / Cygwin 会做路径转换，WSL 的不会。Win11 默认自带
+        # System32 下的 bash.exe（WSL 存根），所以不能只查 Get-Command。
+        $bashOk = $false
+        if (Get-Command bash -ErrorAction SilentlyContinue) {
+            try {
+                & bash -c 'test -f "$1"' _ $Target 2>$null
+                $bashOk = ($LASTEXITCODE -eq 0)
+            } catch {
+                $bashOk = $false
+            }
+        }
+        if (-not $bashOk) {
+            Write-Warning "bash 不可用（或只有 WSL 的 bash，无法按 Windows 路径访问脚本）：$Name.bat 已生成，但运行时会失败。请装 Git Bash。"
+        }
+    } else {
+        $prefix = ""
+    }
+    @"
+@echo off
+$prefix"%~dp0$relTarget" %*
+"@ | Out-File -FilePath $batPath -Encoding ASCII
     Write-Host "    Wrapper: $batPath" -ForegroundColor Gray
 }
 
