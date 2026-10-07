@@ -224,7 +224,6 @@ cases/        轻量索引 —— 不复制大文件
 - **Discord** —— [discord.gg/But5j58J2f](https://discord.gg/But5j58J2f)。问「这个怎么搞」的首选去处。
 - **贡献指南** —— 见 [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md)。欢迎提 Issue、提交 KB 文章 PR、新增 MCP wrapper、添加新板块。
 - **行为准则** —— [`.github/CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md)（Contributor Covenant）。
-- **安全问题** —— 公开提 Issue 前请先看 [SECURITY 策略](SECURITY.md)。
 - **发布守则** —— [PUBLICATION.md](PUBLICATION.md) 涵盖什么可以公开发布、什么保留在私有 cases，以及 AI/ML 训练保护条款。
 
 ---

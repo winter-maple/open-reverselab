@@ -6,10 +6,10 @@ Web 安全测试 / CTF 工具集。
 
 | 工具 | 用途 | 安装说明 |
 |---|---|---|
-| Burp Suite | HTTP 代理/拦截 | [burp/README.md](burp/README.md) |
+| Burp Suite | HTTP 代理/拦截 | [../bin/burp.bat](../bin/burp.bat)（jar 放在 `burp/`） |
 | sqlmap | SQL 注入自动化 | [sqlmap/README.md](sqlmap/README.md) |
 | dirsearch | Web 目录爆破 | [dirsearch/README.md](dirsearch/README.md) |
-| nmap | 端口/服务扫描 | [nmap/README.md](nmap/README.md) |
+| nmap | 端口/服务扫描 | [../bin/nmap.bat](../bin/nmap.bat)（nmap 装在 `../windows/nmap/`） |
 | jwt_tool | JWT 分析/攻击 | [jwt_tool/README.md](jwt_tool/README.md) |
 | tplmap | 模板注入检测 | [tplmap/README.md](tplmap/README.md) |
 | exploitdb | 漏洞库本地查询 | [exploitdb/README.md](exploitdb/README.md) |
