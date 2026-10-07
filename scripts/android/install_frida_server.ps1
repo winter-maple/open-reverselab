@@ -6,7 +6,9 @@ param(
     [string]$Serial = "127.0.0.1:16384",
     [string]$Version = "17.17.0",
     [string]$Arch = "android-x86_64",
-    [string]$RemotePath = "/data/local/tmp/frida-server"
+    [string]$RemotePath = "/data/local/tmp/frida-server",
+    # 设备上已有同哈希二进制时跳过推送；-Force 强制整份重推。
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,8 +41,10 @@ function Resolve-FridaPython {
     $onPath = Get-Command python -ErrorAction SilentlyContinue
     if ($onPath) { $candidates += $onPath.Source }
     if ($env:LOCALAPPDATA) {
-        $candidates += (Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\Python") -Filter "Python*\python.exe" -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.FullName })
+        # 注意：-Filter 只接受单个文件名模式，带反斜杠的 "Python*\python.exe" 永远匹配不到。
+        $pythonRoot = Join-Path $env:LOCALAPPDATA "Programs\Python"
+        $candidates += (Get-ChildItem -Path $pythonRoot -Directory -Filter "Python*" -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName "python.exe" })
     }
     foreach ($candidate in $candidates) {
         if (-not $candidate -or -not (Test-Path -LiteralPath $candidate)) { continue }
@@ -190,7 +194,9 @@ function Invoke-RootShell {
     }
 }
 
-Invoke-RootShell "pkill frida-server >/dev/null 2>&1 || true" | Out-Null
+# 注意：这里**不能**提前 pkill frida-server。启动前已有 `pkill -9 -f frida-server`，
+# 而提前杀掉会让下面「二进制一致且服务端在跑 → 直接返回」的幂等判断恒为假，
+# 每次调用都要走完整的停止/重启序列（25-35s，越过 MCP 客户端 30s 超时）。
 
 # adbd on emulator/user images drops the transport on multi-MB pushes, leaving a
 # truncated file. Push in bounded chunks and verify the assembled hash.
@@ -255,7 +261,30 @@ function Push-Binary {
     return @{ size = $localSize; sha256 = $localHash }
 }
 
-$pushMeta = Push-Binary -LocalPath $binaryPath -RemoteTarget $RemotePath
+# 设备上已有同哈希的二进制时跳过整份推送。推送是 adb root 重启 adbd 之后最容易
+# 掉线的一步（105 MB 分块 + 逐块 stat 校验），内容一致时纯属浪费；而推送本身
+# 正是「客户端 20-30s 超时 + 服务端管道阻塞」这一串故障的触发源。
+$localHash = Get-LocalHash $binaryPath
+$remoteHash = (Invoke-RootShell "sha256sum $RemotePath 2>/dev/null" | Out-String).Trim().Split()[0]
+$runningNow = (Invoke-RootShell "ps -A | grep frida-server" | Out-String).Trim()
+
+# 幂等快速返回：二进制一致且服务端已在跑时无事可做。整个序列（sha256sum + pkill +
+# 启动 + 存活轮询）要 25-35s，正好越过 MCP 客户端默认的 30s 超时；这条早退把它压到
+# 几秒，让「重复调用 ensure_server」变成安全的廉价操作。
+if (-not $Force -and $remoteHash -eq $localHash -and $runningNow -match "frida-server") {
+    Write-Output "frida-server already running on device with matching binary; nothing to do"
+    Write-Output ("reused size={0} sha256={1}" -f (Get-Item -LiteralPath $binaryPath).Length, $localHash)
+    Write-Output $runningNow
+    exit 0
+}
+
+if (-not $Force -and $remoteHash -eq $localHash) {
+    Invoke-RootShell "chmod 755 $RemotePath" | Out-Null
+    Write-Output ("frida-server already up to date on device (sha256={0}); push skipped" -f $localHash)
+    $pushMeta = @{ size = (Get-Item -LiteralPath $binaryPath).Length; sha256 = $localHash; skipped = $true }
+} else {
+    $pushMeta = Push-Binary -LocalPath $binaryPath -RemoteTarget $RemotePath
+}
 
 # Stop any prior instance before launching the new binary, then give it a
 # moment to bind its port before we assert liveness.
@@ -274,7 +303,7 @@ for ($i = 1; $i -le 10; $i++) {
 }
 
 Write-Output $psOut
-Write-Output ("pushed size={0} sha256={1}" -f $pushMeta.size, $pushMeta.sha256)
+Write-Output ("{0} size={1} sha256={2}" -f $(if ($pushMeta.skipped) { "reused" } else { "pushed" }), $pushMeta.size, $pushMeta.sha256)
 if ($psOut -notmatch "frida-server") {
     $logTail = Invoke-RootShell "tail -n 20 $remoteLog 2>/dev/null"
     throw "frida-server did not stay running on $Serial (root method: $(if ($adbdRooted) { 'adb root' } else { $suForm })); log: $logTail"

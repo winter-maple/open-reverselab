@@ -219,3 +219,46 @@ def test_unreachable_tcp_serial_still_falls_through_to_open_candidate(monkeypatc
     # 显式 TCP 端点不可达时仍须退回可达候选，否则 MuMu 的自动发现会失效
     assert android_mumu._serial("127.0.0.1:16384") == "127.0.0.1:5555"
     assert android_mumu._serial("") == "127.0.0.1:5555"
+
+
+def test_adb_connect_returns_fast_path_for_adb_managed_device(monkeypatch):
+    # AVD / 真机由 adb server 直接托管。旧实现无条件走 `adb connect <tcp>`，对
+    # emulator-5554 会白等 20s 超时，还往 adb server 里塞一个 offline 垃圾 transport。
+    calls = []
+
+    monkeypatch.setattr(android_mumu, "_online_adb_serials", lambda: ["emulator-5554"])
+    monkeypatch.setattr(android_mumu, "_mumu_info", lambda: {})
+    monkeypatch.setattr(android_mumu, "_tcp_open", lambda serial, timeout_seconds=0.5: False)
+    monkeypatch.setattr(android_mumu, "_adb", lambda *args, **kwargs: (calls.append(args) or (0, "", "")))
+
+    result = android_mumu.android_adb_connect("emulator-5554")
+
+    assert result["connected"] is True
+    assert result["already_connected"] is True
+    assert result["serial"] == "emulator-5554"
+    assert calls == []
+
+
+def test_adb_connect_still_uses_tcp_path_when_no_adb_device(monkeypatch):
+    monkeypatch.setattr(android_mumu, "_online_adb_serials", list)
+    monkeypatch.setattr(android_mumu, "_mumu_info", lambda: {})
+    monkeypatch.setattr(
+        android_mumu, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
+    )
+    monkeypatch.setattr(android_mumu, "_adb", lambda args, **kwargs: (0, "connected to 127.0.0.1:5555", ""))
+
+    result = android_mumu.android_adb_connect("")
+
+    assert result["connected"] is True
+    assert result["serial"] == "127.0.0.1:5555"
+
+
+def test_clip_output_truncates_long_payloads():
+    # 未截断的大段输出会在客户端超时后把服务端阻塞在管道 write 上
+    long_text = "x" * (android_mumu._OUTPUT_CLIP_CHARS + 500)
+
+    clipped = android_mumu._clip_output(long_text)
+
+    assert len(clipped) < len(long_text)
+    assert "truncated 500 chars" in clipped
+    assert android_mumu._clip_output("short") == "short"
