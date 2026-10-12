@@ -178,3 +178,82 @@ def test_credential_heuristic_splits_code_and_config(tmp_path):
     assert not flagged(benign_code), failures
     assert flagged(leaks_code), failures
     assert flagged(dotenv), failures
+
+
+# ── commit email gate ──
+#
+# 此前只检查"最新一条"提交的邮箱：三个 gmail 提交先后进入 origin/main 时，
+# 每次都是"当时最新"被后续提交顶掉后就不再被检查。以下守住扩大后的范围。
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+    )
+
+
+def _init_repo(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q")
+    _git(path, "config", "user.name", "Tester")
+    _git(path, "config", "commit.gpgsign", "false")
+
+
+def _commit_as(repo: Path, email: str, message: str, filename: str = "f.txt") -> str:
+    (repo / filename).write_text(message, encoding="utf-8")
+    _git(repo, "add", "-A")
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "-c", f"user.email={email}", "commit", "-q", "-m", message],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_unpushed_commits_detects_personal_email(tmp_path, monkeypatch):
+    repo = tmp_path / "r"
+    _init_repo(repo)
+    _commit_as(repo, "someone@gmail.com", "personal")
+
+    monkeypatch.setattr(public_release_check, "ROOT", repo)
+
+    found = public_release_check._unpushed_commits()
+
+    assert any("someone@gmail.com" in email for _, email in found), found
+
+
+def test_unpushed_commits_ignores_published_history(tmp_path, monkeypatch):
+    """已推到远端的提交不属于待推范围，不该被阻断。"""
+    repo = tmp_path / "r"
+    _init_repo(repo)
+    published = _commit_as(repo, "old@gmail.com", "published")
+    # 造一个远端引用指向该提交
+    _git(repo, "update-ref", "refs/remotes/origin/main", published)
+
+    monkeypatch.setattr(public_release_check, "ROOT", repo)
+
+    found = public_release_check._unpushed_commits()
+
+    assert found == [], found
+
+
+def test_published_personal_emails_are_reported(tmp_path, monkeypatch):
+    repo = tmp_path / "r"
+    _init_repo(repo)
+    published = _commit_as(repo, "old@gmail.com", "published")
+    _git(repo, "update-ref", "refs/remotes/origin/main", published)
+
+    monkeypatch.setattr(public_release_check, "ROOT", repo)
+
+    assert "old@gmail.com" in public_release_check._published_personal_emails()
+
+
+def test_published_noreply_email_is_not_reported(tmp_path, monkeypatch):
+    repo = tmp_path / "r"
+    _init_repo(repo)
+    published = _commit_as(repo, "123+user@users.noreply.github.com", "ok")
+    _git(repo, "update-ref", "refs/remotes/origin/main", published)
+
+    monkeypatch.setattr(public_release_check, "ROOT", repo)
+
+    assert public_release_check._published_personal_emails() == []

@@ -26,35 +26,16 @@ interface HarnessContextType {
   dismissLoot: () => void;
 }
 
-const INITIAL_SESSIONS: SessionItem[] = [
-  {
-    id: "sess-1",
-    title: "PE 样本分析与脱壳",
-    target: "samples/calme/calme.exe",
-    time: "Today",
-    status: "idle",
-  },
-  {
-    id: "sess-2",
-    title: "CTF Web 靶场全自主探测",
-    target: "http://127.0.0.1:1420/",
-    time: "Yesterday",
-    status: "completed",
-  },
-  {
-    id: "sess-3",
-    title: "Android Native 校验定位",
-    target: "samples/android/app-release.apk",
-    time: "Sep 27",
-    status: "completed",
-  },
-];
+// 空启动：不预置虚构会话。首屏给一句引导，用户建第一个会话后自然消失。
+// （此前的三条演示会话指向 samples/calme/calme.exe 之类不存在的路径，
+// 点进去只会报错，且与"去除全部演示数据"的提交信息不符。）
+const INITIAL_SESSIONS: SessionItem[] = [];
 
 const HarnessContext = createContext<HarnessContextType | null>(null);
 
 export function HarnessProvider({ children }: { children: ReactNode }) {
   const [sessions, setSessions] = useState<SessionItem[]>(INITIAL_SESSIONS);
-  const [activeSessionId, setActiveSessionId] = useState("sess-1");
+  const [activeSessionId, setActiveSessionId] = useState("");
   const [viewMode, setViewMode] = useState<HarnessView>("canvas");
   const [steps, setSteps] = useState<GraphStep[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -158,7 +139,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     const item: SessionItem = {
       id: newId,
       title: "新建逆向会话",
-      target: "samples/target.exe",
+      target: "",
       time: "Just now",
       status: "idle",
     };

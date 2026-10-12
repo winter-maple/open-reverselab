@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from mcp.server.fastmcp import FastMCP
 
+from reverselab_mcp.audit import append_audit
 from reverselab_mcp.config import REVERSE_ROOT, SERVER_NAME, linked_worktree_notice
 from reverselab_mcp.errors import describe_error
 from reverselab_mcp.paths import resolve_file
@@ -51,11 +52,57 @@ mcp = FastMCP(SERVER_NAME)
 # linked worktree 里白名单会静默指向空目录：把提示挂到「缺文件 / 越界」类错误上，
 # 否则调用方只看到 not found，容易把「worktree 没有样本」当成「样本不存在」。
 # 响应统一在这里做尺寸上限：过大响应会让服务端阻塞在 stdio 管道写操作上。
-def _safe_call(func: Callable[..., dict[str, Any]], *args: Any, **kwargs: Any) -> dict[str, Any]:
+#
+# audit=True 用于「会落盘产物」的工具（ghidra / unpack / ioc / yara / sigma /
+# notes / workflow …）。破坏性操作（样本增删、patch）各自在实现里写审计，覆盖的
+# 是"动了什么"；这里覆盖的是"生成了什么"——两类都需要可追溯，此前只有前者有账。
+def _safe_call(
+    func: Callable[..., dict[str, Any]],
+    *args: Any,
+    audit: bool = False,
+    **kwargs: Any,
+) -> dict[str, Any]:
     try:
-        return clip_response(func(*args, **kwargs))
+        result = func(*args, **kwargs)
     except Exception as exc:
-        return clip_response({"error": describe_error(exc)})
+        response = clip_response({"error": describe_error(exc)})
+        if audit:
+            _audit_tool_call(func, args, kwargs, response, status="error")
+        return response
+    response = clip_response(result)
+    if audit:
+        _audit_tool_call(func, args, kwargs, response, status="ok")
+    return response
+
+
+def _audit_tool_call(
+    func: Callable[..., dict[str, Any]],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    response: dict[str, Any],
+    status: str,
+) -> None:
+    """Record a file-producing tool call. Never raises — an audit failure must
+    not turn a successful analysis into a tool error."""
+    try:
+        # 只记路径类字段，不记整个响应：响应可能含样本内容或大段反编译输出。
+        artifacts = {
+            key: value
+            for key, value in response.items()
+            if key.endswith("_path") or key in {"path", "output_path", "report_path", "note_path", "manifest_path"}
+            and isinstance(value, str)
+        }
+        append_audit(
+            {
+                "action": func.__name__,
+                "module": func.__module__.rsplit(".", 1)[-1],
+                "status": status,
+                "artifacts": artifacts,
+                "error": response.get("error", "") if status == "error" else "",
+            }
+        )
+    except Exception:
+        pass
 
 
 @mcp.tool()
@@ -97,7 +144,7 @@ def rizin_strings(path: str, limit: int = 300) -> dict[str, Any]:
 @mcp.tool()
 def triage_pe(path: str, write_markdown: bool = False) -> dict[str, Any]:
     """组合 hash、DiE、rz-bin info/sections/imports/strings，生成只读初筛结果。"""
-    return _safe_call(triage.triage_pe, path, write_markdown)
+    return _safe_call(triage.triage_pe, path, write_markdown, audit=True)
 
 
 @mcp.tool()
@@ -122,6 +169,7 @@ def ghidra_headless_analyze(
         function_limit,
         string_limit,
         import_limit,
+        audit=True,
     )
 
 
@@ -270,7 +318,7 @@ def generate_patch_report(
     limit: int = 200,
 ) -> dict[str, Any]:
     """从 mutation audit log 生成 Markdown patch report。"""
-    return _safe_call(patch_reports.generate_patch_report, output_path, source_contains, destination_contains, limit)
+    return _safe_call(patch_reports.generate_patch_report, output_path, source_contains, destination_contains, limit, audit=True)
 
 
 @mcp.tool()
@@ -830,6 +878,7 @@ def make_x64dbg_breakpoint_script(
         function_query,
         function_addresses,
         function_limit,
+        audit=True,
     )
 
 
@@ -843,7 +892,7 @@ def make_pe_crypto_unpack_plan(
     focus_limit: int = 12,
 ) -> dict[str, Any]:
     """生成 PE 解密/去壳动态分析包：x64dbg 断点脚本、Windows Frida hook、重点函数队列和 JSON plan。"""
-    return _safe_call(crypto_unpack.make_pe_crypto_unpack_plan, sample_path, summary_path, mode, output_path, include_frida, focus_limit)
+    return _safe_call(crypto_unpack.make_pe_crypto_unpack_plan, sample_path, summary_path, mode, output_path, include_frida, focus_limit, audit=True)
 
 
 @mcp.tool()
@@ -864,13 +913,14 @@ def carve_payloads_from_dump(
         max_candidates,
         min_size,
         run_triage,
+        audit=True,
     )
 
 
 @mcp.tool()
 def parse_android_crypto_unpack_result(result_json_path: str, output_path: str = "") -> dict[str, Any]:
     """解析 android_crypto_unpack_recipe/Frida JSON，提取 key/iv、crypto op、动态 dex、native loader、mmap/mprotect、RegisterNatives 证据。"""
-    return _safe_call(unpack_intake.parse_android_crypto_unpack_result, result_json_path, output_path)
+    return _safe_call(unpack_intake.parse_android_crypto_unpack_result, result_json_path, output_path, audit=True)
 
 
 @mcp.tool()
@@ -882,7 +932,7 @@ def extract_frida_buffers(
     max_buffers: int = 50,
 ) -> dict[str, Any]:
     """从 Frida JSON 的 data_hex 消息中落盘二进制 buffer，并可自动 carve PE/DEX payload。"""
-    return _safe_call(unpack_intake.extract_frida_buffers, result_json_path, output_subdir, carve, import_to_samples, max_buffers)
+    return _safe_call(unpack_intake.extract_frida_buffers, result_json_path, output_subdir, carve, import_to_samples, max_buffers, audit=True)
 
 
 @mcp.tool()
@@ -892,7 +942,7 @@ def make_crypto_replay_scaffold(
     algorithm_hint: str = "",
 ) -> dict[str, Any]:
     """从 Frida crypto 证据生成可运行的 Python 解密/Hash/HMAC 复现脚本骨架。"""
-    return _safe_call(unpack_intake.make_crypto_replay_scaffold, result_json_path, output_path, algorithm_hint)
+    return _safe_call(unpack_intake.make_crypto_replay_scaffold, result_json_path, output_path, algorithm_hint, audit=True)
 
 
 @mcp.tool()
@@ -903,7 +953,7 @@ def solve_crypto_from_evidence(
     carve_matches: bool = True,
 ) -> dict[str, Any]:
     """从 Frida key/IV/input/output evidence 自动尝试常见解密/hash/HMAC，落盘命中结果并可继续 carve PE/DEX。"""
-    return _safe_call(unpack_intake.solve_crypto_from_evidence, result_json_path, output_subdir, algorithm_hint, carve_matches)
+    return _safe_call(unpack_intake.solve_crypto_from_evidence, result_json_path, output_subdir, algorithm_hint, carve_matches, audit=True)
 
 
 @mcp.tool()
@@ -924,6 +974,7 @@ def postprocess_frida_crypto_result(
         include_replay,
         extract_buffers,
         carve,
+        audit=True,
     )
 
 
@@ -947,6 +998,7 @@ def make_procmon_filters(
         extra_path_contains,
         include_noise_excludes,
         max_path_hints,
+        audit=True,
     )
 
 
@@ -970,6 +1022,7 @@ def triage_to_notes(
         max_functions,
         max_imports,
         max_strings,
+        audit=True,
     )
 
 
@@ -987,13 +1040,14 @@ def extract_iocs_from_summary(
         sample_path,
         note_path,
         output_path,
+        audit=True,
     )
 
 
 @mcp.tool()
 def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, Any]:
     """将 IOC 条目按 static_confirmed / mixed / note_only 分层，便于后续 YARA / Sigma 精修。"""
-    return _safe_call(ioc_extract.refine_ioc_sources, ioc_json_path, output_path)
+    return _safe_call(ioc_extract.refine_ioc_sources, ioc_json_path, output_path, audit=True)
 
 
 @mcp.tool()
@@ -1016,6 +1070,7 @@ def make_yara_stub(
         output_path,
         max_strings,
         max_imports,
+        audit=True,
     )
 
 
@@ -1035,6 +1090,7 @@ def make_sigma_stub(
         ioc_json_path,
         rule_name,
         output_path,
+        audit=True,
     )
 
 
@@ -1082,6 +1138,7 @@ def sample_full_workup(
         overwrite_note,
         report_path,
         ghidra_timeout_seconds,
+        audit=True,
     )
 
 
@@ -1092,7 +1149,7 @@ def sample_autopilot_round(
     execute: bool = False,
 ) -> dict[str, Any]:
     """从 battleplan manifest 自动规划/执行下一轮逆向动作：补 Ghidra、生成函数断点、行为断点、unpacking 断点和 Procmon 视图。"""
-    return _safe_call(workflow.sample_autopilot_round, manifest_path, max_actions, execute)
+    return _safe_call(workflow.sample_autopilot_round, manifest_path, max_actions, execute, audit=True)
 
 
 # ── Web CTF tools ──
@@ -1124,7 +1181,7 @@ def kb_catalog(board: str = "") -> dict[str, Any]:
 @mcp.tool()
 def ctf_new_challenge(name: str, url: str = "") -> dict[str, Any]:
     """创建新的 CTF 题目 case 目录，从模板初始化。"""
-    return _safe_call(web_ctf.ctf_new_challenge, name, url)
+    return _safe_call(web_ctf.ctf_new_challenge, name, url, audit=True)
 
 
 @mcp.tool()
@@ -1154,7 +1211,7 @@ def ctf_tool_status() -> dict[str, Any]:
 @mcp.tool()
 def ctf_save_request(raw_request: str, case_name: str = "default", filename: str = "request.txt") -> dict[str, Any]:
     """保存 raw HTTP request 到 exports/ctf-website/<case>/requests，供 Burp Repeater/Intruder 或 sqlmap -r 使用。"""
-    return _safe_call(web_ctf.ctf_save_request, raw_request, case_name, filename)
+    return _safe_call(web_ctf.ctf_save_request, raw_request, case_name, filename, audit=True)
 
 
 @mcp.tool()
@@ -1180,6 +1237,10 @@ def burp_launch(extra_args: str = "", launch: bool = False) -> dict[str, Any]:
 @mcp.tool()
 def project_skills_status() -> dict[str, Any]:
     """查看项目级 skills/MCP 安装状态和推荐安装命令。"""
+    return _safe_call(_project_skills_status_impl)
+
+
+def _project_skills_status_impl() -> dict[str, Any]:
     skills_dir = REVERSE_ROOT / "tools" / "skills" / "mcp"
     status = {
         "ghidra_mcp": {

@@ -189,3 +189,41 @@ def test_tool_bat_warns_when_bash_missing(tmp_path):
 
     wrapper = (tmp_path / "tools" / "bin" / "thing.bat").read_text(encoding="ascii")
     assert "bash " in wrapper, wrapper
+
+
+def test_on_disk_wrappers_contain_no_absolute_paths():
+    """磁盘上现存的 tools/bin/*.bat 必须都是可迁移的。
+
+    此前只有"生成逻辑"有测试：7 月手写、不归生成器管的包装器（sqlmap.bat /
+    burp.bat 等）不在覆盖范围内，仓库搬迁后它们会静默失效 —— 本仓库 2026-10-07
+    从 C 盘迁到 E 盘时正是靠人工逐个重写才发现。
+    """
+    bin_dir = ROOT / "tools" / "bin"
+    if not bin_dir.is_dir():
+        pytest.skip("tools/bin 不存在（linked worktree 或未 bootstrap）")
+
+    wrappers = sorted(bin_dir.glob("*.bat"))
+    if not wrappers:
+        pytest.skip("tools/bin 下没有包装器")
+
+    offenders = []
+    for wrapper in wrappers:
+        try:
+            text = wrapper.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if _ABS_DRIVE.search(text):
+            offenders.append(wrapper.name)
+
+    assert not offenders, (
+        "以下包装器含盘符绝对路径，仓库搬迁后会失效："
+        + ", ".join(offenders)
+        + "。用 scripts/misc/bootstrap.ps1 -Force 或 install_tools.ps1 重新生成。"
+    )
+
+
+def test_install_missing_tools_has_no_absolute_path_fallback():
+    """Resolve-Path 失败时不得回退成绝对路径 —— 那正是要消除的缺陷。"""
+    body = _function_body(INSTALL_MISSING, "New-PythonWrapper")
+    assert "return" in body, "无法解析相对路径时应跳过，而不是写绝对路径"
+    assert _ABS_DRIVE.search(body) is None or "Write-Warning" in body
