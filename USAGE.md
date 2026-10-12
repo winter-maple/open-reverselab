@@ -140,6 +140,24 @@ python scripts/misc/mcp_smoke_check.py --write-report    # MCP 连通性
 python scripts/misc/public_release_check.py              # 发布前隐私扫描
 ```
 
+### 防 AV 静默删除
+
+被 AV 盯上的目录（`tools/ctf-website/exploitdb/`、`samples/`、`exports/`、
+`cases/`、`work/`）**全部在 `.gitignore` 里** —— AV 删文件时 `git status` 依然
+clean，没有任何提示，也没有 quarantine 可恢复。2026-10-06 火绒实时扫描在
+robocopy 期间删掉 `exploitdb/exploits/**` 下 141 个文件，是靠事后人工 diff
+才发现的。
+
+```bash
+python scripts/misc/av_deletion_watch.py --snapshot   # 建立基线（首次）
+python scripts/misc/av_deletion_watch.py --check      # 比对，报告消失的文件
+python scripts/misc/av_deletion_watch.py --check --strict   # 有丢失时退出码 1
+```
+
+基线存在 `.work/av-watch/manifest.json`。`lab_healthcheck.py` 会在有丢失时把
+它列为 advisory（不影响退出码）。**根治手段只有 AV 白名单** —— 这个工具把
+静默丢失变成可见丢失，不能阻止删除。
+
 ### MCP 配置：两份，各司其职
 
 `reverse_lab_tools` 在两处定义，**这不是重复，是有意分工**：

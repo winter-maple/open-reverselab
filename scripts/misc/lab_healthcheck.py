@@ -148,6 +148,31 @@ def main() -> int:
             "back up before checkout/reset): " + ", ".join(drifted)
         )
 
+    # AV 实时扫描删的是 gitignored 目录，git 不会报删除 —— 只在这里出声。
+    # 没有基线时不自动建立（快照要遍历 36 万文件，不该塞进每次健康检查）。
+    av_watch = ROOT / "scripts" / "misc" / "av_deletion_watch.py"
+    if av_watch.is_file():
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(av_watch), "--check", "--no-update", "--limit", "10"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=900,
+            )
+            report = json.loads(proc.stdout)
+            if report.get("missing_count"):
+                advisories.append(
+                    f"{report['missing_count']} file(s) disappeared from gitignored dirs "
+                    f"(AV real-time scan is the known cause; git will not report these). "
+                    f"Run scripts/misc/av_deletion_watch.py --check for the list."
+                )
+        except Exception:
+            # 健康检查不该因为这个可选检查而失败
+            pass
+
     payload = {
         "root": str(ROOT),
         "overall": "PASS" if not failures else "FAIL",
