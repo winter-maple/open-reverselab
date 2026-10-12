@@ -21,7 +21,12 @@ export class LlmService {
   private defaultModel: string;
 
   constructor() {
-    this.baseUrl = (import.meta.env.VITE_LLM_BASE_URL as string) || "https://tokenrhythm.studio/v1";
+    // setBaseUrl persists to reverselab_base_url; without reading it back here
+    // the setting was written and then silently ignored on every restart.
+    this.baseUrl =
+      localStorage.getItem("reverselab_base_url") ||
+      (import.meta.env.VITE_LLM_BASE_URL as string) ||
+      "https://tokenrhythm.studio/v1";
     this.apiKey =
       localStorage.getItem("reverselab_api_key") ||
       (import.meta.env.VITE_LLM_API_KEY as string) ||

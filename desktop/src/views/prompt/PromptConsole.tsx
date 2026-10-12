@@ -14,7 +14,7 @@ export function PromptConsole({
   isRunning,
   onExecute,
   onStop,
-  defaultTarget = "samples/calme/calme.exe",
+  defaultTarget = "",
 }: PromptConsoleProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<HarnessMode>("wish");
