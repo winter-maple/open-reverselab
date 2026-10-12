@@ -137,6 +137,10 @@ samples/ocsjs/
 
 # Local reverse-engineering workspace (never publish — lab artifacts)
 work/
+# 本机私有 scratch（备份、AV 基线、challenge 暂存）。此前只被下面的 `*.work`
+# 意外匹配到 —— 那条规则本意是备份后缀（x.py.work），一旦有人调整它，
+# .work/ 下的私有数据就会暴露成待提交文件。
+.work/
 
 # Local agent / IDE config (not part of public release)
 .codex/

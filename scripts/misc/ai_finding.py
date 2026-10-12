@@ -27,12 +27,24 @@ PLAYBOOK = ROOT / "tools" / "ai-tool-playbook.json"
 
 
 def load_findings() -> list[dict[str, Any]]:
+    """读取全部 findings，跳过坏行。
+
+    这是手写 JSONL：漏个引号、编辑器截断、并发追加交错都可能留下半行。
+    旧实现直接 `json.loads`，一行坏掉整个知识库就再也读不出来 —— 而且
+    `render_index()` 也走这里，会连带把索引写坏。
+    """
     if not FINDINGS.exists():
         return []
-    rows = []
-    for line in FINDINGS.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            rows.append(json.loads(line))
+    rows: list[dict[str, Any]] = []
+    for line in FINDINGS.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            rows.append(value)
     return rows
 
 

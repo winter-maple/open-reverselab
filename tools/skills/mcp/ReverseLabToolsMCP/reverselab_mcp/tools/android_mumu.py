@@ -1549,10 +1549,13 @@ else:
 messages = []
 dropped = 0
 # A 120s window can accumulate unbounded send() traffic, and clip_response only
-# truncates the response — the JSON file on disk was written at full size. Cap
-# both: keep the first MAX_MESSAGES, then count the rest.
+# truncates the response — the JSON file on disk was written at full size.
+#
+# 不能简单截断 data_hex：extract_frida_buffers 就是从这个 JSON 读 data_hex 去
+# carve PE/DEX 的，截断会让它切出一个半截 payload 还报成功 —— 比不限制更糟。
+# 所以二进制流写进同目录的 .bin 侧文件，JSON 里只留路径 + 摘要 + 前 4KiB 预览。
 MAX_MESSAGES = 2000
-MAX_DATA_BYTES = 65536
+PREVIEW_BYTES = 4096
 def on_message(message, data):
     global dropped
     # Frida 17 unbundled the runtime bridges; the agent requests them at runtime
@@ -1572,10 +1575,16 @@ def on_message(message, data):
         return
     item = dict(message)
     if data is not None:
-        item["data_hex"] = data[:MAX_DATA_BYTES].hex()
+        import hashlib
+        index = len(messages)
+        blob_name = f"{{destination.stem}}.buf{{index:04d}}.bin"
+        blob_path = destination.parent / blob_name
+        blob_path.write_bytes(data)
+        item["data_file"] = blob_name
         item["data_size"] = len(data)
-        if len(data) > MAX_DATA_BYTES:
-            item["data_truncated"] = len(data) - MAX_DATA_BYTES
+        item["data_sha256"] = hashlib.sha256(data).hexdigest()
+        item["data_hex_preview"] = data[:PREVIEW_BYTES].hex()
+        item["data_preview_bytes"] = min(len(data), PREVIEW_BYTES)
     messages.append(item)
 script_obj = session.create_script(source)
 script_obj.on("message", on_message)
