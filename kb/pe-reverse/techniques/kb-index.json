@@ -276,6 +276,52 @@
         "10-license-keygen/07-self-referencing-signature-convergence.md"
       ],
       "priority": 9
+    },
+    {
+      "id": "tls-callback",
+      "signals": [
+        "TLS Directory",
+        "TLS Callback",
+        "AddressOfCallBacks",
+        "EntryPoint 前执行",
+        "反调试早期触发"
+      ],
+      "files": [
+        "02-pe-structure/02-tls-callback-analysis.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "dynamic-api-resolution",
+      "signals": [
+        "GetProcAddress",
+        "LoadLibraryA",
+        "PEB_LDR_DATA",
+        "api hash",
+        "ROR13",
+        "Export Address Table",
+        "import table empty"
+      ],
+      "files": [
+        "03-static-analysis/05-dynamic-api-resolution.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "persistence-ioc",
+      "signals": [
+        "RegSetValueEx",
+        "CreateService",
+        "schtasks",
+        "Startup folder",
+        "WMI EventFilter",
+        "Image File Execution Options",
+        "AppInit_DLLs"
+      ],
+      "files": [
+        "06-ioc-extraction/02-persistence-startup-chain.md"
+      ],
+      "priority": 7
     }
   ]
 }
