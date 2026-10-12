@@ -231,6 +231,28 @@ def _messages_from_result(data: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _buffer_bytes(message: dict[str, Any], source: Path) -> bytes | None:
+    """取一条 frida 消息的完整二进制内容。
+
+    `data_file` 是相对结果 JSON 的侧文件（android_frida_run_script 落盘），
+    `data_hex` 是内联 hex（旧格式，或新格式里 <=4KiB 的预览）。侧文件优先：
+    预览是截断过的，用它 carve 会得到半截 payload。
+    """
+    data_file = str(message.get("data_file", "")).strip()
+    if data_file:
+        candidate = (source.parent / data_file).resolve()
+        # 侧文件名来自我们自己的落盘逻辑，但仍限制在结果 JSON 同目录内。
+        if candidate.is_file() and candidate.parent == source.parent.resolve():
+            return candidate.read_bytes()
+    data_hex = str(message.get("data_hex", "")).strip()
+    if data_hex:
+        try:
+            return bytes.fromhex(data_hex)
+        except ValueError:
+            return None
+    return None
+
+
 def extract_frida_buffers(
     result_json_path: str,
     output_subdir: str = "",
@@ -248,12 +270,11 @@ def extract_frida_buffers(
     for index, message in enumerate(messages):
         if len(buffers) >= max(0, max_buffers):
             break
-        data_hex = str(message.get("data_hex", "")).strip()
-        if not data_hex:
-            continue
-        try:
-            blob = bytes.fromhex(data_hex)
-        except ValueError:
+        # 两种形态：data_file 指向 android_frida_run_script 落的完整侧文件；
+        # data_hex 是旧格式（以及 <=4KiB 的预览）。优先侧文件 —— 预览是截断的，
+        # 拿它 carve 会切出半截 PE/DEX 还报成功。
+        blob = _buffer_bytes(message, source)
+        if blob is None:
             continue
         payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
         role = slug(str(payload.get("buffer_role", "buffer"))) if isinstance(payload, dict) else "buffer"

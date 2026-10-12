@@ -1,0 +1,117 @@
+"""ai_finding 写入 → ai_context 读取的闭环。
+
+这套机制（`kb/ai-findings/findings.jsonl`）此前从未被写入过，也没有任何测试
+看着它 —— 空转的机制和坏掉的机制看起来一样。这组用例把闭环钉住：
+`ai_finding.py add` 写进去的条目，`ai_context.py` 必须能按关键词捞出来。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from conftest import load_script_module
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ai_finding = load_script_module("scripts/misc/ai_finding.py", "ai_finding_roundtrip_test")
+ai_context = load_script_module("scripts/misc/ai_context.py", "ai_context_roundtrip_test")
+
+
+@pytest.fixture()
+def isolated_findings(tmp_path, monkeypatch):
+    """把 findings 落点指到 tmp，避免污染真实知识库。"""
+    findings = tmp_path / "findings.jsonl"
+    monkeypatch.setattr(ai_finding, "FINDINGS", findings)
+    monkeypatch.setattr(ai_context, "FINDINGS", findings)
+    return findings
+
+
+def _add(**overrides) -> int:
+    """走真实 CLI 路径（add 才是生成 id 的地方），不是直接调 save_finding。"""
+    argv = [
+        "add",
+        "--board", overrides.get("board", "ctf-website"),
+        "--kind", overrides.get("kind", "tactic"),
+        "--title", overrides.get("title", "SSTI 到 RCE 的判定顺序"),
+        "--trigger", overrides.get("trigger", "模板渲染回显 {{7*7}}"),
+        "--finding", overrides.get("finding", "先确认引擎再找沙箱逃逸"),
+        "--evidence", overrides.get("evidence", "49 回显，引擎为 Jinja2"),
+        "--reuse", overrides.get("reuse", "任何模板注入先做算术探测"),
+        "--confidence", overrides.get("confidence", "high"),
+    ]
+    for keyword in overrides.get("keywords", ["ssti", "jinja2"]):
+        argv += ["--keyword", keyword]
+    return ai_finding.main(argv)
+
+
+def test_saved_finding_lands_in_jsonl(isolated_findings):
+    _add()
+
+    lines = isolated_findings.read_text(encoding="utf-8").splitlines()
+
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["title"] == "SSTI 到 RCE 的判定顺序"
+    assert record["board"] == "ctf-website"
+    assert "id" in record, "每条 finding 必须有稳定 id（supersede/promote 依赖它）"
+
+
+def test_roundtrip_is_readable_by_loader(isolated_findings):
+    _add()
+
+    rows = ai_finding.load_findings()
+
+    assert len(rows) == 1
+    assert rows[0]["keywords"] == ["ssti", "jinja2"]
+
+
+def test_search_finds_by_keyword(isolated_findings, capsys):
+    _add()
+
+    code = ai_finding.main(["search", "jinja2"])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "SSTI 到 RCE 的判定顺序" in out
+
+
+def test_search_misses_unrelated_keyword(isolated_findings):
+    _add()
+
+    rows = ai_finding.load_findings()
+    assert not ai_finding.matches(rows[0], ["kerberos"])
+
+
+def test_supersede_marks_old_finding(isolated_findings):
+    _add()
+    old_id = ai_finding.load_findings()[0]["id"]
+    ai_finding.main(["supersede", old_id, "--by", "new-rule", "--reason", "更准确的判定顺序"])
+
+    rows = ai_finding.load_findings()
+    superseded = next(r for r in rows if r["id"] == old_id)
+
+    assert superseded.get("status") == "superseded"
+
+
+def test_empty_findings_file_is_not_an_error(isolated_findings):
+    """知识库初始状态就是空的 —— 读取空文件不能炸。"""
+    isolated_findings.write_text("", encoding="utf-8")
+
+    assert ai_finding.load_findings() == []
+
+
+def test_corrupt_line_does_not_break_loader(isolated_findings):
+    """手写 JSONL 容易漏个引号；坏行应跳过而不是让整个知识库不可读。"""
+    isolated_findings.write_text(
+        json.dumps({"id": "ok-1", "title": "good", "board": "general", "keywords": []}) + "\n"
+        + "{not json at all\n",
+        encoding="utf-8",
+    )
+
+    rows = ai_finding.load_findings()
+
+    assert len(rows) == 1
+    assert rows[0]["id"] == "ok-1"
