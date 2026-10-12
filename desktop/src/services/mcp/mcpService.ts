@@ -128,6 +128,11 @@ export class McpService {
   public async fileFingerprint(path: string): Promise<McpFileFingerprint> {
     return this.call<McpFileFingerprint>("mcp_file_fingerprint", { path });
   }
+
+  /** Names of the tools the live server actually registered. */
+  public async toolNames(): Promise<string[]> {
+    return this.call<string[]>("mcp_tool_names");
+  }
 }
 
 export const mcpService = new McpService();
