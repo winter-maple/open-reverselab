@@ -67,8 +67,22 @@ class DiagnosticService {
         const status = await mcpService.connect();
         mcpReady = status.phase === "ready";
         mcpItem.status = mcpReady ? "pass" : "fail";
+        // 名单由服务器实际注册结果返回，不用 status.tool_count 这个自报数 —— 两者
+        // 不一致时正是需要看见的信号。
+        let registered = 0;
+        let countNote = "";
+        if (mcpReady) {
+          try {
+            registered = (await mcpService.toolNames()).length;
+            if (registered !== status.tool_count) {
+              countNote = ` · 名单 ${registered} 与自报 ${status.tool_count} 不一致`;
+            }
+          } catch (err) {
+            countNote = ` · 名单读取失败: ${String(err)}`;
+          }
+        }
         mcpItem.detail = mcpReady
-          ? `${status.tool_count} tools · ${status.server_name} v${status.server_version} · ${status.repo_root}`
+          ? `${status.tool_count} tools · ${status.server_name} v${status.server_version} · ${status.repo_root}${countNote}`
           : `连接失败: ${status.error || status.phase}`;
       } catch (err) {
         mcpItem.status = "fail";

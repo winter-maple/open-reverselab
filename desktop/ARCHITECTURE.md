@@ -45,7 +45,7 @@ graph TD
 
     subgraph Host ["基础设施与工具链 (Infrastructure / Host)"]
         TAURI[Tauri v2 / mcp.rs JSON-RPC stdio]
-        MCP[reverse_lab_tools MCP（109 工具）]
+        MCP[reverse_lab_tools MCP（110 工具）]
         TOOLS[Ghidra / Frida / x64dbg / Python]
         KB[kb/ 191 篇攻击网与技术规范]
     end
@@ -72,7 +72,8 @@ graph TD
 
 ## 3. 四层解耦契约
 
-### 3.1 领域契约层 (`src/core/types.ts`)
+### 3.1 领域契约层 (`src/core/contracts/`)
+* 按领域拆分为 `graph.ts`、`logs.ts`、`diagnostics.ts`、`session.ts`、`view.ts`，由 `src/core/index.ts` 统一导出。
 * 存放不可变接口定义：`GraphStep`、`LogEntry`、`DiagnosticItem`、`SessionItem`、`Deliverables`。
 * **绝对规则**：禁止引入任何 UI 库（React, Lucide, Tailwind）或外部框架。
 
@@ -89,8 +90,8 @@ graph TD
   * 基于 `@langchain/langgraph` 的无头状态机。
   * 通过纯函数形式的 `EventCallback` 发送节点跃迁事件，彻底与 React 渲染解耦。
 
-### 3.4 状态与视图层 (`src/context/` & `src/components/`)
-* **`HarnessContext.tsx`**：
+### 3.4 状态与视图层 (`src/state/` & `src/views/`)
+* **`state/harness/HarnessContext.tsx`**：
   * 汇总 Sessions、Logs、Steps、Diagnostics、Running State。
   * 提供极简 Action API：`executeHarness()`、`runDiagnostics()`、`clearLogs()`、`setViewMode()`。
 * **视图组件**：
