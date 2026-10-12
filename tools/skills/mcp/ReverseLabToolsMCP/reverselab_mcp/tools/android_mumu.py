@@ -16,7 +16,7 @@ from typing import Any
 from ..audit import append_audit, audit_log_path
 from ..config import ADB_EXE, ANDROID_EXPORTS_DIR, HOST_PYTHON_EXE, IS_WINDOWS, MUMU_CLI_EXE, MUMU_DEFAULT_SERIAL, REVERSE_ROOT
 from ..errors import ToolError
-from ..paths import check_tool, ensure_under, resolve_file
+from ..paths import check_tool, ensure_child_path, ensure_under, resolve_file
 from ..runner import run
 from ..utils import contains, slug
 
@@ -258,7 +258,10 @@ def _app_output_dir(package_name: str) -> Path:
         return ANDROID_EXPORTS_DIR
     destination = _find_existing_app_output_dir(normalized)
     if destination is None:
-        destination = ANDROID_EXPORTS_DIR / normalized
+        # package_name comes straight from the caller; `..\..\evil` used to land
+        # outside exports/android. Slug + containment check both, since a name
+        # that slugs to "" would otherwise become the exports root itself.
+        destination = ensure_child_path(ANDROID_EXPORTS_DIR, slug(normalized), label="android package output dir")
     destination.mkdir(parents=True, exist_ok=True)
     return destination
 
@@ -275,15 +278,34 @@ def _app_output_path(package_name: str, category: str, prefix: str, suffix: str,
 
 
 def _package_output_dir(package_name: str) -> Path:
-    destination = _app_output_dir(package_name) / "packages" / package_name.strip()
+    # Re-uses the raw name for the leaf, so it needs the same containment guard
+    # as _app_output_dir — slugging twice is harmless, escaping is not.
+    base = _app_output_dir(package_name)
+    destination = ensure_child_path(base, "packages", slug(package_name), label="android package dir")
     destination.mkdir(parents=True, exist_ok=True)
     return destination
 
 
+def _sh_quote(value: str) -> str:
+    """POSIX single-quote a string for embedding in a shell command.
+
+    Wrapping in double quotes (the old approach) still expands `$(...)` and
+    backticks inside, so a remote path was an injection vector. Single quotes
+    suppress all expansion; the only character needing care is `'` itself,
+    escaped as `'\\''` (close, escaped quote, reopen).
+    """
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def _su_cmd(inner: str) -> str:
+    """Wrap a command for `su -c`, quoting the payload so the outer shell
+    passes it through verbatim instead of interpreting it."""
+    return f"su -c {_sh_quote(inner)}"
+
+
 def _pull_via_mumu_shell(remote_path: str, destination: Path, timeout: int = 300) -> None:
-    escaped = remote_path.replace('"', '\\"')
     code, stdout, stderr = _mumu_cli(
-        ["sh", "--vmindex", _mumu_vmindex(), "--cmd", f'su -c "base64 {escaped}"'],
+        ["sh", "--vmindex", _mumu_vmindex(), "--cmd", _su_cmd(f"base64 {_sh_quote(remote_path)}")],
         timeout=timeout,
         check=True,
     )
@@ -301,15 +323,17 @@ def _pull_via_mumu_shell(remote_path: str, destination: Path, timeout: int = 300
 def _push_via_mumu_shell(source: Path, remote_path: str, timeout: int = 300) -> None:
     data = base64.b64encode(source.read_bytes()).decode("ascii")
     remote_b64 = f"{remote_path}.reverselab.b64"
-    setup = f"""su -c "mkdir -p \\"$(dirname '{remote_path}')\\" && : > '{remote_b64}'" """
-    _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", setup.strip()], timeout=timeout, check=True)
+    quoted_path = _sh_quote(remote_path)
+    quoted_b64 = _sh_quote(remote_b64)
+    setup = _su_cmd(f"mkdir -p $(dirname {quoted_path}) && : > {quoted_b64}")
+    _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", setup], timeout=timeout, check=True)
     chunk_size = 2048
     for index in range(0, len(data), chunk_size):
         chunk = data[index:index + chunk_size]
-        append = f"""su -c "printf '%s' '{chunk}' >> '{remote_b64}'" """
-        _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", append.strip()], timeout=timeout, check=True)
-    finalize = f"""su -c "base64 -d '{remote_b64}' > '{remote_path}' && rm -f '{remote_b64}'" """
-    _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", finalize.strip()], timeout=timeout, check=True)
+        append = _su_cmd(f"printf %s {_sh_quote(chunk)} >> {quoted_b64}")
+        _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", append], timeout=timeout, check=True)
+    finalize = _su_cmd(f"base64 -d {quoted_b64} > {quoted_path} && rm -f {quoted_b64}")
+    _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", finalize], timeout=timeout, check=True)
 
 
 def _shell_stdout(command: str, serial: str = "", as_root: bool = False, timeout: int = 30) -> str:
@@ -317,18 +341,18 @@ def _shell_stdout(command: str, serial: str = "", as_root: bool = False, timeout
 
 
 def _remote_path_exists(path: str, serial: str = "", as_root: bool = True) -> bool:
-    code = _shell(f'test -e "{path}"', serial=serial, as_root=as_root, timeout=20).get("returncode", 1)
+    code = _shell(f"test -e {_sh_quote(path)}", serial=serial, as_root=as_root, timeout=20).get("returncode", 1)
     return code == 0
 
 
 def _remote_dir_exists(path: str, serial: str = "", as_root: bool = True) -> bool:
-    code = _shell(f'test -d "{path}"', serial=serial, as_root=as_root, timeout=20).get("returncode", 1)
+    code = _shell(f"test -d {_sh_quote(path)}", serial=serial, as_root=as_root, timeout=20).get("returncode", 1)
     return code == 0
 
 
 def _package_private_dirs(package_name: str, serial: str = "") -> list[str]:
     output = _shell_stdout(
-        f"dumpsys package {package_name} | grep -E 'dataDir=|credentialProtectedDataDir=|deviceProtectedDataDir='",
+        f"dumpsys package {_sh_quote(package_name)} | grep -E 'dataDir=|credentialProtectedDataDir=|deviceProtectedDataDir='",
         serial=serial,
         timeout=60,
     )
@@ -820,9 +844,13 @@ def android_start_package(package_name: str, activity: str = "", serial: str = "
     target = _serial(serial)
     try:
         if activity.strip():
-            output = _shell(f"am start -n {package_name.strip()}/{activity.strip()}", serial=target, timeout=60)
+            output = _shell(
+                f"am start -n {_sh_quote(f'{package_name.strip()}/{activity.strip()}')}",
+                serial=target,
+                timeout=60,
+            )
         else:
-            output = _shell(f"monkey -p {package_name.strip()} -c android.intent.category.LAUNCHER 1", serial=target, timeout=60)
+            output = _shell(f"monkey -p {_sh_quote(package_name.strip())} -c android.intent.category.LAUNCHER 1", serial=target, timeout=60)
     except Exception:
         if activity.strip() or not _is_default_mumu_serial(serial):
             raise
@@ -852,7 +880,7 @@ def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
         raise ToolError("package_name is required")
     target = _serial(serial)
     try:
-        output = _shell(f"am force-stop {package_name.strip()}", serial=target, timeout=30)
+        output = _shell(f"am force-stop {_sh_quote(package_name.strip())}", serial=target, timeout=30)
     except Exception:
         if not _is_default_mumu_serial(serial):
             raise
@@ -1029,7 +1057,7 @@ def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
-    output = _shell(f"pm path {package_name.strip()}", serial=target, timeout=30)
+    output = _shell(f"pm path {_sh_quote(package_name.strip())}", serial=target, timeout=30)
     paths = []
     for line in output["stdout"].splitlines():
         line = line.strip()
@@ -1090,7 +1118,7 @@ def android_pull_package_apk(package_name: str, serial: str = "") -> dict[str, A
 def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[str, Any]:
     target = _serial(serial)
     remote_path = "/sdcard/Download/reverselab-screenshot.png"
-    _shell(f"screencap -p {remote_path}", serial=target, timeout=60)
+    _shell(f"screencap -p {_sh_quote(remote_path)}", serial=target, timeout=60)
     if output_path.strip():
         destination = Path(output_path).expanduser().resolve()
         ensure_under(destination, [ANDROID_EXPORTS_DIR], "android screenshot output")
@@ -1117,7 +1145,7 @@ def android_package_info(package_name: str, serial: str = "", output_path: str =
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
-    output = _shell(f"dumpsys package {package_name.strip()}", serial=target, timeout=90)
+    output = _shell(f"dumpsys package {_sh_quote(package_name.strip())}", serial=target, timeout=90)
     destination = _android_output_path(output_path, f"package-info-{slug(package_name)}", ".txt")
     destination.write_text(output["stdout"], encoding="utf-8", errors="replace")
     return {
@@ -1129,16 +1157,33 @@ def android_package_info(package_name: str, serial: str = "", output_path: str =
 
 
 def _frida_binary(version: str, arch: str) -> Path:
+    # version/arch reach the cache filename and the release URL unvalidated; a
+    # `..\..` version would write outside the cache dir.
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version.strip()):
+        raise ToolError(f"invalid frida version: {version!r}")
+    # 真实 arch 形如 android-x86_64 / linux-arm64-musl，含连字符。
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", arch.strip()):
+        raise ToolError(f"invalid frida arch: {arch!r}")
     cache_dir = REVERSE_ROOT / "tools" / "android" / "mobile" / "frida"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    archive = cache_dir / f"frida-server-{version}-{arch}.xz"
-    binary = cache_dir / f"frida-server-{version}-{arch}"
+    archive = ensure_child_path(cache_dir, f"frida-server-{version}-{arch}.xz", label="frida archive")
+    binary = ensure_child_path(cache_dir, f"frida-server-{version}-{arch}", label="frida binary")
     if binary.exists():
         return binary
     if not archive.exists():
         url = f"https://github.com/frida/frida/releases/download/{version}/{archive.name}"
         urllib.request.urlretrieve(url, archive)
-    binary.write_bytes(lzma.decompress(archive.read_bytes()))
+    payload = lzma.decompress(archive.read_bytes())
+    # Frida publishes no checksum file, so integrity is asserted by shape: the
+    # decompressed payload must be an ELF/PE/Mach-O with a plausible size. That
+    # catches a truncated download or an HTML error page served as .xz, which is
+    # the realistic failure mode here (the archive itself is decompressed, so a
+    # corrupt one raises before this point).
+    if len(payload) < 1024 * 1024:
+        raise ToolError(f"frida-server payload looks truncated: {len(payload)} bytes from {archive}")
+    if payload[:4] != b"\x7fELF":
+        raise ToolError(f"frida-server payload is not an ELF binary: {archive}")
+    binary.write_bytes(payload)
     binary.chmod(0o755)
     return binary
 
@@ -1150,8 +1195,8 @@ def _android_frida_ensure_server_adb(serial: str, version: str, arch: str, remot
         run([str(ADB_EXE), "connect", serial], timeout=30)
     _shell("pkill frida-server >/dev/null 2>&1 || true", serial=serial, as_root=True, timeout=30)
     push_code, push_stdout, push_stderr = _adb(["push", str(binary), remote_path], serial=serial, timeout=300, check=True)
-    chmod_result = _shell(f"chmod 755 {remote_path}", serial=serial, as_root=True, timeout=30)
-    start_result = _shell(f"nohup {remote_path} >/dev/null 2>&1 &", serial=serial, as_root=True, timeout=30)
+    chmod_result = _shell(f"chmod 755 {_sh_quote(remote_path)}", serial=serial, as_root=True, timeout=30)
+    start_result = _shell(f"nohup {_sh_quote(remote_path)} >/dev/null 2>&1 &", serial=serial, as_root=True, timeout=30)
     time.sleep(3)
     ps_result = _shell("ps -A | grep frida-server", serial=serial, as_root=True, timeout=30)
     return {
@@ -1502,7 +1547,14 @@ else:
         resolved_pid = proc.pid
         session = dev.attach(resolved_pid)
 messages = []
+dropped = 0
+# A 120s window can accumulate unbounded send() traffic, and clip_response only
+# truncates the response — the JSON file on disk was written at full size. Cap
+# both: keep the first MAX_MESSAGES, then count the rest.
+MAX_MESSAGES = 2000
+MAX_DATA_BYTES = 65536
 def on_message(message, data):
+    global dropped
     # Frida 17 unbundled the runtime bridges; the agent requests them at runtime
     # and the host is expected to answer with the bridge source.
     if message.get("type") == "send":
@@ -1515,10 +1567,15 @@ def on_message(message, data):
             else:
                 messages.append({{"type": "error", "description": f"bridge not found: {{name}}"}})
             return
+    if len(messages) >= MAX_MESSAGES:
+        dropped += 1
+        return
     item = dict(message)
     if data is not None:
-        item["data_hex"] = data.hex()
+        item["data_hex"] = data[:MAX_DATA_BYTES].hex()
         item["data_size"] = len(data)
+        if len(data) > MAX_DATA_BYTES:
+            item["data_truncated"] = len(data) - MAX_DATA_BYTES
     messages.append(item)
 script_obj = session.create_script(source)
 script_obj.on("message", on_message)
@@ -1534,7 +1591,7 @@ try:
     session.detach()
 except Exception:
     pass
-print(json.dumps({{"device": {{"id": dev.id, "name": dev.name, "type": dev.type}}, "target": target, "mode": mode, "resolved_pid": resolved_pid, "spawned_pid": spawned_pid, "messages": messages, "message_count": len(messages)}}, ensure_ascii=False))
+print(json.dumps({{"device": {{"id": dev.id, "name": dev.name, "type": dev.type}}, "target": target, "mode": mode, "resolved_pid": resolved_pid, "spawned_pid": spawned_pid, "messages": messages, "message_count": len(messages), "messages_dropped": dropped, "max_messages": MAX_MESSAGES}}, ensure_ascii=False))
 """
     result = _host_frida_json(script)
     if "error" in result:
@@ -1550,6 +1607,7 @@ print(json.dumps({{"device": {{"id": dev.id, "name": dev.name, "type": dev.type}
             "duration_seconds": duration,
             "output_path": str(destination),
             "message_count": result.get("message_count", 0),
+            "messages_dropped": result.get("messages_dropped", 0),
         }
     )
     return {
@@ -1560,6 +1618,7 @@ print(json.dumps({{"device": {{"id": dev.id, "name": dev.name, "type": dev.type}
         "duration_seconds": duration,
         "output_path": str(destination),
         "message_count": result.get("message_count", 0),
+        "messages_dropped": result.get("messages_dropped", 0),
         "result": result,
         "audit_log": str(audit_log_path()),
     }
