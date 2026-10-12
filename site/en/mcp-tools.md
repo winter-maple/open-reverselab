@@ -1,7 +1,7 @@
 ---
 layout: page
 title: MCP Tools Directory
-description: "ReverseLab MCP tools directory: 38 core tools, grouped by board."
+description: "ReverseLab toolchain directory: 38 managed external tools, grouped by board. The MCP server registers a separate set of 110 reverse_lab_tools."
 head:
   - - meta
     - property: og:locale

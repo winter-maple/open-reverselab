@@ -409,5 +409,5 @@
   In Notepad++ ≤v8.9.6, the commandLineInterpreter field in config.xml lacks whitelist validation. Attackers can poison the config via direct write, malicious .lnk, cloud sync poisoning, or social-engin
 
 ---
-Generated: 2026-09-29
+Generated: 2026-10-12
 Total articles: 191

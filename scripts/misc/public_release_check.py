@@ -81,6 +81,54 @@ def sniff_text(path: Path) -> bool:
     return control / len(head) < _CONTROL_TOLERANCE
 
 
+def _unpushed_commits() -> list[tuple[str, str]]:
+    """本分支上尚未进入任何远端引用的提交 (short_sha, email)。
+
+    用 `--not --remotes` 而不是 `@{upstream}..HEAD`：前者在没有配置 upstream 的
+    分支（新建的修复分支、fork 分支）上同样有效，且不会把已经躺在 upstream/main
+    上的他人提交卷进来 —— 那些地址不是本仓库能改的，报出来只会变成噪音。
+    """
+    try:
+        output = subprocess.check_output(
+            ["git", "-C", str(ROOT), "log", "--format=%h\t%ae", "HEAD", "--not", "--remotes"],
+            text=True,
+            encoding="utf-8",
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        return []
+    commits = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        short, _, email = line.partition("\t")
+        commits.append((short.strip(), email.strip()))
+    return commits
+
+
+def _published_personal_emails() -> list[str]:
+    """已经进入远端历史的非 noreply 地址（去重）。
+
+    这类问题 pre-push 门禁拦不住 —— 提交已经公开，只能靠重写历史修。
+    单独报出来是为了让它可见，而不是让每个后续提交都被它卡住。
+    """
+    try:
+        output = subprocess.check_output(
+            ["git", "-C", str(ROOT), "log", "--remotes", "--format=%ae"],
+            text=True,
+            encoding="utf-8",
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        return []
+    seen: list[str] = []
+    for email in output.splitlines():
+        email = email.strip()
+        if email and "noreply" not in email.lower() and email not in seen:
+            seen.append(email)
+    return seen
+
+
 def tracked_files(staged: bool = False) -> list[Path]:
     command = (
         ["git", "-C", str(ROOT), "diff", "--cached", "--name-only", "--diff-filter=ACMR"]
@@ -109,6 +157,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     failures: list[str] = []
+    advisories: list[str] = []
     if args.paths_from:
         files = [ROOT / line.strip() for line in args.paths_from.read_text(encoding="utf-8").splitlines()
                  if line.strip() and (ROOT / line.strip()).is_file()]
@@ -191,20 +240,41 @@ def main() -> int:
     # This public repository intentionally avoids publishing personal commit
     # addresses. Contributors can override this locally only when they have
     # explicitly chosen to publish their address.
-    if not scoped:
-        author_email = subprocess.check_output(
-            ["git", "-C", str(ROOT), "log", "-1", "--format=%ae"],
-            text=True,
-            encoding="utf-8",
-        ).strip()
-        if (
-            author_email
-            and "noreply" not in author_email.lower()
-            and os.environ.get("ALLOW_PUBLIC_COMMIT_EMAIL") != "1"
-        ):
-            failures.append("latest commit author email is not a noreply address")
+    #
+    # 只查最新一条不够：本仓库曾有三个 gmail 提交先后进入 origin/main，每次都是
+    # "当时最新"被后续提交顶掉后就不再被检查。改成检查所有尚未推送的提交
+    # （没有上游时退回最近 50 条），把窗口从"最后一次提交"扩大到"整个待推范围"。
+    if not scoped and os.environ.get("ALLOW_PUBLIC_COMMIT_EMAIL") != "1":
+        # 未推送的提交：阻断，避免再往公开历史里加。
+        offenders = [
+            f"{short} <{email}>"
+            for short, email in _unpushed_commits()
+            if email and "noreply" not in email.lower()
+        ]
+        if offenders:
+            shown = ", ".join(offenders[:5])
+            more = f" (+{len(offenders) - 5} more)" if len(offenders) > 5 else ""
+            failures.append(
+                f"unpushed commit author email is not a noreply address: {shown}{more}; "
+                f"set user.email to a noreply address, or ALLOW_PUBLIC_COMMIT_EMAIL=1 to override"
+            )
+        # 已发布的地址：不阻断（改不了别人的提交，也拦不住自己的历史），
+        # 但必须让人看见 —— 静默才是这个缺陷最初溜进去的原因。
+        published = _published_personal_emails()
+        if published:
+            advisories.append(
+                "published non-noreply commit emails in remote history (rewrite history to remove): "
+                + ", ".join(published)
+            )
 
-    print(json.dumps({"overall": "PASS" if not failures else "FAIL", "failures": failures}, ensure_ascii=False, indent=2))
+    report: dict[str, object] = {
+        "overall": "PASS" if not failures else "FAIL",
+        "failures": failures,
+    }
+    if advisories:
+        # advisory 不影响退出码：已发布的历史地址改不了，不应让 CI 永远红。
+        report["advisories"] = advisories
+    print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if not failures else 1
 
 

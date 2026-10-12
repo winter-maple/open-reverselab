@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import REVERSE_ROOT, SCRIPTS_DIR
-from ..paths import ensure_under
+from ..paths import ensure_child_path, ensure_under
 
 # ── KB roots for all boards ──
 # 板块清单必须与 scripts/ctf-website/kb_router.py 的 BOARDS 及
@@ -44,6 +44,14 @@ BURP_DIR = CTF_TOOLS_DIR / "burp"
 
 def http_probe(url: str, timeout: int = 15) -> dict:
     """Probe a URL: GET headers, body preview, cookies, server fingerprint."""
+    # urlopen happily accepts file://, which turns a "probe this URL" tool into
+    # a local file reader. Only the two network schemes this tool is for.
+    scheme = url.split("://", 1)[0].strip().lower() if "://" in url else ""
+    if scheme not in {"http", "https"}:
+        return {
+            "url": url,
+            "error": f"unsupported URL scheme: {scheme or '(none)'}; http and https only",
+        }
     try:
         req = urllib.request.Request(url, headers={
             "User-Agent": "ReverseLab/1.0",
@@ -290,7 +298,11 @@ def kb_catalog(board: str = "") -> dict:
 
 def ctf_new_challenge(name: str, url: str = "") -> dict:
     """Create a new CTF challenge case directory."""
-    case_dir = REVERSE_ROOT / "cases" / name
+    safe_name = _safe_case_name(name)
+    try:
+        case_dir = ensure_child_path(REVERSE_ROOT / "cases", safe_name, label="case dir")
+    except Exception as e:
+        return {"error": str(e)}
     template_dir = REVERSE_ROOT / "templates" / "cases"
 
     if case_dir.exists():
@@ -309,13 +321,13 @@ def ctf_new_challenge(name: str, url: str = "") -> dict:
     # Write links.md
     links = case_dir / "links.md"
     links.write_text(
-        f"# {name} Links\n\n"
+        f"# {safe_name} Links\n\n"
         f"## URL\n{url}\n\n"
         f"## Board\nctf-website\n\n"
         f"## Quick Links\n"
-        f"- Exports: `exports/ctf-website/{name}/`\n"
-        f"- Notes: `notes/ctf-website/{name}/`\n"
-        f"- Reports: `reports/ctf-website/{name}/`\n",
+        f"- Exports: `exports/ctf-website/{safe_name}/`\n"
+        f"- Notes: `notes/ctf-website/{safe_name}/`\n"
+        f"- Reports: `reports/ctf-website/{safe_name}/`\n",
         encoding="utf-8",
     )
 
@@ -447,6 +459,22 @@ def _wrapper_candidates(wrapper_path: Path) -> list[Path]:
     return [wrapper_path.with_suffix(""), wrapper_path.with_suffix(".sh")]
 
 
+# cmd.exe metacharacters. subprocess on Windows quotes argv per MSVCRT rules,
+# which do NOT escape these — they land on the command line verbatim. Only
+# relevant on the `cmd /c wrapper.bat` fallback path; the direct
+# `[python, script.py, *args]` path passes args as real argv and is unaffected.
+_CMD_METACHARS = set('&|^<>()%!\n\r\x00')
+
+
+def _reject_cmd_metachars(arg_list: list[str]) -> str | None:
+    for arg in arg_list:
+        bad = sorted({ch for ch in arg if ch in _CMD_METACHARS})
+        if bad:
+            rendered = " ".join(repr(ch) for ch in bad)
+            return f"argument {arg!r} contains cmd.exe metacharacter(s) {rendered}"
+    return None
+
+
 def _tool_command(tool: str) -> tuple[list[str] | None, dict]:
     entry = _CTF_TOOL_MAP[tool]
     script_path = entry["script"]
@@ -457,7 +485,8 @@ def _tool_command(tool: str) -> tuple[list[str] | None, dict]:
         if candidate.exists():
             if candidate.suffix.lower() in {".bat", ".cmd"}:
                 return [os.environ.get("COMSPEC", "cmd.exe"), "/c", str(candidate)], {
-                    "warning": f"{tool} source script is missing; using wrapper fallback"
+                    "warning": f"{tool} source script is missing; using wrapper fallback",
+                    "via_cmd": True,
                 }
             argv = [str(candidate)] if os.access(candidate, os.X_OK) else [os.environ.get("SHELL", "sh"), str(candidate)]
             return argv, {
@@ -483,6 +512,16 @@ def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict:
         arg_list = _split_args(args)
     except ValueError as e:
         return {"tool": tool, "args": args, "error": f"cannot parse args: {e}"}
+
+    if meta.get("via_cmd"):
+        rejection = _reject_cmd_metachars(arg_list)
+        if rejection:
+            return {
+                "tool": tool,
+                "args": args,
+                "error": f"refusing to run through cmd.exe: {rejection}. "
+                f"Install the tool source under {CTF_TOOLS_DIR} or run it directly.",
+            }
 
     cmd = base_cmd + arg_list
     env = os.environ.copy()
