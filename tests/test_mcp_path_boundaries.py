@@ -1,0 +1,200 @@
+"""Regression tests for the MCP path/shell boundaries.
+
+Covers the gaps found in the 2026-10-12 workspace review:
+- `_app_output_dir` / `_package_output_dir` let `..\\..\\evil` escape exports/android
+- `_pull_via_mumu_shell` / `_push_via_mumu_shell` only escaped `"`, leaving $(...) live
+- `_frida_binary` interpolated version/arch into cache paths and the download URL
+- `ensure_child_path` is the shared guard those now go through
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+sys.path.insert(0, str(MCP_ROOT))
+
+from reverselab_mcp.errors import ToolError  # noqa: E402
+from reverselab_mcp.paths import ensure_child_path  # noqa: E402
+from reverselab_mcp.tools import android_mumu  # noqa: E402
+
+
+# ── ensure_child_path ──
+
+def test_ensure_child_path_accepts_plain_segment(tmp_path):
+    result = ensure_child_path(tmp_path, "com.example.app", label="test")
+
+    assert result == (tmp_path / "com.example.app").resolve()
+
+
+@pytest.mark.parametrize(
+    "segment",
+    [
+        "..",
+        ".",
+        "../../../evil",
+        "..\\..\\..\\evil",
+        "sub/dir",
+        "sub\\dir",
+        " leading-space",
+        "trailing-space ",
+        "",
+    ],
+)
+def test_ensure_child_path_rejects_escaping_segments(tmp_path, segment):
+    with pytest.raises(ToolError):
+        ensure_child_path(tmp_path, segment, label="test")
+
+
+def test_ensure_child_path_rejects_traversal_across_multiple_segments(tmp_path):
+    with pytest.raises(ToolError):
+        ensure_child_path(tmp_path, "ok", "..", "..", "evil", label="test")
+
+
+# ── android output dirs ──
+
+@pytest.mark.parametrize("package_name", [r"..\..\..\evil", "../../../evil", ".."])
+def test_app_output_dir_refuses_traversal(tmp_path, monkeypatch, package_name):
+    exports = tmp_path / "exports" / "android"
+    exports.mkdir(parents=True)
+    monkeypatch.setattr(android_mumu, "ANDROID_EXPORTS_DIR", exports)
+    monkeypatch.setattr(android_mumu, "_find_existing_app_output_dir", lambda _name: None)
+
+    destination = android_mumu._app_output_dir(package_name)
+
+    assert destination.resolve().is_relative_to(exports.resolve()), (
+        f"{package_name!r} escaped exports/android -> {destination}"
+    )
+
+
+def test_app_output_dir_keeps_normal_package_name(tmp_path, monkeypatch):
+    exports = tmp_path / "exports" / "android"
+    exports.mkdir(parents=True)
+    monkeypatch.setattr(android_mumu, "ANDROID_EXPORTS_DIR", exports)
+    monkeypatch.setattr(android_mumu, "_find_existing_app_output_dir", lambda _name: None)
+
+    destination = android_mumu._app_output_dir("com.example.app")
+
+    assert destination.name == "com.example.app"
+    assert destination.is_dir()
+
+
+def test_package_output_dir_refuses_traversal(tmp_path, monkeypatch):
+    exports = tmp_path / "exports" / "android"
+    exports.mkdir(parents=True)
+    monkeypatch.setattr(android_mumu, "ANDROID_EXPORTS_DIR", exports)
+    monkeypatch.setattr(android_mumu, "_find_existing_app_output_dir", lambda _name: None)
+
+    destination = android_mumu._package_output_dir(r"..\..\evil")
+
+    assert destination.resolve().is_relative_to(exports.resolve())
+
+
+# ── shell quoting ──
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/data/local/tmp/app",
+        "/sdcard/My Files/a b.bin",
+        "/tmp/it's here",
+        '/tmp/$(touch /tmp/pwned)',
+        "/tmp/`touch /tmp/pwned`",
+        '/tmp/"; touch /tmp/pwned; echo "',
+        "/tmp/a&&touch /tmp/pwned",
+    ],
+)
+def test_sh_quote_survives_round_trip_through_shell(value):
+    """The quoted form must evaluate back to the original under `sh -c`."""
+    import subprocess
+
+    quoted = android_mumu._sh_quote(value)
+    result = subprocess.run(
+        ["sh", "-c", f"printf %s {quoted}"],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0
+    assert result.stdout == value
+
+
+def test_su_cmd_quotes_the_whole_payload():
+    inner = "base64 '/tmp/$(id)'"
+    wrapped = android_mumu._su_cmd(inner)
+
+    assert wrapped.startswith("su -c '")
+    assert "$(id)" in wrapped  # 内容保留
+    # 关键：$( ) 落在单引号内，外层 shell 不会展开它
+    assert wrapped.count("'") >= 2
+
+
+def test_pull_via_mumu_shell_does_not_leave_expansion_live(monkeypatch):
+    captured: dict[str, list[str]] = {}
+
+    def fake_mumu_cli(args, timeout=0, check=False):
+        captured["args"] = args
+        return 0, "", ""
+
+    monkeypatch.setattr(android_mumu, "_mumu_cli", fake_mumu_cli)
+    monkeypatch.setattr(android_mumu, "_mumu_vmindex", lambda: "0")
+
+    android_mumu._pull_via_mumu_shell("/tmp/$(touch /tmp/pwned)", Path("/dev/null"))
+
+    cmd = captured["args"][-1]
+    # 整条命令必须被单引号包住，$( ) 才不会在设备侧展开
+    assert cmd.startswith("su -c '")
+    assert "$(touch /tmp/pwned)" in cmd
+
+
+# ── frida binary resolution ──
+
+@pytest.mark.parametrize("version", ["..\\..\\evil", "../../evil", "17.17.0; rm -rf /", ""])
+def test_frida_binary_rejects_bad_version(tmp_path, monkeypatch, version):
+    monkeypatch.setattr(android_mumu, "REVERSE_ROOT", tmp_path)
+
+    with pytest.raises(ToolError):
+        android_mumu._frida_binary(version, "android-x86_64")
+
+
+@pytest.mark.parametrize("arch", ["..\\evil", "android x86_64", "a/b", ""])
+def test_frida_binary_rejects_bad_arch(tmp_path, monkeypatch, arch):
+    monkeypatch.setattr(android_mumu, "REVERSE_ROOT", tmp_path)
+
+    with pytest.raises(ToolError):
+        android_mumu._frida_binary("17.17.0", arch)
+
+
+def test_frida_binary_rejects_non_elf_payload(tmp_path, monkeypatch):
+    """A truncated download or an HTML error page must not be installed as a
+    frida-server binary."""
+    import lzma
+
+    monkeypatch.setattr(android_mumu, "REVERSE_ROOT", tmp_path)
+    cache = tmp_path / "tools" / "android" / "mobile" / "frida"
+    cache.mkdir(parents=True)
+    archive = cache / "frida-server-17.17.0-android-x86_64.xz"
+    archive.write_bytes(lzma.compress(b"<html>404 Not Found</html>"))
+
+    with pytest.raises(ToolError):
+        android_mumu._frida_binary("17.17.0", "android-x86_64")
+
+
+def test_frida_binary_accepts_valid_elf(tmp_path, monkeypatch):
+    import lzma
+
+    monkeypatch.setattr(android_mumu, "REVERSE_ROOT", tmp_path)
+    cache = tmp_path / "tools" / "android" / "mobile" / "frida"
+    cache.mkdir(parents=True)
+    archive = cache / "frida-server-17.17.0-android-x86_64.xz"
+    payload = b"\x7fELF" + b"\x00" * (2 * 1024 * 1024)
+    archive.write_bytes(lzma.compress(payload))
+
+    binary = android_mumu._frida_binary("17.17.0", "android-x86_64")
+
+    assert binary.read_bytes() == payload
