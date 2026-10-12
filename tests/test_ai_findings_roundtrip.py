@@ -22,10 +22,20 @@ ai_context = load_script_module("scripts/misc/ai_context.py", "ai_context_roundt
 
 @pytest.fixture()
 def isolated_findings(tmp_path, monkeypatch):
-    """把 findings 落点指到 tmp，避免污染真实知识库。"""
-    findings = tmp_path / "findings.jsonl"
+    """把 findings 落点指到 tmp，避免污染真实知识库。
+
+    KB_DIR / INDEX_MD 也必须一起隔离：`render_index()` 会写 KB_DIR/README.md，
+    只改 FINDINGS 的话每次 add/supersede 都会把真实的 kb/ai-findings/README.md
+    覆盖成测试内容（实测发生过两次）。
+    """
+    kb_dir = tmp_path / "ai-findings"
+    findings = kb_dir / "findings.jsonl"
+    index_md = kb_dir / "README.md"
+    monkeypatch.setattr(ai_finding, "KB_DIR", kb_dir)
     monkeypatch.setattr(ai_finding, "FINDINGS", findings)
+    monkeypatch.setattr(ai_finding, "INDEX_MD", index_md)
     monkeypatch.setattr(ai_context, "FINDINGS", findings)
+    kb_dir.mkdir(parents=True, exist_ok=True)
     return findings
 
 
