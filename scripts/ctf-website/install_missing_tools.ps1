@@ -82,13 +82,32 @@ function New-PythonWrapper {
     } finally {
         Pop-Location
     }
+    # Resolve-Path 失败时不再回退成绝对路径 —— 那正是本函数要消除的缺陷，
+    # 且绝对路径写进 .bat 后换机器必失效。此时直接跳过并报告。
     if (-not $relScriptPath) {
-        $relScriptPath = $ScriptPath
+        Write-Warning "[SKIP] Cannot resolve a relative path for $ScriptPath; wrapper not written (a hardcoded absolute path would break on relocation)."
+        return
     }
 
-    $content = "@echo off`r`npython `"%~dp0$relScriptPath`" %*"
+    # 启动器按目标类型选：.jar 走 java -jar，其余按首两字节 shebang 判 bash，
+    # 都没有才落到 python。此前一律写 `python `，对 jar / shell 脚本是错的。
+    $launcher = "python "
+    if ($ScriptPath -match "\.jar$") {
+        $launcher = "java -jar "
+    } else {
+        try {
+            $head = [System.IO.File]::ReadAllBytes($ScriptPath)[0..1]
+            if ($head.Length -ge 2 -and $head[0] -eq 0x23 -and $head[1] -eq 0x21) {
+                $launcher = "bash "
+            }
+        } catch {
+            # 读不到就按默认 python 处理
+        }
+    }
+
+    $content = "@echo off`r`n$launcher`"%~dp0$relScriptPath`" %*"
     Set-Content -LiteralPath $batPath -Value $content -Encoding Ascii
-    Write-Host "[OK] Wrapper: $batPath -> $relScriptPath"
+    Write-Host "[OK] Wrapper: $batPath -> $launcher$relScriptPath"
 }
 
 $toolsDir = Join-Path $Root "tools\ctf-website"
