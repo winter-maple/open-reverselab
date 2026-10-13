@@ -356,6 +356,45 @@
         "01-kernel/05-pintheft-io-uring-page-cache.md"
       ],
       "priority": 9
+    },
+    {
+      "id": "go-binary",
+      "signals": [
+        "go",
+        "golang",
+        "gopclntab",
+        "pclntab",
+        "buildinfo",
+        "go-buildinfo",
+        "modinfo",
+        "go binary",
+        "go dependencies",
+        "go version"
+      ],
+      "files": [
+        "languages/01-go-binary-triage.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "electron-app",
+      "signals": [
+        "electron",
+        "asar",
+        "app.asar",
+        "ipcMain",
+        "ipcRenderer",
+        "contextBridge",
+        "nodeIntegration",
+        "contextIsolation",
+        "preload",
+        "electron audit",
+        "electron reverse"
+      ],
+      "files": [
+        "applications/01-electron-asar-ipc.md"
+      ],
+      "priority": 10
     }
   ]
 }
