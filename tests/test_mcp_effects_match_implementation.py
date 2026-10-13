@@ -262,8 +262,8 @@ def test_declared_effects_cover_implementation_calls():
             if gap:
                 gaps.append(gap)
 
-        if not declared.get("mutates_device"):
-            gap = _report("mutates_device", calls, DEVICE_CALLS)
+        if not (declared.get("writes_to_device") or declared.get("destroys_device_state")):
+            gap = _report("writes_to_device", calls, DEVICE_CALLS)
             if gap:
                 gaps.append(gap)
 
@@ -382,7 +382,7 @@ def test_no_tool_declares_device_mutation_without_doing_it():
     sources = _module_sources()
     over_declared = []
     for tool, declared in EFFECTS.items():
-        if not declared.get("mutates_device"):
+        if not (declared.get("writes_to_device") or declared.get("destroys_device_state")):
             continue
         target = impls.get(tool)
         if not target:

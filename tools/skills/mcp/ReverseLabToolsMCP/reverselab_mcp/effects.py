@@ -18,7 +18,12 @@ agent 只能靠工具名和中文描述猜。
   executes_foreign_code
                      运行 REA 之外的、非本仓库的代码（目标程序、Frida 脚本、
                      shellcode）。运行本仓库自己的辅助脚本不算。
-  mutates_device     改动已连接的 Android 设备（包 / 文件 / 运行中的 app）
+  writes_to_device   在设备上新增文件或状态（screencap 写 /sdcard、push 落文件、
+                     install 装包）。**纯新增**，不删除既有内容。
+  destroys_device_state
+                     可能破坏设备上调用方无法从本工具恢复的状态（卸载清数据、
+                     清 logcat 缓冲、杀进程、覆盖安装丢应用数据）。
+                     比 writes_to_device 强 —— 破坏性工具通常同时也写设备。
   idempotent         同参数重复调用结果等价
 """
 
@@ -63,16 +68,27 @@ READS_WITH_NETWORK: dict[str, bool] = {
     "idempotent": False,
 }
 
-# 改动设备：安装/卸载/启停/推文件。
+# 改设备且可能破坏状态：装包 / 卸载 / 清缓冲 / 杀进程。
 MUTATES_DEVICE: dict[str, bool] = {
-    "mutates_device": True,
+    "writes_to_device": True,
+    "destroys_device_state": True,
     "launches_process": True,
     "idempotent": False,
 }
 
-# 改动设备 + 落盘：拉取类操作。
-MUTATES_DEVICE_WITH_ARTIFACT: dict[str, bool] = {
-    "mutates_device": True,
+# 在设备上新增文件，不破坏既有状态：screencap 落 png。
+WRITES_DEVICE_ADDITIVELY: dict[str, bool] = {
+    "writes_to_device": True,
+    "launches_process": True,
+    "writes_filesystem": True,
+    "idempotent": False,
+}
+
+# 只从设备读、落到本机：adb pull。
+# 设备侧是只读的 —— adb pull 从设备读字节、往主机写，不改设备状态。
+# （2026-10-13 修正：此前误标为 mutates_device，把只读取证工具变成了
+# 需要二次确认的"破坏性"操作。）
+READS_DEVICE_TO_ARTIFACT: dict[str, bool] = {
     "launches_process": True,
     "writes_filesystem": True,
     "idempotent": False,
@@ -150,14 +166,15 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "android_logcat_dump": WRITES_ARTIFACT_WITH_PROCESS,
     "android_clear_logcat": MUTATES_DEVICE,
     "android_push_file": MUTATES_DEVICE,
-    "android_pull_file": MUTATES_DEVICE_WITH_ARTIFACT,
+    "android_pull_file": READS_DEVICE_TO_ARTIFACT,   # adb pull 设备侧只读
     "android_current_activity": READS_WITH_PROCESS,
     "android_package_paths": READS_WITH_PROCESS,
-    "android_pull_package_apk": MUTATES_DEVICE_WITH_ARTIFACT,
-    "android_capture_screenshot": MUTATES_DEVICE_WITH_ARTIFACT,
+    "android_pull_package_apk": READS_DEVICE_TO_ARTIFACT,
+    "android_capture_screenshot": WRITES_DEVICE_ADDITIVELY,   # screencap 落 png
     "android_package_info": WRITES_ARTIFACT_WITH_PROCESS,  # dumpsys 落盘
     "android_frida_ensure_server": {
-        "mutates_device": True,      # 推 frida-server 到设备
+        "writes_to_device": True,          # 推 frida-server 到 /data/local/tmp
+        "destroys_device_state": True,     # 覆盖同名既有文件
         "launches_process": True,
         "writes_filesystem": True,   # 本地缓存二进制
         "accesses_network": True,    # 首次可能下载
@@ -168,36 +185,41 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "android_frida_processes": READS_WITH_PROCESS,
     "android_frida_run_script": {
         **EXECUTES_FOREIGN,
-        "mutates_device": True,
-        "writes_filesystem": True,   # 结果 JSON 落盘
+        "writes_to_device": True,          # spawn 模式会启动目标进程
+        "writes_filesystem": True,         # 结果 JSON 落盘
     },
     "android_frida_template_library": READ_ONLY,
     "android_frida_render_template": READ_ONLY,  # 纯文本渲染，不落盘
     "android_app_baseline": {
         # 内部调 android_install_apk + android_start_package：装包、起进程。
         # 不是只读的 baseline 快照 —— 会覆盖同包名既有安装。
-        "mutates_device": True,
+        "writes_to_device": True,
+        "destroys_device_state": True,   # install -r 覆盖既有安装，丢应用数据
         "launches_process": True,
         "writes_filesystem": True,
         "idempotent": False,
     },
-    "android_pull_artifact_recipe": MUTATES_DEVICE_WITH_ARTIFACT,
-    "android_package_fs_recipe": MUTATES_DEVICE_WITH_ARTIFACT,
+    # 内部调 android_capture_screenshot —— 会在设备上落 png（新增，不破坏）
+    "android_pull_artifact_recipe": {
+        **READS_DEVICE_TO_ARTIFACT,
+        "writes_to_device": True,
+    },
+    "android_package_fs_recipe": READS_DEVICE_TO_ARTIFACT,   # 拉取私有目录归档
     "android_runtime_file_watch_recipe": {
         # launch 默认 True：会启动目标 app 再快照文件变化
-        "mutates_device": True,
+        "writes_to_device": True,
         "launches_process": True,
         "writes_filesystem": True,
         "idempotent": False,
     },
     "android_http_observation_recipe": {
         **EXECUTES_FOREIGN,
-        "mutates_device": True,
+        "writes_to_device": True,          # launch=True 时启动目标
         "writes_filesystem": True,
     },
     "android_crypto_unpack_recipe": {
         **EXECUTES_FOREIGN,
-        "mutates_device": True,
+        "writes_to_device": True,
         "writes_filesystem": True,
     },
 
@@ -358,9 +380,11 @@ def annotation_flags(name: str) -> dict[str, bool]:
     派生规则（与 REA 的 annotationsFromEffects 对齐）：
 
       readOnlyHint    = 所有效应标志全 False
-      destructiveHint = may_discard_data | executes_foreign_code | mutates_device
-                        —— MCP 把 destructive 定义为「可能非增量地改变环境」，
-                        跑外部代码或改设备无法约束成增量，即使不丢数据也算
+      destructiveHint = may_discard_data | executes_foreign_code | destroys_device_state
+                        —— MCP 把 destructive 定义为「可能非增量地改变环境」。
+                        关键是「非增量」：截图在设备上新增一个 png 是增量的，
+                        卸载应用清掉数据不是。所以判定用 destroys_device_state
+                        而不是 writes_to_device。
       idempotentHint  = idempotent
       openWorldHint   = launches_process | accesses_network
     """
@@ -377,7 +401,7 @@ def annotation_flags(name: str) -> dict[str, bool]:
         "destructiveHint": bool(
             effects.get("may_discard_data")
             or effects.get("executes_foreign_code")
-            or effects.get("mutates_device")
+            or effects.get("destroys_device_state")
         ),
         "idempotentHint": bool(effects.get("idempotent", True)),
         "openWorldHint": bool(

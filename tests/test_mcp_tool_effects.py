@@ -120,7 +120,8 @@ def test_effects_flags_are_known():
         "accesses_network",
         "may_discard_data",
         "executes_foreign_code",
-        "mutates_device",
+        "writes_to_device",
+        "destroys_device_state",
         "idempotent",
     }
     for name, flags in EFFECTS.items():
@@ -149,7 +150,7 @@ def test_destructive_tools_declare_a_destructive_effect():
         assert (
             flags.get("may_discard_data")
             or flags.get("executes_foreign_code")
-            or flags.get("mutates_device")
+            or flags.get("destroys_device_state")
         ), f"{name} 被判为 destructive 但没有任何破坏性效应"
 
 
@@ -184,7 +185,8 @@ def test_execution_wording_implies_declared_effect():
         if not (
             flags.get("launches_process")
             or flags.get("executes_foreign_code")
-            or flags.get("mutates_device")
+            or flags.get("writes_to_device")
+            or flags.get("destroys_device_state")
         ):
             missing.append(name)
 
@@ -284,3 +286,73 @@ def test_all_registered_tools_resolve_to_declared_effects():
         f"未声明效应的工具: {sorted(resolved - set(EFFECTS))}\n"
         f"效应表里的幽灵条目: {sorted(set(EFFECTS) - resolved)}"
     )
+
+
+# ── 设备操作的增量 / 破坏性区分 ──────────────────────────────────────
+# 2026-10-13 外部审查指出：把「在设备上新增文件」和「破坏设备状态」混成一个
+# mutates_device 标志，导致只读取证工具（adb pull）被标成 destructive，
+# agent 每次取证都要二次确认。MCP 对 destructive 的定义是「可能**非增量**地
+# 改变环境」—— 截图新增一个 png 是增量的，卸载应用清数据不是。
+#
+# 拆成两个标志：
+#   writes_to_device        在设备上新增文件/状态，纯增量
+#   destroys_device_state   可能破坏调用方无法从本工具恢复的设备状态
+
+
+def test_pull_tools_are_not_destructive():
+    """adb pull 设备侧只读 —— 从设备读字节、往主机写，不改设备状态。
+
+    这三个工具此前被标 destructive，审查指出后经核实确认是误标。
+    """
+    for name in (
+        "android_pull_file",
+        "android_pull_package_apk",
+        "android_package_fs_recipe",
+    ):
+        ann = annotation_flags(name)
+        assert ann["destructiveHint"] is False, (
+            f"{name} 是只读取证操作，不应要求二次确认"
+        )
+        assert ann["readOnlyHint"] is False, (
+            f"{name} 会往本机落文件，不是 readOnly"
+        )
+
+
+def test_screenshot_is_additive_not_destructive():
+    """screencap 在设备上新增 png —— 写设备但不破坏。"""
+    ann = annotation_flags("android_capture_screenshot")
+    assert ann["destructiveHint"] is False
+    assert EFFECTS["android_capture_screenshot"].get("writes_to_device") is True
+    assert "destroys_device_state" not in EFFECTS["android_capture_screenshot"]
+
+
+def test_destructive_device_tools_are_marked():
+    """真正破坏设备状态的工具必须标 destructive。"""
+    for name in (
+        "android_uninstall_package",   # 卸载，keep_data=False 时清数据
+        "android_clear_logcat",        # 清整个设备日志缓冲
+        "android_force_stop",          # 杀进程，未保存状态丢失
+        "android_install_apk",         # -r 覆盖既有安装
+    ):
+        ann = annotation_flags(name)
+        assert ann["destructiveHint"] is True, f"{name} 应当要求确认"
+        assert EFFECTS[name].get("destroys_device_state") is True, (
+            f"{name} 被判 destructive 但没声明 destroys_device_state"
+        )
+
+
+def test_device_flags_are_consistent():
+    """destroy 必然伴随 write —— 破坏设备状态不可能不碰设备。"""
+    for name, flags in EFFECTS.items():
+        if flags.get("destroys_device_state"):
+            assert flags.get("writes_to_device"), (
+                f"{name} 声明了 destroys_device_state 却没声明 writes_to_device"
+            )
+
+
+def test_old_mutates_device_flag_is_gone():
+    """旧标志必须彻底移除 —— 留着会让两套语义并存。"""
+    for name, flags in EFFECTS.items():
+        assert "mutates_device" not in flags, (
+            f"{name} 仍在用已废弃的 mutates_device 标志"
+        )
