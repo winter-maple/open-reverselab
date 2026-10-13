@@ -71,7 +71,10 @@ def _generate(script: Path, func: str, tmp_path: Path, targets: dict[str, Path])
     script_file = tmp_path / "gen.ps1"
     script_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     proc = subprocess.run(
-        [pwsh, "-NoProfile", "-File", str(script_file)], capture_output=True, text=True
+        [pwsh, "-NoProfile", "-File", str(script_file)],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert proc.returncode == 0, proc.stderr
 
