@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,9 @@ def match_any(item: dict[str, Any], query: str, fields: list[str]) -> bool:
     return any(contains(item.get(field), query) for field in fields)
 
 
+# 溢出落盘的保留上限。超出后按 mtime 淘汰最旧的（见 _spill_oversized）。
+SPILL_KEEP = 50
+
 # MCP 客户端（omp / Claude Code）默认 30s 超时，超时后就不再读 stdio；服务端此时
 # 若还在写一份几百 KB 的响应，会阻塞在管道 write 上，之后**所有** MCP 调用一起超时，
 # 只能杀进程恢复。所有工具响应都从 _safe_call 一个口出去，所以上限放在这里。
@@ -102,19 +106,96 @@ def clip_response(value: Any, limit: int = MAX_RESPONSE_CHARS) -> Any:
     小响应原样返回（绝大多数调用）。超限时按「字符串数量」分摊预算逐串截断并保留
     结构（每个字符串拿一半预算，另一半留给 JSON 结构开销）；若仍超限（例如几万个
     短字符串的列表），退化成信封并明确告知调用方内容被截断。
+
+    三条路径都会在截断发生时把**完整响应**落到 exports/misc/spill/，并在结果里带
+    `complete_response_path` —— 截断只影响 agent 上下文，不影响磁盘上的数据。
+    agent 需要被截掉的细节时直接 workspace_read_text 读那个文件，或按 offset 分段读。
     """
     size = _encoded_size(value)
     if size < 0 or size <= limit:
         return value
+
+    # 完整内容先落盘。截断是有损的，但损失只应发生在传输层，不该发生在磁盘上。
+    spill_path = _spill_oversized(value)
+
     strings = _count_strings(value)
     per_string = max(256, (limit // max(1, strings)) // 2)
     clipped = _clip_strings(value, per_string)
     clipped_size = _encoded_size(clipped)
     if 0 <= clipped_size <= limit:
+        if spill_path:
+            if isinstance(clipped, dict):
+                clipped["complete_response_path"] = spill_path
+                clipped["truncation_note"] = (
+                    f"字符串已截断到 {per_string} 字符/串；完整响应在 complete_response_path"
+                )
+            else:
+                clipped = {
+                    "items": clipped,
+                    "complete_response_path": spill_path,
+                    "truncation_note": (
+                        f"列表已截断；完整响应在 complete_response_path"
+                    ),
+                }
         return clipped
-    return {
+
+    envelope = {
         "truncated": True,
         "original_chars": size,
         "reason": f"response exceeded {limit} chars; collapsed to keep the MCP stdio pipe responsive",
         "preview": json.dumps(clipped, ensure_ascii=False, default=str)[: limit // 2],
     }
+    if spill_path:
+        envelope["complete_response_path"] = spill_path
+        envelope["truncation_note"] = (
+            "结构无法逐串压缩，已整体折叠；完整响应在 complete_response_path"
+        )
+    return envelope
+
+
+def _spill_oversized(value: Any) -> str:
+    """把完整响应写进 exports/misc/spill/，返回相对仓库根的路径。
+
+    落盘失败不影响工具本身 —— 截断结果照常返回，只是没有完整副本。
+    用 slug 前缀 + 时间戳命名，同一秒内的多次溢出用序号区分。
+    """
+    try:
+        from .config import REVERSE_ROOT
+
+        spill_dir = REVERSE_ROOT / "exports" / "misc" / "spill"
+        spill_dir.mkdir(parents=True, exist_ok=True)
+        # 容量上限：最多保留 SPILL_KEEP 个，按 mtime 淘汰最旧的。
+        # 淘汰是**有损**的 —— 如果 agent 正拿着某个 complete_response_path 准备
+        # 分段读，而中间又溢出了 50 次，那个文件会被删掉，再读就报 not found。
+        # 这是刻意的取舍：无上限增长会吃满磁盘，而 spill 是恢复手段不是存档；
+        # 需要长期保留的产物应显式复制到 notes/ 或 reports/。
+        def _mtime(path: Path) -> float:
+            # glob 与 stat 之间文件可能被并发清理（另一个 server 实例、
+            # 或用户手动删）。stat 失败不能让整次落盘放弃 —— 返回 0 让它
+            # 排在队首优先淘汰。
+            try:
+                return path.stat().st_mtime
+            except OSError:
+                return 0.0
+
+        existing = sorted(spill_dir.glob("response-*.json"), key=_mtime)
+        if len(existing) >= SPILL_KEEP:
+            for old in existing[: len(existing) - (SPILL_KEEP - 1)]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass  # 删不掉就算了，不能因为清理失败阻断工具返回
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        for index in range(100):
+            suffix = f"-{index}" if index else ""
+            path = spill_dir / f"response-{stamp}{suffix}.json"
+            if path.exists():
+                continue
+            path.write_text(
+                json.dumps(value, ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8",
+            )
+            return str(path.relative_to(REVERSE_ROOT)).replace("\\", "/")
+        return ""
+    except Exception:
+        return ""
