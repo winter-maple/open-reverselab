@@ -50,6 +50,13 @@ READS_WITH_PROCESS: dict[str, bool] = {
     "idempotent": False,
 }
 
+# 只读 + 起子进程但结果幂等：调外部 CLI 做纯查询（rz-bin -I、diec -j、python -c 探版本）。
+# 与 READS_WITH_PROCESS 的区别在 idempotent —— 同一文件重复扫描结果不变。
+READS_WITH_IDEMPOTENT_PROCESS: dict[str, bool] = {
+    "launches_process": True,
+    "idempotent": True,
+}
+
 # 只读 + 联网：目标侧探测，不落盘。
 READS_WITH_NETWORK: dict[str, bool] = {
     "accesses_network": True,
@@ -75,6 +82,7 @@ MUTATES_DEVICE_WITH_ARTIFACT: dict[str, bool] = {
 MUTATES_ARTIFACT_COPY: dict[str, bool] = {
     "writes_filesystem": True,
     "mutates_target": False,  # 原样本不动，只动副本 —— 这是本仓库的核心纪律
+    "launches_process": True,  # 实际都要起 rizin / rz-asm 才能算出补丁字节
     "idempotent": False,
 }
 
@@ -100,11 +108,11 @@ EXECUTES_FOREIGN: dict[str, bool] = {
 EFFECTS: dict[str, dict[str, bool]] = {
     # ── triage / 初筛 ──
     "hash_file": READ_ONLY,
-    "die_scan": READ_ONLY,
-    "rizin_bin_info": READ_ONLY,
-    "rizin_sections": READ_ONLY,
-    "rizin_imports": READ_ONLY,
-    "rizin_strings": READ_ONLY,
+    "die_scan": READS_WITH_IDEMPOTENT_PROCESS,   # 起 diec.exe
+    "rizin_bin_info": READS_WITH_IDEMPOTENT_PROCESS,   # 起 rz-bin.exe
+    "rizin_sections": READS_WITH_IDEMPOTENT_PROCESS,
+    "rizin_imports": READS_WITH_IDEMPOTENT_PROCESS,
+    "rizin_strings": READS_WITH_IDEMPOTENT_PROCESS,
     "triage_pe": WRITES_ARTIFACT_WITH_PROCESS,  # 可选 write_markdown，起 DiE/rz-bin
 
     # ── Ghidra ──
@@ -202,7 +210,8 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "rename_sample": {"writes_filesystem": True, "idempotent": False},
     "copy_sample": {"writes_filesystem": True, "idempotent": False},
     "move_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
-    "quarantine_sample": {"writes_filesystem": True, "idempotent": False},
+    # move=True：源文件从 samples/ 移走；overwrite=True 时会 unlink 既有隔离副本
+    "quarantine_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
     "delete_sample": DISCARDS,
 
     # ── workspace ──
@@ -271,14 +280,14 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "make_sigma_stub": WRITES_ARTIFACT,
 
     # ── Python 逆向库 ──
-    "python_re_tool_status": READ_ONLY,
+    "python_re_tool_status": READS_WITH_IDEMPOTENT_PROCESS,   # 起 python -c 探版本
     "python_re_tool_install": {
         "writes_filesystem": True,
         "launches_process": True,
         "accesses_network": True,   # pip/uv 从索引拉包
         "idempotent": False,
     },
-    "python_re_tool_version": READ_ONLY,
+    "python_re_tool_version": READS_WITH_IDEMPOTENT_PROCESS,
 
     # ── MCP 自省 ──
     "mcp_update_audit": {

@@ -138,29 +138,35 @@ PROCESS_CALLS = {
     "spawn",
 }
 
-# 会写文件的调用名
+# 会写文件的调用名。
+# 刻意不含裸 "remove" / "move" / "copy" —— `order.remove(x)`、`items.move()`
+# 这类列表方法到处都是，把方法名当函数名匹配会误报（实测 android_list_packages
+# 因 `order.remove(preferred)` 被判成写文件）。只认明确指向文件系统的名字。
 WRITE_CALLS = {
     "write_text",
     "write_bytes",
     "mkdir",
     "copy2",
     "copytree",
-    "move",
     "rmtree",
     "unlink",
-    "remove",
+    "os.remove",
+    "shutil.move",
+    "shutil.copy",
+    "shutil.rmtree",
 }
 
 # 会联网的调用名。
 # 刻意不含裸 "get"/"post"/"request" —— dict.get()、params.get() 到处都是，
-# 匹配它们会让扫描器对 30 多个只读工具误报。只认真实的网络客户端调用。
+# 匹配它们会让扫描器对 30 多个只读工具误报。
+# 也刻意不含裸 "socket" —— `_tcp_open` 用 socket 探 adb 端口的本地连通性，
+# 是 loopback 检查而非外部网络访问（adb 本身走本地 127.0.0.1:16384）。
+# 真需要判定外部网络时按调用名精确匹配具体客户端。
 NETWORK_CALLS = {
     "urlopen",
     "urlretrieve",
-    "Request",
     "HTTPConnection",
     "HTTPSConnection",
-    "socket",
 }
 
 # 会改设备的调用名（本仓库内部工具名）
@@ -188,23 +194,31 @@ def _transitive_calls_cached(module_src: str, func_name: str, depth: int) -> fro
     return frozenset(_transitive_calls(module_src, func_name, depth))
 
 
-def _transitive_calls(module_src: str, func_name: str, depth: int = 2) -> set[str]:
-    """函数体 + 它调用的同模块函数的调用名（有限深度）。"""
-    names = set()
+def _transitive_calls(module_src: str, func_name: str, depth: int = 3) -> set[str]:
+    """函数体 + 它调用的同模块函数的调用名（有限深度）。
+
+    用 `visited` 而不是「从下一层减掉已见名字」来控制终止 —— 后者是错的：
+    `next_frontier` 本身是 `calls` 的子集，而 `calls` 已经被并进 `names`，
+    所以 `next_frontier - names` 恒为空集，循环在第一层就 break，depth 参数
+    形同虚设。2026-10-13 外部审查发现：android_app_baseline 的第二层 28 个
+    调用名一个都没抓到，测试实际只检查了顶层函数体。
+    """
+    names: set[str] = set()
+    visited: set[str] = {func_name}
     frontier = {func_name}
     for _ in range(depth + 1):
-        next_frontier = set()
+        next_frontier: set[str] = set()
         for name in frontier:
             body = _source_of(module_src, name)
             if not body:
                 continue
             calls = _call_names(body)
             names |= calls
-            # 同模块内的函数继续展开
             for call in calls:
-                if call != name and _source_of(module_src, call):
+                if call not in visited and _source_of(module_src, call):
                     next_frontier.add(call)
-        frontier = next_frontier - names
+        visited |= next_frontier
+        frontier = next_frontier
         if not frontier:
             break
     return names

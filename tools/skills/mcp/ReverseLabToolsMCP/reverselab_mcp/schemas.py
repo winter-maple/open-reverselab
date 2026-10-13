@@ -77,27 +77,34 @@ class RizinSectionsResult(TypedDict):
 
 
 class RizinImportsResult(TypedDict):
-    """`rizin_imports` —— rz-bin -i 的 JSON。"""
+    """`rizin_imports` —— rz-bin -i 的信封。
+
+    导入表在 `stdout` 里（rz-bin 的 JSON 原文），不在顶层。实现走
+    `rz_bin_json()`，返回形状是 `{tool, option, returncode, stdout, stderr}`。
+    顶层 `imports` / `imports_total` 是早期版本声明的幽灵字段 —— 运行时不
+    存在，agent 按 schema 读会拿到 None。
+    """
 
     tool: NotRequired[str | None]
     option: NotRequired[str | None]
     returncode: NotRequired[int | None]
-    imports: NotRequired[list[Any] | None]
-    imports_returned: NotRequired[int | None]
-    imports_total: NotRequired[int | None]
+    stdout: NotRequired[Any | None]
     stderr: NotRequired[str | None]
     error: NotRequired[str | None]
 
 
 class RizinStringsResult(TypedDict):
-    """`rizin_strings` —— rz-bin -zz 的文本行。"""
+    """`rizin_strings` —— rz-bin -zz 的信封。
+
+    字符串在 `stdout.strings` 里（实现走 `rz_strings_text()`，把文本行包成
+    `{"strings": [...], "strings_total": N, "format": "rz-bin text lines"}`）。
+    顶层 `strings` / `strings_returned` 是幽灵字段。
+    """
 
     tool: NotRequired[str | None]
     option: NotRequired[str | None]
     returncode: NotRequired[int | None]
-    strings: NotRequired[list[str] | None]
-    strings_returned: NotRequired[int | None]
-    strings_total: NotRequired[int | None]
+    stdout: NotRequired[Any | None]
     stderr: NotRequired[str | None]
     error: NotRequired[str | None]
 
@@ -111,7 +118,7 @@ class SearchPatternResult(TypedDict):
     start_offset: NotRequired[int | None]
     matches: NotRequired[list[Any] | None]
     matches_returned: NotRequired[int | None]
-    matches_total: NotRequired[int | None]
+    # 没有 matches_total —— 实现达到 max_matches 即 break，从不统计全量匹配数
     error: NotRequired[str | None]
 
 
@@ -121,14 +128,15 @@ class PeAddressToOffsetResult(TypedDict):
     path: NotRequired[str | None]
     address: NotRequired[Any | None]
     address_type: NotRequired[str | None]
-    address_hex: NotRequired[str | None]
     file_offset: NotRequired[int | None]
     file_offset_hex: NotRequired[str | None]
+    # rva 只在 address_type 能推出 RVA 时出现；rva_hex 在无 rva 时是空串
     rva: NotRequired[int | None]
     rva_hex: NotRequired[str | None]
     image_base: NotRequired[int | None]
     image_base_hex: NotRequired[str | None]
     section: NotRequired[str | None]
+    # 没有 address_hex —— 实现只产出 file_offset_hex / rva_hex / image_base_hex
     error: NotRequired[str | None]
 
 
@@ -183,11 +191,16 @@ class GhidraSummaryListResult(TypedDict):
 
 
 class TriagePeResult(TypedDict):
-    """`triage_pe` —— 组合初筛。"""
+    """`triage_pe` —— 组合初筛。
 
-    path: NotRequired[str | None]
+    路径在 `hashes.path` 里，顶层没有 `path` 键。各子项都是外部 CLI 的
+    信封（`{tool, option, returncode, stdout, stderr}`），真正的数据在各自的
+    `stdout` 下。
+    """
+
     hashes: NotRequired[dict[str, Any] | None]
     die_scan: NotRequired[dict[str, Any] | None]
+    die_entropy: NotRequired[dict[str, Any] | None]
     rizin_info: NotRequired[dict[str, Any] | None]
     sections: NotRequired[dict[str, Any] | None]
     imports: NotRequired[dict[str, Any] | None]

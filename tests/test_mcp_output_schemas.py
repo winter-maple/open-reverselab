@@ -146,36 +146,145 @@ def test_annotated_tools_resolve_to_declared_schemas():
         )
 
 
-def test_schema_keys_exist_in_implementation():
-    """TypedDict 声明的键必须在实现里真的出现过（防手滑写错键名）。
+# 每个 TypedDict 对应的工具，以及该工具的实现入口（模块.函数）。
+# 校验时只看这一个工具的调用图，不与其他工具做联合 —— 全局联合是漏洞：
+# `imports_returned` 在 ghidra_summary.py 里出现过，于是 RizinImportsResult
+# 声明它也会通过，哪怕 rizin 的实现根本不返回这个键。
+SCHEMA_TO_TOOL = {
+    "HashFileResult": ("triage", "hash_file"),
+    "ExternalToolResult": ("triage", "die_scan"),
+    "RizinBinInfoResult": ("triage", "rizin_bin_info"),
+    "RizinSectionsResult": ("triage", "rizin_sections"),
+    "RizinImportsResult": ("triage", "rizin_imports"),
+    "RizinStringsResult": ("triage", "rizin_strings"),
+    "TriagePeResult": ("triage", "triage_pe"),
+    "GhidraSummaryListResult": ("ghidra_summary", "ghidra_summary_list"),
+    "PeAddressToOffsetResult": ("mutations", "pe_address_to_offset"),
+    "SearchPatternResult": ("mutations", "search_pattern"),
+    "ListSamplesResult": ("sample_crud", "list_samples"),
+    "AndroidDeviceInfoResult": ("android_mumu", "android_device_info"),
+    "AndroidListPackagesResult": ("android_mumu", "android_list_packages"),
+    "KbRouterResult": ("web_ctf", "kb_router"),
+    "ToolGraphResult": ("__artifact_edges__", "graph"),
+}
 
-    只在实现源码里做子串查找 —— 完整的数据流分析不值当，但拼错的键
-    （`sah256`、`fileoffset`）一定能被这条抓到。
+# 信封/包装层产生的键，任何工具都可能带，不参与逐工具校验。
+GENERIC_KEYS = {
+    "error", "tool", "args", "option", "returncode", "stdout", "stderr",
+}
+
+
+def _all_function_index() -> dict[str, tuple[str, ast.AST]]:
+    """全包函数索引：函数名 -> (模块源码, AST 节点)。
+
+    跨模块展开需要它 —— `pe_address_to_offset` 的键来自 `pe.address_to_offset()`
+    （`**mapping` 展开），`triage_pe` 的 `markdown_path` 来自 `markdown_triage()`。
+    这些是真键，不能因为跨了模块就判成幽灵字段。
+
+    注意：这里跨模块展开的是**调用链**，不是把所有工具的输出做联合。
+    校验仍然是「这一个工具的调用图」，只是调用图可以跨文件。
+    """
+    index: dict[str, tuple[str, ast.AST]] = {}
+    roots = [MCP_ROOT / "reverselab_mcp"]
+    for root in roots:
+        for path in root.rglob("*.py"):
+            try:
+                source = path.read_text(encoding="utf-8")
+                tree = ast.parse(source)
+            except (OSError, SyntaxError):
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef):
+                    index.setdefault(node.name, (source, node))
+    return index
+
+
+def _tool_dict_keys(module: str, func: str, depth: int = 3) -> set[str]:
+    """该工具（含其调用链）返回的字符串字典键。
+
+    调用链可跨模块，但只沿这一个工具的调用图展开 —— 不做全仓库键联合。
+    """
+    index = _all_function_index()
+    keys: set[str] = set()
+    visited: set[str] = set()
+    frontier = {func}
+    for _ in range(depth + 1):
+        next_frontier: set[str] = set()
+        for name in frontier:
+            entry = index.get(name)
+            if entry is None:
+                continue
+            visited.add(name)
+            source, node = entry
+            segment = ast.get_source_segment(source, node) or ""
+            try:
+                parsed = ast.parse(segment)
+            except SyntaxError:
+                continue
+            for sub in ast.walk(parsed):
+                if isinstance(sub, ast.Dict):
+                    for k in sub.keys:
+                        if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                            keys.add(k.value)
+                elif isinstance(sub, ast.Subscript):
+                    # 条件性写入：`result["markdown_path"] = ...` 只在
+                    # write_markdown=True 时执行，但它确实是返回键之一。
+                    if isinstance(sub.ctx, ast.Store):
+                        sl = sub.slice
+                        if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
+                            keys.add(sl.value)
+                elif isinstance(sub, ast.Call):
+                    callee = getattr(sub.func, "id", "") or getattr(sub.func, "attr", "")
+                    if callee and callee in index and callee not in visited:
+                        next_frontier.add(callee)
+        frontier = next_frontier
+        if not frontier:
+            break
+    return keys
+
+
+def test_schema_keys_exist_in_owning_tool_only():
+    """每个 TypedDict 声明的键必须由**它对应的那个工具**产出。
+
+    2026-10-13 外部审查指出旧实现把全部 tools/*.py 拼成一个大字符串做子串
+    查找 —— 只要任意一个无关工具返回过某个键，声明就会通过。这掩盖了真实
+    缺陷：RizinImportsResult 声明了顶层 imports/imports_returned（实际在
+    stdout 下）、TriagePeResult 声明了顶层 path（实际在 hashes.path）、
+    SearchPatternResult 声明了 matches_total（实现从不统计）。
+
+    现在逐工具校验，禁止跨工具联合。
     """
     mod = _schema_module()
-    impl_root = MCP_ROOT / "reverselab_mcp" / "tools"
-    impl_source = "\n".join(
-        p.read_text(encoding="utf-8") for p in impl_root.glob("*.py")
+    missing: list[str] = []
+
+    for schema_name, (module, func) in SCHEMA_TO_TOOL.items():
+        if not hasattr(mod, schema_name):
+            missing.append(f"{schema_name}（SCHEMA_TO_TOOL 引用了不存在的 TypedDict）")
+            continue
+        declared = set(getattr(mod, schema_name).__annotations__)
+        produced = _tool_dict_keys(module, func)
+        for field in sorted(declared):
+            if field in GENERIC_KEYS:
+                continue
+            if field not in produced:
+                missing.append(
+                    f"{schema_name}.{field} —— {module}.{func}() 的调用链里没有产出这个键"
+                )
+
+    assert not missing, (
+        "以下 schema 字段在其所属工具的实现里找不到（幽灵字段会让 agent 读到 None）:\n  "
+        + "\n  ".join(missing)
     )
 
-    # 这些键由信封/包装层产生，不在 tools/ 里，单独放行。
-    GENERIC = {
-        "error", "tool", "args", "option", "returncode", "stdout", "stderr",
-        "path", "name", "size", "md5", "sha1", "sha256",
-        # mcp_tool_graph 的字段由 artifact_edges.graph() 组装，键名在
-        # artifact_edges.py 里而不是 tools/ 下
-        "edges", "counts", "query",
-    }
-    missing = []
-    for name in _typed_dicts():
-        cls = getattr(mod, name)
-        for field in cls.__annotations__:
-            if field in GENERIC:
-                continue
-            if f'"{field}"' not in impl_source and f"'{field}'" not in impl_source:
-                missing.append(f"{name}.{field}")
 
-    assert not missing, f"这些键在实现里找不到：{sorted(missing)}"
+def test_every_typed_dict_has_a_declared_owner():
+    """每个 TypedDict 都必须在 SCHEMA_TO_TOOL 里登记，否则不会被校验。"""
+    declared = set(_typed_dicts())
+    mapped = set(SCHEMA_TO_TOOL)
+    assert declared == mapped, (
+        f"未登记归属的 TypedDict: {sorted(declared - mapped)}\n"
+        f"SCHEMA_TO_TOOL 里的幽灵条目: {sorted(mapped - declared)}"
+    )
 
 
 @pytest.mark.parametrize(
