@@ -48,6 +48,24 @@ class ArtifactEdge(NamedTuple):
 # 「语义上真的匹配」（比如 summary 的 v1 和 v2 格式差异）。
 ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
     # ── Ghidra summary 主线 ──
+    # ── Evidence Ledger & View Slicing 接线 ──
+    ArtifactEdge(
+        "inspect_go_binary", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 对 Go 静态初筛结果（如 user_functions）进行分页切片读取",
+    ),
+    ArtifactEdge(
+        "analyze_electron_app", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 对 Electron 架构分析（如 ipc_channels）进行分页切片读取",
+    ),
+    ArtifactEdge(
+        "ghidra_headless_analyze", "summary_path",
+        "inspect_analysis_view", "source_ref",
+        "把 Ghidra 导出的 summary 路径直接喂给切片工具分页读取，避免一次性加载过大 JSON",
+        format="reverselab-ghidra-summary-v2",
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
+    ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "ghidra_summary_overview", "summary_path",
