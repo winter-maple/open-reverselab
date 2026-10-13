@@ -10,6 +10,7 @@
 | [START.md](START.md) | 人 | 第一次用选哪个入口（39 行速查） |
 | [AI-USAGE.md](AI-USAGE.md) | **AI Agent** | Agent 的任务路由与落盘约定 |
 | [AGENTS.md](AGENTS.md) | AI Agent | 完整行为规范（454 行） |
+| [docs/mcp-metadata-layer.md](docs/mcp-metadata-layer.md) | **改 MCP 工具层的人** | 元数据设计：效应表/schema/接线图/错误投影/门禁 |
 | [README.md](README.md) | 访客 | 这是什么项目、怎么装 |
 
 **核心心智模型**：这不是一个"运行的程序"，而是**给 AI Agent 用的工作目录 + 可执行知识库**。你 `cd` 进去让 Agent 干活，它按目录约定自动路由；所有产物落在固定位置，可复查。
