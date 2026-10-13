@@ -169,9 +169,16 @@ def _spill_oversized(value: Any) -> str:
         # 分段读，而中间又溢出了 50 次，那个文件会被删掉，再读就报 not found。
         # 这是刻意的取舍：无上限增长会吃满磁盘，而 spill 是恢复手段不是存档；
         # 需要长期保留的产物应显式复制到 notes/ 或 reports/。
-        existing = sorted(
-            spill_dir.glob("response-*.json"), key=lambda p: p.stat().st_mtime
-        )
+        def _mtime(path: Path) -> float:
+            # glob 与 stat 之间文件可能被并发清理（另一个 server 实例、
+            # 或用户手动删）。stat 失败不能让整次落盘放弃 —— 返回 0 让它
+            # 排在队首优先淘汰。
+            try:
+                return path.stat().st_mtime
+            except OSError:
+                return 0.0
+
+        existing = sorted(spill_dir.glob("response-*.json"), key=_mtime)
         if len(existing) >= SPILL_KEEP:
             for old in existing[: len(existing) - (SPILL_KEEP - 1)]:
                 try:

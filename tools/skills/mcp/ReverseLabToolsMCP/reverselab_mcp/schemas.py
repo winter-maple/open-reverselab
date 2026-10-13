@@ -109,6 +109,34 @@ class RizinStringsResult(TypedDict):
     error: NotRequired[str | None]
 
 
+class PatternMatchItem(TypedDict):
+    """`search_pattern` 的单条匹配。"""
+
+    offset: NotRequired[int | None]
+    offset_hex: NotRequired[str | None]
+    matched_bytes_hex: NotRequired[str | None]
+
+
+class SampleItem(TypedDict):
+    """`list_samples` 的单个样本条目。"""
+
+    path: NotRequired[str | None]
+    relative_path: NotRequired[str | None]
+    name: NotRequired[str | None]
+    size: NotRequired[int | None]
+    mtime: NotRequired[float | None]
+    sha256: NotRequired[str | None]
+
+
+class GhidraSummaryItem(TypedDict):
+    """`ghidra_summary_list` 的单个 summary 条目。"""
+
+    path: NotRequired[str | None]
+    name: NotRequired[str | None]
+    size: NotRequired[int | None]
+    mtime: NotRequired[float | None]
+
+
 class SearchPatternResult(TypedDict):
     """`search_pattern` —— 十六进制 pattern 匹配。"""
 
@@ -116,7 +144,7 @@ class SearchPatternResult(TypedDict):
     pattern: NotRequired[str | None]
     pattern_length: NotRequired[int | None]
     start_offset: NotRequired[int | None]
-    matches: NotRequired[list[Any] | None]
+    matches: NotRequired[list[PatternMatchItem] | None]
     matches_returned: NotRequired[int | None]
     # 没有 matches_total —— 实现达到 max_matches 即 break，从不统计全量匹配数
     error: NotRequired[str | None]
@@ -144,7 +172,7 @@ class ListSamplesResult(TypedDict):
     """`list_samples` —— 样本清单。"""
 
     root: NotRequired[str | None]
-    samples: NotRequired[list[Any] | None]
+    samples: NotRequired[list[SampleItem] | None]
     samples_returned: NotRequired[int | None]
     error: NotRequired[str | None]
 
@@ -185,7 +213,7 @@ class KbRouterResult(TypedDict):
 class GhidraSummaryListResult(TypedDict):
     """`ghidra_summary_list` —— 已导出的 summary 清单。"""
 
-    summaries: NotRequired[list[Any] | None]
+    summaries: NotRequired[list[GhidraSummaryItem] | None]
     summaries_total: NotRequired[int | None]
     error: NotRequired[str | None]
 

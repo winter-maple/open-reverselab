@@ -161,7 +161,12 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "android_list_packages": READS_WITH_PROCESS,
     "android_install_apk": MUTATES_DEVICE,
     "android_uninstall_package": MUTATES_DEVICE,
-    "android_start_package": MUTATES_DEVICE,
+    # 拉起 app 是纯状态变更，不清数据不破坏 —— 与 runtime_file_watch_recipe 一致
+    "android_start_package": {
+        "writes_to_device": True,
+        "launches_process": True,
+        "idempotent": False,
+    },
     "android_force_stop": MUTATES_DEVICE,
     "android_logcat_dump": WRITES_ARTIFACT_WITH_PROCESS,
     "android_clear_logcat": MUTATES_DEVICE,
@@ -204,7 +209,12 @@ EFFECTS: dict[str, dict[str, bool]] = {
         **READS_DEVICE_TO_ARTIFACT,
         "writes_to_device": True,
     },
-    "android_package_fs_recipe": READS_DEVICE_TO_ARTIFACT,   # 拉取私有目录归档
+    # 内部走 _archive_remote_dir：在设备 /sdcard/Download/ 建 tgz 再 pull，
+    # 正常路径 finally 会删掉，但超时/异常中断时归档会留在设备上
+    "android_package_fs_recipe": {
+        **READS_DEVICE_TO_ARTIFACT,
+        "writes_to_device": True,
+    },
     "android_runtime_file_watch_recipe": {
         # launch 默认 True：会启动目标 app 再快照文件变化
         "writes_to_device": True,
