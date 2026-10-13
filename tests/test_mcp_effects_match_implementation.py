@@ -88,18 +88,35 @@ def _module_sources() -> dict[str, str]:
 
 @lru_cache(maxsize=None)
 def _call_names(body: str) -> frozenset[str]:
-    """函数体里出现的所有被调函数名（含方法名）。"""
+    """函数体里出现的所有被调函数名，裸名与限定名都收。
+
+    `os.remove(x)` 同时产出 `"remove"`（叶子属性名）与 `"os.remove"`（限定名）。
+    只取叶子会让标记集里的限定名永远匹配不上 —— 2026-10-13 外部审查发现：
+    WRITE_CALLS 里写了 `os.remove` / `shutil.move` / `shutil.copy` / `shutil.rmtree`，
+    但提取逻辑只给裸名，而这几个裸名已从集合里删掉（消除 `order.remove(x)`
+    这类列表方法误报），交集恒为空 —— 写文件的检测静默失效。
+    """
     names: set[str] = set()
     try:
         tree = ast.parse(body)
     except SyntaxError:
         return frozenset()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = getattr(func, "id", "") or getattr(func, "attr", "")
-            if name:
-                names.add(name)
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name):
+            names.add(func.id)
+        elif isinstance(func, ast.Attribute):
+            names.add(func.attr)
+            # 前缀是名字时补限定名（os.remove / shutil.move / Path.unlink）
+            if isinstance(func.value, ast.Name):
+                names.add(f"{func.value.id}.{func.attr}")
+            # 前缀也是属性时再补一层（shutil.os.remove 这类不常见，但顺手）
+            elif isinstance(func.value, ast.Attribute):
+                inner = func.value
+                if isinstance(inner.value, ast.Name):
+                    names.add(f"{inner.value.id}.{inner.attr}.{func.attr}")
     return frozenset(names)
 
 
@@ -169,17 +186,25 @@ NETWORK_CALLS = {
     "HTTPSConnection",
 }
 
-# 会改设备的调用名（本仓库内部工具名）
-DEVICE_CALLS = {
+# 会在设备上**写**的调用名（本仓库内部工具名）。
+# 2026-10-13 外部审查：pull 类工具设备侧只读，调用它们不应要求上游声明
+# writes_to_device —— 此前把它们留在这个集合里是自相矛盾的（既认定只读，
+# 又拿它们当"会写设备"的证据）。挪到 DEVICE_READ_CALLS。
+DEVICE_WRITE_CALLS = {
     "android_install_apk",
     "android_uninstall_package",
     "android_start_package",
     "android_force_stop",
     "android_push_file",
     "android_clear_logcat",
+    "android_capture_screenshot",
+}
+
+# 只从设备读的调用名。调用它们不影响上游的设备写声明。
+DEVICE_READ_CALLS = {
     "android_pull_file",
     "android_pull_package_apk",
-    "android_capture_screenshot",
+    "android_package_fs_recipe",
 }
 
 # 会执行外部代码的调用名
@@ -263,7 +288,7 @@ def test_declared_effects_cover_implementation_calls():
                 gaps.append(gap)
 
         if not (declared.get("writes_to_device") or declared.get("destroys_device_state")):
-            gap = _report("writes_to_device", calls, DEVICE_CALLS)
+            gap = _report("writes_to_device", calls, DEVICE_WRITE_CALLS)
             if gap:
                 gaps.append(gap)
 
@@ -324,8 +349,11 @@ def _touches_device(module_src: str, func_name: str, calls: set[str]) -> bool:
 
     展开深度取 3 层，够覆盖 helper → worker → 实际 adb 调用这条链。
     """
-    if calls & DEVICE_CALLS:
+    if calls & DEVICE_WRITE_CALLS:
         return True
+    # 只读的 pull 类不算"碰设备"—— 它们不改变设备状态
+    if calls & DEVICE_READ_CALLS:
+        pass
 
     body = _source_of(module_src, func_name)
     if not body:
@@ -410,4 +438,64 @@ def test_effect_gaps_survey_is_not_empty():
         total_calls += len(_transitive_calls(sources.get(mod, ""), func))
     assert total_calls > 500, (
         f"只扫到 {total_calls} 个调用名，调用图解析可能坏了"
+    )
+
+
+# ── 标记集与提取逻辑必须匹配 ─────────────────────────────────────────
+# 2026-10-13 外部审查：WRITE_CALLS 里写了 `os.remove` / `shutil.move` 等限定名，
+# 但 `_call_names` 只提取叶子属性名（`remove`），而那批裸名已为消除列表方法
+# 误报被删掉 —— 交集恒为空，写文件的检测静默失效。这类「标记集与提取逻辑
+# 不匹配」的 bug 不会让任何测试变红，只会让门禁变成摆设。
+
+
+def test_qualified_markers_are_actually_producible():
+    """标记集里每个带点的限定名，都必须能被 `_call_names` 提取出来。
+
+    否则那条标记永远不会命中 —— 门禁静默失效，且测试全绿。
+    """
+    sample = "def f():\n    os.remove('a')\n    shutil.move('a','b')\n    Path('x').unlink()\n"
+    produced = _call_names(sample)
+
+    unreachable = []
+    for marker in sorted(PROCESS_CALLS | WRITE_CALLS | NETWORK_CALLS):
+        if "." not in marker:
+            continue
+        # 用标记名构造一个调用，看提取器能否产出它
+        head, _, tail = marker.partition(".")
+        probe = f"def f():\n    {head}.{tail}('x')\n"
+        if marker not in _call_names(probe):
+            unreachable.append(marker)
+
+    assert not unreachable, (
+        f"这些限定名标记永远匹配不上（提取器只给裸名）: {unreachable}"
+    )
+    # 反向：确认提取器确实产出裸名与限定名两种形式
+    assert "remove" in produced and "os.remove" in produced
+
+
+def test_bare_method_names_do_not_leak_into_write_markers():
+    """列表/字典方法名不能出现在写文件标记集里。
+
+    `order.remove(x)`、`items.copy()` 这类调用遍地都是，把它们当文件操作
+    会让扫描器对只读工具大面积误报。
+    """
+    for dangerous in ("remove", "move", "copy", "pop", "clear", "update", "add"):
+        assert dangerous not in WRITE_CALLS, (
+            f"WRITE_CALLS 含裸方法名 {dangerous!r} —— 会和 list/dict 方法冲突"
+        )
+
+
+def test_order_remove_is_not_flagged_as_write():
+    """具体回归：`order.remove(preferred)` 不得被判成文件删除。"""
+    probe = "def f():\n    order.remove(preferred)\n"
+    assert not (_call_names(probe) & WRITE_CALLS), (
+        "列表方法 remove 被误判为写文件"
+    )
+
+
+def test_os_remove_is_flagged_as_write():
+    """具体回归：`os.remove(path)` 必须被判成文件删除。"""
+    probe = "def f():\n    os.remove(path)\n"
+    assert _call_names(probe) & WRITE_CALLS, (
+        "os.remove 未被识别为写文件 —— 标记集与提取器又不匹配了"
     )
