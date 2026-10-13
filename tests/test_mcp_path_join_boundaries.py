@@ -8,6 +8,20 @@
 `package_name`、`web_ctf` 的 wrapper 回退分支。两处都已修，但当时没有机制
 阻止第三处出现。这条测试就是那个机制。
 
+**已知局限（2026-10-13 外部审查确认，降级为 P2）**
+
+这是 CI 防御性门禁，不是运行时防御层。现有 35 处拼接点运行期都有
+`ensure_under` / `ensure_child_path` / `slug` 兜底，代码本身无越界风险。
+门禁的短板在「新增代码时可能放行」：
+
+  1. 局部变量穿透 —— `sub = user_param; SOME_DIR / sub` 判为通过
+  2. `_guarded_by_containment` 是函数级 —— 一次 `ensure_under` 放行整个函数
+  3. 只拦 `BinOp(Div)` —— 不覆盖 `os.path.join` / `Path(DIR, ...)` / `DIR.joinpath(...)`
+
+修 1 需要数据流分析，修 3 容易误报。中期按「默认拒绝」重构：段只允许是
+常量、大写配置名、显式 `slug()`/`relative_to()`、或紧邻赋值的 `var = slug(...)`，
+其余一律拦截并要求登记例外。
+
 判定规则 —— 对 `*_DIR / <非常量段>` 的拼接，满足任一条即通过：
 
   1. 段经过 `slug()` 净化（`slug(x)` 或 `slug(x) if ... else slug(y)`）

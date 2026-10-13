@@ -112,9 +112,20 @@ def test_typed_dicts_use_notrequired_and_never_total_false():
             )
 
 
+# 嵌套条目类型：出现在 list 元素位置，不是工具级返回值。
+# 它们不参与错误路径（错误总是顶层 {"error": ...}），所以不要求 error 字段，
+# 也不需要在 SCHEMA_TO_TOOL 里登记归属。
+NESTED_ITEM_TYPES = {"PatternMatchItem", "SampleItem", "GhidraSummaryItem"}
+
+
 def test_every_typed_dict_declares_error():
-    """错误路径返回 {"error": ...}；没这个键就会过不了输出校验。"""
+    """错误路径返回 {"error": ...}；没这个键就会过不了输出校验。
+
+    只查工具级返回类型 —— 嵌套条目类型不承担错误路径。
+    """
     for name, node in _typed_dicts().items():
+        if name in NESTED_ITEM_TYPES:
+            continue
         fields = {
             s.target.id for s in node.body if isinstance(s, ast.AnnAssign)
         }
@@ -279,7 +290,7 @@ def test_schema_keys_exist_in_owning_tool_only():
 
 def test_every_typed_dict_has_a_declared_owner():
     """每个 TypedDict 都必须在 SCHEMA_TO_TOOL 里登记，否则不会被校验。"""
-    declared = set(_typed_dicts())
+    declared = set(_typed_dicts()) - NESTED_ITEM_TYPES
     mapped = set(SCHEMA_TO_TOOL)
     assert declared == mapped, (
         f"未登记归属的 TypedDict: {sorted(declared - mapped)}\n"
