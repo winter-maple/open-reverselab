@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -73,6 +74,20 @@ def test_clipped_strings_include_complete_response_path(tmp_path, monkeypatch):
     assert spill.exists(), f"落盘路径不存在: {spill}"
     restored = json.loads(spill.read_text(encoding="utf-8"))
     assert restored == payload, "落盘内容必须与原始响应逐字一致"
+
+def test_clipped_list_response_does_not_crash(tmp_path, monkeypatch):
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+    payload = ["x" * (MAX_RESPONSE_CHARS * 2)]
+
+    clipped = utils.clip_response(payload)
+    assert isinstance(clipped, dict)
+    assert "complete_response_path" in clipped
+    assert "items" in clipped
+    assert len(clipped["items"]) == 1
+    assert "truncated" in clipped["items"][0]
 
 
 def test_envelope_includes_complete_response_path(tmp_path, monkeypatch):
@@ -196,3 +211,88 @@ def test_workspace_read_text_offset_past_end_is_empty(tmp_path, monkeypatch):
     assert page["content"] == ""
     assert page["next_offset"] is None
     assert page["truncated"] is False
+
+
+# ── 溢出落盘的健壮性与容量 ──
+# 2026-10-13 外部审查：clip_response 无条件假设 clipped 是 dict，
+# 传 list 会 TypeError；spill 目录无上限。
+
+
+def test_non_dict_oversized_response_does_not_crash(tmp_path, monkeypatch):
+    """list 等非 dict 响应超限时不能崩 —— 崩溃比截断更糟。
+
+    _safe_call 当前恒传 dict（111 个工具都返回 dict），所以这是防御性修复：
+    一旦有工具改成返回 list，或者 _safe_call 被复用到别处，硬崩会把一次
+    可读的截断变成协议级异常。
+    """
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+
+    result = utils.clip_response(["A" * 100000])
+
+    assert isinstance(result, dict), "非 dict 响应应被包进信封，而不是崩溃"
+    assert "complete_response_path" in result
+    assert isinstance(result["items"], list)
+
+
+def test_non_dict_envelope_path_also_survives(tmp_path, monkeypatch):
+    """几万个短字符串的 list 走信封路径，同样不能崩。"""
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+
+    result = utils.clip_response([f"item-{i}" for i in range(20000)])
+
+    assert isinstance(result, dict)
+    assert result.get("truncated") is True or "complete_response_path" in result
+
+
+def test_spill_directory_is_capped(tmp_path, monkeypatch):
+    """spill 目录超过 SPILL_KEEP 时按 mtime 淘汰最旧的。"""
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+    spill_dir = tmp_path / "exports" / "misc" / "spill"
+    spill_dir.mkdir(parents=True)
+
+    # 预置 SPILL_KEEP 个旧文件，mtime 递增
+    for i in range(utils.SPILL_KEEP):
+        f = spill_dir / f"response-20260101-0000{i:02d}.json"
+        f.write_text("{}", encoding="utf-8")
+        os.utime(f, (1000 + i, 1000 + i))
+
+    utils.clip_response({"stdout": "x" * (MAX_RESPONSE_CHARS * 2)})
+
+    remaining = sorted(spill_dir.glob("response-*.json"))
+    assert len(remaining) <= utils.SPILL_KEEP, (
+        f"spill 目录未被限制：{len(remaining)} 个文件"
+    )
+
+
+def test_spill_cleanup_failure_does_not_block_response(tmp_path, monkeypatch):
+    """淘汰失败（文件被占用等）不能阻断工具返回。"""
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+    spill_dir = tmp_path / "exports" / "misc" / "spill"
+    spill_dir.mkdir(parents=True)
+    for i in range(utils.SPILL_KEEP):
+        (spill_dir / f"response-old{i:02d}.json").write_text("{}", encoding="utf-8")
+
+    original_unlink = Path.unlink
+
+    def boom(self, *a, **k):
+        raise OSError("file in use")
+
+    monkeypatch.setattr(Path, "unlink", boom)
+    try:
+        result = utils.clip_response({"stdout": "x" * (MAX_RESPONSE_CHARS * 2)})
+    finally:
+        monkeypatch.setattr(Path, "unlink", original_unlink)
+
+    assert "truncated" in result["stdout"]

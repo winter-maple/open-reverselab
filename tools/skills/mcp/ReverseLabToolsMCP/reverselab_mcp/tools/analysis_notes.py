@@ -362,6 +362,7 @@ def triage_to_notes(
 
     return {
         "output_path": str(output),
+        "note_path": str(output),
         "sample_path": str(resolved_sample),
         "summary_path": resolved_summary,
         "focuses": focuses,
