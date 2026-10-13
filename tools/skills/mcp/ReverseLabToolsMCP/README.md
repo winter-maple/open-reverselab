@@ -26,7 +26,7 @@ uv sync
 
 ## 工具列表
 
-完整工具以服务器实际注册为准（`@mcp.tool()` 共 110 个）。下表按类别列出主要工具：
+完整工具以服务器实际注册为准（`@_tool()` 共 111 个）。下表按类别列出主要工具：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
@@ -83,9 +83,74 @@ uv sync
 | **运维** | `mcp_update_audit` | MCP 依赖上游更新/弃用审计 |
 | | `project_skills_status` | skills/MCP 安装状态 |
 
+## 效应与注解
+
+每个工具在 `reverselab_mcp/effects.py` 声明一次副作用，MCP 注解由
+`annotations_for()` 机械派生，不手写。宿主 agent 靠这四个注解判断哪些工具可以
+自动批、哪些要人工确认：
+
+| 注解 | 派生规则 |
+|---|---|
+| `readOnlyHint` | 所有效应标志全 False |
+| `destructiveHint` | `may_discard_data` \| `executes_foreign_code` \| `mutates_device` |
+| `idempotentHint` | `idempotent` |
+| `openWorldHint` | `launches_process` \| `accesses_network` |
+
+新增工具时**必须**在 `EFFECTS` 里加条目 —— 缺条目会让服务器启动失败，这是刻意的
+（注解缺失比报错更危险）。`tests/test_mcp_tool_effects.py` 守住三件事：键集合与
+注册函数完全一致、注解等于派生值、描述里出现「运行/安装/启动」等词的工具必须
+声明对应效应或在例外表写明理由。
+
+## 输出 schema
+
+高频工具的返回结构在 `reverselab_mcp/schemas.py` 用 `TypedDict` 声明，FastMCP
+自动广告成 `outputSchema`，调用方不必猜字段名。
+
+两个坑写在模块 docstring 里，`tests/test_mcp_output_schemas.py` 有回归测试：
+
+- **不能加 `from __future__ import annotations`** —— PEP 563 会让 `NotRequired`
+  静默失效，所有字段变必填，每次调用报 `Output validation error`
+- **不能改用 `total=False`** —— mcp 1.28.0 对这类字段设 `default=None` 但 schema
+  不写 null，模型与 schema 不一致，同样每次调用都失败
+
+正确写法是 `NotRequired[T | None]`。
+
+## 工具接线图
+
+路径链本身是通的（producer 返回路径，consumer 接受路径），但两边描述都不提对方，
+agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事」。
+
+`reverselab_mcp/artifact_edges.py` 声明每条边，随 `tools/list` 以 `_meta` 字段
+送到客户端：
+
+```json
+"_meta": {"x-artifact-edges": {
+  "consumes": [{"key": "summary_path", "from": "ghidra_headless_analyze", "produces": "summary_path"}],
+  "produces": [{"key": "json_path", "to": "refine_ioc_sources", "param": "ioc_json_path"}]
+}}
+```
+
+111 个工具里 24 个有接线。`tests/test_mcp_artifact_edges.py` 三重校验每条边：
+两端工具存在、producer 真返回那个键、consumer 真有那个参数 —— 写接线图最容易
+犯的错就是字段名记混，这条测试抓过两次。
+
+## 大响应溢出
+
+单次响应上限 60000 字符（客户端 30s 超时后不再读 stdio，服务端写大响应会阻塞
+管道，导致后续所有调用一起超时）。超限时截断，但**完整响应先落到
+`exports/misc/spill/response-*.json`**，结果里带 `complete_response_path` ——
+截断只影响 agent 上下文，不影响磁盘数据。
+
+需要被截掉的细节时用 `workspace_read_text(path, offset=N)` 分段读，响应里的
+`next_offset` 就是下一次的 offset。
+
 ## 路径约定
 
 所有文件操作限制在项目根目录内。工具路径通过 `config.py` 自动发现，不硬编码版本号。
+
+调用方传入的路径段必须经 `slug()` 净化，或对拼接结果调 `ensure_under()` /
+`ensure_child_path()` 做包含性校验。`tests/test_mcp_path_join_boundaries.py`
+扫描全部 `*_DIR / <非常量段>` 拼接点强制这条约定，例外需在表里写明理由。
 
 ## 环境变量
 
