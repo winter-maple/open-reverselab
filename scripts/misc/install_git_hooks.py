@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install a local pre-commit hook that runs the public-release privacy gate.
+"""Install a local pre-commit hook that runs the release and MCP metadata gates.
 
 Why: `public_release_check.py` catches leaks, but only when it is run. By then a
 polluted working tree has already existed, and a careless `git add -A` plus
@@ -30,7 +30,11 @@ HOOK_MARKER = "# reverselab-public-release-gate"
 HOOK_BODY = f"""#!/bin/sh
 {HOOK_MARKER}
 # Installed by scripts/misc/install_git_hooks.py — remove with --remove.
-# Blocks commits whose staged content trips the privacy/leak gate.
+# Two gates:
+#   1. privacy/leak gate on staged content (always, ~0.2s)
+#   2. MCP metadata gate — only when MCP files are staged (~2.5s)
+#      Verifies annotations / output schemas / wiring actually reach the
+#      client. Unit tests can't catch "declared but silently dropped".
 
 set -e
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -41,7 +45,7 @@ if command -v python >/dev/null 2>&1; then
 elif command -v python3 >/dev/null 2>&1; then
     PY=python3
 else
-    echo "[pre-commit] python not found; skipping release gate" >&2
+    echo "[pre-commit] python not found; skipping gates" >&2
     exit 0
 fi
 
@@ -50,6 +54,19 @@ if ! "$PY" "$REPO_ROOT/scripts/misc/public_release_check.py" --staged; then
     echo "[pre-commit] blocked: staged files failed the public-release gate." >&2
     echo "             Fix the reported paths, or commit with --no-verify to bypass." >&2
     exit 1
+fi
+
+# MCP metadata gate — 只在动了 MCP server / 检查脚本时跑。
+# 每次都跑会拖慢无关提交；改了 MCP 却不跑则会放过「声明了但没生效」——
+# 这类缺陷单元测试抓不到（schema 裁剪、序列化别名、快照漂移）。
+if git diff --cached --name-only | grep -qE '^(tools/skills/mcp/ReverseLabToolsMCP/|scripts/misc/lab_metadata_check[.]py)'; then
+    echo "[pre-commit] MCP files staged — running metadata gate..." >&2
+    if ! "$PY" "$REPO_ROOT/scripts/misc/lab_metadata_check.py"; then
+        echo "" >&2
+        echo "[pre-commit] blocked: MCP metadata check failed." >&2
+        echo "             Annotations / schemas / wiring are not reaching the client." >&2
+        exit 1
+    fi
 fi
 exit 0
 """
@@ -93,7 +110,8 @@ def install() -> int:
     if os.name != "nt":
         hook.chmod(hook.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
     print(f"[OK] installed pre-commit hook: {hook}")
-    print("     Scans staged files with public_release_check.py --staged.")
+    print("     Gate 1: public_release_check.py --staged (privacy/leak)")
+    print("     Gate 2: lab_metadata_check.py (only when MCP files are staged)")
     print("     Bypass a single commit with: git commit --no-verify")
     return 0
 
@@ -120,7 +138,7 @@ def check() -> int:
         return 1
     text = hook.read_text(encoding="utf-8", errors="replace")
     if HOOK_MARKER in text:
-        print(f"[OK] release gate hook installed: {hook}")
+        print(f"[OK] release + metadata gates installed: {hook}")
         return 0
     print(f"[!] {hook} exists but is not the release gate hook")
     return 1
