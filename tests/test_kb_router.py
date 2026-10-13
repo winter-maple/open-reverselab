@@ -571,11 +571,17 @@ MCP_README = MCP_ROOT / "README.md"
 
 
 def _registered_tool_names() -> set[str]:
-    """从入口源码提取 @mcp.tool() 注册的函数名（无需导入 mcp 依赖）。"""
+    """从入口源码提取工具注册的函数名（无需导入 mcp 依赖）。
+
+    2026-10-13: 装饰器从 `@mcp.tool()` 改为 `@_tool()`，注解由
+    `reverselab_mcp.effects` 按函数名派生。两种写法都认。
+    """
     import re
 
     src = MCP_ENTRY.read_text(encoding="utf-8")
-    return set(re.findall(r"@mcp\.tool\(\)\s*\ndef\s+(\w+)", src))
+    names = set(re.findall(r"@_tool\(\)\s*\ndef\s+(\w+)", src))
+    names |= set(re.findall(r"@mcp\.tool\(\)\s*\ndef\s+(\w+)", src))
+    return names
 
 
 def test_mcp_readme_lists_only_registered_tools():

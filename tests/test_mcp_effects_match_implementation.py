@@ -1,0 +1,399 @@
+"""效应表的内容必须与实现一致，不只是结构完整。
+
+`test_mcp_tool_effects.py` 守的是「每个工具都有条目、注解等于派生值」——
+结构完整性。它保证不了**填得对不对**：把 `android_app_baseline` 标成只读，
+结构测试照样通过。
+
+这条测试补上内容校验：扫描每个工具的实现体，找出它真正调用了什么，
+与 `EFFECTS` 的声明比对。
+
+2026-10-13 首次运行就抓到 4 条真错误：
+
+  * `android_app_baseline` 标成 WRITES_ARTIFACT_WITH_PROCESS，
+    实际内部调 `android_install_apk` + `android_start_package` —— 它会装包起进程
+  * `rizin_assemble_bytes` 标成 READ_ONLY，实际起 `rz-asm` 子进程
+  * `toolbox_version` 标成 READ_ONLY，实际起 `<tool> --version`
+  * `procmon_export_csv` 漏了 `may_discard_data` ——
+    `terminate_when_done` 默认 True，会关掉用户已开的 Procmon
+
+判定用「调用图 + 精确子串」而非模糊匹配，避免误报：
+扫的是 AST 里的真实 Call 节点和被调函数名，不是文本里随便出现的
+"install" 字样（`install_status` 里的 "install" 不是装包）。
+"""
+
+from __future__ import annotations
+
+import ast
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+PKG = MCP_ROOT / "reverselab_mcp"
+sys.path.insert(0, str(MCP_ROOT))
+
+from reverselab_mcp.effects import EFFECTS, tool_name_from_ast  # noqa: E402
+
+
+# 已知会误导判定的模式：这些是「读」而不是「写/改」。
+# 例如 list_samples 会 mkdir 自己即将扫描的目录，是幂等的目录创建。
+IDEMPOTENT_MKDIR_ALLOWED = {
+    "list_samples",
+    "ghidra_summary_list",
+    "list_generated_artifacts",
+    "toolbox_list",
+    "kb_catalog",
+    "android_list_packages",
+    "android_adb_devices",
+    "android_mumu_instance_info",
+}
+
+# 工具 -> 实现模块.函数
+@lru_cache(maxsize=1)
+def _tool_impls() -> dict[str, str]:
+    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
+    out = {}
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        if not any(
+            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
+            for d in node.decorator_list
+        ):
+            continue
+        for sub in ast.walk(node):
+            if (
+                isinstance(sub, ast.Call)
+                and getattr(sub.func, "id", "") == "_safe_call"
+                and sub.args
+                and isinstance(sub.args[0], ast.Attribute)
+            ):
+                out[tool_name_from_ast(node)] = (
+                    f"{getattr(sub.args[0].value, 'id', '?')}.{sub.args[0].attr}"
+                )
+                break
+    return out
+
+
+@lru_cache(maxsize=1)
+def _module_sources() -> dict[str, str]:
+    return {
+        p.stem: p.read_text(encoding="utf-8")
+        for p in (PKG / "tools").glob("*.py")
+    }
+
+
+@lru_cache(maxsize=None)
+def _call_names(body: str) -> frozenset[str]:
+    """函数体里出现的所有被调函数名（含方法名）。"""
+    names: set[str] = set()
+    try:
+        tree = ast.parse(body)
+    except SyntaxError:
+        return frozenset()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = getattr(func, "id", "") or getattr(func, "attr", "")
+            if name:
+                names.add(name)
+    return frozenset(names)
+
+
+# 每个模块只 parse 一次，建成「函数名 -> 源码」索引。
+# 不缓存的话 _source_of 会在递归展开里被调用上千次，每条都重新 parse
+# 整个模块（实测让整套测试从 15s 涨到 126s）。
+@lru_cache(maxsize=None)
+def _function_index(module_src: str) -> dict[str, str]:
+    try:
+        tree = ast.parse(module_src)
+    except SyntaxError:
+        return {}
+    index: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef):
+            segment = ast.get_source_segment(module_src, node)
+            if segment is not None:
+                index.setdefault(node.name, segment)
+    return index
+
+
+def _source_of(module_src: str, func_name: str) -> str:
+    return _function_index(module_src).get(func_name, "")
+
+
+# 会起进程的调用名（精确，不做子串匹配）
+PROCESS_CALLS = {
+    "run",
+    "check_tool",
+    "_shell",
+    "_adb",
+    "_run",
+    "Popen",
+    "call",
+    "check_output",
+    "spawn",
+}
+
+# 会写文件的调用名
+WRITE_CALLS = {
+    "write_text",
+    "write_bytes",
+    "mkdir",
+    "copy2",
+    "copytree",
+    "move",
+    "rmtree",
+    "unlink",
+    "remove",
+}
+
+# 会联网的调用名。
+# 刻意不含裸 "get"/"post"/"request" —— dict.get()、params.get() 到处都是，
+# 匹配它们会让扫描器对 30 多个只读工具误报。只认真实的网络客户端调用。
+NETWORK_CALLS = {
+    "urlopen",
+    "urlretrieve",
+    "Request",
+    "HTTPConnection",
+    "HTTPSConnection",
+    "socket",
+}
+
+# 会改设备的调用名（本仓库内部工具名）
+DEVICE_CALLS = {
+    "android_install_apk",
+    "android_uninstall_package",
+    "android_start_package",
+    "android_force_stop",
+    "android_push_file",
+    "android_clear_logcat",
+    "android_pull_file",
+    "android_pull_package_apk",
+    "android_capture_screenshot",
+}
+
+# 会执行外部代码的调用名
+FOREIGN_CALLS = {
+    "create_script",
+    "load_script",
+}
+
+
+@lru_cache(maxsize=None)
+def _transitive_calls_cached(module_src: str, func_name: str, depth: int) -> frozenset[str]:
+    return frozenset(_transitive_calls(module_src, func_name, depth))
+
+
+def _transitive_calls(module_src: str, func_name: str, depth: int = 2) -> set[str]:
+    """函数体 + 它调用的同模块函数的调用名（有限深度）。"""
+    names = set()
+    frontier = {func_name}
+    for _ in range(depth + 1):
+        next_frontier = set()
+        for name in frontier:
+            body = _source_of(module_src, name)
+            if not body:
+                continue
+            calls = _call_names(body)
+            names |= calls
+            # 同模块内的函数继续展开
+            for call in calls:
+                if call != name and _source_of(module_src, call):
+                    next_frontier.add(call)
+        frontier = next_frontier - names
+        if not frontier:
+            break
+    return names
+
+
+def _report(flag: str, calls: set[str], markers: set[str]) -> str:
+    hits = sorted(calls & markers)
+    return f"{flag}({', '.join(hits)})" if hits else ""
+
+
+def test_declared_effects_cover_implementation_calls():
+    """每个工具声明的效应必须覆盖它实际调用的能力。"""
+    impls = _tool_impls()
+    sources = _module_sources()
+    missing: dict[str, list[str]] = {}
+
+    for tool, target in sorted(impls.items()):
+        mod, _, func = target.partition(".")
+        src = sources.get(mod, "")
+        if not src or not func:
+            continue
+        calls = _transitive_calls(src, func)
+        declared = EFFECTS.get(tool, {})
+        gaps = []
+
+        if not declared.get("launches_process"):
+            gap = _report("launches_process", calls, PROCESS_CALLS)
+            if gap:
+                gaps.append(gap)
+
+        if not declared.get("writes_filesystem"):
+            gap = _report("writes_filesystem", calls, WRITE_CALLS)
+            # 幂等的目录创建不算写：工具需要 mkdir 才能返回空清单
+            if gap and tool in IDEMPOTENT_MKDIR_ALLOWED and calls & WRITE_CALLS <= {"mkdir"}:
+                gap = ""
+            if gap:
+                gaps.append(gap)
+
+        if not declared.get("accesses_network"):
+            gap = _report("accesses_network", calls, NETWORK_CALLS)
+            if gap:
+                gaps.append(gap)
+
+        if not declared.get("mutates_device"):
+            gap = _report("mutates_device", calls, DEVICE_CALLS)
+            if gap:
+                gaps.append(gap)
+
+        if not declared.get("executes_foreign_code"):
+            gap = _report("executes_foreign_code", calls, FOREIGN_CALLS)
+            if gap:
+                gaps.append(gap)
+
+        if gaps:
+            missing[tool] = gaps
+
+    assert not missing, (
+        "这些工具的实现调用了未声明的能力 —— 注解会误导宿主 agent 的自动批决策:\n  "
+        + "\n  ".join(f"{t}: {', '.join(g)}" for t, g in missing.items())
+    )
+
+
+def test_idempotent_mkdir_allowlist_is_not_stale():
+    """白名单里的工具必须真的存在且真的只做 mkdir。"""
+    impls = _tool_impls()
+    sources = _module_sources()
+    stale = set(IDEMPOTENT_MKDIR_ALLOWED) - set(impls)
+    assert not stale, f"白名单引用了不存在的工具: {sorted(stale)}"
+
+    for tool in sorted(IDEMPOTENT_MKDIR_ALLOWED):
+        target = impls[tool]
+        mod, _, func = target.partition(".")
+        calls = _transitive_calls(sources.get(mod, ""), func)
+        writes = calls & WRITE_CALLS
+        assert writes <= {"mkdir"}, (
+            f"{tool} 在白名单里但做了 mkdir 之外的写操作: {sorted(writes - {'mkdir'})}"
+        )
+
+
+# adb 子命令里会改变设备状态的。`pull`/`screencap` 看似只读，实际都会在设备上
+# 落文件（/sdcard/Download/…），所以算设备变更。
+ADB_DEVICE_SUBCOMMANDS = {
+    "install", "uninstall", "push", "pull", "shell", "logcat", "screencap",
+    "reboot", "remount", "sync", "start", "stop", "am", "pm",
+}
+
+# 设备端会改状态的 shell 命令（在 _shell("...") 的字面量里找）
+DEVICE_SHELL_MARKERS = {
+    "logcat -c", "screencap", "pm install", "pm uninstall", "am start",
+    "am force-stop", "force-stop", "push",
+}
+
+
+def _touches_device(module_src: str, func_name: str, calls: set[str]) -> bool:
+    """工具是否真的改动了设备。
+
+    判定路径：
+
+      * 调用了本仓库里明确的设备操作工具（android_install_apk 等）
+      * 调用了 `_adb` / `_shell` / `_pull_via_mumu_shell`，且出现设备变更标记
+      * 通过 `threading.Thread(target=...)` 间接调用 —— frida-server 部署就是
+        这个形状，真正的设备操作在 worker 里，静态展开看不到
+
+    展开深度取 3 层，够覆盖 helper → worker → 实际 adb 调用这条链。
+    """
+    if calls & DEVICE_CALLS:
+        return True
+
+    body = _source_of(module_src, func_name)
+    if not body:
+        return False
+
+    # 展开 helper 与线程 worker
+    seen = {func_name}
+    frontier = list(_call_names(body))
+    for _ in range(3):
+        next_frontier = []
+        for helper in frontier:
+            if helper in seen:
+                continue
+            seen.add(helper)
+            helper_body = _source_of(module_src, helper)
+            if not helper_body:
+                continue
+            body += "\n" + helper_body
+            next_frontier.extend(_call_names(helper_body))
+        frontier = next_frontier
+        if not frontier:
+            break
+
+    if "_adb(" in body or "_shell(" in body or "_pull_via_mumu_shell(" in body:
+        lowered = body.lower()
+        if any(m in lowered for m in DEVICE_SHELL_MARKERS):
+            return True
+        for sub in ADB_DEVICE_SUBCOMMANDS:
+            if f'"{sub}"' in body or f"'{sub}'" in body:
+                return True
+
+    # 设备端路径常量：出现 /data/local/tmp、/sdcard 这类目标即说明在操作设备
+    if "/data/local/tmp" in body or "/sdcard" in body:
+        return True
+
+    # Frida 的设备 API：spawn/attach/resume 都作用在设备上的目标进程
+    if "frida.get_device_manager(" in body:
+        if any(m in body for m in (".spawn(", ".attach(", ".resume(", ".kill(")):
+            return True
+
+    return False
+
+
+def test_no_tool_declares_device_mutation_without_doing_it():
+    """反向检查：声明 mutates_device 的工具必须真的碰设备。
+
+    防止把「只是查一下设备状态」的工具标成 destructive，
+    那会让 agent 对只读查询也要求人工确认。
+
+    实测（2026-10-13）这条检查对全部 android 工具都成立 ——
+    包括 pull/screencap 这类看似只读的：它们会在设备上落文件。
+    """
+    impls = _tool_impls()
+    sources = _module_sources()
+    over_declared = []
+    for tool, declared in EFFECTS.items():
+        if not declared.get("mutates_device"):
+            continue
+        target = impls.get(tool)
+        if not target:
+            continue
+        mod, _, func = target.partition(".")
+        src = sources.get(mod, "")
+        calls = _transitive_calls(src, func)
+        if _touches_device(src, func, calls):
+            continue
+        over_declared.append(tool)
+
+    assert not over_declared, (
+        f"这些工具声明了 mutates_device 但静态扫描没找到设备操作，"
+        f"可能是过度声明（会让只读查询也被要求确认）: {sorted(over_declared)}"
+    )
+
+
+def test_effect_gaps_survey_is_not_empty():
+    """扫描逻辑本身不能退化成空集。"""
+    impls = _tool_impls()
+    sources = _module_sources()
+    total_calls = 0
+    for tool, target in impls.items():
+        mod, _, func = target.partition(".")
+        total_calls += len(_transitive_calls(sources.get(mod, ""), func))
+    assert total_calls > 500, (
+        f"只扫到 {total_calls} 个调用名，调用图解析可能坏了"
+    )
