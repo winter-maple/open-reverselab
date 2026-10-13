@@ -1,0 +1,315 @@
+"""输出 schema 必须与实现一致，且不能踩 mcp SDK 的可选字段坑。
+
+2026-10-13: 给 14 个高频工具加了 TypedDict 返回类型，FastMCP 据此广告
+`outputSchema`。加的过程中踩到两个静默失效的坑，这里各留一条回归测试：
+
+  1. `total=False` 和「加了 `from __future__ import annotations` 的
+     `NotRequired`」都会让可选字段变成必填，然后**每次调用**都报
+     `Output validation error`。必须写成不带 future import 的
+     `NotRequired[T | None]`。
+  2. 错误路径返回 `{"error": ...}`，TypedDict 没声明 `error` 键就会把
+     一次可读的工具错误变成协议级失败。
+"""
+
+from __future__ import annotations
+
+import ast
+import sys
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+SCHEMAS = MCP_ROOT / "reverselab_mcp" / "schemas.py"
+sys.path.insert(0, str(MCP_ROOT))
+
+
+def _schema_module():
+    import importlib
+
+    import reverselab_mcp.schemas as mod
+
+    return importlib.reload(mod)
+
+
+def _typed_dicts() -> dict[str, ast.ClassDef]:
+    tree = ast.parse(SCHEMAS.read_text(encoding="utf-8"))
+    return {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and any(getattr(b, "id", "") == "TypedDict" for b in node.bases)
+    }
+
+
+def _annotated_tools() -> dict[str, str]:
+    """工具名 -> 声明的返回类型名。"""
+    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
+    out = {}
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        if not any(
+            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
+            for d in node.decorator_list
+        ):
+            continue
+        ret = node.returns
+        if isinstance(ret, ast.Name):
+            out[node.name] = ret.id
+    return out
+
+
+def test_schemas_module_has_no_future_annotations_import():
+    """PEP 563 会让 TypedDict 把所有 NotRequired 字段算成必填。
+
+    实测：加 `from __future__ import annotations` 后
+    `__optional_keys__` 变成空集，FastMCP 生成 required 数组，
+    每次调用都失败。这条测试就是防有人为了统一风格把它加回去。
+
+    只看 AST 里的真实 import —— 模块 docstring 里会提到这行代码，
+    子串匹配会误报。
+    """
+    tree = ast.parse(SCHEMAS.read_text(encoding="utf-8"))
+    offenders = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "__future__"
+        and any(alias.name == "annotations" for alias in node.names)
+    ]
+    assert not offenders, (
+        "schemas.py 不能加 future annotations —— 会让 NotRequired 静默失效，"
+        "所有可选字段变必填，工具调用全部报 Output validation error"
+    )
+
+
+def test_typed_dicts_use_notrequired_and_never_total_false():
+    """可选性只能靠 NotRequired[T | None] 表达，不能靠 total=False。"""
+    for name, node in _typed_dicts().items():
+        for kw in node.keywords:
+            assert kw.arg != "total", (
+                f"{name} 用了 total= 参数；mcp 1.28.0 对 total=False 的字段设 "
+                f"default=None 但 schema 不写 null，模型与 schema 不一致"
+            )
+        for stmt in node.body:
+            if not isinstance(stmt, ast.AnnAssign):
+                continue
+            annotation = stmt.annotation
+            assert isinstance(annotation, ast.Subscript) and (
+                getattr(annotation.value, "id", "") == "NotRequired"
+            ), (
+                f"{name}.{stmt.target.id} 必须声明成 NotRequired[...]；"
+                f"否则会被算成必填字段"
+            )
+            inner = annotation.slice
+            assert isinstance(inner, ast.BinOp) and isinstance(inner.op, ast.BitOr), (
+                f"{name}.{stmt.target.id} 必须写成 NotRequired[T | None] —— "
+                f"mcp SDK 对可选字段设 default=None，类型不含 None 就不自洽"
+            )
+
+
+# 嵌套条目类型：出现在 list 元素位置，不是工具级返回值。
+# 它们不参与错误路径（错误总是顶层 {"error": ...}），所以不要求 error 字段，
+# 也不需要在 SCHEMA_TO_TOOL 里登记归属。
+NESTED_ITEM_TYPES = {"PatternMatchItem", "SampleItem", "GhidraSummaryItem"}
+
+
+def test_every_typed_dict_declares_error():
+    """错误路径返回 {"error": ...}；没这个键就会过不了输出校验。
+
+    只查工具级返回类型 —— 嵌套条目类型不承担错误路径。
+    """
+    for name, node in _typed_dicts().items():
+        if name in NESTED_ITEM_TYPES:
+            continue
+        fields = {
+            s.target.id for s in node.body if isinstance(s, ast.AnnAssign)
+        }
+        assert "error" in fields, (
+            f"{name} 没有 error 字段；工具失败时返回 {{'error': ...}} 会被"
+            f"结构化输出校验拒绝，把可读错误变成协议级失败"
+        )
+
+
+def test_optional_keys_are_actually_optional():
+    """运行时再验一次：导入模块看 __required_keys__ 必须为空。"""
+    mod = _schema_module()
+    for name in _typed_dicts():
+        cls = getattr(mod, name)
+        required = getattr(cls, "__required_keys__", None)
+        assert required == frozenset(), (
+            f"{name} 有必填字段 {sorted(required)}；本模块的约定是所有字段可选"
+        )
+
+
+def test_annotated_tools_resolve_to_declared_schemas():
+    """入口里声明的返回类型必须真在 schemas.py 里存在。"""
+    mod = _schema_module()
+    annotated = _annotated_tools()
+    assert len(annotated) >= 14, f"只找到 {len(annotated)} 个带返回类型的工具，看起来不对"
+    for tool, type_name in annotated.items():
+        assert hasattr(mod, type_name), (
+            f"{tool} 声明返回 {type_name}，但 schemas.py 里没有这个 TypedDict"
+        )
+
+
+# 每个 TypedDict 对应的工具，以及该工具的实现入口（模块.函数）。
+# 校验时只看这一个工具的调用图，不与其他工具做联合 —— 全局联合是漏洞：
+# `imports_returned` 在 ghidra_summary.py 里出现过，于是 RizinImportsResult
+# 声明它也会通过，哪怕 rizin 的实现根本不返回这个键。
+SCHEMA_TO_TOOL = {
+    "HashFileResult": ("triage", "hash_file"),
+    "ExternalToolResult": ("triage", "die_scan"),
+    "RizinBinInfoResult": ("triage", "rizin_bin_info"),
+    "RizinSectionsResult": ("triage", "rizin_sections"),
+    "RizinImportsResult": ("triage", "rizin_imports"),
+    "RizinStringsResult": ("triage", "rizin_strings"),
+    "TriagePeResult": ("triage", "triage_pe"),
+    "GhidraSummaryListResult": ("ghidra_summary", "ghidra_summary_list"),
+    "PeAddressToOffsetResult": ("mutations", "pe_address_to_offset"),
+    "SearchPatternResult": ("mutations", "search_pattern"),
+    "ListSamplesResult": ("sample_crud", "list_samples"),
+    "AndroidDeviceInfoResult": ("android_mumu", "android_device_info"),
+    "AndroidListPackagesResult": ("android_mumu", "android_list_packages"),
+    "KbRouterResult": ("web_ctf", "kb_router"),
+    "ToolGraphResult": ("__artifact_edges__", "graph"),
+}
+
+# 信封/包装层产生的键，任何工具都可能带，不参与逐工具校验。
+GENERIC_KEYS = {
+    "error", "tool", "args", "option", "returncode", "stdout", "stderr",
+}
+
+
+def _all_function_index() -> dict[str, tuple[str, ast.AST]]:
+    """全包函数索引：函数名 -> (模块源码, AST 节点)。
+
+    跨模块展开需要它 —— `pe_address_to_offset` 的键来自 `pe.address_to_offset()`
+    （`**mapping` 展开），`triage_pe` 的 `markdown_path` 来自 `markdown_triage()`。
+    这些是真键，不能因为跨了模块就判成幽灵字段。
+
+    注意：这里跨模块展开的是**调用链**，不是把所有工具的输出做联合。
+    校验仍然是「这一个工具的调用图」，只是调用图可以跨文件。
+    """
+    index: dict[str, tuple[str, ast.AST]] = {}
+    roots = [MCP_ROOT / "reverselab_mcp"]
+    for root in roots:
+        for path in root.rglob("*.py"):
+            try:
+                source = path.read_text(encoding="utf-8")
+                tree = ast.parse(source)
+            except (OSError, SyntaxError):
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef):
+                    index.setdefault(node.name, (source, node))
+    return index
+
+
+def _tool_dict_keys(module: str, func: str, depth: int = 3) -> set[str]:
+    """该工具（含其调用链）返回的字符串字典键。
+
+    调用链可跨模块，但只沿这一个工具的调用图展开 —— 不做全仓库键联合。
+    """
+    index = _all_function_index()
+    keys: set[str] = set()
+    visited: set[str] = set()
+    frontier = {func}
+    for _ in range(depth + 1):
+        next_frontier: set[str] = set()
+        for name in frontier:
+            entry = index.get(name)
+            if entry is None:
+                continue
+            visited.add(name)
+            source, node = entry
+            segment = ast.get_source_segment(source, node) or ""
+            try:
+                parsed = ast.parse(segment)
+            except SyntaxError:
+                continue
+            for sub in ast.walk(parsed):
+                if isinstance(sub, ast.Dict):
+                    for k in sub.keys:
+                        if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                            keys.add(k.value)
+                elif isinstance(sub, ast.Subscript):
+                    # 条件性写入：`result["markdown_path"] = ...` 只在
+                    # write_markdown=True 时执行，但它确实是返回键之一。
+                    if isinstance(sub.ctx, ast.Store):
+                        sl = sub.slice
+                        if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
+                            keys.add(sl.value)
+                elif isinstance(sub, ast.Call):
+                    callee = getattr(sub.func, "id", "") or getattr(sub.func, "attr", "")
+                    if callee and callee in index and callee not in visited:
+                        next_frontier.add(callee)
+        frontier = next_frontier
+        if not frontier:
+            break
+    return keys
+
+
+def test_schema_keys_exist_in_owning_tool_only():
+    """每个 TypedDict 声明的键必须由**它对应的那个工具**产出。
+
+    2026-10-13 外部审查指出旧实现把全部 tools/*.py 拼成一个大字符串做子串
+    查找 —— 只要任意一个无关工具返回过某个键，声明就会通过。这掩盖了真实
+    缺陷：RizinImportsResult 声明了顶层 imports/imports_returned（实际在
+    stdout 下）、TriagePeResult 声明了顶层 path（实际在 hashes.path）、
+    SearchPatternResult 声明了 matches_total（实现从不统计）。
+
+    现在逐工具校验，禁止跨工具联合。
+    """
+    mod = _schema_module()
+    missing: list[str] = []
+
+    for schema_name, (module, func) in SCHEMA_TO_TOOL.items():
+        if not hasattr(mod, schema_name):
+            missing.append(f"{schema_name}（SCHEMA_TO_TOOL 引用了不存在的 TypedDict）")
+            continue
+        declared = set(getattr(mod, schema_name).__annotations__)
+        produced = _tool_dict_keys(module, func)
+        for field in sorted(declared):
+            if field in GENERIC_KEYS:
+                continue
+            if field not in produced:
+                missing.append(
+                    f"{schema_name}.{field} —— {module}.{func}() 的调用链里没有产出这个键"
+                )
+
+    assert not missing, (
+        "以下 schema 字段在其所属工具的实现里找不到（幽灵字段会让 agent 读到 None）:\n  "
+        + "\n  ".join(missing)
+    )
+
+
+def test_every_typed_dict_has_a_declared_owner():
+    """每个 TypedDict 都必须在 SCHEMA_TO_TOOL 里登记，否则不会被校验。"""
+    declared = set(_typed_dicts()) - NESTED_ITEM_TYPES
+    mapped = set(SCHEMA_TO_TOOL)
+    assert declared == mapped, (
+        f"未登记归属的 TypedDict: {sorted(declared - mapped)}\n"
+        f"SCHEMA_TO_TOOL 里的幽灵条目: {sorted(mapped - declared)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "tool,type_name",
+    [
+        ("hash_file", "HashFileResult"),
+        ("kb_router", "KbRouterResult"),
+        ("search_pattern", "SearchPatternResult"),
+        ("list_samples", "ListSamplesResult"),
+        ("android_device_info", "AndroidDeviceInfoResult"),
+    ],
+)
+def test_high_frequency_tools_are_annotated(tool, type_name):
+    annotated = _annotated_tools()
+    assert annotated.get(tool) == type_name, (
+        f"{tool} 应当声明返回 {type_name}，实际是 {annotated.get(tool)}"
+    )
