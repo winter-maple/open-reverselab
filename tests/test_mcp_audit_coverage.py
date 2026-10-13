@@ -34,16 +34,29 @@ def _entry_source() -> str:
     return ENTRY.read_text(encoding="utf-8")
 
 
+def _is_tool_decorator(node: ast.expr) -> bool:
+    """识别工具注册装饰器。
+
+    2026-10-13: 从 `@mcp.tool()` 改成 `@_tool()` —— 注解改由
+    `reverselab_mcp.effects` 按函数名派生。两个写法都认，避免扫描逻辑
+    与注册写法绑死（tests/test_mcp_tool_effects.py 另有一条键集合相等的
+    主闸门）。
+    """
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr == "tool":
+        return True
+    return isinstance(func, ast.Name) and func.id == "_tool"
+
+
 def _tool_functions() -> list[ast.FunctionDef]:
     tree = ast.parse(_entry_source())
     found = []
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef):
             continue
-        if any(
-            isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "tool"
-            for d in node.decorator_list
-        ):
+        if any(_is_tool_decorator(d) for d in node.decorator_list):
             found.append(node)
     return found
 

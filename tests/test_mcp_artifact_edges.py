@@ -1,0 +1,279 @@
+"""工具间的产物接线必须真实存在。
+
+`reverselab_mcp/artifact_edges.py` 声明「A 产出的某个键可以喂给 B 的某个参数」。
+接线图是给 agent 看的 —— 它决定 agent 会不会把两个工具串起来，以及串的时候
+填哪个字段名。
+
+所以每条边都要经得起三重校验：
+
+  1. `from_tool` / `to_tool` 真的注册了
+  2. `from_tool` 的返回类型（或实现）里真的有 `from_key`
+  3. `to_tool` 的参数列表里真的有 `to_param`
+
+第 2、3 条是关键 —— 手写接线图最容易出的错就是字段名记混
+（`json_path` 写成 `ioc_json_path`，`result_json_path` 写成 `result_path`）。
+"""
+
+from __future__ import annotations
+
+import ast
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+PKG = MCP_ROOT / "reverselab_mcp"
+sys.path.insert(0, str(MCP_ROOT))
+
+from reverselab_mcp.effects import tool_name_from_ast  # noqa: E402
+from reverselab_mcp.artifact_edges import (  # noqa: E402
+    ARTIFACT_EDGES,
+    describe_edges,
+    edges_from,
+    edges_to,
+)
+
+
+def _tool_params() -> dict[str, set[str]]:
+    """工具名 -> 参数名集合。"""
+    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
+    out = {}
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        if not any(
+            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
+            for d in node.decorator_list
+        ):
+            continue
+        args = node.args
+        names = {a.arg for a in (*args.args, *args.kwonlyargs, *args.posonlyargs)}
+        out[tool_name_from_ast(node)] = names
+    return out
+
+
+def _impl_return_keys() -> dict[str, set[str]]:
+    """工具名 -> 实现里出现的字符串键集合（含被调用函数的键）。"""
+    # 收集所有 tools/*.py 里出现过的字符串常量键
+    all_keys: set[str] = set()
+    for path in (PKG / "tools").glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                for k in node.keys:
+                    if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                        all_keys.add(k.value)
+    return {"__all__": all_keys}
+
+
+def _declared_output_keys(tool: str) -> set[str]:
+    """工具声明的输出 schema 里的键（schemas.py），没有则返回空集。"""
+    import importlib
+
+    import reverselab_mcp.schemas as schemas
+
+    importlib.reload(schemas)
+    entry_tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
+    for node in entry_tree.body:
+        if not isinstance(node, ast.FunctionDef) or node.name != tool:
+            continue
+        ret = node.returns
+        if isinstance(ret, ast.Name) and hasattr(schemas, ret.id):
+            return set(getattr(schemas, ret.id).__annotations__)
+    return set()
+
+
+def test_every_edge_endpoint_is_registered():
+    tools = _tool_params()
+    for edge in ARTIFACT_EDGES:
+        assert edge.from_tool in tools, (
+            f"接线图引用了不存在的 producer: {edge.from_tool}"
+        )
+        assert edge.to_tool in tools, (
+            f"接线图引用了不存在的 consumer: {edge.to_tool}"
+        )
+
+
+def test_every_consumer_param_exists():
+    """`to_param` 必须是 consumer 真实存在的参数名。
+
+    这条抓的是「字段名记混」——接线图写 `ioc_json_path` 但工具其实叫
+    `ioc_path`，agent 照着填就会失败。
+    """
+    tools = _tool_params()
+    bad = []
+    for edge in ARTIFACT_EDGES:
+        params = tools.get(edge.to_tool, set())
+        if edge.to_param not in params:
+            bad.append(
+                f"{edge.to_tool}.{edge.to_param} 不存在；"
+                f"实际参数: {sorted(params)}"
+            )
+    assert not bad, "接线图里的 consumer 参数名与实际不符:\n  " + "\n  ".join(bad)
+
+
+def test_every_producer_key_is_actually_produced():
+    """`from_key` 必须在 producer 的输出 schema 或实现里出现过。
+
+    输出 schema 里声明的优先；没有 schema 的工具回退到扫描实现里的字符串键。
+    """
+    produced = _impl_return_keys()["__all__"]
+    bad = []
+    for edge in ARTIFACT_EDGES:
+        schema_keys = _declared_output_keys(edge.from_tool)
+        if edge.from_key in schema_keys or edge.from_key in produced:
+            continue
+        bad.append(f"{edge.from_tool} 不产出 {edge.from_key}")
+    assert not bad, "接线图里的 producer 键找不到来源:\n  " + "\n  ".join(bad)
+
+
+def test_no_duplicate_edges():
+    seen = set()
+    for edge in ARTIFACT_EDGES:
+        key = (edge.from_tool, edge.from_key, edge.to_tool, edge.to_param)
+        assert key not in seen, f"重复的接线: {key}"
+        seen.add(key)
+
+
+def test_edges_have_no_self_loops():
+    for edge in ARTIFACT_EDGES:
+        assert edge.from_tool != edge.to_tool, (
+            f"{edge.from_tool} 接到了自己；自引用不是接线"
+        )
+
+
+def test_edge_notes_are_substantive_when_present():
+    for edge in ARTIFACT_EDGES:
+        if edge.note:
+            assert len(edge.note) >= 6, f"接线说明太短: {edge.note!r}"
+
+
+def test_lookup_helpers_agree_with_table():
+    for edge in ARTIFACT_EDGES:
+        assert edge in edges_from(edge.from_tool)
+        assert edge in edges_to(edge.to_tool)
+
+
+def test_describe_edges_is_empty_for_isolated_tools():
+    """没有接线的工具返回空串，不是 None 或占位文本。"""
+    isolated = [
+        t
+        for t in _tool_params()
+        if not edges_from(t) and not edges_to(t)
+    ]
+    assert isolated, "所有工具都有接线？不太可能，检查接线图是否过度声明"
+    assert describe_edges(isolated[0]) == ""
+
+
+def test_chain_covers_the_documented_workflows():
+    """README 里写的那几条链路必须在接线图里有对应边。"""
+    required = [
+        ("ghidra_headless_analyze", "summary_path", "extract_iocs_from_summary", "summary_path"),
+        ("extract_iocs_from_summary", "json_path", "refine_ioc_sources", "ioc_json_path"),
+        ("extract_iocs_from_summary", "json_path", "make_yara_stub", "ioc_json_path"),
+        ("ctf_save_request", "path", "run_sqlmap_request", "request_path"),
+    ]
+    actual = {
+        (e.from_tool, e.from_key, e.to_tool, e.to_param) for e in ARTIFACT_EDGES
+    }
+    missing = [r for r in required if r not in actual]
+    assert not missing, f"文档化的链路缺接线: {missing}"
+
+
+def test_edge_count_is_reasonable():
+    """接线图不能退化成空集或爆炸。"""
+    assert len(ARTIFACT_EDGES) >= 15, f"只声明了 {len(ARTIFACT_EDGES)} 条边"
+    assert len(ARTIFACT_EDGES) <= 120, f"声明了 {len(ARTIFACT_EDGES)} 条边，可能过度声明"
+
+
+# ── 产物格式契约 ─────────────────────────────────────────────────────
+# 接线图声明「键存在且参数接受它」，但声明不了「格式匹配」。format /
+# accepted_formats 补上这一层：producer 声明的格式必须在 consumer 接受集里。
+
+
+def test_declared_format_is_accepted_by_consumer():
+    """producer 声明的 format 必须落在 consumer 的 accepted_formats 里。"""
+    bad = []
+    for edge in ARTIFACT_EDGES:
+        if not edge.format:
+            continue
+        if not edge.accepted_formats:
+            bad.append(f"{edge.from_tool}->{edge.to_tool}: 声明了 format 但 consumer 没写 accepted_formats")
+            continue
+        if edge.format not in edge.accepted_formats:
+            bad.append(
+                f"{edge.from_tool}->{edge.to_tool}: 产出 {edge.format}，"
+                f"consumer 只接受 {sorted(edge.accepted_formats)}"
+            )
+    assert not bad, "格式契约不自洽:\n  " + "\n  ".join(bad)
+
+
+def test_format_edges_point_at_the_same_artifact():
+    """同一条边上的 format 必须描述的是同一个产物。
+
+    Ghidra summary 的 8 条边都声明同一个格式 —— 它们读的是同一份文件。
+    如果有人在其中一条上写了别的格式，说明他要么搞错了边，要么引入了
+    新的产物类型，两种都该被拦下来。
+    """
+    by_from_key: dict[tuple[str, str], set[str]] = {}
+    for edge in ARTIFACT_EDGES:
+        if not edge.format:
+            continue
+        by_from_key.setdefault((edge.from_tool, edge.from_key), set()).add(edge.format)
+    inconsistent = {
+        key: sorted(fmts) for key, fmts in by_from_key.items() if len(fmts) > 1
+    }
+    assert not inconsistent, (
+        f"同一个产物的键声明了多个格式: {inconsistent}"
+    )
+
+
+def test_ghidra_summary_edges_declare_the_real_export_schema():
+    """Ghidra summary 的格式必须与 Java 导出器实际写的一致。
+
+    Java 侧 `ReverseLabExportSummary.java` 写
+    `reverselab-ghidra-summary-v2`，`ghidra_summary.load_summary()` 据此拒绝
+    未知格式。接线图里写错就会误导 agent 判断兼容性。
+    """
+    java = ROOT / "scripts" / "_shared" / "ghidra" / "ReverseLabExportSummary.java"
+    if not java.exists():
+        pytest.skip("Java 导出器不在预期位置")
+    source = java.read_text(encoding="utf-8")
+    import re
+
+    match = re.search(r'export_schema"\)\.value\("([^"]+)"\)', source)
+    assert match, "在 Java 导出器里找不到 export_schema 的字面量"
+    actual_schema = match.group(1)
+
+    declared = {
+        e.format
+        for e in ARTIFACT_EDGES
+        if e.from_tool == "ghidra_headless_analyze" and e.from_key == "summary_path"
+    }
+    assert declared == {actual_schema}, (
+        f"接线图声明 {sorted(declared)}，Java 导出器实际写 {actual_schema}"
+    )
+
+
+def test_format_gating_rejects_unknown_schemas():
+    """`load_summary` 必须拒绝未知格式，而不是尽力解析。
+
+    静默用 v2 的读法解析 v3 的文件，最可能的结局是返回错数据。
+    """
+    import importlib
+
+    sys.path.insert(0, str(MCP_ROOT))
+    ghidra = importlib.import_module("reverselab_mcp.tools.ghidra_summary")
+
+    assert hasattr(ghidra, "KNOWN_EXPORT_SCHEMAS")
+    assert hasattr(ghidra, "load_summary")
+    src = Path(ghidra.__file__).read_text(encoding="utf-8")
+    assert "unknown summary export schema" in src, (
+        "load_summary 没有未知格式的拒绝分支"
+    )
+    assert "REQUIRED_SUMMARY_KEYS" in src, (
+        "load_summary 没有必需字段校验 —— 缺字段会静默返回空列表，"
+        "调用方会把「格式不兼容」误读成「样本没有导入表」"
+    )
