@@ -40,6 +40,8 @@ class HashFileResult(TypedDict):
     sha1: NotRequired[str | None]
     sha256: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class ExternalToolResult(TypedDict):
@@ -52,6 +54,8 @@ class ExternalToolResult(TypedDict):
     stdout: NotRequired[Any | None]
     stderr: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class RizinBinInfoResult(TypedDict):
@@ -63,6 +67,8 @@ class RizinBinInfoResult(TypedDict):
     stdout: NotRequired[Any | None]
     stderr: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class RizinSectionsResult(TypedDict):
@@ -74,6 +80,8 @@ class RizinSectionsResult(TypedDict):
     stdout: NotRequired[Any | None]
     stderr: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class RizinImportsResult(TypedDict):
@@ -91,6 +99,8 @@ class RizinImportsResult(TypedDict):
     stdout: NotRequired[Any | None]
     stderr: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class RizinStringsResult(TypedDict):
@@ -107,6 +117,8 @@ class RizinStringsResult(TypedDict):
     stdout: NotRequired[Any | None]
     stderr: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class PatternMatchItem(TypedDict):
@@ -148,6 +160,8 @@ class SearchPatternResult(TypedDict):
     matches_returned: NotRequired[int | None]
     # 没有 matches_total —— 实现达到 max_matches 即 break，从不统计全量匹配数
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class PeAddressToOffsetResult(TypedDict):
@@ -166,6 +180,8 @@ class PeAddressToOffsetResult(TypedDict):
     section: NotRequired[str | None]
     # 没有 address_hex —— 实现只产出 file_offset_hex / rva_hex / image_base_hex
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class ListSamplesResult(TypedDict):
@@ -175,6 +191,8 @@ class ListSamplesResult(TypedDict):
     samples: NotRequired[list[SampleItem] | None]
     samples_returned: NotRequired[int | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class AndroidDeviceInfoResult(TypedDict):
@@ -186,6 +204,8 @@ class AndroidDeviceInfoResult(TypedDict):
     root_id: NotRequired[str | None]
     shell_id: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class AndroidListPackagesResult(TypedDict):
@@ -196,6 +216,8 @@ class AndroidListPackagesResult(TypedDict):
     packages: NotRequired[list[str] | None]
     packages_returned: NotRequired[int | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class KbRouterResult(TypedDict):
@@ -208,6 +230,8 @@ class KbRouterResult(TypedDict):
     top: NotRequired[list[Any] | None]
     total: NotRequired[int | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class GhidraSummaryListResult(TypedDict):
@@ -216,6 +240,8 @@ class GhidraSummaryListResult(TypedDict):
     summaries: NotRequired[list[GhidraSummaryItem] | None]
     summaries_total: NotRequired[int | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class TriagePeResult(TypedDict):
@@ -235,6 +261,8 @@ class TriagePeResult(TypedDict):
     strings: NotRequired[dict[str, Any] | None]
     markdown_path: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]
 
 
 class ToolGraphResult(TypedDict):
@@ -245,3 +273,5 @@ class ToolGraphResult(TypedDict):
     counts: NotRequired[dict[str, Any] | None]
     query: NotRequired[str | None]
     error: NotRequired[str | None]
+    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
+    error_detail: NotRequired[dict[str, Any] | None]

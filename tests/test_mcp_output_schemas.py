@@ -180,8 +180,12 @@ SCHEMA_TO_TOOL = {
 }
 
 # 信封/包装层产生的键，任何工具都可能带，不参与逐工具校验。
+# error / error_detail 由 _safe_call 在异常路径上注入（见 reverselab_mcp/errors.py），
+# 不在工具实现里出现 —— 但它们必须被每个工具级 schema 声明，否则 Pydantic
+# 会按 schema 把 structuredContent 裁掉，错误投影静默消失。
 GENERIC_KEYS = {
-    "error", "tool", "args", "option", "returncode", "stdout", "stderr",
+    "error", "error_detail",
+    "tool", "args", "option", "returncode", "stdout", "stderr",
 }
 
 
@@ -313,3 +317,77 @@ def test_high_frequency_tools_are_annotated(tool, type_name):
     assert annotated.get(tool) == type_name, (
         f"{tool} 应当声明返回 {type_name}，实际是 {annotated.get(tool)}"
     )
+
+
+# ── 错误投影必须能穿过 output schema ─────────────────────────────────
+# 2026-10-13：引入 error_detail（分类 + 修复建议）后发现，声明了 output schema
+# 的工具会按 schema 裁剪 structuredContent —— TypedDict 没声明的键被 Pydantic
+# 丢掉。于是 hash_file 这类工具的错误投影静默消失，只有没声明 schema 的工具
+# 才带 error_detail。这条测试守住「每个工具级 schema 都声明 error_detail」。
+
+
+def test_every_tool_schema_declares_error_detail():
+    """工具级 TypedDict 必须声明 error_detail，否则错误投影会被 schema 裁掉。"""
+    mod = _schema_module()
+    missing = []
+    for name in _typed_dicts():
+        if name in NESTED_ITEM_TYPES:
+            continue
+        cls = getattr(mod, name)
+        if "error_detail" not in cls.__annotations__:
+            missing.append(name)
+    assert not missing, (
+        f"这些 schema 没声明 error_detail，错误投影会被 Pydantic 裁掉: {sorted(missing)}"
+    )
+
+
+def test_nested_item_types_do_not_declare_error_detail():
+    """嵌套条目类型不该带 error_detail —— 错误只出现在顶层响应。"""
+    mod = _schema_module()
+    for name in sorted(NESTED_ITEM_TYPES):
+        cls = getattr(mod, name)
+        assert "error_detail" not in cls.__annotations__, (
+            f"{name} 是 list 元素类型，不该声明 error_detail"
+        )
+
+
+def test_error_projection_covers_common_failure_modes():
+    """错误投影对常见失败模式给出正确的分类与可执行建议。"""
+    import importlib
+
+    sys.path.insert(0, str(MCP_ROOT))
+    projection = importlib.import_module("reverselab_mcp.error_projection")
+    from reverselab_mcp.errors import ToolError
+
+    cases = [
+        (ToolError("file does not exist: /x"), "invalid_input", "list_samples"),
+        (ToolError("package_name is required"), "invalid_input", "android_list_packages"),
+        (ToolError("path escapes its root: /evil"), "out_of_bounds", "白名单"),
+        (ToolError("destination already exists: /a"), "conflict", "overwrite"),
+        (ToolError("unknown tool_id: foo"), "missing_dependency", "toolbox_list"),
+        (ToolError("adb command failed: returncode=1"), "unavailable", "android_adb_devices"),
+        (ToolError("unknown summary export schema 'v99'"), "unsupported_target", "重新导出"),
+        (AssertionError("boom"), "internal_error", "缺陷"),
+    ]
+    for exc, want_category, want_hint in cases:
+        detail = projection.project(exc, str(exc))
+        assert detail["category"] == want_category, (
+            f"{exc}: 期望 {want_category}，实际 {detail['category']}"
+        )
+        assert want_hint in detail["remediation"], (
+            f"{exc}: 建议里应提到 {want_hint!r}，实际 {detail['remediation']!r}"
+        )
+
+
+def test_error_response_keeps_string_error_for_compatibility():
+    """error 必须保持字符串 —— 现有实现把它当字符串用。"""
+    import importlib
+
+    sys.path.insert(0, str(MCP_ROOT))
+    errors_mod = importlib.import_module("reverselab_mcp.errors")
+    from reverselab_mcp.errors import ToolError
+
+    response = errors_mod.error_response(ToolError("file does not exist: /x"))
+    assert isinstance(response["error"], str), "error 字段必须是字符串"
+    assert isinstance(response["error_detail"], dict), "error_detail 必须是对象"
+    assert response["error"] == response["error_detail"]["message"]
