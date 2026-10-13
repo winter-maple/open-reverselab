@@ -52,3 +52,147 @@ def test_pathological_many_short_strings_collapses_to_envelope():
     assert clipped["original_chars"] > MAX_RESPONSE_CHARS
     assert _size(clipped) <= MAX_RESPONSE_CHARS
     assert "preview" in clipped
+
+
+# ── 溢出落盘（complete_response_path）────────────────────────────────
+# 2026-10-13: 截断只应发生在传输层，不该让磁盘上的数据也丢。超限响应现在
+# 会完整落到 exports/misc/spill/，并在结果里带路径。
+
+
+def test_clipped_strings_include_complete_response_path(tmp_path, monkeypatch):
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+    payload = {"stdout": "x" * (MAX_RESPONSE_CHARS * 2)}
+
+    clipped = utils.clip_response(payload)
+
+    assert "complete_response_path" in clipped, "截断后必须给出完整副本的位置"
+    spill = tmp_path / clipped["complete_response_path"]
+    assert spill.exists(), f"落盘路径不存在: {spill}"
+    restored = json.loads(spill.read_text(encoding="utf-8"))
+    assert restored == payload, "落盘内容必须与原始响应逐字一致"
+
+
+def test_envelope_includes_complete_response_path(tmp_path, monkeypatch):
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+    payload = {"items": [f"item-{i}" for i in range(20000)]}
+
+    clipped = utils.clip_response(payload)
+
+    assert clipped["truncated"] is True
+    assert "complete_response_path" in clipped
+    spill = tmp_path / clipped["complete_response_path"]
+    restored = json.loads(spill.read_text(encoding="utf-8"))
+    assert restored["items"] == payload["items"]
+
+
+def test_small_response_has_no_spill(tmp_path, monkeypatch):
+    """小响应不落盘 —— 绝大多数调用走这条路径，不该产生磁盘副作用。"""
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+    payload = {"path": "a.exe", "sha256": "abc"}
+
+    assert utils.clip_response(payload) == payload
+    spill_dir = tmp_path / "exports" / "misc" / "spill"
+    assert not spill_dir.exists(), "小响应不应创建 spill 目录"
+
+
+def test_spill_failure_does_not_break_truncation(tmp_path, monkeypatch):
+    """落盘失败时截断结果照常返回，只是没有完整副本。"""
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", boom)
+    payload = {"stdout": "x" * (MAX_RESPONSE_CHARS * 2)}
+
+    clipped = utils.clip_response(payload)
+
+    assert "truncated" in clipped["stdout"]
+    assert "complete_response_path" not in clipped
+
+
+def test_concurrent_spills_do_not_collide(tmp_path, monkeypatch):
+    """同一秒内的多次溢出必须各写各的文件。"""
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+    paths = [
+        utils.clip_response({"stdout": f"{i}" * (MAX_RESPONSE_CHARS * 2)})["complete_response_path"]
+        for i in range(3)
+    ]
+
+    assert len(set(paths)) == 3, f"落盘路径重复: {paths}"
+
+
+# ── workspace_read_text 分段续读 ─────────────────────────────────────
+# 溢出落盘的完整响应常有几百 KB，单次 12000 字符读不完，靠 offset/next_offset 续读。
+
+
+def test_workspace_read_text_pages_through_offset(tmp_path, monkeypatch):
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp.tools import workspace_crud
+
+    root = tmp_path / "exports"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(workspace_crud, "TEXT_ROOTS", [root], raising=False)
+    target = root / "big.txt"
+    target.write_text("".join(f"{i:05d}" for i in range(1000)), encoding="utf-8")
+
+    collected, offset, pages = "", 0, 0
+    while True:
+        page = workspace_crud.workspace_read_text(str(target), max_chars=4000, offset=offset)
+        collected += page["content"]
+        pages += 1
+        if page["next_offset"] is None:
+            break
+        offset = page["next_offset"]
+        assert pages < 20, "分页没有收敛"
+
+    assert collected == target.read_text(encoding="utf-8")
+    assert pages > 1, "4000 字符的窗口读 5000 字符的文件应当不止一页"
+
+
+def test_workspace_read_text_single_page_reports_no_next_offset(tmp_path, monkeypatch):
+    from reverselab_mcp.tools import workspace_crud
+
+    root = tmp_path / "exports"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(workspace_crud, "TEXT_ROOTS", [root], raising=False)
+    target = root / "small.txt"
+    target.write_text("hello", encoding="utf-8")
+
+    page = workspace_crud.workspace_read_text(str(target))
+
+    assert page["content"] == "hello"
+    assert page["truncated"] is False
+    assert page["next_offset"] is None
+    assert page["total_chars"] == 5
+
+
+def test_workspace_read_text_offset_past_end_is_empty(tmp_path, monkeypatch):
+    from reverselab_mcp.tools import workspace_crud
+
+    root = tmp_path / "exports"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(workspace_crud, "TEXT_ROOTS", [root], raising=False)
+    target = root / "small.txt"
+    target.write_text("hello", encoding="utf-8")
+
+    page = workspace_crud.workspace_read_text(str(target), offset=9999)
+
+    assert page["content"] == ""
+    assert page["next_offset"] is None
+    assert page["truncated"] is False
