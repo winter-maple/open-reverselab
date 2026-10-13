@@ -37,7 +37,7 @@ from reverselab_mcp.schemas import (
     TriagePeResult,
     ToolGraphResult,
 )
-from reverselab_mcp.errors import describe_error
+from reverselab_mcp.errors import describe_error, error_response
 from reverselab_mcp.paths import resolve_file
 from reverselab_mcp.utils import clip_response
 from reverselab_mcp.tools import (
@@ -141,7 +141,7 @@ def _safe_call(
     try:
         result = func(*args, **kwargs)
     except Exception as exc:
-        response = clip_response({"error": describe_error(exc)})
+        response = clip_response(error_response(exc))
         if audit:
             _audit_tool_call(func, args, kwargs, response, status="error")
         return response
