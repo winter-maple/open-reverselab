@@ -26,7 +26,7 @@ uv sync
 
 ## 工具列表
 
-完整工具以服务器实际注册为准（`@_tool()` 共 111 个）。下表按类别列出主要工具：
+完整工具以服务器实际注册为准（`@_tool()` 共 115 个）。下表按类别列出主要工具：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
@@ -39,6 +39,10 @@ uv sync
 | | `die_scan` | Detect It Easy 文件类型识别 |
 | | `pe_address_to_offset` | file offset / RVA / VA 互转 |
 | | `search_pattern` | 十六进制 pattern 搜索（`??` 通配） |
+| **跨语言/应用逆向** | `inspect_go_binary` | Go 二进制免反编译静态初筛（版本/依赖/符号） |
+| | `analyze_electron_app` | Electron ASAR/应用静态架构与 IPC 扫描 |
+| | `inspect_analysis_view` | 分析结果 / Ghidra 摘要分面切片与分页读取 |
+| | `list_evidence_records` | 工作区分析证据账本记录列举 |
 | **Ghidra** | `ghidra_headless_analyze` | 后台自动分析并导出 JSON 摘要 |
 | | `ghidra_summary_list` / `ghidra_summary_overview` | 摘要列举与总览 |
 | | `ghidra_summary_functions` / `ghidra_summary_function_detail` | 函数过滤与单函数证据 |
@@ -60,7 +64,9 @@ uv sync
 | | `mutation_audit_tail` | 读取 mutation audit 尾部 |
 | **Android** | `android_app_baseline` | 安装/启动 + 基线收集 |
 | | `android_adb_connect` / `android_adb_devices` / `android_mumu_instance_info` | ADB / MuMu 端点 |
-| | `android_frida_*`（7 个） | frida-server 部署（后台作业 + `android_frida_install_status` 轮询）、进程枚举、模板、脚本运行 |
+| | `android_device_info` / `android_list_packages` / `android_current_activity` | 设备信息、包名枚举、前台 Activity |
+| | `android_frida_ensure_server` / `android_frida_status` / `android_frida_processes` | frida-server 部署、状态与进程枚举 |
+| | `android_frida_run_script` / `android_frida_template_library` / `android_frida_render_template` | Frida 脚本运行与模板库 |
 | | `android_crypto_unpack_recipe` | 解密/去壳 runtime recipe |
 | | `android_http_observation_recipe` / `android_runtime_file_watch_recipe` | HTTP 观察 / 文件快照 |
 | | `android_package_*` / `android_pull_*` / `android_push_file` | 包信息、路径、回拉、推送 |

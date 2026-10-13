@@ -130,6 +130,10 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "rizin_imports": READS_WITH_IDEMPOTENT_PROCESS,
     "rizin_strings": READS_WITH_IDEMPOTENT_PROCESS,
     "triage_pe": WRITES_ARTIFACT_WITH_PROCESS,  # 可选 write_markdown，起 DiE/rz-bin
+    "inspect_go_binary": WRITES_ARTIFACT,
+    "analyze_electron_app": WRITES_ARTIFACT,
+    "inspect_analysis_view": READ_ONLY,
+    "list_evidence_records": READ_ONLY,
 
     # ── Ghidra ──
     "ghidra_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,

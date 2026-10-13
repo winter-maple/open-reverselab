@@ -54,6 +54,7 @@ from reverselab_mcp.tools import (
     patch_reports,
     procmon_filters,
     python_re_tools,
+    rea_bridge,
     rizin_write,
     sample_crud,
     sigma_stub,
@@ -226,6 +227,42 @@ def rizin_strings(path: str, limit: int = 300) -> RizinStringsResult:
 def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult:
     """组合 hash、DiE、rz-bin info/sections/imports/strings，生成只读初筛结果。"""
     return _safe_call(triage.triage_pe, path, write_markdown, audit=True)
+
+@_tool()
+def inspect_go_binary(path: str, max_user_funcs: int = 100) -> dict[str, Any]:
+    """纯静态分析 Go 二进制，提取版本、module 依赖与 pclntab 函数符号。"""
+    return _safe_call(rea_bridge.inspect_go_binary, path, max_user_funcs)
+
+
+@_tool()
+def analyze_electron_app(path: str, extract_to: str = "") -> dict[str, Any]:
+    """静态分析 Electron ASAR 包或解包应用目录，提取配置、安全项与 IPC 映射。"""
+    return _safe_call(rea_bridge.analyze_electron_app, path, extract_to)
+
+
+@_tool()
+def inspect_analysis_view(
+    source_ref: str,
+    facet: str = "summary",
+    offset: int = 0,
+    limit: int = 50,
+    filter_query: str = "",
+) -> dict[str, Any]:
+    """对分析结果或 Ghidra summary 进行分面切片与按需分页读取，防止上下文超限。"""
+    return _safe_call(
+        rea_bridge.inspect_analysis_view,
+        source_ref,
+        facet,
+        offset,
+        limit,
+        filter_query,
+    )
+
+
+@_tool()
+def list_evidence_records(limit: int = 30) -> dict[str, Any]:
+    """列出当前工作区会话保留的分析证据记录清单。"""
+    return _safe_call(rea_bridge.list_evidence_records, limit)
 
 
 @_tool()
