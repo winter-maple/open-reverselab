@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -54,18 +55,63 @@ def _tool_params() -> dict[str, set[str]]:
     return out
 
 
-def _impl_return_keys() -> dict[str, set[str]]:
-    """工具名 -> 实现里出现的字符串键集合（含被调用函数的键）。"""
-    # 收集所有 tools/*.py 里出现过的字符串常量键
-    all_keys: set[str] = set()
-    for path in (PKG / "tools").glob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+@lru_cache(maxsize=1)
+def _function_index() -> dict[str, tuple[str, ast.AST]]:
+    """全包函数索引：函数名 -> (模块源码, AST 节点)。"""
+    index: dict[str, tuple[str, ast.AST]] = {}
+    for path in (PKG).rglob("*.py"):
+        try:
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source)
+        except (OSError, SyntaxError):
+            continue
         for node in ast.walk(tree):
-            if isinstance(node, ast.Dict):
-                for k in node.keys:
-                    if isinstance(k, ast.Constant) and isinstance(k.value, str):
-                        all_keys.add(k.value)
-    return {"__all__": all_keys}
+            if isinstance(node, ast.FunctionDef):
+                index.setdefault(node.name, (source, node))
+    return index
+
+
+def _producer_keys(tool: str, depth: int = 3) -> set[str]:
+    """**该工具自己**（含其调用链）产出的字符串字典键。
+
+    2026-10-13 外部审查指出旧实现把全仓库的键汇成一个集合做成员检查 ——
+    只要任意工具返回过 `note_path`，`triage_to_notes` 声明它就会通过，
+    哪怕它实际返回的是 `output_path`。现在按 producer 的调用图逐工具展开。
+    """
+    index = _function_index()
+    keys: set[str] = set()
+    visited: set[str] = set()
+    frontier = {tool}
+    for _ in range(depth + 1):
+        next_frontier: set[str] = set()
+        for name in frontier:
+            entry = index.get(name)
+            if entry is None:
+                continue
+            visited.add(name)
+            source, node = entry
+            segment = ast.get_source_segment(source, node) or ""
+            try:
+                parsed = ast.parse(segment)
+            except SyntaxError:
+                continue
+            for sub in ast.walk(parsed):
+                if isinstance(sub, ast.Dict):
+                    for k in sub.keys:
+                        if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                            keys.add(k.value)
+                elif isinstance(sub, ast.Subscript) and isinstance(sub.ctx, ast.Store):
+                    sl = sub.slice
+                    if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
+                        keys.add(sl.value)
+                elif isinstance(sub, ast.Call):
+                    callee = getattr(sub.func, "id", "") or getattr(sub.func, "attr", "")
+                    if callee and callee in index and callee not in visited:
+                        next_frontier.add(callee)
+        frontier = next_frontier
+        if not frontier:
+            break
+    return keys
 
 
 def _declared_output_keys(tool: str) -> set[str]:
@@ -77,7 +123,9 @@ def _declared_output_keys(tool: str) -> set[str]:
     importlib.reload(schemas)
     entry_tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
     for node in entry_tree.body:
-        if not isinstance(node, ast.FunctionDef) or node.name != tool:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        if tool_name_from_ast(node) != tool:
             continue
         ret = node.returns
         if isinstance(ret, ast.Name) and hasattr(schemas, ret.id):
@@ -115,15 +163,17 @@ def test_every_consumer_param_exists():
 
 
 def test_every_producer_key_is_actually_produced():
-    """`from_key` 必须在 producer 的输出 schema 或实现里出现过。
+    """`from_key` 必须由**那个 producer 自己**产出。
 
-    输出 schema 里声明的优先；没有 schema 的工具回退到扫描实现里的字符串键。
+    先看该工具的 output schema（若有），再扫它自己的调用图。
+    不与其他工具做联合 —— 全局联合会让「A 声明了只有 B 才产出的键」静默通过。
     """
-    produced = _impl_return_keys()["__all__"]
     bad = []
     for edge in ARTIFACT_EDGES:
         schema_keys = _declared_output_keys(edge.from_tool)
-        if edge.from_key in schema_keys or edge.from_key in produced:
+        if edge.from_key in schema_keys:
+            continue
+        if edge.from_key in _producer_keys(edge.from_tool):
             continue
         bad.append(f"{edge.from_tool} 不产出 {edge.from_key}")
     assert not bad, "接线图里的 producer 键找不到来源:\n  " + "\n  ".join(bad)

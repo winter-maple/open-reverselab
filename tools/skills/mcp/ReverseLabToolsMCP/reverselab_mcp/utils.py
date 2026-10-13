@@ -62,6 +62,9 @@ def match_any(item: dict[str, Any], query: str, fields: list[str]) -> bool:
     return any(contains(item.get(field), query) for field in fields)
 
 
+# 溢出落盘的保留上限。超出后按 mtime 淘汰最旧的（见 _spill_oversized）。
+SPILL_KEEP = 50
+
 # MCP 客户端（omp / Claude Code）默认 30s 超时，超时后就不再读 stdio；服务端此时
 # 若还在写一份几百 KB 的响应，会阻塞在管道 write 上，之后**所有** MCP 调用一起超时，
 # 只能杀进程恢复。所有工具响应都从 _safe_call 一个口出去，所以上限放在这里。
@@ -121,10 +124,19 @@ def clip_response(value: Any, limit: int = MAX_RESPONSE_CHARS) -> Any:
     clipped_size = _encoded_size(clipped)
     if 0 <= clipped_size <= limit:
         if spill_path:
-            clipped["complete_response_path"] = spill_path
-            clipped["truncation_note"] = (
-                f"字符串已截断到 {per_string} 字符/串；完整响应在 complete_response_path"
-            )
+            if isinstance(clipped, dict):
+                clipped["complete_response_path"] = spill_path
+                clipped["truncation_note"] = (
+                    f"字符串已截断到 {per_string} 字符/串；完整响应在 complete_response_path"
+                )
+            else:
+                clipped = {
+                    "items": clipped,
+                    "complete_response_path": spill_path,
+                    "truncation_note": (
+                        f"列表已截断；完整响应在 complete_response_path"
+                    ),
+                }
         return clipped
 
     envelope = {
@@ -152,6 +164,20 @@ def _spill_oversized(value: Any) -> str:
 
         spill_dir = REVERSE_ROOT / "exports" / "misc" / "spill"
         spill_dir.mkdir(parents=True, exist_ok=True)
+        # 容量上限：最多保留 SPILL_KEEP 个，按 mtime 淘汰最旧的。
+        # 淘汰是**有损**的 —— 如果 agent 正拿着某个 complete_response_path 准备
+        # 分段读，而中间又溢出了 50 次，那个文件会被删掉，再读就报 not found。
+        # 这是刻意的取舍：无上限增长会吃满磁盘，而 spill 是恢复手段不是存档；
+        # 需要长期保留的产物应显式复制到 notes/ 或 reports/。
+        existing = sorted(
+            spill_dir.glob("response-*.json"), key=lambda p: p.stat().st_mtime
+        )
+        if len(existing) >= SPILL_KEEP:
+            for old in existing[: len(existing) - (SPILL_KEEP - 1)]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass  # 删不掉就算了，不能因为清理失败阻断工具返回
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         for index in range(100):
             suffix = f"-{index}" if index else ""

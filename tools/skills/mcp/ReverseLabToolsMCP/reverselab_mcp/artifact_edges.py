@@ -53,58 +53,58 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "ghidra_summary_overview", "summary_path",
         "Ghidra 分析产出 → 所有 ghidra_summary_* 读取工具",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "ghidra_summary_call_focus", "summary_path",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "make_x64dbg_breakpoint_script", "summary_path",
         "summary_path 可选；省略则只按样本导入表选断点",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "make_procmon_filters", "summary_path",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "triage_to_notes", "summary_path",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "extract_iocs_from_summary", "summary_path",
         "IOC 提取的主输入",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "make_pe_crypto_unpack_plan", "summary_path",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "make_yara_stub", "summary_path",
         "可选，用于补充字符串/导入特征",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
         "make_sigma_stub", "summary_path",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
 
     # ── IOC 线 ──
@@ -172,11 +172,6 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
 
     # ── 工作流编排线 ──
     ArtifactEdge(
-        "sample_full_workup", "battleplan_path",
-        "sample_autopilot_round", "manifest_path",
-        "首轮工作流产 battleplan，后续轮次靠它推进",
-    ),
-    ArtifactEdge(
         "sample_full_workup", "manifest_path",
         "sample_autopilot_round", "manifest_path",
         "总控 manifest 同样可作为轮次输入",
@@ -186,12 +181,7 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "make_x64dbg_breakpoint_script", "summary_path",
         "工作流内部已产 summary，可直接复用而不重跑 Ghidra",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ctf_new_challenge", "manifest_path",
-        "ctf_autopilot_round", "manifest_path",
-        "新建 case 产 ai_manifest.json，autopilot 靠它推进",
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
     ),
 
     # ── CTF 线 ──
