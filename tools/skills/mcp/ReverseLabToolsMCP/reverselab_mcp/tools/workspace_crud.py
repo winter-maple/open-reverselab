@@ -66,15 +66,36 @@ def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
     return resolved
 
 
-def workspace_read_text(path: str, max_chars: int = 12000) -> dict[str, Any]:
+def workspace_read_text(
+    path: str,
+    max_chars: int = 12000,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """读 workspace 下的文本文件，支持按字符偏移分段。
+
+    offset 用于读取超出单次上限的文件 —— 尤其是 clip_response 溢出落盘的
+    完整响应（exports/misc/spill/response-*.json），那些文件常有几百 KB，
+    一次 max_chars 读不完。响应里的 next_offset 就是下一次调用的 offset，
+    读完为 None。
+    """
     target = _resolve_text_target(path, must_exist=True)
     stat = target.stat()
+    limit = max(1, max_chars)
+    start = max(0, int(offset))
+    text = target.read_text(encoding="utf-8", errors="replace")
+    total = len(text)
+    window = text[start : start + limit]
+    consumed = start + len(window)
     return {
         "path": str(target),
         "size": stat.st_size,
         "mtime": stat.st_mtime,
-        "content": read_text(target, max_chars=max(1, max_chars)),
-        "truncated": stat.st_size > max(1, max_chars),
+        "content": window,
+        "offset": start,
+        "total_chars": total,
+        "returned_chars": len(window),
+        "truncated": consumed < total,
+        "next_offset": consumed if consumed < total else None,
     }
 
 

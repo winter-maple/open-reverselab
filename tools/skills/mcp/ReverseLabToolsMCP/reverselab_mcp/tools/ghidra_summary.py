@@ -10,11 +10,47 @@ from ..utils import contains, match_any
 from .procmon_filters import PRESET_FILTERS
 
 
+# 已知的 summary 导出格式。Java 侧写 export_schema，缺字段的是 v1 之前的产物。
+KNOWN_EXPORT_SCHEMAS = {
+    "reverselab-ghidra-summary-v1",
+    "reverselab-ghidra-summary-v2",
+}
+LEGACY_SCHEMA = "legacy"
+
+# 读取工具用到的键，各版本都必须提供。缺哪个就报哪个 —— 否则调用方看到的是
+# 一串空列表，会把「格式不兼容」误读成「这个样本没有导入表/字符串」。
+REQUIRED_SUMMARY_KEYS = ("functions", "imports", "strings")
+
+
 def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
+    """加载并校验 Ghidra summary。
+
+    所有 ghidra_summary_* 工具都从这里进，所以格式校验放在这一个点上。
+
+    `export_schema` 是 Java 导出器写的格式标记。未知格式直接拒绝而不是尽力解析 ——
+    一个 v3 的 summary 用 v2 的读法解析，最可能的结局是静默返回错数据
+    （字段改名、嵌套层级变化），比报错危险得多。
+    """
     path = resolve_summary(summary_path)
     data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     if not isinstance(data, dict):
         raise ToolError(f"summary JSON root is not an object: {path}")
+
+    schema = data.get("export_schema", LEGACY_SCHEMA)
+    if schema not in KNOWN_EXPORT_SCHEMAS and schema != LEGACY_SCHEMA:
+        raise ToolError(
+            f"unknown summary export schema {schema!r} in {path.name}; "
+            f"known: {sorted(KNOWN_EXPORT_SCHEMAS | {LEGACY_SCHEMA})}. "
+            f"重新导出，或升级本工具到支持该格式的版本。"
+        )
+
+    missing = [k for k in REQUIRED_SUMMARY_KEYS if not isinstance(data.get(k), list)]
+    if missing:
+        raise ToolError(
+            f"summary {path.name} (schema={schema}) 缺少必需的数组字段: {missing}。"
+            f"这个文件不是完整的 Ghidra summary，或来自不兼容的导出器。"
+        )
+
     return path, data
 
 

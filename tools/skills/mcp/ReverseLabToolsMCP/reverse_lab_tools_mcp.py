@@ -17,6 +17,26 @@ from mcp.server.fastmcp import FastMCP
 
 from reverselab_mcp.audit import append_audit
 from reverselab_mcp.config import REVERSE_ROOT, SERVER_NAME, linked_worktree_notice
+from reverselab_mcp import artifact_edges
+from reverselab_mcp.artifact_edges import edges_from, edges_to
+from reverselab_mcp.effects import annotations_for
+from reverselab_mcp.schemas import (
+    AndroidDeviceInfoResult,
+    AndroidListPackagesResult,
+    ExternalToolResult,
+    GhidraSummaryListResult,
+    HashFileResult,
+    KbRouterResult,
+    ListSamplesResult,
+    PeAddressToOffsetResult,
+    RizinBinInfoResult,
+    RizinImportsResult,
+    RizinSectionsResult,
+    RizinStringsResult,
+    SearchPatternResult,
+    TriagePeResult,
+    ToolGraphResult,
+)
 from reverselab_mcp.errors import describe_error
 from reverselab_mcp.paths import resolve_file
 from reverselab_mcp.utils import clip_response
@@ -47,6 +67,62 @@ from reverselab_mcp.tools import (
 
 
 mcp = FastMCP(SERVER_NAME)
+
+
+# 工具注册的唯一入口：注解从 effects.EFFECTS 按函数名机械派生，不手写。
+# 缺条目的工具在这里 KeyError，服务起不来 —— 这是刻意的，注解是宿主 agent
+# 判断「能不能自动批」的唯一依据，缺失比报错更危险。
+#
+# meta 里带 `x-artifact-edges`：这个工具产出的哪个键可以喂给谁。路径链本身是通的
+# （producer 返回路径，consumer 接受路径），但两边描述都不提对方，agent 只能靠
+# 字段名猜。接线图放进 meta 后随 tools/list 一起送到客户端，每条边约 60 字节。
+def _tool(
+    name: str = "",
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """注册一个 MCP 工具；名字省略时用函数名。
+
+    显式名字用于「公开工具名与 Python 函数名不一致」的场景 —— 工具名是公开
+    API 契约，函数名是实现细节，重命名任一侧不该要求同步改另一侧。
+
+    效应表、输出 schema、接线图、审计覆盖的 AST 扫描器统一用
+    `effects.tool_name_from_ast()` 解析装饰器，所以两边名字不一致时各扫描器
+    不会各解析各的。
+    """
+
+    def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
+        tool_name = name or func.__name__
+        meta = tool_meta(tool_name)
+        return mcp.tool(
+            name=tool_name,
+            annotations=annotations_for(tool_name),
+            **({"meta": meta} if meta else {}),
+        )(func)
+
+    return decorate
+
+
+def tool_meta(name: str) -> dict[str, Any]:
+    """该工具的接线图；没有上下游时返回空 dict（不塞空对象进 meta）。"""
+    upstream = edges_to(name)
+    downstream = edges_from(name)
+    edges: dict[str, Any] = {}
+    if upstream:
+        edges["consumes"] = [
+            {"key": e.to_param, "from": e.from_tool, "produces": e.from_key}
+            for e in upstream
+        ]
+    if downstream:
+        edges["produces"] = [
+            {
+                "key": e.from_key,
+                "to": e.to_tool,
+                "param": e.to_param,
+                # 有格式约束的产物把标识带上；无约束的省略，省字节
+                **({"format": e.format} if e.format else {}),
+            }
+            for e in downstream
+        ]
+    return {"x-artifact-edges": edges} if edges else {}
 
 
 # linked worktree 里白名单会静默指向空目录：把提示挂到「缺文件 / 越界」类错误上，
@@ -105,49 +181,49 @@ def _audit_tool_call(
         pass
 
 
-@mcp.tool()
-def hash_file(path: str) -> dict[str, Any]:
+@_tool()
+def hash_file(path: str) -> HashFileResult:
     """计算文件 MD5/SHA1/SHA256 和大小。"""
     return _safe_call(triage.hash_file, path)
 
 
-@mcp.tool()
-def die_scan(path: str, deep: bool = False, heuristic: bool = False, entropy: bool = False) -> dict[str, Any]:
+@_tool()
+def die_scan(path: str, deep: bool = False, heuristic: bool = False, entropy: bool = False) -> ExternalToolResult:
     """使用 DiE/diec 扫描文件类型、编译器、packer/signature。默认 JSON 输出。"""
     return _safe_call(triage.die_scan, path, deep, heuristic, entropy)
 
 
-@mcp.tool()
-def rizin_bin_info(path: str) -> dict[str, Any]:
+@_tool()
+def rizin_bin_info(path: str) -> RizinBinInfoResult:
     """使用 rz-bin -j -I 输出二进制基础信息。"""
     return _safe_call(triage.rizin_bin_info, path)
 
 
-@mcp.tool()
-def rizin_sections(path: str) -> dict[str, Any]:
+@_tool()
+def rizin_sections(path: str) -> RizinSectionsResult:
     """使用 rz-bin -j -S 输出节区信息。"""
     return _safe_call(triage.rizin_sections, path)
 
 
-@mcp.tool()
-def rizin_imports(path: str, limit: int = 300) -> dict[str, Any]:
+@_tool()
+def rizin_imports(path: str, limit: int = 300) -> RizinImportsResult:
     """使用 rz-bin -j -i 输出导入表，可限制返回数量。"""
     return _safe_call(triage.rizin_imports, path, limit)
 
 
-@mcp.tool()
-def rizin_strings(path: str, limit: int = 300) -> dict[str, Any]:
+@_tool()
+def rizin_strings(path: str, limit: int = 300) -> RizinStringsResult:
     """使用 rz-bin -zz 输出 raw strings 文本行，可限制返回数量。"""
     return _safe_call(triage.rizin_strings, path, limit)
 
 
-@mcp.tool()
-def triage_pe(path: str, write_markdown: bool = False) -> dict[str, Any]:
+@_tool()
+def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult:
     """组合 hash、DiE、rz-bin info/sections/imports/strings，生成只读初筛结果。"""
     return _safe_call(triage.triage_pe, path, write_markdown, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def ghidra_headless_analyze(
     path: str,
     project_name: str = "",
@@ -173,25 +249,25 @@ def ghidra_headless_analyze(
     )
 
 
-@mcp.tool()
-def ghidra_summary_list(limit: int = 20) -> dict[str, Any]:
+@_tool()
+def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
     """列出 exports\\windows\\ghidra 下已导出的 Ghidra summary JSON。"""
     return _safe_call(ghidra_summary.ghidra_summary_list, limit)
 
 
-@mcp.tool()
+@_tool()
 def ghidra_summary_overview(summary_path: str = "") -> dict[str, Any]:
     """读取 Ghidra summary 的总体信息，不返回完整 functions/imports/strings。"""
     return _safe_call(ghidra_summary.ghidra_summary_overview, summary_path)
 
 
-@mcp.tool()
+@_tool()
 def ghidra_summary_functions(summary_path: str = "", query: str = "", address: str = "", limit: int = 50) -> dict[str, Any]:
     """从已导出的 Ghidra summary 中按函数名、signature 或地址过滤 functions。"""
     return _safe_call(ghidra_summary.ghidra_summary_functions, summary_path, query, address, limit)
 
 
-@mcp.tool()
+@_tool()
 def ghidra_summary_function_detail(
     summary_path: str = "",
     address: str = "",
@@ -203,7 +279,7 @@ def ghidra_summary_function_detail(
     return _safe_call(ghidra_summary.ghidra_summary_function_detail, summary_path, address, name, include_decompile, max_decompile_chars)
 
 
-@mcp.tool()
+@_tool()
 def ghidra_summary_imports(
     summary_path: str = "",
     query: str = "",
@@ -215,7 +291,7 @@ def ghidra_summary_imports(
     return _safe_call(ghidra_summary.ghidra_summary_imports, summary_path, query, library, min_refs, limit)
 
 
-@mcp.tool()
+@_tool()
 def ghidra_summary_strings(
     summary_path: str = "",
     query: str = "",
@@ -226,7 +302,7 @@ def ghidra_summary_strings(
     return _safe_call(ghidra_summary.ghidra_summary_strings, summary_path, query, min_length, limit)
 
 
-@mcp.tool()
+@_tool()
 def ghidra_summary_call_focus(
     summary_path: str = "",
     query: str = "",
@@ -238,13 +314,13 @@ def ghidra_summary_call_focus(
     return _safe_call(ghidra_summary.ghidra_summary_call_focus, summary_path, query, behavior, min_body_size, limit)
 
 
-@mcp.tool()
+@_tool()
 def copy_sample_to_patches(path: str, case_name: str = "", output_name: str = "", overwrite: bool = False) -> dict[str, Any]:
     """复制样本到 patches 目录，原始样本不变，并写入 audit log。"""
     return _safe_call(mutations.copy_sample_to_patches, path, case_name, output_name, overwrite)
 
 
-@mcp.tool()
+@_tool()
 def patch_bytes(
     path: str,
     offset: int,
@@ -253,17 +329,22 @@ def patch_bytes(
     case_name: str = "",
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """复制输入文件到 patches 后修改指定 offset 的字节；不原地修改样本。"""
+    """复制输入文件到 patches 后修改指定 offset 的字节；不原地修改样本。
+
+**原样本一个字节都不动** —— 先把输入复制到 patches/<case>/ 下的副本，再在副本上写字节。
+offset 是文件偏移（不是 RVA/VA），越界即报错。new_bytes_hex 是十六进制串，长度不限。
+副本名可复现，重复调用会按 overwrite 决定是否覆盖既有副本。
+改动写入 mutation audit log，可用 generate_patch_report 汇总。"""
     return _safe_call(mutations.patch_bytes, path, offset, new_bytes_hex, output_path, case_name, overwrite)
 
 
-@mcp.tool()
-def pe_address_to_offset(path: str, address: str, address_type: str = "auto") -> dict[str, Any]:
+@_tool()
+def pe_address_to_offset(path: str, address: str, address_type: str = "auto") -> PeAddressToOffsetResult:
     """将 PE 的 file offset/RVA/VA 映射为文件偏移。"""
     return _safe_call(mutations.pe_address_to_offset, path, address, address_type)
 
 
-@mcp.tool()
+@_tool()
 def patch_pe_bytes(
     path: str,
     address: str,
@@ -273,17 +354,22 @@ def patch_pe_bytes(
     case_name: str = "",
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """按 PE file offset/RVA/VA 定位后 patch 副本字节；不原地修改样本。"""
+    """按 PE file offset/RVA/VA 定位后 patch 副本字节；不原地修改样本。
+
+**原样本一个字节都不动** —— 复制到 patches/ 后在副本上改。address_type 决定 address 怎么解释：
+"auto" 按取值猜，"file" / "rva" / "va" 强制指定。VA 需要读 PE 的 ImageBase 才能换算，
+所以对已映射/未映射的地址语义不同 —— 拿不准时先用 pe_address_to_offset 验证换算结果。
+改动写入 mutation audit log。"""
     return _safe_call(mutations.patch_pe_bytes, path, address, new_bytes_hex, address_type, output_path, case_name, overwrite)
 
 
-@mcp.tool()
-def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: int = 50) -> dict[str, Any]:
+@_tool()
+def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: int = 50) -> SearchPatternResult:
     """按十六进制 pattern 搜索文件，支持 ?? 通配。"""
     return _safe_call(mutations.search_pattern, path, pattern, start_offset, max_matches)
 
 
-@mcp.tool()
+@_tool()
 def patch_pattern(
     path: str,
     pattern: str,
@@ -310,7 +396,7 @@ def patch_pattern(
     )
 
 
-@mcp.tool()
+@_tool()
 def generate_patch_report(
     output_path: str = "",
     source_contains: str = "",
@@ -321,133 +407,154 @@ def generate_patch_report(
     return _safe_call(patch_reports.generate_patch_report, output_path, source_contains, destination_contains, limit, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def list_generated_artifacts(root: str = "patches", limit: int = 100) -> dict[str, Any]:
     """列出 exports/patches/projects/reports 中的工具生成物。"""
     return _safe_call(mutations.list_generated_artifacts, root, limit)
 
 
-@mcp.tool()
+@_tool()
 def delete_generated_artifact(path: str, dry_run: bool = True) -> dict[str, Any]:
-    """删除工具生成目录内的文件/目录；默认 dry_run=True。"""
+    """删除工具生成目录内的文件/目录；默认 dry_run=True。
+
+dry_run=True（默认）只报告将要删除什么。传 dry_run=False 才真删 ——
+**exports/patches/projects/reports 下的产物会被移除，无法从本工具恢复**。
+只允许删除工具生成目录内的路径，越界拒绝。删除动作写入 audit log。
+若要保留某次分析的产物，先复制到 notes/ 或别处再删。"""
     return _safe_call(mutations.delete_generated_artifact, path, dry_run)
 
 
-@mcp.tool()
+@_tool()
 def mutation_audit_tail(limit: int = 50) -> dict[str, Any]:
     """读取 mutation audit log 尾部记录。"""
     return _safe_call(mutations.audit_tail, limit)
 
 
-@mcp.tool()
+@_tool()
 def android_mumu_instance_info(serial: str = "") -> dict[str, Any]:
     """读取 MuMu 当前实例状态、候选 serial 和 adb 可达性。"""
     return _safe_call(android_mumu.android_mumu_instance_info, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_adb_connect(serial: str = "") -> dict[str, Any]:
     """连接 MuMu/Android ADB 端点；默认使用 MuMu 当前实例 serial。"""
     return _safe_call(android_mumu.android_adb_connect, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_adb_devices() -> dict[str, Any]:
     """列出当前 adb devices -l。"""
     return _safe_call(android_mumu.android_adb_devices)
 
 
-@mcp.tool()
-def android_device_info(serial: str = "") -> dict[str, Any]:
+@_tool()
+def android_device_info(serial: str = "") -> AndroidDeviceInfoResult:
     """读取 Android 设备的 model/sdk/abi/fingerprint/root 状态。"""
     return _safe_call(android_mumu.android_device_info, serial)
 
 
-@mcp.tool()
-def android_list_packages(serial: str = "", query: str = "", limit: int = 200) -> dict[str, Any]:
+@_tool()
+def android_list_packages(serial: str = "", query: str = "", limit: int = 200) -> AndroidListPackagesResult:
     """列出 Android 包名，可按 query 过滤。"""
     return _safe_call(android_mumu.android_list_packages, serial, query, limit)
 
 
-@mcp.tool()
+@_tool()
 def android_install_apk(apk_path: str, serial: str = "", reinstall: bool = True, grant_permissions: bool = False) -> dict[str, Any]:
-    """通过 adb install 把 APK 装进 MuMu/Android 设备。"""
+    """通过 adb install 把 APK 装进 MuMu/Android 设备。
+
+装的是**设备上**的包，不是本地文件 —— 会覆盖同包名的既有安装（reinstall=True 时），
+该包在设备上的数据随之丢失。grant_permissions=True 会把 manifest 声明的运行时权限
+一次性授予，跳过系统弹窗。不改动本地 APK 文件。失败时 adb 的原始输出在 stdout/stderr 里。"""
     return _safe_call(android_mumu.android_install_apk, apk_path, serial, reinstall, grant_permissions)
 
 
-@mcp.tool()
+@_tool()
 def android_uninstall_package(package_name: str, serial: str = "", keep_data: bool = False) -> dict[str, Any]:
-    """卸载 Android 包。"""
+    """卸载 Android 包。
+
+从**设备上**移除该包。keep_data=False（默认）连同应用数据一起删除，设备上无法恢复；
+keep_data=True 保留 /data/data/<pkg> 下的数据。包不存在时 adb 报错并原样返回。
+只影响指定的 serial，不触碰其他设备。"""
     return _safe_call(android_mumu.android_uninstall_package, package_name, serial, keep_data)
 
 
-@mcp.tool()
+@_tool()
 def android_start_package(package_name: str, activity: str = "", serial: str = "") -> dict[str, Any]:
     """启动 Android app；未指定 activity 时走 monkey 启动默认入口。"""
     return _safe_call(android_mumu.android_start_package, package_name, activity, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
-    """强制停止 Android app。"""
+    """强制停止 Android app。
+
+等价于 `am force-stop`：终止该包的所有进程，等同于用户在设置里点"强行停止"。
+未保存的应用内状态丢失；不会卸载、不清数据、不影响其他包。
+包未在运行时静默成功（幂等）。"""
     return _safe_call(android_mumu.android_force_stop, package_name, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_logcat_dump(serial: str = "", output_path: str = "", clear_before: bool = False, max_lines: int = 2000) -> dict[str, Any]:
     """导出当前设备 logcat 到 exports\\android。"""
     return _safe_call(android_mumu.android_logcat_dump, serial, output_path, clear_before, max_lines)
 
 
-@mcp.tool()
+@_tool()
 def android_clear_logcat(serial: str = "") -> dict[str, Any]:
-    """清空当前设备 logcat 缓冲区。"""
+    """清空当前设备 logcat 缓冲区。
+
+`adb logcat -c`。清掉的是**整个设备**的环形缓冲区，不只是本工具的会话 ——
+其他工具/进程此前写入的日志一并丢失，无法恢复。清空后立刻开始记录才能拿到完整启动日志；
+若要先清再复现，用 android_logcat_dump 的 clear_before=True 一步完成。"""
     return _safe_call(android_mumu.android_clear_logcat, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_push_file(local_path: str, remote_path: str, serial: str = "") -> dict[str, Any]:
     """把本地文件推送到 Android 设备。"""
     return _safe_call(android_mumu.android_push_file, local_path, remote_path, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_pull_file(remote_path: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
     """从 Android 设备拉取文件到 exports\\android。"""
     return _safe_call(android_mumu.android_pull_file, remote_path, serial, output_path)
 
 
-@mcp.tool()
+@_tool()
 def android_current_activity(serial: str = "") -> dict[str, Any]:
     """读取当前前台 Activity。"""
     return _safe_call(android_mumu.android_current_activity, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]:
     """读取包对应的 base.apk / split APK 路径。"""
     return _safe_call(android_mumu.android_package_paths, package_name, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_pull_package_apk(package_name: str, serial: str = "") -> dict[str, Any]:
     """把设备上的包 APK 拉回 exports\\android\\packages。"""
     return _safe_call(android_mumu.android_pull_package_apk, package_name, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[str, Any]:
     """抓取当前设备屏幕截图。"""
     return _safe_call(android_mumu.android_capture_screenshot, serial, output_path)
 
 
-@mcp.tool()
+@_tool()
 def android_package_info(package_name: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
     """导出 dumpsys package 结果，便于分析权限、组件和安装状态。"""
     return _safe_call(android_mumu.android_package_info, package_name, serial, output_path)
 
 
-@mcp.tool()
+@_tool()
 def android_frida_ensure_server(
     serial: str = "", version: str = "", arch: str = "android-x86_64", wait_seconds: int = 25, force: bool = False
 ) -> dict[str, Any]:
@@ -467,25 +574,25 @@ def android_frida_ensure_server(
     )
 
 
-@mcp.tool()
+@_tool()
 def android_frida_install_status(job_id: str = "") -> dict[str, Any]:
     """查询 frida-server 部署作业状态；不传 job_id 时列出最近的作业。"""
     return _safe_call(android_mumu.android_frida_install_status, job_id)
 
 
-@mcp.tool()
+@_tool()
 def android_frida_status(serial: str = "") -> dict[str, Any]:
     """检查 frida-server 进程和桌面端 Frida 是否能枚举该设备。"""
     return _safe_call(android_mumu.android_frida_status, serial)
 
 
-@mcp.tool()
+@_tool()
 def android_frida_processes(serial: str = "", query: str = "", limit: int = 50) -> dict[str, Any]:
     """通过桌面端 Frida 枚举 Android 设备进程。"""
     return _safe_call(android_mumu.android_frida_processes, serial, query, limit)
 
 
-@mcp.tool()
+@_tool()
 def android_frida_run_script(
     target: str,
     script_source: str,
@@ -494,23 +601,29 @@ def android_frida_run_script(
     duration_seconds: int = 10,
     output_path: str = "",
 ) -> dict[str, Any]:
-    """对指定进程/包运行一次性 Frida JS 脚本，收集 send() 消息并导出 JSON。"""
+    """对指定进程/包运行一次性 Frida JS 脚本，收集 send() 消息并导出 JSON。
+
+**执行调用方提供的 JavaScript** —— 脚本在目标进程内以该进程的权限运行，能读写其内存、
+调用其函数、发起网络请求。脚本内容不做沙箱限制，不做静态审查。mode="attach" 附着到
+已运行进程，mode="spawn" 先启动再附着（后者需要目标包可启动）。
+duration_seconds 上限 120；到时自动 detach 并写结果 JSON 到 exports/android。
+需要设备侧 frida-server 已就绪（见 android_frida_ensure_server）。"""
     return _safe_call(android_mumu.android_frida_run_script, target, script_source, serial, mode, duration_seconds, output_path)
 
 
-@mcp.tool()
+@_tool()
 def android_frida_template_library() -> dict[str, Any]:
     """列出可直接复用的 Frida JS 模板。"""
     return _safe_call(android_mumu.android_frida_template_library)
 
 
-@mcp.tool()
+@_tool()
 def android_frida_render_template(template_id: str, substitutions_json: str = "") -> dict[str, Any]:
     """渲染 Frida 模板为可直接运行的 JS 源码。"""
     return _safe_call(android_mumu.android_frida_render_template, template_id, substitutions_json)
 
 
-@mcp.tool()
+@_tool()
 def android_app_baseline(
     package_name: str = "",
     apk_path: str = "",
@@ -537,7 +650,7 @@ def android_app_baseline(
     )
 
 
-@mcp.tool()
+@_tool()
 def android_pull_artifact_recipe(
     package_name: str,
     serial: str = "",
@@ -562,7 +675,7 @@ def android_pull_artifact_recipe(
     )
 
 
-@mcp.tool()
+@_tool()
 def android_package_fs_recipe(
     package_name: str,
     serial: str = "",
@@ -585,7 +698,7 @@ def android_package_fs_recipe(
     )
 
 
-@mcp.tool()
+@_tool()
 def android_runtime_file_watch_recipe(
     package_name: str,
     serial: str = "",
@@ -610,7 +723,7 @@ def android_runtime_file_watch_recipe(
     )
 
 
-@mcp.tool()
+@_tool()
 def android_http_observation_recipe(
     package_name: str,
     serial: str = "",
@@ -637,7 +750,7 @@ def android_http_observation_recipe(
     )
 
 
-@mcp.tool()
+@_tool()
 def android_crypto_unpack_recipe(
     package_name: str,
     serial: str = "",
@@ -664,7 +777,7 @@ def android_crypto_unpack_recipe(
     )
 
 
-@mcp.tool()
+@_tool()
 def import_sample(
     source_path: str,
     destination_name: str = "",
@@ -676,49 +789,59 @@ def import_sample(
     return _safe_call(sample_crud.import_sample, source_path, destination_name, destination_subdir, overwrite, move_source)
 
 
-@mcp.tool()
-def list_samples(limit: int = 200, subdir: str = "") -> dict[str, Any]:
+@_tool()
+def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     """列出 samples 下样本，可按子目录过滤。"""
     return _safe_call(sample_crud.list_samples, limit, subdir)
 
 
-@mcp.tool()
+@_tool()
 def rename_sample(path: str, new_name: str, overwrite: bool = False) -> dict[str, Any]:
     """重命名 samples 下的样本文件。"""
     return _safe_call(sample_crud.rename_sample, path, new_name, overwrite)
 
 
-@mcp.tool()
+@_tool()
 def copy_sample(path: str, destination_name: str = "", destination_subdir: str = "", overwrite: bool = False) -> dict[str, Any]:
     """复制 samples 下的样本到另一个 samples 位置。"""
     return _safe_call(sample_crud.copy_sample, path, destination_name, destination_subdir, overwrite)
 
 
-@mcp.tool()
+@_tool()
 def move_sample(path: str, destination_name: str = "", destination_subdir: str = "", overwrite: bool = False) -> dict[str, Any]:
     """移动或整理 samples 下的样本。"""
     return _safe_call(sample_crud.move_sample, path, destination_name, destination_subdir, overwrite)
 
 
-@mcp.tool()
+@_tool()
 def quarantine_sample(path: str, overwrite: bool = False) -> dict[str, Any]:
     """把 samples 下样本移入 samples\\_quarantine。"""
     return _safe_call(sample_crud.quarantine_sample, path, overwrite)
 
 
-@mcp.tool()
+@_tool()
 def delete_sample(path: str, dry_run: bool = True) -> dict[str, Any]:
-    """删除 samples 下样本；默认 dry_run=True。"""
+    """删除 samples 下样本；默认 dry_run=True。
+
+    dry_run=True（默认）只报告将要删除什么，不动任何文件。传 dry_run=False 才真删 ——
+    **文件从磁盘移除，无法从本工具恢复**（仓库外的备份不算）。删除动作写入 mutation audit log。
+    删除前如需保留证据，先用 quarantine_sample 移入 samples/_quarantine。"""
     return _safe_call(sample_crud.delete_sample, path, dry_run)
 
 
-@mcp.tool()
-def workspace_read_text(path: str, max_chars: int = 12000) -> dict[str, Any]:
-    """读取 notes/reports/scripts/exports 下的文本文件内容，适合 AI 后续处理。"""
-    return _safe_call(workspace_crud.workspace_read_text, path, max_chars)
+@_tool()
+def workspace_read_text(path: str, max_chars: int = 12000, offset: int = 0) -> dict[str, Any]:
+    """读取 notes/reports/scripts/exports 下的文本文件内容，适合 AI 后续处理。
+
+    只读，不修改任何文件。单次返回上限由 max_chars 控制（默认 12000 字符）。
+    文件更长时用 offset 分段续读 —— 响应里的 next_offset 就是下一次的 offset，
+    读到底时为 null。这主要是给 clip_response 溢出落盘的完整响应用的
+    （exports/misc/spill/response-*.json，常有几百 KB）。
+    路径必须落在白名单目录内，扩展名必须是文本类，越界或二进制拒绝。"""
+    return _safe_call(workspace_crud.workspace_read_text, path, max_chars, offset)
 
 
-@mcp.tool()
+@_tool()
 def workspace_write_text(
     path: str,
     content: str,
@@ -730,55 +853,65 @@ def workspace_write_text(
     return _safe_call(workspace_crud.workspace_write_text, path, content, mode, create_dirs, overwrite)
 
 
-@mcp.tool()
+@_tool()
 def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
     """复制 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
     return _safe_call(workspace_crud.workspace_copy_artifact, path, destination_path, overwrite)
 
 
-@mcp.tool()
+@_tool()
 def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
     """移动或重命名 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
     return _safe_call(workspace_crud.workspace_move_artifact, path, destination_path, overwrite)
 
 
-@mcp.tool()
+@_tool()
 def workspace_delete_artifact(path: str, dry_run: bool = True) -> dict[str, Any]:
-    """删除 notes/reports/scripts/exports/patches/projects 下的文件或目录；默认 dry_run=True。"""
+    """删除 notes/reports/scripts/exports/patches/projects 下的文件或目录；默认 dry_run=True。
+
+dry_run=True（默认）只报告将要删除什么，不动任何文件。传 dry_run=False 才真删 ——
+**手写的 notes/ 与 reports/ 同样在删除范围内，且无法从本工具恢复**。
+这是本仓库唯一能删掉人工产物的工具；删除前确认目标不是唯一的分析记录。
+越界路径拒绝；删除动作写入 audit log。"""
     return _safe_call(workspace_crud.workspace_delete_artifact, path, dry_run)
 
 
-@mcp.tool()
+@_tool()
 def toolbox_list() -> dict[str, Any]:
     """列出 ReverseLab allowlist 工具箱：DiE、Rizin/Cutter、Ghidra、PE-bear、Procmon、x64dbg。"""
     return _safe_call(toolbox.toolbox_list)
 
 
-@mcp.tool()
+@_tool()
 def toolbox_version(tool_id: str, timeout: int = 30) -> dict[str, Any]:
     """对 allowlist 中支持安全版本探测的 CLI 工具执行版本查询。"""
     return _safe_call(toolbox.toolbox_version, tool_id, timeout)
 
 
-@mcp.tool()
+@_tool()
 def toolbox_launch(tool_id: str, target_path: str = "", extra_args: str = "", visible: bool = True) -> dict[str, Any]:
-    """启动 allowlist 中的 GUI/交互工具，可选打开目标文件；不提供任意 shell。"""
+    """启动 allowlist 中的 GUI/交互工具，可选打开目标文件；不提供任意 shell。
+
+在**当前用户的桌面会话**里拉起外部程序（x64dbg / PE-bear / Ghidra / Cutter / Procmon 等），
+可选把 target_path 作为参数传给它。visible=False 可无窗口启动。工具必须在 allowlist 里 ——
+不接受任意命令，这是刻意的（对比 run_ctf_tool 的 args 透传）。
+启动的进程不受本 MCP 管理，不会在会话结束时自动关闭。"""
     return _safe_call(toolbox.toolbox_launch, tool_id, target_path, extra_args, visible)
 
 
-@mcp.tool()
+@_tool()
 def procmon_start_capture(pml_path: str = "", quiet: bool = True) -> dict[str, Any]:
     """启动 Procmon64 capture，backing file 默认写入 exports\\procmon。"""
     return _safe_call(toolbox.procmon_start_capture, pml_path, quiet)
 
 
-@mcp.tool()
+@_tool()
 def procmon_stop_capture(timeout: int = 30) -> dict[str, Any]:
     """停止 Procmon capture。"""
     return _safe_call(toolbox.procmon_stop_capture, timeout)
 
 
-@mcp.tool()
+@_tool()
 def procmon_export_csv(
     pml_path: str,
     output_path: str = "",
@@ -799,7 +932,7 @@ def procmon_export_csv(
     )
 
 
-@mcp.tool()
+@_tool()
 def rizin_write_bytes(
     path: str,
     offset: int,
@@ -813,7 +946,7 @@ def rizin_write_bytes(
     return _safe_call(rizin_write.rizin_write_bytes, path, offset, new_bytes_hex, output_path, case_name, overwrite, timeout)
 
 
-@mcp.tool()
+@_tool()
 def rizin_assemble_bytes(
     assembly: str,
     arch: str = "x86",
@@ -825,7 +958,7 @@ def rizin_assemble_bytes(
     return _safe_call(rizin_write.rizin_assemble_bytes, assembly, arch, bits, cpu, syntax)
 
 
-@mcp.tool()
+@_tool()
 def rizin_assemble_patch(
     path: str,
     offset: int,
@@ -856,7 +989,7 @@ def rizin_assemble_patch(
     )
 
 
-@mcp.tool()
+@_tool()
 def make_x64dbg_breakpoint_script(
     sample_path: str = "",
     summary_path: str = "",
@@ -882,7 +1015,7 @@ def make_x64dbg_breakpoint_script(
     )
 
 
-@mcp.tool()
+@_tool()
 def make_pe_crypto_unpack_plan(
     sample_path: str,
     summary_path: str = "",
@@ -895,7 +1028,7 @@ def make_pe_crypto_unpack_plan(
     return _safe_call(crypto_unpack.make_pe_crypto_unpack_plan, sample_path, summary_path, mode, output_path, include_frida, focus_limit, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def carve_payloads_from_dump(
     source_path: str,
     output_subdir: str = "",
@@ -917,13 +1050,13 @@ def carve_payloads_from_dump(
     )
 
 
-@mcp.tool()
+@_tool()
 def parse_android_crypto_unpack_result(result_json_path: str, output_path: str = "") -> dict[str, Any]:
     """解析 android_crypto_unpack_recipe/Frida JSON，提取 key/iv、crypto op、动态 dex、native loader、mmap/mprotect、RegisterNatives 证据。"""
     return _safe_call(unpack_intake.parse_android_crypto_unpack_result, result_json_path, output_path, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def extract_frida_buffers(
     result_json_path: str,
     output_subdir: str = "",
@@ -935,7 +1068,7 @@ def extract_frida_buffers(
     return _safe_call(unpack_intake.extract_frida_buffers, result_json_path, output_subdir, carve, import_to_samples, max_buffers, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def make_crypto_replay_scaffold(
     result_json_path: str,
     output_path: str = "",
@@ -945,7 +1078,7 @@ def make_crypto_replay_scaffold(
     return _safe_call(unpack_intake.make_crypto_replay_scaffold, result_json_path, output_path, algorithm_hint, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def solve_crypto_from_evidence(
     result_json_path: str,
     output_subdir: str = "",
@@ -956,7 +1089,7 @@ def solve_crypto_from_evidence(
     return _safe_call(unpack_intake.solve_crypto_from_evidence, result_json_path, output_subdir, algorithm_hint, carve_matches, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def postprocess_frida_crypto_result(
     result_json_path: str,
     output_subdir: str = "",
@@ -978,7 +1111,7 @@ def postprocess_frida_crypto_result(
     )
 
 
-@mcp.tool()
+@_tool()
 def make_procmon_filters(
     sample_path: str = "",
     summary_path: str = "",
@@ -1002,7 +1135,7 @@ def make_procmon_filters(
     )
 
 
-@mcp.tool()
+@_tool()
 def triage_to_notes(
     sample_path: str,
     summary_path: str = "",
@@ -1026,7 +1159,7 @@ def triage_to_notes(
     )
 
 
-@mcp.tool()
+@_tool()
 def extract_iocs_from_summary(
     summary_path: str = "",
     sample_path: str = "",
@@ -1044,13 +1177,13 @@ def extract_iocs_from_summary(
     )
 
 
-@mcp.tool()
+@_tool()
 def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, Any]:
     """将 IOC 条目按 static_confirmed / mixed / note_only 分层，便于后续 YARA / Sigma 精修。"""
     return _safe_call(ioc_extract.refine_ioc_sources, ioc_json_path, output_path, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def make_yara_stub(
     sample_path: str = "",
     summary_path: str = "",
@@ -1074,7 +1207,7 @@ def make_yara_stub(
     )
 
 
-@mcp.tool()
+@_tool()
 def make_sigma_stub(
     sample_path: str = "",
     summary_path: str = "",
@@ -1094,31 +1227,31 @@ def make_sigma_stub(
     )
 
 
-@mcp.tool()
+@_tool()
 def python_re_tool_status() -> dict[str, Any]:
     """检查 LIEF/Frida/angr/capstone/keystone 等 Python 逆向库是否已安装。"""
     return _safe_call(python_re_tools.python_re_tool_status)
 
 
-@mcp.tool()
+@_tool()
 def python_re_tool_install(tool_id: str, version: str = "", user_scope: bool = True, timeout: int = 600) -> dict[str, Any]:
     """按 allowlist 安装 Python 逆向库，例如 lief、frida、angr。"""
     return _safe_call(python_re_tools.python_re_tool_install, tool_id, version, user_scope, timeout)
 
 
-@mcp.tool()
+@_tool()
 def python_re_tool_version(tool_id: str) -> dict[str, Any]:
     """查询指定 Python 逆向库的版本和模块路径。"""
     return _safe_call(python_re_tools.python_re_tool_version, tool_id)
 
 
-@mcp.tool()
+@_tool()
 def mcp_update_audit(include_global: bool = True, include_workspace: bool = True) -> dict[str, Any]:
     """审计工作区/全局 MCP 配置中的本地 Git、npm、PyPI/uvx 工具是否有上游更新或弃用风险。"""
     return _safe_call(mcp_update.mcp_update_audit, include_global, include_workspace)
 
 
-@mcp.tool()
+@_tool()
 def sample_full_workup(
     sample_path: str,
     summary_path: str = "",
@@ -1128,7 +1261,12 @@ def sample_full_workup(
     report_path: str = "",
     ghidra_timeout_seconds: int = 1800,
 ) -> dict[str, Any]:
-    """一键自动逆向工作流：triage、可选 Ghidra、重点函数队列、x64dbg/Procmon 计划、IOC、YARA/Sigma 草案和总控 manifest。"""
+    """一键自动逆向工作流：triage、可选 Ghidra、重点函数队列、x64dbg/Procmon 计划、IOC、YARA/Sigma 草案和总控 manifest。
+
+一次调用串起多个阶段，**在 exports/ 和 notes/ 下写出多份产物**，并在总控 manifest 里
+记录各阶段结果与路径。run_ghidra=True 会真的拉起 Ghidra headless 分析（耗时以分钟计，
+大样本可能超过默认超时）。overwrite_note=True（默认）会**覆盖同名的既有分析笔记** ——
+对已有手工补充的笔记，先改成 False 或换样本名。任一步失败不中止整体，失败原因记进 manifest。"""
     return _safe_call(
         workflow.sample_full_workup,
         sample_path,
@@ -1142,49 +1280,54 @@ def sample_full_workup(
     )
 
 
-@mcp.tool()
+@_tool()
 def sample_autopilot_round(
     manifest_path: str = "",
     max_actions: int = 4,
     execute: bool = False,
 ) -> dict[str, Any]:
-    """从 battleplan manifest 自动规划/执行下一轮逆向动作：补 Ghidra、生成函数断点、行为断点、unpacking 断点和 Procmon 视图。"""
+    """从 battleplan manifest 自动规划/执行下一轮逆向动作：补 Ghidra、生成函数断点、行为断点、unpacking 断点和 Procmon 视图。
+
+读取已有 battleplan manifest 并推进**一轮**，把新状态写回 manifest 与 exports/。
+execute=False（默认）只规划、列出将要执行的动作，不产生副作用；execute=True 才真的执行
+（含拉起 Ghidra、写脚本文件）。需要 manifest 已存在 —— 先用 sample_full_workup 生成第一份。
+循环调用本工具即可多轮推进，每轮的动作数由 max_actions 限制。"""
     return _safe_call(workflow.sample_autopilot_round, manifest_path, max_actions, execute, audit=True)
 
 
 # ── Web CTF tools ──
 
-@mcp.tool()
+@_tool()
 def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
     """对目标 URL 发起 GET 探测，收集 header/body/cookie/指纹。"""
     return _safe_call(web_ctf.http_probe, url, timeout)
 
 
-@mcp.tool()
-def kb_router(query: str, board: str = "") -> dict[str, Any]:
+@_tool()
+def kb_router(query: str, board: str = "") -> KbRouterResult:
     """按攻击信号搜索知识库（支持所有板块），返回匹配的技术文件和路径。board 可选: ctf-website|apk-reverse|pe-reverse，不传则全部搜索。"""
     return _safe_call(web_ctf.kb_router, query, board)
 
 
-@mcp.tool()
+@_tool()
 def kb_read_file(technique_path: str, board: str = "") -> dict[str, Any]:
     """读取知识库技术文件内容。自动检测板块或通过 board 参数指定。路径格式如 '02-auth/jwt/01-alg-none.md'（ctf-website）或 '04-crypto/01-game-encryption-patterns.md'（apk-reverse）或 '01-triage/01-aob-signature-scan.md'（pe-reverse）。"""
     return _safe_call(web_ctf.kb_read_file, technique_path, board)
 
 
-@mcp.tool()
+@_tool()
 def kb_catalog(board: str = "") -> dict[str, Any]:
     """列出知识库所有板块、分类、条目数和文件数。board 可选: ctf-website|apk-reverse|pe-reverse，不传则列出全部板块。"""
     return _safe_call(web_ctf.kb_catalog, board)
 
 
-@mcp.tool()
+@_tool()
 def ctf_new_challenge(name: str, url: str = "") -> dict[str, Any]:
     """创建新的 CTF 题目 case 目录，从模板初始化。"""
     return _safe_call(web_ctf.ctf_new_challenge, name, url, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def ctf_autopilot_round(
     manifest_path: str,
     max_actions: int = 4,
@@ -1196,45 +1339,70 @@ def ctf_autopilot_round(
     return _safe_call(web_ctf.ctf_autopilot_round, manifest_path, max_actions, execute, allow_network_cve, timeout)
 
 
-@mcp.tool()
+@_tool()
 def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict[str, Any]:
-    """运行 CTF 工具。tool: sqlmap/dirsearch/jwt_tool/tplmap。args: 命令行参数。"""
+    """运行 CTF 工具。tool: sqlmap/dirsearch/jwt_tool/tplmap。args: 命令行参数。
+
+**执行第三方安全工具**，args 按 shell 词法切分后作为真实 argv 传给目标脚本
+（Windows 上走 cmd 回退分支时会拒绝含 cmd 元字符的参数）。
+工具会对**调用方指定的目标**发起真实网络请求 —— sqlmap 的注入探测、dirsearch 的目录爆破
+都是主动扫描流量。只对 lab 内网 / 自建靶机使用。timeout 默认 120s，到时终止子进程。
+stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
     return _safe_call(web_ctf.run_ctf_tool, tool, args, timeout)
 
 
-@mcp.tool()
+@_tool()
 def ctf_tool_status() -> dict[str, Any]:
     """检查 CTF 工具安装状态。"""
     return _safe_call(web_ctf.ctf_tool_status)
 
 
-@mcp.tool()
+@_tool()
 def ctf_save_request(raw_request: str, case_name: str = "default", filename: str = "request.txt") -> dict[str, Any]:
     """保存 raw HTTP request 到 exports/ctf-website/<case>/requests，供 Burp Repeater/Intruder 或 sqlmap -r 使用。"""
     return _safe_call(web_ctf.ctf_save_request, raw_request, case_name, filename, audit=True)
 
 
-@mcp.tool()
+@_tool()
 def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: int = 300) -> dict[str, Any]:
     """用 sqlmap -r 运行已保存的 raw HTTP request。"""
     return _safe_call(web_ctf.run_sqlmap_request, request_path, extra_args, timeout)
 
 
-@mcp.tool()
+@_tool()
 def burp_status() -> dict[str, Any]:
     """检查 Burp Suite JAR、wrapper 和默认代理状态；不启动 GUI。"""
     return _safe_call(web_ctf.burp_status)
 
 
-@mcp.tool()
+@_tool()
 def burp_launch(extra_args: str = "", launch: bool = False) -> dict[str, Any]:
     """生成或可选启动 Burp Suite。默认 launch=False，只返回命令，不弹 GUI。"""
     return _safe_call(web_ctf.burp_launch, extra_args, launch)
 
 
+# ── 工具接线图 ──
+
+@_tool()
+def mcp_tool_graph(tool: str = "") -> ToolGraphResult:
+    """返回工具之间的产物接线图：哪个工具产出的键可以喂给哪个工具的哪个参数。
+
+    只读，不执行任何工具。不传 tool 时返回全图（27 条边）；传 tool 时只返回
+    与该工具相关的边（上游 + 下游）。
+
+    用途：agent 想知道「跑完 A 之后能接着跑什么」「这个 summary_path 参数该
+    填谁产出的」，一次调用就能拿到，不必逐个工具读 _meta。
+
+    每条边含 producer 的键、consumer 的参数、以及产物格式标识（有格式约束时）。
+    格式标识对应产物的 `export_schema` 字段 —— 例如 Ghidra summary 是
+    `reverselab-ghidra-summary-v2`，读取方会拒绝未知格式而不是尽力解析。
+    """
+    return _safe_call(artifact_edges.graph, tool)
+
+
 # ── Skill / project setup ──
 
-@mcp.tool()
+@_tool()
 def project_skills_status() -> dict[str, Any]:
     """查看项目级 skills/MCP 安装状态和推荐安装命令。"""
     return _safe_call(_project_skills_status_impl)
