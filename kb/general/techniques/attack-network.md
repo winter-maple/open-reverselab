@@ -243,6 +243,13 @@ graph TD
     CUSTOM_CRYPTO -.->|key from firmware| FIRMWARE_IMG
     DMA_ATTACK -.->|PCIE snoop| PROTOCOL
     GLITCH -.->|crypto bypass| CUSTOM_CRYPTO
+    %% --- Cross-language / Application Nodes ---
+    GO_BIN["Go Binary<br/>PE/ELF"] -->|BuildInfo| GO_BUILDINFO["Go Version & Modules<br/>inspect_go_binary"]
+    GO_BIN -->|pclntab| GO_PCLNTAB["pclntab Symbols<br/>inspect_analysis_view"]
+    ELECTRON_APP["Electron App<br/>app.asar"] -->|ASAR parse| ASAR_AUDIT["ASAR & IPC Map<br/>analyze_electron_app"]
+    ASAR_AUDIT -->|IPC Slicing| IPC_VIEW["IPC View<br/>inspect_analysis_view"]
+    BINARY -.->|Go detected| GO_BIN
+    BINARY -.->|ASAR detected| ELECTRON_APP
 ```
 
 ## 典型攻击网路径
@@ -302,6 +309,23 @@ AI_ENDPOINT → probe system prompt → PROMPT_INJECT
   → RAG poisoning → inject malicious documents → data exfiltration
 ```
 
+
+### 路径 8: Go 二进制快速初筛与符号还原 (Go→BuildInfo→pclntab→Functions)
+```
+BINARY → inspect_go_binary (50ms)
+  ├─ → BuildInfo extraction: compiler version + module path + dependencies + build settings
+  ├─ → pclntab extraction: parse funcnametab → classify user functions vs runtime
+  └─ → inspect_analysis_view (facet="user_functions", query="...") → extract key logic
+```
+
+### 路径 9: Electron/ASAR 跨进程边界与 IPC 逆向 (ASAR→Unpack→Security→IPC)
+```
+app.asar / Electron App → analyze_electron_app
+  ├─ → ASAR tree unpack + package.json metadata (main entry)
+  ├─ → BrowserWindow webPreferences audit (nodeIntegration / contextIsolation / webSecurity)
+  ├─ → contextBridge API surface analysis
+  └─ → inspect_analysis_view (facet="ipc_channels") → map ipcMain.handle <-> ipcRenderer.invoke
+```
 ## 关键枢纽节点
 
 | 节点 | 入度 | 出度 | 说明 |

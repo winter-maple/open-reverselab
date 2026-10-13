@@ -22,7 +22,7 @@ export interface KbCatalog {
 
 export const KB_CATALOG: KbCatalog = {
   "version": 1,
-  "total": 90,
+  "total": 92,
   "boards": {
     "ctf-website": [
       {
@@ -1029,6 +1029,24 @@ export const KB_CATALOG: KbCatalog = {
     ],
     "general": [
       {
+        "id": "01-electron-asar-ipc",
+        "board": "general",
+        "category": "applications",
+        "title": "Electron ASAR 解包与跨进程 IPC 边界逆向",
+        "titleEn": "Electron ASAR Unpacking and Inter-Process IPC Boundary Reverse Engineering",
+        "summary": "解构 Electron 桌面应用 ASAR 归档结构，静态审计 BrowserWindow 安全策略缺陷、preload 桥接暴露与 ipcMain/ipcRenderer 通信映射。",
+        "signals": [
+          "electron",
+          "asar",
+          "app.asar",
+          "ipcMain",
+          "ipcRenderer",
+          "contextBridge"
+        ],
+        "docPath": "kb/general/techniques/applications/01-electron-asar-ipc.md",
+        "priority": 10
+      },
+      {
         "id": "01-algorithm-identification",
         "board": "general",
         "category": "crypto",
@@ -1080,6 +1098,24 @@ export const KB_CATALOG: KbCatalog = {
           "Java Random cracking"
         ],
         "docPath": "kb/general/techniques/crypto/03-prng-randomness-cracking.md",
+        "priority": 10
+      },
+      {
+        "id": "01-go-binary-triage",
+        "board": "general",
+        "category": "languages",
+        "title": "Go 二进制免反编译快速初筛与符号还原",
+        "titleEn": "Go Binary Fast Triage and Symbol Recovery Without Decompilation",
+        "summary": "解析 Go 二进制内部的 BuildInfo 魔数与 .gopclntab 运行时符号表，毫秒级提取编译器版本、依赖 Module 清单、构建参数与完整函数符号名，免去传统反编译器耗时分析。",
+        "signals": [
+          "go",
+          "golang",
+          "gopclntab",
+          "pclntab",
+          "buildinfo",
+          "go-buildinfo"
+        ],
+        "docPath": "kb/general/techniques/languages/01-go-binary-triage.md",
         "priority": 10
       },
       {
