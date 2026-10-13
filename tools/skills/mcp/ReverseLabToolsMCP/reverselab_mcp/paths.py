@@ -57,6 +57,16 @@ def resolve_file(path: str) -> Path:
         raise ToolError(f"path is outside allowed roots: {resolved}; allowed roots: {allowed_text}")
 
     return resolved
+def resolve_target(path: str) -> Path:
+    if not path:
+        raise ToolError("target path is required")
+    resolved = _resolve_existing(Path(path), "target")
+    allowed = any(is_relative_to(resolved, root.resolve()) for root in ALLOWED_ROOTS)
+    if not allowed:
+        allowed_text = ", ".join(str(root) for root in ALLOWED_ROOTS)
+        raise ToolError(f"path is outside allowed roots: {resolved}; allowed roots: {allowed_text}")
+    return resolved
+
 
 
 def check_tool(path: Path, name: str) -> None:

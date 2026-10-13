@@ -1,0 +1,198 @@
+"""
+Evidence Ledger and View Slicing Architecture.
+Inspired by REA (Reverse Engineer Anything).
+Provides session-backed storage for oversized analysis records and pagination views
+to prevent large JSON structures from exhausting Agent context budgets.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from .config import GHIDRA_EXPORTS_DIR, REVERSE_ROOT
+from .errors import ToolError
+from .paths import ensure_child_path, resolve_summary
+from .utils import slug
+
+EVIDENCE_DIR = REVERSE_ROOT / "exports" / "evidence"
+
+
+def _generate_evidence_id(target: str, operation: str, data: Any) -> str:
+    serialized = json.dumps(data, sort_keys=True, default=str)
+    h = hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]
+    sanitized_op = "".join(c if c.isalnum() else "_" for c in operation).strip("_")
+    return f"ev_{sanitized_op}_{h}"
+
+
+def record_evidence(
+    target: str,
+    operation: str,
+    data: Any,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Stores an analysis result in the evidence ledger, returning its unique evidence_id."""
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    evidence_id = _generate_evidence_id(target, operation, data)
+    safe_id = slug(evidence_id)
+    file_path = ensure_child_path(EVIDENCE_DIR, f"{safe_id}.json", label="evidence_file")
+
+    facets = []
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, (list, dict)):
+                facets.append(k)
+
+    record = {
+        "evidence_id": evidence_id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "target": target,
+        "operation": operation,
+        "facets": facets,
+        "metadata": metadata or {},
+        "data": data,
+    }
+
+    temp_path = ensure_child_path(EVIDENCE_DIR, f"{safe_id}.tmp.{os.getpid()}", label="evidence_temp")
+    temp_path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    temp_path.replace(file_path)
+
+    return evidence_id
+
+
+def get_evidence(evidence_id: str) -> Optional[Dict[str, Any]]:
+    """Retrieves an evidence record by evidence_id."""
+    if not EVIDENCE_DIR.exists():
+        return None
+    clean_id = Path(evidence_id).name
+    if not clean_id.startswith("ev_"):
+        clean_id = f"ev_{clean_id}"
+
+    safe_id = slug(clean_id)
+    try:
+        path = ensure_child_path(EVIDENCE_DIR, f"{safe_id}.json", label="evidence_file")
+    except ToolError:
+        return None
+
+    if not path.is_file():
+        return None
+
+    try:
+        return json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return None
+
+
+def list_evidence(limit: int = 30) -> List[Dict[str, Any]]:
+    """Lists recent evidence ledger records."""
+    if not EVIDENCE_DIR.exists():
+        return []
+    records = []
+    files = sorted(EVIDENCE_DIR.glob("ev_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in files[: max(1, limit)]:
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+            records.append({
+                "evidence_id": raw.get("evidence_id", p.stem),
+                "created_at": raw.get("created_at"),
+                "target": raw.get("target"),
+                "operation": raw.get("operation"),
+                "facets": raw.get("facets", []),
+            })
+        except Exception:
+            continue
+    return records
+
+
+def _load_source_data(source_ref: str) -> Tuple[str, Dict[str, Any]]:
+    """Loads payload from an evidence_id OR a Ghidra summary path."""
+    rec = get_evidence(source_ref)
+    if rec and "data" in rec:
+        return rec["evidence_id"], rec["data"]
+    try:
+        summary_candidate = resolve_summary(source_ref)
+        if summary_candidate.is_file():
+            data = json.loads(summary_candidate.read_text(encoding="utf-8", errors="replace"))
+            return summary_candidate.name, data
+    except ToolError:
+        pass
+
+    raise ToolError(f"Evidence or summary not found for reference: {source_ref}")
+
+
+def inspect_analysis_view(
+    source_ref: str,
+    facet: str = "summary",
+    offset: int = 0,
+    limit: int = 50,
+    filter_query: str = "",
+) -> Dict[str, Any]:
+    """Paginates and slices large analysis records without context explosion."""
+    evidence_id, payload = _load_source_data(source_ref)
+
+    if offset < 0:
+        offset = 0
+    limit = max(1, min(200, limit))
+
+    # Available facets
+    available_facets = [k for k, v in payload.items() if isinstance(v, (list, dict))]
+
+    if facet == "summary":
+        summary_info: Dict[str, Any] = {
+            "evidence_id": evidence_id,
+            "facet": "summary",
+            "available_facets": available_facets,
+            "facet_counts": {},
+        }
+        for f in available_facets:
+            val = payload[f]
+            summary_info["facet_counts"][f] = len(val) if isinstance(val, (list, dict)) else 1
+        return summary_info
+
+    if facet not in payload:
+        raise ToolError(
+            f"Facet {facet!r} not found in evidence {evidence_id}. "
+            f"Available facets: {available_facets}"
+        )
+
+    target_data = payload[facet]
+
+    if isinstance(target_data, dict):
+        # Dictionary facet
+        all_items = [{"key": k, "value": v} for k, v in target_data.items()]
+    elif isinstance(target_data, list):
+        all_items = target_data
+    else:
+        all_items = [target_data]
+
+    # Filter query
+    if filter_query:
+        q = filter_query.lower()
+        filtered_items = [
+            item for item in all_items if q in json.dumps(item, ensure_ascii=False).lower()
+        ]
+    else:
+        filtered_items = all_items
+
+    total_available = len(all_items)
+    total_filtered = len(filtered_items)
+
+    sliced = filtered_items[offset : offset + limit]
+    has_more = (offset + limit) < total_filtered
+    next_offset = (offset + limit) if has_more else None
+
+    return {
+        "evidence_id": evidence_id,
+        "facet": facet,
+        "offset": offset,
+        "limit": limit,
+        "total_available": total_available,
+        "total_filtered": total_filtered,
+        "has_more": has_more,
+        "next_offset": next_offset,
+        "items": sliced,
+    }

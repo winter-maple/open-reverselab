@@ -225,7 +225,7 @@ class KbRouterResult(TypedDict):
 
     query: NotRequired[str | None]
     boards_searched: NotRequired[list[str] | None]
-    unavailable: NotRequired[list[str] | None]
+    unavailable: NotRequired[dict[str, str] | None]
     by_board: NotRequired[dict[str, Any] | None]
     top: NotRequired[list[Any] | None]
     total: NotRequired[int | None]
@@ -275,3 +275,4 @@ class ToolGraphResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+
