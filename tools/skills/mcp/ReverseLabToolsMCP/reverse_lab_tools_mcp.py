@@ -38,6 +38,7 @@ from reverselab_mcp.schemas import (
     ToolGraphResult,
 )
 from reverselab_mcp.errors import describe_error, error_response
+from reverselab_mcp.input_guard import make_structured_error_tool_manager
 from reverselab_mcp.paths import resolve_file
 from reverselab_mcp.utils import clip_response
 from reverselab_mcp.tools import (
@@ -67,6 +68,10 @@ from reverselab_mcp.tools import (
 
 
 mcp = FastMCP(SERVER_NAME)
+
+# 参数校验失败也走结构化错误（见 reverselab_mcp/input_guard.py）。
+# 校验发生在 Tool.run() 内部、wrapper 函数之前，只有覆盖 ToolManager 能拦到。
+mcp._tool_manager = make_structured_error_tool_manager()()
 
 
 # 工具注册的唯一入口：注解从 effects.EFFECTS 按函数名机械派生，不手写。
