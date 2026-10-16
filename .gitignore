@@ -176,11 +176,23 @@ scripts/*/_local/
 /_*.json
 /ppo_*.json
 
+# Downloaded installers / root-level debug screenshots (not lab artifacts)
+/downloads/
+/col*.png
+/catalog_col1.png
+/screenshot.png
+
 # Machine-level env snapshot (AI-generated per AGENTS.md protocol; lives in user home, never commit)
 .open-reverselab/
 
 # Nested standalone project (has its own git repo; not part of open-reverseLab)
 open-city-ai/
+
+# VPS 网关部署脚本：已迁出至独立私有仓库 winter-maple/vps-deploy（本地副本
+# E:\vps-deploy）。原目录若仍在原处，不再纳入本仓库。
+/9router-deploy/
+/magpie-deploy/
+/opencode2api-deploy/
 
 # Generated reports (may contain machine paths); keep README stubs
 reports/**
