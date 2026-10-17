@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .config import GHIDRA_EXPORTS_DIR, REVERSE_ROOT
+from .config import REVERSE_ROOT
 from .errors import ToolError
 from .paths import ensure_child_path, resolve_summary
 from .utils import slug

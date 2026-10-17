@@ -26,7 +26,7 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:  # mcp 只在 uv 项目环境里；测试走系统 Python，不能顶层 import
-    from mcp.server.fastmcp.tools.tool_manager import ToolManager
+    pass
 
 # 常见参数名误用的映射：agent 写的 → 工具实际要的。
 # 只在报错信息里做提示，不做自动纠正 —— 静默改参数会让 agent 学不到正确名字。
