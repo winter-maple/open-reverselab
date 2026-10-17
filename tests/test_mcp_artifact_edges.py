@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import ast
 import sys
+
+import pytest
 from functools import lru_cache
 from pathlib import Path
 

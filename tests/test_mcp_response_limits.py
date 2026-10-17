@@ -157,7 +157,6 @@ def test_concurrent_spills_do_not_collide(tmp_path, monkeypatch):
 
 
 def test_workspace_read_text_pages_through_offset(tmp_path, monkeypatch):
-    from reverselab_mcp import config as cfg
     from reverselab_mcp.tools import workspace_crud
 
     root = tmp_path / "exports"

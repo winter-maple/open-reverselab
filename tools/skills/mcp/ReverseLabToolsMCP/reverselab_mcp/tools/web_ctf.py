@@ -390,6 +390,7 @@ def ctf_autopilot_round(
             cwd=str(REVERSE_ROOT),
             capture_output=True,
             text=True,
+            stdin=subprocess.DEVNULL,  # 子进程不能继承 MCP stdio 管道: 交互式工具(sqlmap "Press Enter")会阻塞到超时
             timeout=max(timeout + 30, 60),
         )
     except subprocess.TimeoutExpired:
@@ -533,6 +534,7 @@ def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict:
             env=env,
             capture_output=True,
             text=True,
+            stdin=subprocess.DEVNULL,  # 同上: 给 EOF 而不是继承 MCP 管道
             timeout=timeout,
         )
         return {
@@ -662,6 +664,7 @@ def burp_launch(extra_args: str = "", launch: bool = False) -> dict:
         proc = subprocess.Popen(
             cmd,
             cwd=str(REVERSE_ROOT),
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             close_fds=True,
