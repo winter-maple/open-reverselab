@@ -254,7 +254,6 @@ def check_error_detail_survives_schema(responses: dict[int, Any]) -> tuple[list[
     """
     failures: list[str] = []
     notes: list[str] = []
-    tools = {t["name"]: t for t in ((responses.get(2) or {}).get("tools") or [])}
 
     for index, (name, _args) in enumerate(PROBE_CASES, start=100):
         result = responses.get(index)

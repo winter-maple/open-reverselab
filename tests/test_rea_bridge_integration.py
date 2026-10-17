@@ -9,7 +9,7 @@ MCP_ROOT = Path(__file__).resolve().parents[1] / "tools" / "skills" / "mcp" / "R
 if str(MCP_ROOT) not in sys.path:
     sys.path.insert(0, str(MCP_ROOT))
 
-from reverselab_mcp.tools import rea_bridge
+from reverselab_mcp.tools import rea_bridge  # noqa: E402
 
 
 def _make_asar(dest: Path, files: dict[str, str]) -> Path:

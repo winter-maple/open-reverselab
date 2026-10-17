@@ -134,7 +134,7 @@ def clip_response(value: Any, limit: int = MAX_RESPONSE_CHARS) -> Any:
                     "items": clipped,
                     "complete_response_path": spill_path,
                     "truncation_note": (
-                        f"列表已截断；完整响应在 complete_response_path"
+                        "列表已截断；完整响应在 complete_response_path"
                     ),
                 }
         return clipped

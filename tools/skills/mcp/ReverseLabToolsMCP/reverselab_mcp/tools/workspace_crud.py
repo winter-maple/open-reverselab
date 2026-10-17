@@ -8,7 +8,6 @@ from ..audit import append_audit, audit_log_path
 from ..config import EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, SCRIPTS_DIR
 from ..errors import ToolError
 from ..paths import ensure_under
-from ..utils import read_text
 
 
 TEXT_ROOTS = [

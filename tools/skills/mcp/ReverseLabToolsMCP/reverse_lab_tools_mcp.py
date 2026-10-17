@@ -37,7 +37,7 @@ from reverselab_mcp.schemas import (
     TriagePeResult,
     ToolGraphResult,
 )
-from reverselab_mcp.errors import describe_error, error_response
+from reverselab_mcp.errors import error_response
 from reverselab_mcp.input_guard import make_structured_error_tool_manager
 from reverselab_mcp.paths import resolve_file
 from reverselab_mcp.utils import clip_response
