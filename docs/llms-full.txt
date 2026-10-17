@@ -1,7 +1,7 @@
 # ReverseLab — Full Knowledge Base Dump for LLM Ingestion
 
-Total articles: 191
-Generated: 2026-10-12
+Total articles: 193
+Generated: 2026-10-17
 
 ---
 ## [ctf-website] 24h Loop Orchestration
@@ -44645,6 +44645,100 @@ pkill -f "sleep 99999"
 
 
 ---
+## [general] Electron ASAR 解包与跨进程 IPC 边界逆向
+### Electron ASAR Unpacking and Inter-Process IPC Boundary Reverse Engineering
+URL: https://ling71671.github.io/open-reverselab/kb/general/applications/01-electron-asar-ipc/
+Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/applications/01-electron-asar-ipc.md
+
+> 解构 Electron 桌面应用 ASAR 归档结构，静态审计 BrowserWindow 安全策略缺陷、preload 桥接暴露与 ipcMain/ipcRenderer 通信映射。
+
+# Electron ASAR 解包与跨进程 IPC 边界逆向
+
+大多数现代桌面应用（如 VS Code、Slack、Discord、Notion、各类游戏启动器）均使用 Electron 构建。
+Electron 应用的核心逻辑通常被打包在 `resources/app.asar` 文件中。ASAR 是一个未压缩但带有 Chromium Pickle 树状索引的归档格式。
+逆向 Electron 应用的核心关注点在于**跨进程边界安全**：
+1. **主进程 (Main Process)**：拥有完整的 Node.js 原生 API 与 OS 调用权限。
+2. **渲染进程 (Renderer Process)**：运行在 Chromium 浏览器沙箱中，理应被隔离。
+3. **预加载脚本 (Preload Script) 与 IPC 桥梁**：如果主进程通过 `ipcMain.handle` 暴露出高危功能（如文件读写、命令执行），且渲染进程未开启 `contextIsolation` 或开启了 `nodeIntegration`，恶意 Web 内容或 XSS 即可直接穿透沙箱实现 RCE。
+
+---
+
+## 1. 分析链与排查工作流
+
+Electron 架构与安全审计分析链分为 4 个关键步骤：
+
+```mermaid
+flowchart TD
+    A[app.asar 或 应用解包目录] --> B[阶段 1: ASAR 树状解包与入口提取]
+    B -->|package.json| C[确定 main 脚本、依赖项与版本]
+    B -->|扫描 JS/HTML| D[阶段 2: BrowserWindow WebPreferences 审计]
+    D --> E{高危配置检查}
+    E -->|nodeIntegration: true| E1[CRITICAL: 渲染层 Node 原生可用]
+    E -->|contextIsolation: false| E2[CRITICAL: 原型污染穿透防护]
+    E -->|webSecurity: false| E3[HIGH: 跨源限制绕过]
+    B --> F[阶段 3: 提取 contextBridge 与 IPC 通道]
+    F --> G[阶段 4: 绘制 IPC Main <--> Renderer 通信拓扑]
+```
+
+### 1.1 ASAR 文件格式解析
+ASAR 文件的开头为 Chromium Pickle 格式头：
+- 前 4 字节：Pickle 长度标头（固定为 `4`）。
+- 第 4~7 字节：包含整个 Header 的 Payload 长度。
+- 第 8~11 字节：Header Pickle 长度。
+- 第 12~15 字节：JSON 描述符长度。
+- 第 16 字节开始：UTF-8 编码的目录树 JSON 描述符。每个文件记录包含 `size` 和相对数据区的 `offset`。
+
+通过纯 Python 即可直接解析并按需提取内部 JS 代码，无需依赖 Node.js `@electron/asar`。
+
+### 1.2 高危 WebPreferences 配置审计
+在逆向代码中定位 `new BrowserWindow({ webPreferences: { ... } })`，重点审计以下开关：
+- `nodeIntegration: true`：允许网页中直接调用 `require('child_process')`。
+- `contextIsolation: false`：关闭上下文隔离，网页脚本可直接改写 preload 上下文对象。
+- `sandbox: false`：显式关闭 Chromium 原生渲染器沙箱。
+- `webSecurity: false`：关闭同源策略检查。
+
+### 1.3 跨进程 IPC 映射梳理
+- **主进程接收点**：搜索 `ipcMain.on(...)`, `ipcMain.handle(...)`, `ipcMain.once(...)`。
+- **渲染进程发送点**：搜索 `ipcRenderer.send(...)`, `ipcRenderer.invoke(...)`。
+- **API 暴露点**：搜索 `contextBridge.exposeInMainWorld('apiName', { ... })`。
+
+---
+
+## 2. 判定标准与证据链
+
+| 审计项目 | 危险判定依据 | 严重度评级 |
+| :--- | :--- | :--- |
+| **Node.js 集成漏洞** | `webPreferences.nodeIntegration == true` 且未开启防护 | **HIGH**：XSS 可直接升格为 RCE |
+| **上下文隔离缺失** | `webPreferences.contextIsolation == false` | **HIGH**：无法防护 DOM 原型链污染穿透 |
+| **孤立 IPC 接口** | 主进程注册了 `ipcMain.handle("sensitive-action")`，但在官方前端中未见调用 | **INFO**：疑似隐藏/调试残留接口 |
+| **外部命令执行** | 主进程 IPC 处理体内包含 `child_process.exec` 或 `shell.openExternal` 且参数来自渲染层 | **HIGH**：命令注入风险点 |
+
+---
+
+## 3. 独立扫描脚本使用
+
+使用本仓库内置的 `scripts/electron/inspect_electron.py`：
+
+```bash
+# 直接分析 ASAR 归档并导出文件
+python scripts/electron/inspect_electron.py resources/app.asar --extract-to exports/unpacked_app
+
+# 仅输出 JSON 报告
+python scripts/electron/inspect_electron.py resources/app.asar --json
+```
+
+---
+
+## 4. MCP 工具映射
+
+| 逆向步骤 | 推荐 MCP 工具 | 输入参数 | 产出与下游接线 |
+| :--- | :--- | :--- | :--- |
+| **一键 Electron 应用分析** | `analyze_electron_app` | `path: "samples/app.asar", extract_to: ""` | 产出 package 元数据、安全项清单、IPC 通道图及 `evidence_id` |
+| **分页查看 IPC 通道映射** | `inspect_analysis_view` | `source_ref: "ev_...", facet: "ipc_channels", limit: 20` | 按通道分页阅读主进程与渲染进程调用点 |
+| **查看特定 JS 源代码** | `workspace_read_text` | `path: "exports/unpacked_app/main.js", max_chars: 8000` | 对重点 IPC 处理器逻辑进行源码研判 |
+
+
+---
 ## [general] 内存搜索与修改
 ### Memory Searching and Modification
 URL: https://ling71671.github.io/open-reverselab/kb/general/cheating/01-memory-hacking/
@@ -48171,6 +48265,101 @@ def v8_double_to_state_value(d: float) -> int:
 
 
 [... content truncated for size ...]
+
+
+---
+## [general] Go 二进制免反编译快速初筛与符号还原
+### Go Binary Fast Triage and Symbol Recovery Without Decompilation
+URL: https://ling71671.github.io/open-reverselab/kb/general/languages/01-go-binary-triage/
+Source: https://github.com/LING71671/open-reverselab/blob/main/kb/general/techniques/languages/01-go-binary-triage.md
+
+> 解析 Go 二进制内部的 BuildInfo 魔数与 .gopclntab 运行时符号表，毫秒级提取编译器版本、依赖 Module 清单、构建参数与完整函数符号名，免去传统反编译器耗时分析。
+
+# Go 二进制免反编译快速初筛与符号还原
+
+Go 语言编译生成的二进制文件（PE、ELF、Mach-O）体积庞大且静态链接了完整的 Go Runtime。若直接投入 Ghidra 或 IDA Pro 启动全量反编译，通常耗时数十分钟甚至卡死，且函数名可能丢失。
+实际上，Go 运行时自身需要栈展开（Stack Unwinding）与反射，因此无论是否去除符号表（`strip`），可执行文件内部必然保留两处核心数据结构：
+1. **`\xff Go buildinf:`**：Go 1.12+ 引入的编译元数据（编译器版本、Module Path、第三方依赖与构建参数）。
+2. **`.gopclntab` (PC Line Table)**：存放全量函数名、源文件路径与行号的只读表。
+
+通过纯静态解析上述结构，可在 **50 毫秒** 内完成资产指纹鉴定与业务函数提取。
+
+---
+
+## 1. 分析链与排查工作流
+
+Go 二进制初筛的标准分析链路分为 4 个阶段：
+
+```mermaid
+flowchart TD
+    A[目标文件 (PE/ELF/Mach-O)] --> B[阶段 1: 特征定位]
+    B -->|搜索 ff20476f206275696c64696e663a| C[阶段 2: BuildInfo 解析]
+    B -->|搜索 pclntab 魔数 f1ffffff / f0ffffff| D[阶段 3: pclntab 符号还原]
+    C --> E[提取 Go 版本、主模块名、依赖 Module 与编译标志]
+    D --> F[分类提取用户业务函数 vs 运行时函数]
+    E & F --> G[阶段 4: 生成分析账本与重点函数队列]
+```
+
+### 1.1 特征定位与魔数
+- **BuildInfo 魔数**：`\xff Go buildinf:`（14 字节十六进制：`ff 20 47 6f 20 62 75 69 6c 64 69 6e 66 3a`）。
+  - Header 偏移第 14 字节为指针长度（4 或 8 字节）。
+  - 第 15 字节为 flags（bit 1 置位表示 Go 1.18+ 的 inline varint 格式；清零表示指针表）。
+- **pclntab 魔数**：
+  - Go 1.20+: `0xfffffff1` (`\xf1\xff\xff\xff`)
+  - Go 1.18: `0xfffffff0` (`\xf0\xff\xff\xff`)
+  - Go 1.16: `0xfffffffa` (`\xfa\xff\xff\xff`)
+  - Go 1.2: `0xfffffffb` (`\xfb\xff\xff\xff`)
+
+### 1.2 符号清洗与分类
+Go 二进制中约 80%~95% 的函数来自标准库和运行时（`runtime.*`, `internal/*`, `sync.*` 等）。逆向分析应过滤运行时噪音，聚焦以下业务特征：
+- 入口：`main.main`、`main.init`
+- 业务包：以非标准库前缀命名的函数（如 `github.com/...`, `myorg/...`, `server.*`）
+- 敏感业务原语：HTTP 处理函数、加密/解密、认证检查逻辑
+
+---
+
+## 2. 判定标准与证据链
+
+| 判定目标 | 关键依据与证据 | 判定阈值 |
+| :--- | :--- | :--- |
+| **是否为 Go 目标** | 文件中存在 16 字节对齐的 `\xff Go buildinf:` 或 4 字节对齐的 `pclntab` 魔数 | 强证据：命中任一魔数即确认 |
+| **Go 编译器版本** | BuildInfo 中 varint 长度字符串或指针引用的 `go1.x.y` 文本 | 强证据：提取到精确版本号 |
+| **开源库依赖泄露** | `mod\t` 与 `dep\t` 标记的依赖项列表及 hash 校验和 | 直接确认使用的第三方框架（如 Gin, gRPC, Cobra） |
+| **符号恢复完整性** | `pclntab` 表头 `nfunc` 计数与实际提取函数名总数对比 | 若提取总数接近 `nfunc` 则说明符号表无混淆 |
+
+---
+
+## 3. Python 快速解析脚本
+
+通过本地封装的 `scripts/general/go_inspect.py` 即可独立运行：
+
+```bash
+python scripts/general/go_inspect.py samples/target.exe --max-funcs 100
+```
+
+或使用 Python 脚本嵌入调用：
+
+```python
+from scripts.general.go_inspect import inspect_go_binary
+
+result = inspect_go_binary("samples/sample.exe")
+if result["is_go"]:
+    print(f"Compiler: {result['compiler_version']}")
+    print(f"Module: {result['module_path']}")
+    print(f"User Functions ({result['function_statistics']['user_functions_count']}):")
+    for fn in result["user_functions"]:
+        print(f"  -> {fn}")
+```
+
+---
+
+## 4. MCP 工具映射
+
+| 分析步骤 | 推荐 MCP 工具 | 输入参数 | 产出与下游接线 |
+| :--- | :--- | :--- | :--- |
+| **一键 Go 二进制初筛** | `inspect_go_binary` | `path: "samples/target.exe"` | 返回版本、依赖库、构建标志、用户函数统计及 `evidence_id` |
+| **按需分页浏览海量函数** | `inspect_analysis_view` | `source_ref: "ev_...", facet: "user_functions", limit: 50, filter_query: "main"` | 避免超大 JSON 撑爆上下文，按需拉取指定模块符号 |
+| **传统 PE 初筛对照** | `triage_pe` | `path: "samples/target.exe"` | 提取哈希、节区熵值与 DiE 编译器信息 |
 
 
 ---

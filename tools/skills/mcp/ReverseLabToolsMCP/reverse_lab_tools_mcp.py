@@ -37,7 +37,7 @@ from reverselab_mcp.schemas import (
     TriagePeResult,
     ToolGraphResult,
 )
-from reverselab_mcp.errors import describe_error, error_response
+from reverselab_mcp.errors import error_response
 from reverselab_mcp.input_guard import make_structured_error_tool_manager
 from reverselab_mcp.paths import resolve_file
 from reverselab_mcp.utils import clip_response
@@ -98,10 +98,12 @@ def _tool(
     def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
         tool_name = name or func.__name__
         meta = tool_meta(tool_name)
+        # 不用 **{...} 展开：pyrefly 会把 dict[str, Any] 逐项对到 mcp.tool 的
+        # 所有参数（title/description/icons/structured_output）上报类型错误。
         return mcp.tool(
             name=tool_name,
             annotations=annotations_for(tool_name),
-            **({"meta": meta} if meta else {}),
+            meta=meta or None,
         )(func)
 
     return decorate
@@ -143,7 +145,15 @@ def _safe_call(
     *args: Any,
     audit: bool = False,
     **kwargs: Any,
-) -> dict[str, Any]:
+) -> Any:
+    """调用实现函数并把异常投影成结构化错误。
+
+    返回 `Any` 而非 `dict[str, Any]`：成功路径返回实现自己的结构（可能是
+    声明了 outputSchema 的 TypedDict），失败路径返回错误信封，两者不是同一
+    类型。返回类型契约由各工具函数的 `-> XxxResult` 声明承担，pyrefly 据此
+    生成 outputSchema 校验；这里若标 `dict[str, Any]`，每个声明了 TypedDict
+    返回类型的工具都会报 bad-return。
+    """
     try:
         result = func(*args, **kwargs)
     except Exception as exc:

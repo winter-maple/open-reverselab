@@ -432,7 +432,15 @@ def annotations_for(name: str) -> Any:
     """
     from mcp.types import ToolAnnotations
 
-    return ToolAnnotations(**annotation_flags(name))
+    # 逐字段构造：**annotation_flags() 展开会让 pyrefly 把 dict[str, bool]
+    # 对到 ToolAnnotations 的每个参数上（含 title/icons），报 5 个类型错误。
+    flags = annotation_flags(name)
+    return ToolAnnotations(
+        readOnlyHint=flags["readOnlyHint"],
+        destructiveHint=flags["destructiveHint"],
+        idempotentHint=flags["idempotentHint"],
+        openWorldHint=flags["openWorldHint"],
+    )
 
 
 def effect_flags(name: str) -> frozenset[str]:
