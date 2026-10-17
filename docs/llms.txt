@@ -1,6 +1,6 @@
 # ReverseLab — Open-Source Reverse Engineering Lab & MCP Tool Ecosystem
 
-> 191-article knowledge base, 100+ MCP automation tools for reverse engineering.
+> 193-article knowledge base, 100+ MCP automation tools for reverse engineering.
 > Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.
 
 ## Quick Links
@@ -364,7 +364,7 @@
 - [Self-Referencing Signature Embedding and One-Shot Iterative Convergence](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/07-self-referencing-signature-convergence/)
   Advanced attacker-oriented license mechanism: self-referencing signature embedding (a key slice is recomputed by the program at cold start from the key itself). No signature recovery needed — exploit
 
-## General — 跨领域逆向工程 (18 articles)
+## General — 跨领域逆向工程 (20 articles)
 
 - [Linux Kernel Page-Cache Write Family: Copy Fail / Dirty Frag / Fragnesia](https://ling71671.github.io/open-reverselab/kb/general/01-kernel/01-page-cache-write-family/)
   In-depth analysis of 4 Linux kernel LPE vulnerabilities leveraging splice/vmsplice zero-copy page-cache write primitives: Copy Fail, Dirty Frag (ESP/RxRPC), and Fragnesia, covering root causes, exploi
@@ -376,6 +376,8 @@
   Exploits missing vet_description hook in cifs.spnego to forge request-key descriptions, luring cifs.upcall with root privilege into attacker's namespace, then injecting sudoers via malicious NSS modul
 - [RDS zcopy Double-Free + io_uring Dangling struct page: PinTheft Kernel LPE](https://ling71671.github.io/open-reverselab/kb/general/01-kernel/05-pintheft-io-uring-page-cache/)
   Chains RDS zerocopy error-path double-free with io_uring dangling struct page* to steal FOLL_PIN refcount, free and reclaim pages for a SUID binary, then poison page cache with SHELL_ELF for kernel LP
+- [Electron ASAR Unpacking and Inter-Process IPC Boundary Reverse Engineering](https://ling71671.github.io/open-reverselab/kb/general/applications/01-electron-asar-ipc/)
+  Dissect Electron application ASAR archive format, statically audit BrowserWindow security flags, contextBridge exposures, and ipcMain/ipcRenderer cross-process communication channels.
 - [Memory Searching and Modification](https://ling71671.github.io/open-reverselab/kb/general/cheating/01-memory-hacking/)
   Four-layer memory attack surface (External/Internal/Kernel/DMA): pointer chain resolution, SIMD pattern scanning, polymorphic data deobfuscation, ObRegisterCallbacks bypass, and PCILeech DMA physical
 - [Packet Interception and Modification](https://ling71671.github.io/open-reverselab/kb/general/cheating/02-packet-interception/)
@@ -394,6 +396,8 @@
   Four-layer methodology from black-box to white-box: XOR pattern auto-detection, Frida dynamic hooking, white-box AES lookup table detection, angr symbolic execution, and Z3 key recovery for custom cry
 - [PRNG Cracking: Recovering Internal State and Seed from Output](https://ling71671.github.io/open-reverselab/kb/general/crypto/03-prng-randomness-cracking/)
   Covers LCG parameter recovery, MT19937 624-output state cloning, V8 XorShift128+ cracking, Java Random seed brute-force, PHP mt_rand seed recovery, and ECDSA nonce reuse private key extraction with co
+- [Go Binary Fast Triage and Symbol Recovery Without Decompilation](https://ling71671.github.io/open-reverselab/kb/general/languages/01-go-binary-triage/)
+  Extract Go compiler versions, module dependencies, build flags, and function symbols by directly parsing embedded BuildInfo and .gopclntab tables, bypassing heavy decompiler overhead.
 - [First 30 Minutes Sample Triage Checklist](https://ling71671.github.io/open-reverselab/kb/general/methodology/01-reverse-checklist-first-30-min/)
   Minute-by-minute structured sample triage: hash and file type confirmation, packer/obfuscation detection, section and import analysis, entry/Main function location, crypto/network/anti-debug key funct
 - [Signal-Based Tool Selection Decision Tree](https://ling71671.github.io/open-reverselab/kb/general/methodology/02-toolchain-decision-tree/)
@@ -409,5 +413,5 @@
   In Notepad++ ≤v8.9.6, the commandLineInterpreter field in config.xml lacks whitelist validation. Attackers can poison the config via direct write, malicious .lnk, cloud sync poisoning, or social-engin
 
 ---
-Generated: 2026-10-12
-Total articles: 191
+Generated: 2026-10-17
+Total articles: 193
