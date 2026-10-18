@@ -41,11 +41,11 @@ kb/general/
     ├── languages/     语言运行时逆向（Go 等）
     ├── applications/  应用层逆向（Electron 等）
     ├── firmware/      固件与嵌入式（提取、文件系统、启动链）
+    ├── hardware/      硬件调试（UART/JTAG/Flash/glitching）
     └── ai-security/   LLM 攻击面（注入、越狱、工具滥用、RAG）
 ```
 
-hardware / radio 两个分类已登记在索引里（`status: planned`），
-正文待写；攻击图节点见 [`techniques/attack-network.md`](../../kb/general/techniques/attack-network.md)。
+radio 分类已登记在索引里（`status: planned`），正文待写；攻击图节点见 [`techniques/attack-network.md`](../../kb/general/techniques/attack-network.md)。
 
 ## 分析流程
 

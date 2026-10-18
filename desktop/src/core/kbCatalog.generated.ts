@@ -22,7 +22,7 @@ export interface KbCatalog {
 
 export const KB_CATALOG: KbCatalog = {
   "version": 1,
-  "total": 95,
+  "total": 96,
   "boards": {
     "ctf-website": [
       {
@@ -1404,6 +1404,24 @@ export const KB_CATALOG: KbCatalog = {
           "jailbreak"
         ],
         "docPath": "kb/general/techniques/ai-security/01-llm-attack-surface.md",
+        "priority": 8
+      },
+      {
+        "id": "01-debug-port-and-flash-access",
+        "board": "general",
+        "category": "hardware",
+        "title": "硬件调试口定位与 Flash 读取",
+        "titleEn": "Locating Debug Ports and Reading Flash",
+        "summary": "从一块未知 PCB 到拿到固件：识别 UART/JTAG/SWD 调试口、确定引脚定义与波特率、 用 openocd 连接、读取 SPI/NOR/NAND Flash、以及 chip-off 与 fault injection 的 适用边界。核心是先用无创手段（UART 日志）确认信息量，再决定是否动硬件。",
+        "signals": [
+          "jtag",
+          "swd",
+          "uart",
+          "spi",
+          "i2c",
+          "gpio"
+        ],
+        "docPath": "kb/general/techniques/hardware/01-debug-port-and-flash-access.md",
         "priority": 8
       },
       {
