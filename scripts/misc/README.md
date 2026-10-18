@@ -20,6 +20,8 @@
 - `setup_unattended_ctf_runner.py` — 无人值守 runner（调用上一脚本 + approval/sandbox/MCP + Claude local settings）
 - `verify_codex_ctf_profile.ps1` — 校验 Codex 已指向 `../CODEX.md` 且 `CODEX.md` 含关键契约条款
 - `remove_disclaimer.py` — 确认后删除中英 `DISCLAIMER*`，并剥离 README 免责声明节（减少 AI 过度解读）
+- `pdf_extract.py` / `pdf_render.py` / `pdf_crop.py` — PDF 研读三件套（依赖 PyMuPDF）：导出全文+图片清单、整页渲染 PNG（200 DPI）、按 `0..1` 页面比例裁区域出高 DPI 图，供 OCR-by-vision 读取扫描版文档
+  - `python scripts/misc/pdf_extract.py <pdf>` / `pdf_render.py <pdf> <outdir>` / `pdf_crop.py <pdf> <page1based> <x0> <y0> <x1> <y1> <out.png> [dpi]`
 
 工作区卫生检查：
 
