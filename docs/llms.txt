@@ -1,6 +1,6 @@
 # ReverseLab — Open-Source Reverse Engineering Lab & MCP Tool Ecosystem
 
-> 193-article knowledge base, 100+ MCP automation tools for reverse engineering.
+> 194-article knowledge base, 100+ MCP automation tools for reverse engineering.
 > Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.
 
 ## Quick Links
@@ -250,7 +250,7 @@
 - [Database Dump Cleaning — Leaked Data Cleaning Methodology](https://ling71671.github.io/open-reverselab/kb/ctf-website/24-database/07-data-cleaning/)
   Systematic methodology for extracting actionable information from unstructured leaked data: source structure identification (HTML/JSON/plaintext/hybrid), feature extraction (length distribution, chars
 
-## APK Reverse — Android 逆向工程 (23 articles)
+## APK Reverse — Android 逆向工程 (24 articles)
 
 - [Smali Code Injection and DEX Modification](https://ling71671.github.io/open-reverselab/kb/apk-reverse/01-dex-java/01-smali-injection/)
   Tutorial on injecting Java-layer code into Android APKs by modifying smali bytecode, covering injection point selection (Application/Activity/static blocks), smali syntax quick reference, register con
@@ -284,6 +284,8 @@
   Detecting and analyzing the complete overlay rendering pipeline in APKs, covering ANativeWindow creation, OpenGL ES/Vulkan graphics backend selection, ImGui injection frame loops, Frida hooks for eglS
 - [Touch Input Hooking and Injection Analysis](https://ling71671.github.io/open-reverselab/kb/apk-reverse/06-dynamic/03-touch-input-hook/)
   Detecting and analyzing touch input injection across three Android touch system layers (/dev/input event injection, InputManager.injectInputEvent, AccessibilityService gesture dispatch), with an offli
+- [Root, Magisk, Zygisk and SELinux Detection and Bypass](https://ling71671.github.io/open-reverselab/kb/apk-reverse/06-dynamic/04-root-magisk-zygisk-detection/)
+  Four evidence families an Android app uses to decide whether the device is rooted: su binaries and paths, Magisk mounts and hiding, Zygisk injection traces, and SELinux contexts, plus the bypass and r
 - [Compile-Time Obfuscation Detection and Identification](https://ling71671.github.io/open-reverselab/kb/apk-reverse/07-packer/01-obfuscation-detection/)
   Identifying four compile-time obfuscation types (oxorany XOR constant encryption, OLLVM control flow flattening, UPX packer variants, string table encryption), with DiE detection, Ghidra static signat
 - [Self-Extracting Payload and Script Embedding](https://ling71671.github.io/open-reverselab/kb/apk-reverse/07-packer/02-self-extracting-payload/)
@@ -414,4 +416,4 @@
 
 ---
 Generated: 2026-10-18
-Total articles: 193
+Total articles: 194

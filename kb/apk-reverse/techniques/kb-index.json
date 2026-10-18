@@ -240,6 +240,35 @@
       "signals": ["signature check", "getPackageInfo", "SigningInfo", "MessageDigest", "classes.dex hash", "Play Integrity", "installer package", "APK signature", "integrity check", "repack"],
       "files": ["08-patch-repack/02-signature-integrity-bypass.md"],
       "priority": 8
+    },
+    {
+      "id": "root-detection-bypass",
+      "signals": [
+        "root detection",
+        "magisk",
+        "zygisk",
+        "selinux",
+        "su binary",
+        "safetynet",
+        "play integrity",
+        "denylist",
+        "mount detection",
+        "proc mounts",
+        "build tags",
+        "test-keys",
+        "ro.debuggable",
+        "detectRoot",
+        "RootBeer",
+        "isDeviceRooted",
+        "root detection bypass",
+        "Magisk hide",
+        "SELinux permissive",
+        "mount namespace",
+        "su path enumeration",
+        "anti-tamper"
+      ],
+      "files": ["06-dynamic/04-root-magisk-zygisk-detection.md"],
+      "priority": 10
     }
   ]
 }

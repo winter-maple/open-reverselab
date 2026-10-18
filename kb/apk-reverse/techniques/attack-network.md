@@ -50,6 +50,10 @@ graph TD
     TOUCH_INPUT["Touch Input<br/>06-dynamic"]
     FRIDA_SPAWN["Frida Spawn<br/>06-dynamic"]
     FRIDA_ATTACH["Frida Attach<br/>06-dynamic"]
+    ROOT_DETECT["Root/Magisk/Zygisk<br/>06-dynamic"]
+    SELINUX_CHK["SELinux Check<br/>06-dynamic"]
+    PROP_CHK["Build Props<br/>06-dynamic"]
+    MOUNT_CHK["Mount Table<br/>06-dynamic"]
 
     %% === Layer 6: Obfuscation / Packer ===
     PACKER_APK["Packer Detection<br/>07-packer"]
@@ -133,6 +137,13 @@ graph TD
     FRIDA_ATTACH -->|Java.perform| MEM_RW
     FRIDA_APK -->|ANativeWindow| OVERLAY_RENDER
     FRIDA_APK -->|dispatchTouchEvent| TOUCH_INPUT
+
+    ROOT_DETECT --> SELINUX_CHK
+    ROOT_DETECT --> PROP_CHK
+    ROOT_DETECT --> MOUNT_CHK
+    FRIDA_APK -->|hook File.exists / Runtime.exec| ROOT_DETECT
+    FRIDA_APK -->|hook SystemProperties.get| PROP_CHK
+    FRIDA_APK -->|hook openat / read| MOUNT_CHK
 
     %% --- Edges: Dynamic → Crypto/Network ---
     FRIDA_APK -->|Cipher.doFinal hook| ENC_PATTERN
@@ -323,8 +334,10 @@ AndroidManifest → exported provider → data leak → CVE
 4. 有 OkHttp/Retrofit? → Network 路径 → protocol reverse
 5. 有 libil2cpp/libUE4? → Native 路径 → offset discovery
 6. 有多 dex / ClassLoader / 加固? → Packer 路径 → switch to Frida spawn
-7. 目标是 patch? → 从 Smali 入口 → Inject → Repack → Sign
-8. 目标只是分析? → 从任意分叉进入 → Decrypted Data → Report
+7. 启动即闪退 / 环境判定? → Root 检测路径 → 先观察 File.exists/Runtime.exec/
+   SystemProperties/openat，再按证据类型选绕过层（Java hook / Zygisk / DenyList）
+8. 目标是 patch? → 从 Smali 入口 → Inject → Repack → Sign
+9. 目标只是分析? → 从任意分叉进入 → Decrypted Data → Report
 
 不要线性思考 "APK→jadx→report"
 而要网状思考 "APK → jadx → crypto → Frida → dump → re-analyze → patch → repack"
