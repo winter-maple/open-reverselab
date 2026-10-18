@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Run every gate CI enforces, locally and in the same order.
+
+CI splits the checks across three workflows. Two of them have failed on
+commits whose `public-release-check` was green:
+
+  - the site build (Deploy to GitHub Pages / Cloudflare Pages) catches
+    Vue template errors in Markdown, e.g. a bare `<id>` in prose;
+  - "LLM docs freshness" catches a KB edit that did not regenerate
+    docs/llms-full.txt.
+
+This script runs them all before a push so neither is discovered after the
+fact. It is a convenience wrapper, not a replacement for CI — CI still runs
+on a clean checkout.
+
+Usage:
+    python scripts/misc/prepush_check.py
+    python scripts/misc/prepush_check.py --skip-site     # skip the slow build
+    python scripts/misc/prepush_check.py --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SITE = ROOT / "site"
+
+
+def _resolve(cmd: list[str]) -> list[str]:
+    """Make the command launchable on Windows.
+
+    `npx` on Windows is `npx.cmd`, which subprocess does not find without a
+    shell. shutil.which() applies PATHEXT, so resolving the first element
+    through it is enough — and it keeps shell=False (no quoting surprises).
+    """
+    exe = shutil.which(cmd[0])
+    if exe:
+        return [exe, *cmd[1:]]
+    return cmd
+
+
+def _run(name: str, cmd: list[str], cwd: Path = ROOT, timeout: int = 600) -> dict:
+    started = time.monotonic()
+    resolved = _resolve(cmd)
+    try:
+        proc = subprocess.run(
+            resolved,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+        code = proc.returncode
+        output = (proc.stdout or "") + (proc.stderr or "")
+    except FileNotFoundError:
+        code = 127
+        output = f"command not found: {cmd[0]}"
+    except subprocess.TimeoutExpired:
+        code = 124
+        output = f"timed out after {timeout}s"
+    return {
+        "name": name,
+        "cmd": " ".join(cmd),
+        "code": code,
+        "seconds": round(time.monotonic() - started, 1),
+        "output": output,
+    }
+
+
+def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
+    py = sys.executable
+    checks: list[tuple[str, list[str], Path, int]] = [
+        ("public release", [py, "scripts/misc/public_release_check.py"], ROOT, 300),
+        ("kb doc audit", [py, "scripts/misc/kb_doc_audit.py"], ROOT, 300),
+        ("seo audit", [py, "scripts/misc/seo_audit.py"], ROOT, 300),
+        ("llms freshness", [py, "scripts/misc/generate_llms_txt.py", "--check"], ROOT, 300),
+        (
+            "desktop catalog",
+            [py, "scripts/misc/gen_desktop_kb_catalog.py", "--check"],
+            ROOT,
+            300,
+        ),
+        ("ruff", [py, "-m", "ruff", "check", "."], ROOT, 300),
+        ("pytest", [py, "-m", "pytest", "-q"], ROOT, 900),
+    ]
+    if not skip_site:
+        checks.append(
+            (
+                "site build",
+                ["npx", "vitepress", "build", "."],
+                SITE,
+                900,
+            )
+        )
+    return checks
+
+
+def _summarise(result: dict) -> str:
+    """Last meaningful line, so a failure is actionable without the full log."""
+    lines = [ln.strip() for ln in result["output"].splitlines() if ln.strip()]
+    for line in reversed(lines):
+        if any(
+            marker in line
+            for marker in ("error", "Error", "FAIL", "failed", "FAILED", "mismatch", "STALE")
+        ):
+            return line[:200]
+    return lines[-1][:200] if lines else ""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--skip-site",
+        action="store_true",
+        help="skip the VitePress build (slow, needs site/node_modules)",
+    )
+    parser.add_argument("--json", action="store_true", help="emit machine-readable results")
+    args = parser.parse_args()
+
+    if not args.skip_site and not (SITE / "node_modules").is_dir():
+        print(
+            f"note: {SITE / 'node_modules'} missing — site build skipped. "
+            "Run `npm ci` in site/ to enable it.",
+            file=sys.stderr,
+        )
+        args.skip_site = True
+
+    checks = build_checks(args.skip_site)
+    results: list[dict] = []
+    failures = 0
+
+    for name, cmd, cwd, timeout in checks:
+        if shutil.which(cmd[0]) is None and not Path(cmd[0]).exists():
+            results.append(
+                {"name": name, "cmd": " ".join(cmd), "code": 127,
+                 "seconds": 0.0, "output": f"missing executable: {cmd[0]}"}
+            )
+            failures += 1
+            print(f"[SKIP] {name}: {cmd[0]} not found")
+            continue
+        result = _run(name, cmd, cwd, timeout)
+        results.append(result)
+        if result["code"] == 0:
+            print(f"[ OK ] {name} ({result['seconds']}s)")
+        else:
+            failures += 1
+            detail = _summarise(result)
+            print(f"[FAIL] {name} ({result['seconds']}s) exit={result['code']}")
+            if detail:
+                print(f"       {detail}")
+
+    if args.json:
+        print(json.dumps({"failures": failures, "results": results}, ensure_ascii=False, indent=2))
+    else:
+        print()
+        print("PASS" if failures == 0 else f"FAILED ({failures} gate(s))")
+    return 0 if failures == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
