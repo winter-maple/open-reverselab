@@ -105,6 +105,8 @@
   Three-layer authorization bypass analysis for LiteLLM: layer 1 - /key/generate does not verify allowed_routes match user role, enabling low-privilege users to generate wildcard keys; layer 2 - route a
 - [NGINX rewrite Module: set Buffer Length Mismatch Heap Overflow (CVE-2026-42945)](https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/06-nginx-rewrite-heapoverflow/)
   NGINX rewrite module vulnerability analysis where rewrite changes URI to an internal path with ? triggering escape state, and set directive allocates heap buffer by original capture length but copies
+- [Valkey RESP Protocol Pre-Auth Assertion Failure DoS (CVE-2026-27623)](https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/07-valkey-resp-dos/)
+  Valkey 9.0.0-9.0.2 contains a RESP protocol state machine flaw where reqtype is not cleared after consuming an empty multibulk request. Subsequent PING is misinterpreted as multibulk, triggering an as
 - [CVE Correlation Graph](https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/cve-correlation-graph/)
   CVE correlation graph methodology, upgrading CTF version-fingerprint-to-CVE mapping from single-point queries to relationship graph analysis. Covers four data sources (NVD/EPSS/KEV/GitHub Advisory), e
 - [CVE Workflow For World-Class Web CTF](https://ling71671.github.io/open-reverselab/kb/ctf-website/09-cve/cve-workflow/)
@@ -127,8 +129,6 @@
   AWS Serverless/Lambda security attack guide covering Lambda Runtime API (port 9001) IAM credential and environment variable theft, Runtime API hijacking to poll subsequent invocations for event data t
 - [Terraform State and IaC Secret Exposure](https://ling71671.github.io/open-reverselab/kb/ctf-website/10-cloud/terraform-state-secrets/)
   Terraform State and IaC exposure card covering tfstate leak sources, remote backend configuration, sensitive outputs in state, cloud topology reconstruction, CI artifact leaks, plan-file parsing, and
-- [Valkey RESP Protocol Pre-Auth Assertion Failure DoS (CVE-2026-27623)](https://ling71671.github.io/open-reverselab/kb/ctf-website/11-dos/01-valkey-resp-dos/)
-  Valkey 9.0.0-9.0.2 contains a RESP protocol state machine flaw where reqtype is not cleared after consuming an empty multibulk request. Subsequent PING is misinterpreted as multibulk, triggering an as
 - [Dependency Confusion & Supply Chain Attacks](https://ling71671.github.io/open-reverselab/kb/ctf-website/11-supply-chain/dependency-confusion/)
   Covers internal package name enumeration, npm/PyPI registry poisoning, manifest-tarball mismatch, and typosquatting to execute malicious code in CI/CD pipelines and exfiltrate credentials.
 - [Payment Bypass — Advanced Payment Evasion Techniques](https://ling71671.github.io/open-reverselab/kb/ctf-website/12-payment/payment-bypass/)

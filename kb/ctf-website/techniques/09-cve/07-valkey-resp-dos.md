@@ -1,5 +1,5 @@
 ---
-id: "ctf-website/11-dos/01-valkey-resp-dos"
+id: "ctf-website/09-cve/07-valkey-resp-dos"
 title: "Valkey RESP 协议：预认证断言失败 DoS（CVE-2026-27623）"
 title_en: "Valkey RESP Protocol Pre-Auth Assertion Failure DoS (CVE-2026-27623)"
 summary: >
@@ -7,7 +7,7 @@ summary: >
 summary_en: >
   Valkey 9.0.0-9.0.2 contains a RESP protocol state machine flaw where reqtype is not cleared after consuming an empty multibulk request. Subsequent PING is misinterpreted as multibulk, triggering an assertion failure and process abort. Exploitable pre-authentication.
 board: "ctf-website"
-category: "11-dos"
+category: "09-cve"
 signals: ["Valkey", "RESP", "Redis", "预认证", "pre-auth", "DoS", "CVE-2026-27623", "断言失败", "assertion failure"]
 mcp_tools: ["http_probe", "run_ctf_tool", "kb_router"]
 keywords: ["Valkey DoS", "CVE-2026-27623", "RESP protocol", "pre-auth DoS", "Redis DoS", "assertion failure", "预认证拒绝服务"]
