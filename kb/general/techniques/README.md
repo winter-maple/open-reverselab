@@ -2,7 +2,7 @@
 
 跨平台逆向技术库。覆盖密码算法、协议、研究型对抗与方法论、Linux 内核漏洞。
 
-## 完整目录（9 类 / 22 篇）
+## 完整目录（10 类 / 23 篇）
 
 ### cheating — 游戏与对抗研究（6）
 
@@ -52,6 +52,10 @@
 ### ai-security — AI / LLM 安全（1）
 
 - [`ai-security/01-llm-attack-surface.md`](ai-security/01-llm-attack-surface.md) — LLM 应用攻击面：系统提示提取、直接/间接注入、越狱、工具滥用、RAG 投毒、模型提取
+
+### hardware — 硬件与嵌入式调试（1）
+
+- [`hardware/01-debug-port-and-flash-access.md`](hardware/01-debug-port-and-flash-access.md) — 硬件调试口定位与 Flash 读取：UART/JTAG/SWD、openocd、SPI/NAND、glitching 边界
 
 ## 文档质量基线
 
