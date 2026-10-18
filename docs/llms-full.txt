@@ -51992,7 +51992,7 @@ openssl s_client -connect target:8883 -showcerts </dev/null 2>/dev/null | \
 
 - 「匿名可访问」—— 必须有 CONNACK 0 + 实际收到消息
 - 「能控制设备」—— 必须有设备对 publish 的响应
-- 「topic 结构是 devices/<id>/...」—— 需要多个样本佐证
+- 「topic 结构是 `devices/<id>/...`」—— 需要多个样本佐证
 
 **未覆盖的**：
 
