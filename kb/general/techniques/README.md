@@ -2,7 +2,7 @@
 
 跨平台逆向技术库。覆盖密码算法、协议、研究型对抗与方法论、Linux 内核漏洞。
 
-## 完整目录（8 类 / 21 篇）
+## 完整目录（9 类 / 22 篇）
 
 ### cheating — 游戏与对抗研究（6）
 
@@ -48,6 +48,10 @@
 ### firmware — 固件与嵌入式（1）
 
 - [`firmware/01-firmware-extraction-analysis.md`](firmware/01-firmware-extraction-analysis.md) — 固件提取与文件系统分析：容器识别、squashfs/jffs2/ubifs 解包、U-Boot 与设备树、加密与签名边界
+
+### ai-security — AI / LLM 安全（1）
+
+- [`ai-security/01-llm-attack-surface.md`](ai-security/01-llm-attack-surface.md) — LLM 应用攻击面：系统提示提取、直接/间接注入、越狱、工具滥用、RAG 投毒、模型提取
 
 ## 文档质量基线
 

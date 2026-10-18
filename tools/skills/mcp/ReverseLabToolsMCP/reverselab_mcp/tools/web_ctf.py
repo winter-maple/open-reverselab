@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -130,6 +131,25 @@ SCORE_FILE = 3
 # 低于此长度视为无效信号：否则 query in signal 恒真，"" 会命中全库。
 MIN_QUERY_LEN = 2
 
+# 反向包含（query in signal）只在查询足够长时成立，否则 "rag" 会命中
+# "page cache poisoning" 里的子串。与 scripts/ctf-website/kb_router.py 的
+# MIN_REVERSE_SUBSTRING_LEN 保持一致。
+MIN_REVERSE_SUBSTRING_LEN = 5
+_WORD_RE = re.compile(r"[a-z0-9_]+")
+
+
+def _signal_matches(query_lower: str, sig_lower: str) -> bool:
+    """信号与查询的匹配规则，必须与 kb_router._signal_matches 一致。"""
+    if not sig_lower:
+        return False
+    if sig_lower in query_lower:
+        return True
+    if query_lower not in sig_lower:
+        return False
+    if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN:
+        return True
+    return query_lower in _WORD_RE.findall(sig_lower)
+
 
 def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
     """Search a single KB board's index.
@@ -171,8 +191,7 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
             # 空字符串 signal 会让 `sig in query` 恒真，把全库拉进来
             if not isinstance(sig, str) or not sig:
                 continue
-            sig_lower = sig.lower()
-            if sig_lower in query_lower or query_lower in sig_lower:
+            if _signal_matches(query_lower, sig.lower()):
                 score += SCORE_SIGNAL
         for f in entry.get("files") or []:
             if isinstance(f, str) and f and query_lower in f.lower():
