@@ -83,7 +83,7 @@ kb/                                180+ articles, 5 boards
 ├── apk-reverse/techniques/         8 categories,  24 articles — Android reverse
 ├── pe-reverse/techniques/         10 categories,  32 articles — Windows PE / binary
 ├── general/techniques/            11 categories,  24 articles — Crypto · Protocol · Cheat · Kernel · Languages · Firmware · Hardware · Radio · AI
-└── windows/techniques/             platform-specific PE / config topics
+└── windows/techniques/             4 articles — config injection · persistence · component abuse
 ```
 
 | Board | Trigger signals | MCP entry points |

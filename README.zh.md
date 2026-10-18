@@ -83,7 +83,7 @@ kb/                                180+ 篇文章，5 大板块
 ├── apk-reverse/techniques/         8 类  24 篇 —— Android 逆向
 ├── pe-reverse/techniques/         10 类  32 篇 —— Windows PE / 二进制
 ├── general/techniques/            11 类  24 篇 —— 密码学 · 协议 · 作弊 · 内核 · 语言 · 固件 · 硬件 · 射频 · AI
-└── windows/techniques/             Windows 平台专项
+└── windows/techniques/             4 篇 —— 配置注入 · 持久化 · 组件滥用
 ```
 
 | 板块 | 触发信号 | MCP 入口 |
