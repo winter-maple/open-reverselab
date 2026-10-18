@@ -30,9 +30,9 @@ signals:
 mcp_tools:
   - android_frida_run_script
   - android_frida_status
-  - debug_script
+  - make_x64dbg_breakpoint_script
   - workspace_write_text
-  - analysis_note
+  - triage_to_notes
 keywords:
   - "frida"
   - "in-process swap"
@@ -206,14 +206,14 @@ cfg.write_text(json.dumps(data, indent=2), encoding="utf-8")  # ② 写回
 - L3 日志：swap 行 + `ret=1`
 - L4 日志：`[flag] REGISTERED (0)`
 - L5：重启后标题栏试用标记消失 / 功能解锁 / 状态页显示已授权
-- 全部证据落盘 `exports/windows/`，配合 `analysis_note` 生成笔记
+- 全部证据落盘 `exports/windows/`，配合 `triage_to_notes` 生成笔记
 
 ## MCP 工具映射
 
 | 步骤 | 工具 |
 |---|---|
 | 编写/运行 Frida 脚本 | `android_frida_run_script`、`android_frida_status`（Windows 目标用 `tools/frida` 本地运行） |
-| 生成断点脚本辅助定位 | `debug_script`、`make_x64dbg_breakpoint_script` |
+| 生成断点脚本辅助定位 | `make_x64dbg_breakpoint_script` |
 | 证据落盘 | `workspace_write_text`、`analysis_note` |
 
 ## 下一跳
