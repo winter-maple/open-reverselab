@@ -125,3 +125,20 @@ def test_corrupt_line_does_not_break_loader(isolated_findings):
 
     assert len(rows) == 1
     assert rows[0]["id"] == "ok-1"
+
+
+def test_no_per_board_findings_dirs():
+    """findings 只有一个存储位置：kb/ai-findings/findings.jsonl。
+
+    board 是记录里的过滤字段，不是分片目录。板级 ai-findings 目录曾经
+    存在过但从未被任何脚本读写 —— 它们的 README 还教用户用 `--board`
+    命令，读起来像是每个板块独立存储。
+    """
+    root = Path(__file__).resolve().parents[1] / "kb"
+    stray = sorted(
+        p.relative_to(root).as_posix()
+        for p in root.glob("*/ai-findings")
+        if p.is_dir()
+    )
+    assert stray == [], f"per-board findings dirs are dead storage: {stray}"
+    assert (root / "ai-findings" / "findings.jsonl").is_file()
