@@ -1,6 +1,6 @@
 # ReverseLab — Open-Source Reverse Engineering Lab & MCP Tool Ecosystem
 
-> 199-article knowledge base, 100+ MCP automation tools for reverse engineering.
+> 202-article knowledge base, 100+ MCP automation tools for reverse engineering.
 > Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.
 
 ## Quick Links
@@ -419,11 +419,17 @@
 - [Wireless Protocol Capture and Decode: BLE, Sub-GHz, LoRa and NFC](https://ling71671.github.io/open-reverselab/kb/general/radio/01-wireless-protocol-capture-decode/)
   From an unknown wireless signal to readable protocol fields: band and modulation identification, hardware selection (SDR / BLE adapter / Proxmark), capture and demodulation, and practical paths for BL
 
-## Windows — 系统安全专项 (1 articles)
+## Windows — 系统安全专项 (4 articles)
 
+- [Browser Native Messaging: Host Manifests and Extension Bridges](https://ling71671.github.io/open-reverselab/kb/windows/browser-native-messaging/)
+  How browser extensions call local executables through Native Messaging: manifest locations and registration, and the resulting attack surface — host manifest replacement, extension ID impersonation, a
+- [Component Hijacking: COM, DLL Search Order and Unquoted Service Paths](https://ling71671.github.io/open-reverselab/kb/windows/component-hijack/)
+  Four Windows component-hijacking classes with detection and verification: COM CLSID hijack (HKCU overriding HKLM), DLL search-order hijack, unquoted service paths, and PATH directory precedence. Each
 - [Notepad++ config.xml Command Injection (CVE-2026-48778)](https://ling71671.github.io/open-reverselab/kb/windows/notepadpp-config-injection/)
   In Notepad++ ≤v8.9.6, the commandLineInterpreter field in config.xml lacks whitelist validation. Attackers can poison the config via direct write, malicious .lnk, cloud sync poisoning, or social-engin
+- [Windows Persistence: Registry, Services, Scheduled Tasks and WMI](https://ling71671.github.io/open-reverselab/kb/windows/persistence/)
+  Five Windows persistence mechanisms with their implementation, verification and detection points: Run/RunOnce registry keys, startup folders, service creation, scheduled tasks, and WMI event subscript
 
 ---
 Generated: 2026-10-18
-Total articles: 199
+Total articles: 202
