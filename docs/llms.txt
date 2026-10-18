@@ -366,16 +366,6 @@
 
 ## General — 跨领域逆向工程 (20 articles)
 
-- [Linux Kernel Page-Cache Write Family: Copy Fail / Dirty Frag / Fragnesia](https://ling71671.github.io/open-reverselab/kb/general/01-kernel/01-page-cache-write-family/)
-  In-depth analysis of 4 Linux kernel LPE vulnerabilities leveraging splice/vmsplice zero-copy page-cache write primitives: Copy Fail, Dirty Frag (ESP/RxRPC), and Fragnesia, covering root causes, exploi
-- [Slab Cross-Cache Free: KFENCE Exact Size Report Frees SKB Head into Wrong Cache](https://ling71671.github.io/open-reverselab/kb/general/01-kernel/02-slab-cross-cache/)
-  Examines how KFENCE kfence_ksize returning exact size breaks skb_kfree_head heuristic routing, causing kmalloc-1k objects to be freed into skb_small_head_cache via BPF_PROG_TEST_RUN, producing repeata
-- [Kernel FD Theft: mm-NULL ptrace Check Bypass](https://ling71671.github.io/open-reverselab/kb/general/01-kernel/03-mm-null-ptrace-bypass/)
-  Exploits the mm-NULL window between exit_mm and exit_files in do_exit() to bypass pidfd_getfd ptrace checks, copying sensitive file descriptors from exiting SUID processes to steal /etc/shadow and SSH
-- [CIFSwitch: cifs.spnego Identity Confusion to Root NSS Loading](https://ling71671.github.io/open-reverselab/kb/general/01-kernel/04-cifswitch-nss-privesc/)
-  Exploits missing vet_description hook in cifs.spnego to forge request-key descriptions, luring cifs.upcall with root privilege into attacker's namespace, then injecting sudoers via malicious NSS modul
-- [RDS zcopy Double-Free + io_uring Dangling struct page: PinTheft Kernel LPE](https://ling71671.github.io/open-reverselab/kb/general/01-kernel/05-pintheft-io-uring-page-cache/)
-  Chains RDS zerocopy error-path double-free with io_uring dangling struct page* to steal FOLL_PIN refcount, free and reclaim pages for a SUID binary, then poison page cache with SHELL_ELF for kernel LP
 - [Electron ASAR Unpacking and Inter-Process IPC Boundary Reverse Engineering](https://ling71671.github.io/open-reverselab/kb/general/applications/01-electron-asar-ipc/)
   Dissect Electron application ASAR archive format, statically audit BrowserWindow security flags, contextBridge exposures, and ipcMain/ipcRenderer cross-process communication channels.
 - [Memory Searching and Modification](https://ling71671.github.io/open-reverselab/kb/general/cheating/01-memory-hacking/)
@@ -396,6 +386,16 @@
   Four-layer methodology from black-box to white-box: XOR pattern auto-detection, Frida dynamic hooking, white-box AES lookup table detection, angr symbolic execution, and Z3 key recovery for custom cry
 - [PRNG Cracking: Recovering Internal State and Seed from Output](https://ling71671.github.io/open-reverselab/kb/general/crypto/03-prng-randomness-cracking/)
   Covers LCG parameter recovery, MT19937 624-output state cloning, V8 XorShift128+ cracking, Java Random seed brute-force, PHP mt_rand seed recovery, and ECDSA nonce reuse private key extraction with co
+- [Linux Kernel Page-Cache Write Family: Copy Fail / Dirty Frag / Fragnesia](https://ling71671.github.io/open-reverselab/kb/general/kernel/01-page-cache-write-family/)
+  In-depth analysis of 4 Linux kernel LPE vulnerabilities leveraging splice/vmsplice zero-copy page-cache write primitives: Copy Fail, Dirty Frag (ESP/RxRPC), and Fragnesia, covering root causes, exploi
+- [Slab Cross-Cache Free: KFENCE Exact Size Report Frees SKB Head into Wrong Cache](https://ling71671.github.io/open-reverselab/kb/general/kernel/02-slab-cross-cache/)
+  Examines how KFENCE kfence_ksize returning exact size breaks skb_kfree_head heuristic routing, causing kmalloc-1k objects to be freed into skb_small_head_cache via BPF_PROG_TEST_RUN, producing repeata
+- [Kernel FD Theft: mm-NULL ptrace Check Bypass](https://ling71671.github.io/open-reverselab/kb/general/kernel/03-mm-null-ptrace-bypass/)
+  Exploits the mm-NULL window between exit_mm and exit_files in do_exit() to bypass pidfd_getfd ptrace checks, copying sensitive file descriptors from exiting SUID processes to steal /etc/shadow and SSH
+- [CIFSwitch: cifs.spnego Identity Confusion to Root NSS Loading](https://ling71671.github.io/open-reverselab/kb/general/kernel/04-cifswitch-nss-privesc/)
+  Exploits missing vet_description hook in cifs.spnego to forge request-key descriptions, luring cifs.upcall with root privilege into attacker's namespace, then injecting sudoers via malicious NSS modul
+- [RDS zcopy Double-Free + io_uring Dangling struct page: PinTheft Kernel LPE](https://ling71671.github.io/open-reverselab/kb/general/kernel/05-pintheft-io-uring-page-cache/)
+  Chains RDS zerocopy error-path double-free with io_uring dangling struct page* to steal FOLL_PIN refcount, free and reclaim pages for a SUID binary, then poison page cache with SHELL_ELF for kernel LP
 - [Go Binary Fast Triage and Symbol Recovery Without Decompilation](https://ling71671.github.io/open-reverselab/kb/general/languages/01-go-binary-triage/)
   Extract Go compiler versions, module dependencies, build flags, and function symbols by directly parsing embedded BuildInfo and .gopclntab tables, bypassing heavy decompiler overhead.
 - [First 30 Minutes Sample Triage Checklist](https://ling71671.github.io/open-reverselab/kb/general/methodology/01-reverse-checklist-first-30-min/)

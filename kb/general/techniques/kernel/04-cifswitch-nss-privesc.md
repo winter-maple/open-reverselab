@@ -1,5 +1,5 @@
 ---
-id: "general/01-kernel/04-cifswitch-nss-privesc"
+id: "general/kernel/04-cifswitch-nss-privesc"
 title: "CIFSwitch：cifs.spnego 身份混淆 → root 权限 NSS 加载"
 title_en: "CIFSwitch: cifs.spnego Identity Confusion to Root NSS Loading"
 summary: >
@@ -7,7 +7,7 @@ summary: >
 summary_en: >
   Exploits missing vet_description hook in cifs.spnego to forge request-key descriptions, luring cifs.upcall with root privilege into attacker's namespace, then injecting sudoers via malicious NSS module for privilege escalation.
 board: "general"
-category: "01-kernel"
+category: "kernel"
 signals:
   - "cifs.spnego"
   - "request-key"
