@@ -37,7 +37,9 @@ kb/general/
     ├── cheating/      游戏作弊与反作弊对抗
     ├── crypto/        密码学攻击
     ├── methodology/   逆向方法论
-    └── protocol/      协议逆向
+    ├── protocol/      协议逆向
+    ├── languages/     语言运行时逆向（Go 等）
+    └── applications/  应用层逆向（Electron 等）
 ```
 
 firmware / hardware / radio / ai-security 等新分类直接在 `techniques/` 下新增子目录。

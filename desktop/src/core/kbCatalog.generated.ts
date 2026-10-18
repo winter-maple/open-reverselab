@@ -1119,96 +1119,6 @@ export const KB_CATALOG: KbCatalog = {
         "priority": 10
       },
       {
-        "id": "01-page-cache-write-family",
-        "board": "general",
-        "category": "01-kernel",
-        "title": "Linux 内核 Page-Cache 写入家族：Copy Fail / Dirty Frag / Fragnesia",
-        "titleEn": "Linux Kernel Page-Cache Write Family: Copy Fail / Dirty Frag / Fragnesia",
-        "summary": "深度分析 4 个基于 splice/vmsplice 零拷贝的 Linux 内核提权漏洞：Copy Fail、Dirty Frag (ESP/RxRPC) 和 Fragnesia，覆盖根因、利用链与受影响发行版对比。",
-        "signals": [
-          "page cache poisoning",
-          "splice zero-copy",
-          "in-place decrypt",
-          "kernel privilege escalation",
-          "CVE-2026-31431",
-          "CVE-2026-43284"
-        ],
-        "docPath": "kb/general/techniques/01-kernel/01-page-cache-write-family.md",
-        "priority": 9
-      },
-      {
-        "id": "02-slab-cross-cache",
-        "board": "general",
-        "category": "01-kernel",
-        "title": "Slab 跨缓存释放：KFENCE 精确大小报告导致 SKB head 释放到错误缓存",
-        "titleEn": "Slab Cross-Cache Free: KFENCE Exact Size Report Frees SKB Head into Wrong Cache",
-        "summary": "分析 KFENCE 的 kfence_ksize 返回精确大小如何破坏 skb_kfree_head 启发式路由，触发 kmalloc-1k 对象被释放到 skb_small_head_cache，通过 BPF_PROG_TEST_RUN 稳定复现 SLUB 损坏。",
-        "signals": [
-          "slab cross-cache",
-          "KFENCE",
-          "skb_small_head_cache",
-          "SLUB corruption",
-          "BPF_PROG_TEST_RUN",
-          "kfence_ksize"
-        ],
-        "docPath": "kb/general/techniques/01-kernel/02-slab-cross-cache.md",
-        "priority": 9
-      },
-      {
-        "id": "03-mm-null-ptrace-bypass",
-        "board": "general",
-        "category": "01-kernel",
-        "title": "内核 FD Theft：mm-NULL ptrace check bypass",
-        "titleEn": "Kernel FD Theft: mm-NULL ptrace Check Bypass",
-        "summary": "分析 do_exit() 中 exit_mm 与 exit_files 之间的 mm-NULL 窗口，利用 pidfd_getfd 在 ptrace 检查被绕过时复制已退出进程的敏感 fd，实现 /etc/shadow 和 SSH host key 的窃取。",
-        "signals": [
-          "fd theft",
-          "ptrace bypass",
-          "pidfd_getfd",
-          "mm-NULL window",
-          "dumpable check",
-          "SUID"
-        ],
-        "docPath": "kb/general/techniques/01-kernel/03-mm-null-ptrace-bypass.md",
-        "priority": 9
-      },
-      {
-        "id": "04-cifswitch-nss-privesc",
-        "board": "general",
-        "category": "01-kernel",
-        "title": "CIFSwitch：cifs.spnego 身份混淆 → root 权限 NSS 加载",
-        "titleEn": "CIFSwitch: cifs.spnego Identity Confusion to Root NSS Loading",
-        "summary": "利用 cifs.spnego 缺少 vet_description 钩子，伪造 request-key description 诱导 cifs.upcall 以 root 权限进入攻击者 namespace，通过恶意 NSS 模块注入 sudoers 实现提权。",
-        "signals": [
-          "cifs.spnego",
-          "request-key",
-          "NSS module injection",
-          "vet_description missing",
-          "namespace abuse",
-          "cifs.upcall"
-        ],
-        "docPath": "kb/general/techniques/01-kernel/04-cifswitch-nss-privesc.md",
-        "priority": 9
-      },
-      {
-        "id": "05-pintheft-io-uring-page-cache",
-        "board": "general",
-        "category": "01-kernel",
-        "title": "RDS zcopy double-free + io_uring dangling struct page*：PinTheft 内核 LPE",
-        "titleEn": "RDS zcopy Double-Free + io_uring Dangling struct page: PinTheft Kernel LPE",
-        "summary": "组合 RDS zerocopy 错误路径多释放与 io_uring 的 dangling struct page*，通过偷取 FOLL_PIN 1024 引用、释放页面并让 SUID binary 重占，实现页缓存污染写入 SHELL_ELF 提权。",
-        "signals": [
-          "RDS zerocopy",
-          "io_uring",
-          "page cache poisoning",
-          "double-free",
-          "FOLL_PIN",
-          "dangling pointer"
-        ],
-        "docPath": "kb/general/techniques/01-kernel/05-pintheft-io-uring-page-cache.md",
-        "priority": 9
-      },
-      {
         "id": "01-memory-hacking",
         "board": "general",
         "category": "cheating",
@@ -1314,6 +1224,96 @@ export const KB_CATALOG: KbCatalog = {
           "ObRegisterCallbacks"
         ],
         "docPath": "kb/general/techniques/cheating/06-anti-cheat-detection-mechanisms.md",
+        "priority": 9
+      },
+      {
+        "id": "01-page-cache-write-family",
+        "board": "general",
+        "category": "kernel",
+        "title": "Linux 内核 Page-Cache 写入家族：Copy Fail / Dirty Frag / Fragnesia",
+        "titleEn": "Linux Kernel Page-Cache Write Family: Copy Fail / Dirty Frag / Fragnesia",
+        "summary": "深度分析 4 个基于 splice/vmsplice 零拷贝的 Linux 内核提权漏洞：Copy Fail、Dirty Frag (ESP/RxRPC) 和 Fragnesia，覆盖根因、利用链与受影响发行版对比。",
+        "signals": [
+          "page cache poisoning",
+          "splice zero-copy",
+          "in-place decrypt",
+          "kernel privilege escalation",
+          "CVE-2026-31431",
+          "CVE-2026-43284"
+        ],
+        "docPath": "kb/general/techniques/kernel/01-page-cache-write-family.md",
+        "priority": 9
+      },
+      {
+        "id": "02-slab-cross-cache",
+        "board": "general",
+        "category": "kernel",
+        "title": "Slab 跨缓存释放：KFENCE 精确大小报告导致 SKB head 释放到错误缓存",
+        "titleEn": "Slab Cross-Cache Free: KFENCE Exact Size Report Frees SKB Head into Wrong Cache",
+        "summary": "分析 KFENCE 的 kfence_ksize 返回精确大小如何破坏 skb_kfree_head 启发式路由，触发 kmalloc-1k 对象被释放到 skb_small_head_cache，通过 BPF_PROG_TEST_RUN 稳定复现 SLUB 损坏。",
+        "signals": [
+          "slab cross-cache",
+          "KFENCE",
+          "skb_small_head_cache",
+          "SLUB corruption",
+          "BPF_PROG_TEST_RUN",
+          "kfence_ksize"
+        ],
+        "docPath": "kb/general/techniques/kernel/02-slab-cross-cache.md",
+        "priority": 9
+      },
+      {
+        "id": "03-mm-null-ptrace-bypass",
+        "board": "general",
+        "category": "kernel",
+        "title": "内核 FD Theft：mm-NULL ptrace check bypass",
+        "titleEn": "Kernel FD Theft: mm-NULL ptrace Check Bypass",
+        "summary": "分析 do_exit() 中 exit_mm 与 exit_files 之间的 mm-NULL 窗口，利用 pidfd_getfd 在 ptrace 检查被绕过时复制已退出进程的敏感 fd，实现 /etc/shadow 和 SSH host key 的窃取。",
+        "signals": [
+          "fd theft",
+          "ptrace bypass",
+          "pidfd_getfd",
+          "mm-NULL window",
+          "dumpable check",
+          "SUID"
+        ],
+        "docPath": "kb/general/techniques/kernel/03-mm-null-ptrace-bypass.md",
+        "priority": 9
+      },
+      {
+        "id": "04-cifswitch-nss-privesc",
+        "board": "general",
+        "category": "kernel",
+        "title": "CIFSwitch：cifs.spnego 身份混淆 → root 权限 NSS 加载",
+        "titleEn": "CIFSwitch: cifs.spnego Identity Confusion to Root NSS Loading",
+        "summary": "利用 cifs.spnego 缺少 vet_description 钩子，伪造 request-key description 诱导 cifs.upcall 以 root 权限进入攻击者 namespace，通过恶意 NSS 模块注入 sudoers 实现提权。",
+        "signals": [
+          "cifs.spnego",
+          "request-key",
+          "NSS module injection",
+          "vet_description missing",
+          "namespace abuse",
+          "cifs.upcall"
+        ],
+        "docPath": "kb/general/techniques/kernel/04-cifswitch-nss-privesc.md",
+        "priority": 9
+      },
+      {
+        "id": "05-pintheft-io-uring-page-cache",
+        "board": "general",
+        "category": "kernel",
+        "title": "RDS zcopy double-free + io_uring dangling struct page*：PinTheft 内核 LPE",
+        "titleEn": "RDS zcopy Double-Free + io_uring Dangling struct page: PinTheft Kernel LPE",
+        "summary": "组合 RDS zerocopy 错误路径多释放与 io_uring 的 dangling struct page*，通过偷取 FOLL_PIN 1024 引用、释放页面并让 SUID binary 重占，实现页缓存污染写入 SHELL_ELF 提权。",
+        "signals": [
+          "RDS zerocopy",
+          "io_uring",
+          "page cache poisoning",
+          "double-free",
+          "FOLL_PIN",
+          "dangling pointer"
+        ],
+        "docPath": "kb/general/techniques/kernel/05-pintheft-io-uring-page-cache.md",
         "priority": 9
       },
       {

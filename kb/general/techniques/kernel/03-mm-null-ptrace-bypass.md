@@ -1,5 +1,5 @@
 ---
-id: "general/01-kernel/03-mm-null-ptrace-bypass"
+id: "general/kernel/03-mm-null-ptrace-bypass"
 title: "内核 FD Theft：mm-NULL ptrace check bypass"
 title_en: "Kernel FD Theft: mm-NULL ptrace Check Bypass"
 summary: >
@@ -7,7 +7,7 @@ summary: >
 summary_en: >
   Exploits the mm-NULL window between exit_mm and exit_files in do_exit() to bypass pidfd_getfd ptrace checks, copying sensitive file descriptors from exiting SUID processes to steal /etc/shadow and SSH host keys.
 board: "general"
-category: "01-kernel"
+category: "kernel"
 signals:
   - "fd theft"
   - "ptrace bypass"
