@@ -27,6 +27,42 @@ ROOT = Path(__file__).resolve().parents[2]
 
 HOOK_MARKER = "# reverselab-public-release-gate"
 
+# pre-push runs the full CI gate set. It is deliberately NOT in pre-commit:
+# the site build alone takes ~50s, and every commit would pay for it.
+PREPUSH_MARKER = "# reverselab-prepush-gate"
+
+PREPUSH_BODY = f"""#!/bin/sh
+{PREPUSH_MARKER}
+# Installed by scripts/misc/install_git_hooks.py — remove with --remove.
+# Runs every gate CI enforces, in the same order. Two of them have failed on
+# commits whose public-release-check was green:
+#   - site build catches Vue template errors in Markdown (bare `<id>` in prose)
+#   - llms freshness catches a KB edit without regenerated docs/llms-full.txt
+#
+# Skip the slow site build with:  git push --no-verify
+# Or run the gates directly:      python scripts/misc/prepush_check.py
+
+set -e
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+if command -v python >/dev/null 2>&1; then
+    PY=python
+elif command -v python3 >/dev/null 2>&1; then
+    PY=python3
+else
+    echo "[pre-push] python not found; skipping gates" >&2
+    exit 0
+fi
+
+echo "[pre-push] running full gate set (site build included)..." >&2
+if ! "$PY" "$REPO_ROOT/scripts/misc/prepush_check.py"; then
+    echo "" >&2
+    echo "[pre-push] blocked: a gate failed. Fix it, or push with --no-verify." >&2
+    exit 1
+fi
+exit 0
+"""
+
 HOOK_BODY = f"""#!/bin/sh
 {HOOK_MARKER}
 # Installed by scripts/misc/install_git_hooks.py — remove with --remove.
@@ -97,51 +133,72 @@ def hooks_dir() -> Path:
 def install() -> int:
     target_dir = hooks_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
-    hook = target_dir / "pre-commit"
 
-    if hook.exists():
-        existing = hook.read_text(encoding="utf-8", errors="replace")
-        if HOOK_MARKER not in existing:
-            print(f"[!] {hook} already exists and was not created by this script.")
-            print("    Refusing to overwrite. Inspect it, then re-run with --remove first.")
-            return 1
+    hooks = [
+        ("pre-commit", HOOK_MARKER, HOOK_BODY,
+         ["Gate 1: public_release_check.py --staged (privacy/leak)",
+          "Gate 2: lab_metadata_check.py (only when MCP files are staged)",
+          "Bypass a single commit with: git commit --no-verify"]),
+        ("pre-push", PREPUSH_MARKER, PREPUSH_BODY,
+         ["Gate: prepush_check.py — release / kb audit / seo / llms / catalog /",
+          "      ruff / pytest / site build",
+          "Bypass a single push with: git push --no-verify"]),
+    ]
 
-    hook.write_text(HOOK_BODY, encoding="utf-8")
-    if os.name != "nt":
-        hook.chmod(hook.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-    print(f"[OK] installed pre-commit hook: {hook}")
-    print("     Gate 1: public_release_check.py --staged (privacy/leak)")
-    print("     Gate 2: lab_metadata_check.py (only when MCP files are staged)")
-    print("     Bypass a single commit with: git commit --no-verify")
+    for name, marker, body, notes in hooks:
+        hook = target_dir / name
+        if hook.exists():
+            existing = hook.read_text(encoding="utf-8", errors="replace")
+            if marker not in existing:
+                print(f"[!] {hook} already exists and was not created by this script.")
+                print("    Refusing to overwrite. Inspect it, then re-run with --remove first.")
+                return 1
+        hook.write_text(body, encoding="utf-8")
+        if os.name != "nt":
+            hook.chmod(hook.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        print(f"[OK] installed {name} hook: {hook}")
+        for note in notes:
+            print(f"     {note}")
     return 0
 
 
 def remove() -> int:
-    hook = hooks_dir() / "pre-commit"
-    if not hook.exists():
-        print("[i] no pre-commit hook to remove")
-        return 0
-    text = hook.read_text(encoding="utf-8", errors="replace")
-    if HOOK_MARKER not in text:
-        print(f"[!] {hook} was not created by this script; leaving it alone.")
-        return 1
-    hook.unlink()
-    print(f"[OK] removed pre-commit hook: {hook}")
+    target_dir = hooks_dir()
+    for name, marker in (("pre-commit", HOOK_MARKER), ("pre-push", PREPUSH_MARKER)):
+        hook = target_dir / name
+        if not hook.exists():
+            print(f"[i] no {name} hook to remove")
+            continue
+        text = hook.read_text(encoding="utf-8", errors="replace")
+        if marker not in text:
+            print(f"[!] {hook} was not created by this script; leaving it alone.")
+            return 1
+        hook.unlink()
+        print(f"[OK] removed {name} hook: {hook}")
     return 0
 
 
 def check() -> int:
-    hook = hooks_dir() / "pre-commit"
-    if not hook.exists():
-        print("[i] pre-commit hook NOT installed")
+    target_dir = hooks_dir()
+    ok = True
+    for name, marker, label in (
+        ("pre-commit", HOOK_MARKER, "release + metadata gates"),
+        ("pre-push", PREPUSH_MARKER, "full CI gate set"),
+    ):
+        hook = target_dir / name
+        if not hook.exists():
+            print(f"[i] {name} hook NOT installed ({label})")
+            ok = False
+            continue
+        text = hook.read_text(encoding="utf-8", errors="replace")
+        if marker in text:
+            print(f"[OK] {label} installed: {hook}")
+        else:
+            print(f"[!] {hook} exists but is not the {name} gate hook")
+            ok = False
+    if not ok:
         print("    Install with: python scripts/misc/install_git_hooks.py")
-        return 1
-    text = hook.read_text(encoding="utf-8", errors="replace")
-    if HOOK_MARKER in text:
-        print(f"[OK] release + metadata gates installed: {hook}")
-        return 0
-    print(f"[!] {hook} exists but is not the release gate hook")
-    return 1
+    return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:

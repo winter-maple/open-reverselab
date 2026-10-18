@@ -115,3 +115,69 @@ def test_staged_gate_is_invocable_on_empty_index():
         text=True,
     )
     assert result.returncode == 0, "git 不可用？"
+
+
+# ── pre-push：完整 CI 门禁 ──
+
+
+def test_prepush_marker_is_present_in_its_body():
+    """两个 hook 用不同标记，卸载时才能各自识别。"""
+    assert hooks_installer.PREPUSH_MARKER in hooks_installer.PREPUSH_BODY
+    assert hooks_installer.PREPUSH_MARKER != hooks_installer.HOOK_MARKER
+
+
+def test_prepush_body_calls_the_full_gate_script():
+    """pre-push 必须调用 prepush_check.py，而不是自己重列命令。"""
+    body = hooks_installer.PREPUSH_BODY
+    assert "prepush_check.py" in body
+    assert "exit 1" in body
+
+
+def test_prepush_body_fails_open_on_missing_python():
+    body = hooks_installer.PREPUSH_BODY
+    assert "python not found" in body
+
+
+def test_install_creates_both_hooks(tmp_path, monkeypatch):
+    fake_hooks = tmp_path / "hooks"
+    fake_hooks.mkdir()
+    monkeypatch.setattr(hooks_installer, "hooks_dir", lambda: fake_hooks)
+
+    assert hooks_installer.install() == 0
+    for name in ("pre-commit", "pre-push"):
+        hook = fake_hooks / name
+        assert hook.exists(), f"{name} 未安装"
+        text = hook.read_text(encoding="utf-8", errors="replace")
+        assert "reverselab-" in text
+
+
+def test_remove_uninstalls_both_hooks(tmp_path, monkeypatch):
+    fake_hooks = tmp_path / "hooks"
+    fake_hooks.mkdir()
+    monkeypatch.setattr(hooks_installer, "hooks_dir", lambda: fake_hooks)
+
+    hooks_installer.install()
+    assert hooks_installer.remove() == 0
+    assert not (fake_hooks / "pre-commit").exists()
+    assert not (fake_hooks / "pre-push").exists()
+
+
+def test_prepush_refuses_to_overwrite_foreign_hook(tmp_path, monkeypatch):
+    """pre-push 是用户的 git 配置，不能被静默改写。"""
+    fake_hooks = tmp_path / "hooks"
+    fake_hooks.mkdir()
+    foreign = fake_hooks / "pre-push"
+    foreign.write_text("#!/bin/sh\necho custom-push\n", encoding="utf-8")
+    monkeypatch.setattr(hooks_installer, "hooks_dir", lambda: fake_hooks)
+
+    assert hooks_installer.install() == 1
+    assert foreign.read_text(encoding="utf-8") == "#!/bin/sh\necho custom-push\n"
+
+
+def test_prepush_check_script_exists_and_lists_site_build():
+    """prepush_check.py 必须覆盖站点构建——这正是 CI 绿但部署红的原因。"""
+    script = ROOT / "scripts" / "misc" / "prepush_check.py"
+    assert script.is_file()
+    text = script.read_text(encoding="utf-8")
+    assert "vitepress" in text
+    assert "generate_llms_txt.py" in text
