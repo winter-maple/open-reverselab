@@ -273,9 +273,13 @@ def _print_results(query, boards, results, unavailable, top, show_board):
         )
         signals = [s for s in (entry.get("signals") or []) if isinstance(s, str)]
         _emit(f"     Signals: {', '.join(signals[:5])}")
-        for rel in entry.get("files") or []:
-            if not isinstance(rel, str):
-                continue
+        files = [rel for rel in (entry.get("files") or []) if isinstance(rel, str)]
+        if not files:
+            # 空条目是「领域已登记但正文未写」，与「路由失败」不是一回事。
+            # 不标出来，agent 会把零文件命中读成工具缺陷。
+            _emit(f"     {MISS_MARK} (no article yet — entry marked "
+                  f"{entry.get('status', 'planned')})")
+        for rel in files:
             full = os.path.join(BOARDS[item["board"]], rel)
             mark = OK_MARK if os.path.exists(full) else MISS_MARK
             _emit(f"     {mark} {_display_path(item['board'], rel)}")
@@ -303,6 +307,7 @@ def _print_json(query, boards, results, unavailable, top):
                 "priority": item["priority"],
                 "score": item["score"],
                 "signals": [s for s in (item["entry"].get("signals") or []) if isinstance(s, str)],
+                "status": item["entry"].get("status", ""),
                 "files": [
                     {
                         "path": _display_path(item["board"], rel),

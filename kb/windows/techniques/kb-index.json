@@ -5,9 +5,7 @@
     {
       "id": "notepadpp-config-injection",
       "signals": ["Notepad++", "notepadpp", "config.xml", "命令注入", "command injection", "CVE-2026-48778", "GHSA-7hm3-wp5q-ccv9", "配置污染", "configuration poisoning", "ShellExecute", "RCE", "供应链攻击", "应用配置注入", "config poisoning"],
-      "files": [
-        "notepadpp-config-injection.md"
-      ],
+      "files": ["notepadpp-config-injection.md"],
       "priority": 9
     }
   ]

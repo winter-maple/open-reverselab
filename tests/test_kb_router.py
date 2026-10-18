@@ -501,6 +501,24 @@ def test_no_match_hint_lists_every_searched_board(capsys):
         assert f"kb/{board}/" in out
 
 
+def test_planned_entry_surfaces_status():
+    """general 的 firmware/hardware/radio/ai-security 已登记但无正文。
+
+    零文件命中必须能和「路由失败」区分开，否则 agent 会当成工具缺陷。
+    """
+    results = kb_router.collect("jtag", ["general"])[0]
+
+    assert results
+    entry = results[0]["entry"]
+    assert entry["files"] == []
+    assert entry.get("status") == "planned"
+
+    proc = run_cli("--board", "general", "--json", "jtag")
+    payload = json.loads(proc.stdout)
+    assert payload["results"][0]["status"] == "planned"
+    assert payload["results"][0]["files"] == []
+
+
 # ── CLI / MCP 打分一致性（防两份实现静默漂移） ──
 
 MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
