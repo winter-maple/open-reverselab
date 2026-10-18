@@ -531,18 +531,20 @@ def test_no_match_hint_lists_every_searched_board(capsys):
 
 
 def test_planned_entry_surfaces_status():
-    """general 的 firmware/hardware/radio/ai-security 已登记但无正文。
+    """已登记但无正文的条目要标 status: planned。
 
     零文件命中必须能和「路由失败」区分开，否则 agent 会当成工具缺陷。
+    用当前仍为 planned 的 radio 断言 —— 具体 id 会随文章落地变化，
+    这里选一个最晚才会写到的分类。
     """
-    results = kb_router.collect("jtag", ["general"])[0]
+    results = kb_router.collect("lora", ["general"])[0]
 
     assert results
     entry = results[0]["entry"]
     assert entry["files"] == []
     assert entry.get("status") == "planned"
 
-    proc = run_cli("--board", "general", "--json", "jtag")
+    proc = run_cli("--board", "general", "--json", "lora")
     payload = json.loads(proc.stdout)
     assert payload["results"][0]["status"] == "planned"
     assert payload["results"][0]["files"] == []
