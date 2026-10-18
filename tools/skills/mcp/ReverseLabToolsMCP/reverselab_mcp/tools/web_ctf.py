@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import REVERSE_ROOT, SCRIPTS_DIR
+from ..errors import ToolError
 from ..paths import ensure_child_path, ensure_under
 
 # ── KB roots for all boards ──
@@ -32,6 +33,37 @@ KB_ROOTS = {
 
 KB_INDEX = REVERSE_ROOT / "kb" / "ctf-website" / "techniques" / "kb-index.json"
 TECHNIQUES_DIR = REVERSE_ROOT / "kb" / "ctf-website" / "techniques"
+
+# Two naming schemes coexist in this repo: boards/ and tools/ai-tool-registry.json
+# use `android` / `windows`, while kb/ and every router call use `apk-reverse` /
+# `pe-reverse`. An agent that carries a board name across tools used to get an
+# empty result with no explanation, which reads as "the KB has nothing" rather
+# than "you passed the wrong name".
+BOARD_ALIASES = {
+    "android": "apk-reverse",
+    "apk": "apk-reverse",
+    "apk_reverse": "apk-reverse",
+    "pe": "pe-reverse",
+    "pe_reverse": "pe-reverse",
+    "web": "ctf-website",
+    "ctf": "ctf-website",
+    "ctf_website": "ctf-website",
+}
+
+
+def _resolve_board(board: str) -> str:
+    """Map a caller-supplied board name onto a KB root, or raise ToolError."""
+    if not board:
+        return ""
+    key = board.strip().lower()
+    key = BOARD_ALIASES.get(key, key)
+    if key not in KB_ROOTS:
+        raise ToolError(
+            f"unknown board: {board!r}; expected one of "
+            f"{', '.join(KB_ROOTS)} (aliases accepted: {', '.join(sorted(BOARD_ALIASES))})"
+        )
+    return key
+
 KB_ROUTER = SCRIPTS_DIR / "ctf-website" / "kb_router.py"
 CTF_AUTOPILOT = SCRIPTS_DIR / "ctf-website" / "ctf_autopilot.py"
 CTF_TOOLS_DIR = REVERSE_ROOT / "tools" / "ctf-website"
@@ -147,6 +179,7 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
                 "id": entry["id"],
                 "priority": entry.get("priority", 0) or 0,
                 "score": score,
+                "status": entry.get("status", ""),
                 "signals": [s for s in (entry.get("signals") or []) if isinstance(s, str)][:8],
                 "files": [
                     (techniques_dir / f).as_posix()
@@ -164,9 +197,10 @@ def kb_router(query: str, board: str = "") -> dict:
     """按攻击信号搜索知识库（支持所有板块），返回匹配的技术文件和路径。
 
     board 参数可选：'ctf-website' | 'apk-reverse' | 'pe-reverse' | 'general' | 'windows'
-    | ''（全部搜索）
+    | ''（全部搜索）。也接受 android/apk、pe、web/ctf 等别名。
     """
-    boards = [board] if board else list(KB_ROOTS.keys())
+    resolved = _resolve_board(board)
+    boards = [resolved] if resolved else list(KB_ROOTS.keys())
     all_results: list[dict] = []
     unavailable: dict[str, str] = {}
     for b in boards:
@@ -202,32 +236,29 @@ def kb_read_file(technique_path: str, board: str = "") -> dict:
     或 '01-triage/01-aob-signature-scan.md'（pe-reverse）
     或 'notepadpp-config-injection.md'（windows，该板块文章在 techniques 顶层）
     """
-    # Auto-detect board from path if not specified
-    if not board:
-        # Try to find which KB has this file
+    resolved_board = _resolve_board(board)
+
+    # Auto-detect board from path if not specified. ensure_under raises
+    # ToolError (a RuntimeError), not ValueError — catching the wrong type here
+    # used to abort on the first board and made auto-detection dead code.
+    if not resolved_board:
         for b, root in KB_ROOTS.items():
             candidate = (root / technique_path).resolve()
             try:
                 ensure_under(candidate, [root], "technique path")
-                if candidate.exists() and candidate.is_file():
-                    board = b
-                    break
-            except ValueError:
+            except ToolError:
                 continue
-        else:
-            # Fallback: search all roots for existence
-            for b, root in KB_ROOTS.items():
-                candidate = root / technique_path
-                if candidate.exists() and candidate.is_file():
-                    board = b
-                    break
+            if candidate.is_file():
+                resolved_board = b
+                break
 
-    if not board or board not in KB_ROOTS:
+    if not resolved_board:
         return {
             "error": f"Cannot resolve board for '{technique_path}'. "
             f"Specify board: {', '.join(KB_ROOTS.keys())}"
         }
 
+    board = resolved_board
     resolved = (KB_ROOTS[board] / technique_path).resolve()
     try:
         ensure_under(resolved, [KB_ROOTS[board]], "technique path")
@@ -253,9 +284,10 @@ def kb_read_file(technique_path: str, board: str = "") -> dict:
 def kb_catalog(board: str = "") -> dict:
     """列出知识库所有板块、分类、条目数和文件数。
 
-    board 参数可选：不传则列出所有板块。
+    board 参数可选：不传则列出所有板块。也接受 android/apk、pe、web/ctf 等别名。
     """
-    boards = [board] if board else list(KB_ROOTS.keys())
+    resolved = _resolve_board(board)
+    boards = [resolved] if resolved else list(KB_ROOTS.keys())
     all_catalogs: dict[str, Any] = {}
 
     for b in boards:

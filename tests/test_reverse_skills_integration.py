@@ -69,3 +69,94 @@ def test_symbol_evidence_cue_and_candidate_name_are_conservative():
     assert "callers:1" in cue
     assert "callees:1" in cue
     assert "decompile" in cue
+
+
+# ── kb 索引与文章 frontmatter 的同步 ──
+
+
+def _index_signals(board: str) -> set[str]:
+    root = web_ctf.KB_ROOTS[board]
+    data = json.loads((root / "kb-index.json").read_text(encoding="utf-8"))
+    return {
+        " ".join(sig.lower().split())
+        for entry in data["entries"]
+        for sig in entry.get("signals") or []
+        if isinstance(sig, str)
+    }
+
+
+def test_index_entries_have_no_cross_board_paths():
+    """kb_read_file 拒绝越界路径，索引里残留 ../ 会让命中结果读不出来。"""
+    for board in web_ctf.KB_ROOTS:
+        root = web_ctf.KB_ROOTS[board]
+        data = json.loads((root / "kb-index.json").read_text(encoding="utf-8"))
+        for entry in data["entries"]:
+            for rel in entry.get("files") or []:
+                assert ".." not in rel, f"{board}/{entry['id']} points outside its board: {rel}"
+
+
+def test_routed_paths_are_readable():
+    """路由返回的每条路径都必须能被 kb_read_file 打开。"""
+    for board in web_ctf.KB_ROOTS:
+        root = web_ctf.KB_ROOTS[board]
+        data = json.loads((root / "kb-index.json").read_text(encoding="utf-8"))
+        for entry in data["entries"]:
+            for rel in entry.get("files") or []:
+                assert (root / rel).is_file(), f"{board}/{entry['id']} -> {rel} does not exist"
+
+
+def test_common_tool_signals_are_routable():
+    """frontmatter 里的工具名曾经只存在于文章里，kb_router 完全搜不到。"""
+    cases = {
+        "pe-reverse": ["ghidra", "aslr", "vtable", "virtualallocex"],
+        "apk-reverse": ["unity", "unsatisfiedlinkerror"],
+        "general": ["angr", "z3", "directx"],
+    }
+    for board, queries in cases.items():
+        signals = _index_signals(board)
+        for query in queries:
+            assert any(query in sig or sig in query for sig in signals), (
+                f"{board} index cannot route {query!r}"
+            )
+
+
+def test_rebuild_filters_unroutable_merged_signals():
+    """合并 frontmatter 关键词时，短词和停用词会把整库拉进结果。
+
+    既有信号是人工策展的（jwt / xss / sql 这类短词本身精确），过滤只作用于
+    从文章 frontmatter 新并入的那一批。
+    """
+    from conftest import load_script_module
+
+    rebuild = load_script_module("scripts/misc/rebuild_kb_index.py", "rebuild_kb_index_test")
+
+    assert not rebuild.is_routable("x64")
+    assert not rebuild.is_routable("hook")
+    assert not rebuild.is_routable("")
+    assert rebuild.is_routable("ghidra")
+    assert rebuild.is_routable("virtualallocex")
+
+
+# ── board 名称解析 ──
+
+
+def test_board_alias_resolves_to_canonical_kb_root():
+    assert web_ctf.kb_router("jwt", board="android")["boards_searched"] == ["apk-reverse"]
+    assert web_ctf.kb_router("jwt", board="pe")["boards_searched"] == ["pe-reverse"]
+
+
+def test_unknown_board_raises_instead_of_returning_empty():
+    """静默返回空结果会让 agent 把「板块名写错」读成「知识库没有」。"""
+    try:
+        web_ctf.kb_router("jwt", board="bogus")
+    except ToolError as exc:
+        assert "unknown board" in str(exc)
+    else:
+        raise AssertionError("unknown board must raise ToolError")
+
+
+def test_kb_read_file_autodetects_board():
+    """自动探测曾经 catch ValueError，而 ensure_under 抛的是 ToolError。"""
+    result = web_ctf.kb_read_file("02-auth/jwt/00-overview.md")
+    assert result["board"] == "ctf-website"
+    assert "content" in result
