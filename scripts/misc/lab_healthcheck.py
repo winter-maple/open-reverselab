@@ -34,13 +34,36 @@ TOOLS_REPO_CODE_DIRS = {
     Path("tools/proxy_pool"),
 }
 # Gitignored scratch is not repo code: work/ holds local RE output (decompiled
-# Py2 fixtures, third-party clones) and samples/ocsjs/ is a vendored upstream
-# repo. Both legitimately contain non-Python-3 sources.
+# Py2 fixtures, third-party clones), samples/ is a vendored upstream tree
+# (`samples/**` is gitignored) whose Python 2 sources are legitimate fixtures.
+# Both legitimately contain non-Python-3 sources.
 GITIGNORED_SCRATCH_DIRS = {
     Path("work"),
-    Path("samples/ocsjs"),
+    Path("samples"),
     Path(".worktrees"),
 }
+
+
+# uv 用 pyvenv.cfg 判断一个目录是不是 venv。文件一旦丢失，`uv run` 会静默
+# 回退到裸解释器，MCP server 启动即 ModuleNotFoundError，而 `uv sync` 仍报
+# "up to date"（它只校验 site-packages 里的 dist-info）—— 两个入口都不报警。
+MCP_VENV = Path("tools/skills/mcp/ReverseLabToolsMCP/.venv")
+MCP_VENV_REQUIRED = [Path("pyvenv.cfg"), Path("Lib/site-packages/mcp")]
+
+
+def check_mcp_venv() -> list[str]:
+    venv = ROOT / MCP_VENV
+    if not venv.is_dir():
+        # 没建 venv 是合法状态：首次运行前 / 用 --project 之外的解释器跑
+        return []
+    missing = [str(rel) for rel in MCP_VENV_REQUIRED if not (venv / rel).exists()]
+    if not missing:
+        return []
+    return [
+        f"broken MCP venv: {MCP_VENV} is missing {', '.join(missing)} "
+        f"(uv falls back to a bare interpreter and reverse_lab_tools fails to start). "
+        f"Fix: rename .venv aside, then `uv sync --project tools/skills/mcp/ReverseLabToolsMCP`."
+    ]
 
 
 def _is_under(rel_path: Path, root: Path) -> bool:
@@ -147,6 +170,8 @@ def main() -> int:
             "local-only edits hidden by skip-worktree (git never reports them; "
             "back up before checkout/reset): " + ", ".join(drifted)
         )
+
+    failures.extend(check_mcp_venv())
 
     # AV 实时扫描删的是 gitignored 目录，git 不会报删除 —— 只在这里出声。
     # 没有基线时不自动建立（快照要遍历 36 万文件，不该塞进每次健康检查）。
