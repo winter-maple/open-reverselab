@@ -1,6 +1,6 @@
 # ReverseLab — Open-Source Reverse Engineering Lab & MCP Tool Ecosystem
 
-> 198-article knowledge base, 100+ MCP automation tools for reverse engineering.
+> 199-article knowledge base, 100+ MCP automation tools for reverse engineering.
 > Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.
 
 ## Quick Links
@@ -301,7 +301,7 @@
 - [Signature and Integrity Check Bypass](https://ling71671.github.io/open-reverselab/kb/apk-reverse/08-patch-repack/02-signature-integrity-bypass/)
   Field path for locating signature, package hash, classes.dex hash, so hash, installer source, and Play Integrity related checks when a patched/repacked APK crashes or locks features.
 
-## PE Reverse — Windows 二进制分析 (31 articles)
+## PE Reverse — Windows 二进制分析 (32 articles)
 
 - [AOB Signature Scanning](https://ling71671.github.io/open-reverselab/kb/pe-reverse/01-triage/01-aob-signature-scan/)
   Covers runtime code/data location via AOB signature scanning to defeat ASLR, including pattern extraction principles, full-module scan implementation, offset-based resolution, section-scoped scanning
@@ -319,6 +319,8 @@
   Workflow for interactively building C++ struct definitions at runtime using ReClass, covering field type quick reference, vector/pointer/array identification techniques, integration with Cheat Engine
 - [Dynamic API Resolution Chain Recovery](https://ling71671.github.io/open-reverselab/kb/pe-reverse/03-static-analysis/05-dynamic-api-resolution/)
   Recover API names, hash constants, call tables, and dynamic breakpoint paths when PE samples hide imports via PEB walking, API hashing, LoadLibrary/GetProcAddress, or custom export parsing.
+- [PDB Symbol Recovery and Public Symbol Import](https://ling71671.github.io/open-reverselab/kb/pe-reverse/03-static-analysis/06-pdb-symbol-recovery/)
+  Restoring function names and types on a stripped PE: detect PDB references, fetch public PDBs from symbol servers, match by GUID/Age, load into Ghidra/IDA/x64dbg, and fall back to exports, imports, an
 - [DLL Injection: Three Patterns](https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/01-dll-injection/)
   Covers three DLL injection patterns: classic CreateRemoteThread + LoadLibrary, process snapshot enumeration for PID lookup, and self-ejection with DllMain thread delegation, with complete code impleme
 - [Trampoline Hook (Function Hijacking)](https://ling71671.github.io/open-reverselab/kb/pe-reverse/04-dynamic-analysis/02-trampoline-detour/)
@@ -424,4 +426,4 @@
 
 ---
 Generated: 2026-10-18
-Total articles: 198
+Total articles: 199
