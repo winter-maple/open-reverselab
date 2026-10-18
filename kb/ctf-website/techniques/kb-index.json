@@ -1754,9 +1754,9 @@
       "priority": 10
     },
     {
-      "id": "valkey-resp-dos",
+      "id": "07-valkey-resp-dos",
       "signals": ["valkey", "resp", "pipeline", "multibulk", "pre-auth dos", "assertion failure", "networking.c", "CVE-2026-27623", "Redis", "pre-auth", "断言失败", "Valkey DoS", "RESP protocol", "Redis DoS", "预认证拒绝服务"],
-      "files": ["11-dos/01-valkey-resp-dos.md"],
+      "files": ["09-cve/07-valkey-resp-dos.md"],
       "priority": 10
     },
     {

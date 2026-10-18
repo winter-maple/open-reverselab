@@ -82,10 +82,7 @@ Web CTF / 网站攻防技术库。按信号路由到可复现的攻击路径、�
 - [`09-cve/04-nezha-path-traversal-jwt.md`](09-cve/04-nezha-path-traversal-jwt.md) — Nezha Monitoring 路径遍历 + JWT 伪造（CVE-2026-53519）
 - [`09-cve/05-litellm-privesc.md`](09-cve/05-litellm-privesc.md) — LiteLLM API Key 生成 + 角色自提权（CVE-2026-47101）
 - [`09-cve/06-nginx-rewrite-heapoverflow.md`](09-cve/06-nginx-rewrite-heapoverflow.md) — NGINX rewrite set 缓冲区长度错配堆溢出（CVE-2026-42945）
-
-### 11-dos — CVE 实战拒绝服务（1）
-
-- [`11-dos/01-valkey-resp-dos.md`](11-dos/01-valkey-resp-dos.md) — Valkey RESP 协议预认证 DoS（CVE-2026-27623）
+- [`09-cve/07-valkey-resp-dos.md`](09-cve/07-valkey-resp-dos.md) — Valkey RESP 协议预认证 DoS（CVE-2026-27623）
 - HTTP/2 HPACK 索引引用放大 + 流控停滞（CVE-2026-49975）见 [`08-infra/http2-attacks.md`](08-infra/http2-attacks.md)
 
 ### 10-cloud — 云原生（8）
