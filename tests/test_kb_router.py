@@ -193,6 +193,35 @@ def test_higher_score_still_outranks_higher_priority():
     assert ranked[0] == "strong"
 
 
+def test_short_query_does_not_match_mid_word():
+    """短查询的反向包含必须落在词边界上。
+
+    "rag" 曾命中 "page cache poisoning" 里的子串，把 AI 安全问题路由到
+    内核页缓存文章。正向包含（signal in query）不受此限制。
+    """
+    entries = [
+        {"id": "kernel-page-cache", "priority": 9,
+         "signals": ["page cache poisoning"], "files": []},
+        {"id": "ai-security", "priority": 8,
+         "signals": ["rag"], "files": []},
+    ]
+
+    ranked = [r["entry"]["id"] for r in kb_router.search_scored("rag", entries)]
+    assert ranked == ["ai-security"]
+
+    # 长查询仍可做子串反向匹配
+    ranked = [r["entry"]["id"] for r in kb_router.search_scored("poisoning", entries)]
+    assert "kernel-page-cache" in ranked
+
+
+def test_signal_inside_long_query_still_matches():
+    """signal 出现在 query 里是正向匹配，不受短查询限制。"""
+    entries = [{"id": "jwt", "priority": 10, "signals": ["alg:none"], "files": []}]
+
+    ranked = [r["entry"]["id"] for r in kb_router.search_scored("jwt alg:none bypass", entries)]
+    assert ranked == ["jwt"]
+
+
 # ── B5 退出码语义 ──
 
 

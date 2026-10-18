@@ -34,6 +34,7 @@ import argparse
 import errno
 import json
 import os
+import re
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -67,6 +68,13 @@ SCORE_FILE = 3
 MIN_QUERY_LEN = 2
 TOP_DEFAULT = 10
 TOP_MAX = 50
+
+# 反向包含（query in signal）只在查询足够长时才成立。否则 "rag" 会命中
+# "page cache poisoning" 里的子串，"ai" 会命中 "domain" —— 短查询在这条
+# 方向上等于通配符。正向包含（signal in query）不受影响。
+MIN_REVERSE_SUBSTRING_LEN = 5
+
+_WORD_RE = re.compile(r"[a-z0-9_]+")
 
 EXIT_OK = 0
 EXIT_NO_MATCH = 1
@@ -167,6 +175,26 @@ def load_index(board: str = DEFAULT_BOARD):
     return entries
 
 
+def _signal_matches(query_lower: str, sig_lower: str) -> bool:
+    """信号与查询的匹配规则（CLI 与 MCP 必须一致）。
+
+    正向：signal 出现在 query 里 —— 长信号被短查询命中是合理的
+    （查 "jwt alg none" 命中 signal "alg:none"）。
+    反向：query 出现在 signal 里 —— 只在 query 够长时成立，且要求落在
+    词边界上。否则 "rag" 会命中 "page cache poisoning" 的 "rag" 子串。
+    """
+    if not sig_lower:
+        return False
+    if sig_lower in query_lower:
+        return True
+    if query_lower not in sig_lower:
+        return False
+    if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN:
+        return True
+    # 短查询：要求它是 signal 里的完整词，不是词的一部分
+    return query_lower in _WORD_RE.findall(sig_lower)
+
+
 def _score_entry(query_lower: str, entry: dict) -> int:
     """按 id / signals / files 打分。
 
@@ -179,8 +207,7 @@ def _score_entry(query_lower: str, entry: dict) -> int:
     for sig in entry.get("signals") or []:
         if not isinstance(sig, str) or not sig:
             continue
-        sig_lower = sig.lower()
-        if sig_lower in query_lower or query_lower in sig_lower:
+        if _signal_matches(query_lower, sig.lower()):
             score += SCORE_SIGNAL
     for rel in entry.get("files") or []:
         if isinstance(rel, str) and rel and query_lower in rel.lower():
