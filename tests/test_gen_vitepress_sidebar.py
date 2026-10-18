@@ -79,7 +79,7 @@ def test_windows_board_keeps_article_and_landing_page():
 
     assert "/kb/windows/README" in links
     assert "/kb/windows/techniques/notepadpp-config-injection.md" in links
-    assert not any("attack-network" in link for link in links)
+    assert any("attack-network" in link for link in links)
 
 
 def test_every_sidebar_link_target_exists():

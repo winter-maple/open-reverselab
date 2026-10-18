@@ -8,6 +8,7 @@ PE 二进制"分工。
 ## 入口
 
 - [完整技术索引](techniques/README.md)
+- [攻击网](techniques/attack-network.md)
 - Board：`boards/windows/README.md`
 - 二进制分析：[`kb/pe-reverse/`](../pe-reverse/README.md)
 - 模板：`templates/notes/windows-pe-analysis.md`
@@ -24,3 +25,13 @@ PE 二进制"分工。
 ### 本地代码执行
 
 - [`techniques/notepadpp-config-injection.md`](techniques/notepadpp-config-injection.md) — Notepad++ config.xml 命令注入（CVE-2026-48778）
+
+### 待补路径
+
+攻击网已登记、正文尚未编写的路径（索引里标 `status: planned`）：
+
+- 持久化：Run 键 / 服务 / 计划任务 / WMI 事件订阅
+- 组件劫持：COM CLSID / DLL 搜索顺序 / 未加引号服务路径
+- 浏览器 Native Messaging
+
+完整攻击图见 [`techniques/attack-network.md`](techniques/attack-network.md)。
