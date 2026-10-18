@@ -1,7 +1,7 @@
 # ReverseLab — Full Knowledge Base Dump for LLM Ingestion
 
 Total articles: 193
-Generated: 2026-10-17
+Generated: 2026-10-18
 
 ---
 ## [ctf-website] 24h Loop Orchestration
@@ -42811,9 +42811,9 @@ sys.stdin.read()
 | 步骤 | 工具 |
 |---|---|
 | 字符串/导入扫描 | `rizin_strings`、`rizin_imports` |
-| xrefs 反查 | `rizin_xrefs`、`ghidra_summary_function_detail` |
+| xrefs 反查 | `ghidra_summary_call_focus`、`ghidra_summary_function_detail` |
 | 反编译候选函数 | `ghidra_headless_analyze`、`ghidra_summary_functions` |
-| 生成 x64dbg 断点脚本 | `make_x64dbg_breakpoint_script`、`debug_script` |
+| 生成 x64dbg 断点脚本 | `make_x64dbg_breakpoint_script` |
 | 记录证据 | `analysis_note`、`workspace_write_text` |
 
 ## 下一跳
@@ -43042,7 +43042,7 @@ if __name__ == "__main__":
 | 步骤 | 工具 |
 |---|---|
 | 反编译校验函数 | `ghidra_summary_function_detail` |
-| 提取常量/字符串（魔数、字符集） | `rizin_strings`、`rizin_xrefs` |
+| 提取常量/字符串（魔数、字符集） | `rizin_strings`、`ghidra_summary_strings` |
 | 从证据自动求解变换 | `solve_crypto_from_evidence`、`make_pe_crypto_unpack_plan` |
 | 生成 Frida 验证脚本 | `android_frida_*`（Windows 场景用 `tools/frida` 手写模板，见 05） |
 | 分析笔记落盘 | `analysis_note`、`workspace_write_text` |
@@ -43352,14 +43352,14 @@ cfg.write_text(json.dumps(data, indent=2), encoding="utf-8")  # ② 写回
 - L3 日志：swap 行 + `ret=1`
 - L4 日志：`[flag] REGISTERED (0)`
 - L5：重启后标题栏试用标记消失 / 功能解锁 / 状态页显示已授权
-- 全部证据落盘 `exports/windows/`，配合 `analysis_note` 生成笔记
+- 全部证据落盘 `exports/windows/`，配合 `triage_to_notes` 生成笔记
 
 ## MCP 工具映射
 
 | 步骤 | 工具 |
 |---|---|
 | 编写/运行 Frida 脚本 | `android_frida_run_script`、`android_frida_status`（Windows 目标用 `tools/frida` 本地运行） |
-| 生成断点脚本辅助定位 | `debug_script`、`make_x64dbg_breakpoint_script` |
+| 生成断点脚本辅助定位 | `make_x64dbg_breakpoint_script` |
 | 证据落盘 | `workspace_write_text`、`analysis_note` |
 
 ## 下一跳

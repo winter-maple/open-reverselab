@@ -10,7 +10,7 @@ Reusable knowledge lives here. Unlike `notes/`, this is not per-case evidence; i
 | APK Reverse | [apk-reverse](apk-reverse/README.md) | 8 类 23 篇 — APK/DEX 逆向 |
 | PE Reverse | [pe-reverse](pe-reverse/README.md) | 10 类 31 篇 — Windows 本地代码执行 + PE 分析 |
 | Windows | [windows](windows/README.md) | 1 篇 — Windows 生态攻击面（应用配置注入等，非 PE 二进制） |
-| General | [general](general/README.md) | 5 类 18 篇 — 密码学/协议/内核漏洞/方法论 |
+| General | [general](general/README.md) | 7 类 20 篇 — 密码学/协议/内核漏洞/方法论/语言/应用 |
 
 篇数以 `python scripts/misc/generate_llms_txt.py --check` 的输出为准（该检查已进 CI）；
 新增文章后需同步本表，否则 `--check` 会报 STALE。

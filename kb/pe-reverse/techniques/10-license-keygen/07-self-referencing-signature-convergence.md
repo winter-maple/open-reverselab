@@ -31,7 +31,7 @@ mcp_tools:
   - ghidra_summary_functions
   - ghidra_headless_analyze
   - workspace_write_text
-  - analysis_note
+  - triage_to_notes
 keywords:
   - "self-referencing signature"
   - "embedding"
