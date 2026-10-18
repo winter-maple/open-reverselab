@@ -4,7 +4,7 @@ Windows 平台分析板块。按**分析对象**分成两条线：
 
 | 对象 | 知识库 | 内容 |
 |---|---|---|
-| PE / 二进制样本 | [`kb/pe-reverse/`](../../kb/pe-reverse/README.md) | triage、PE 结构、静态/动态分析、脱壳、Patch、IOC/YARA/Sigma、免杀、license keygen（10 类 31 篇） |
+| PE / 二进制样本 | [`kb/pe-reverse/`](../../kb/pe-reverse/README.md) | triage、PE 结构、静态/动态分析、脱壳、Patch、IOC/YARA/Sigma、免杀、license keygen（10 类 32 篇） |
 | 非二进制的 Windows 生态攻击面 | [`kb/windows/`](../../kb/windows/README.md) | 应用配置注入、持久化、系统组件滥用 |
 
 两者的分工线是「分析对象是否为 PE 二进制」：拿到 EXE/DLL 走 pe-reverse，

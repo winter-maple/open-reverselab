@@ -883,6 +883,24 @@ export const KB_CATALOG: KbCatalog = {
         "priority": 9
       },
       {
+        "id": "06-pdb-symbol-recovery",
+        "board": "pe-reverse",
+        "category": "03-static-analysis",
+        "title": "PDB 符号恢复与公开符号导入",
+        "titleEn": "PDB Symbol Recovery and Public Symbol Import",
+        "summary": "给无符号 PE 补上函数名与类型：判断二进制是否带 PDB 引用、从符号服务器拉取公开 PDB、用 GUID/Age 精确匹配、在 Ghidra/IDA/x64dbg 中加载，以及 PDB 缺失时用 Export/Import/调试信息残留做替代恢复。含符号错配的判定与验证方法。",
+        "signals": [
+          "pdb",
+          "pdb symbol",
+          "symbol server",
+          "debug symbol",
+          "symbol recovery",
+          "guid age"
+        ],
+        "docPath": "kb/pe-reverse/techniques/03-static-analysis/06-pdb-symbol-recovery.md",
+        "priority": 9
+      },
+      {
         "id": "01-pe-unpack-dump",
         "board": "pe-reverse",
         "category": "05-crypto-unpack",
@@ -1024,24 +1042,6 @@ export const KB_CATALOG: KbCatalog = {
           "配置写入激活"
         ],
         "docPath": "kb/pe-reverse/techniques/10-license-keygen/05-keygen-frida-verification-loop.md",
-        "priority": 9
-      },
-      {
-        "id": "06-cloud-license-frida-hook",
-        "board": "pe-reverse",
-        "category": "10-license-keygen",
-        "title": "云端授权识别与 Frida hook 替代路径",
-        "titleEn": "Cloud License Identification and Frida Hook Alternatives",
-        "summary": "攻击者视角的云端授权（反 keygen）场景手册：识别云校验特征（无本地公式、证书私钥 在服务端、激活必发包）、判断\"纯 keygen 不可行\"的依据，然后切换武器—— 本地状态伪造、授权查询函数 Frida 挂钩、试用状态重置三条替代路径， 以及各自的可观测验证方法。",
-        "signals": [
-          "云端授权",
-          "在线激活",
-          "NSL",
-          "LicensingService",
-          "授权证书",
-          "状态文件"
-        ],
-        "docPath": "kb/pe-reverse/techniques/10-license-keygen/06-cloud-license-frida-hook.md",
         "priority": 9
       }
     ],

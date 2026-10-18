@@ -95,6 +95,6 @@
 
 ### 知识库
 
-PE 逆向知识库位于 `kb/pe-reverse/`，当前覆盖 10 个分类 31 篇技术文件（每篇含可运行 C++/Frida 代码）。详见 `kb/pe-reverse/techniques/README.md`。
+PE 逆向知识库位于 `kb/pe-reverse/`，当前覆盖 10 个分类 32 篇技术文件（每篇含可运行 C++/Frida 代码）。详见 `kb/pe-reverse/techniques/README.md`。
 
 非二进制生态攻击面在 `kb/windows/`，见其 [技术索引](../../kb/windows/techniques/README.md)。

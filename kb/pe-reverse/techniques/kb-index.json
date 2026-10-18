@@ -300,6 +300,39 @@
       "signals": ["RegSetValueEx", "CreateService", "schtasks", "Startup folder", "WMI EventFilter", "Image File Execution Options", "AppInit_DLLs", "persistence", "startup", "Run Key", "service", "scheduled task"],
       "files": ["06-ioc-extraction/02-persistence-startup-chain.md"],
       "priority": 7
+    },
+    {
+      "id": "pdb-symbol-recovery",
+      "signals": [
+        "pdb",
+        "pdb symbol",
+        "symbol server",
+        "debug symbol",
+        "symbol recovery",
+        "guid age",
+        "rsds",
+        "codeview",
+        "stripped binary",
+        "public symbols",
+        "ntdll symbols",
+        "kernel32 symbols",
+        "symsrv",
+        "符号恢复",
+        "调试符号",
+        "pdb import",
+        "llvm-pdbutil",
+        "symchk",
+        "flirt",
+        "fid",
+        "symsrv.dll",
+        "public symbol",
+        "Ghidra PDB import",
+        "x64dbg symbols",
+        "ntdll export",
+        "stripped PE"
+      ],
+      "files": ["03-static-analysis/06-pdb-symbol-recovery.md"],
+      "priority": 9
     }
   ]
 }
