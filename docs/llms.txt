@@ -1,6 +1,6 @@
 # ReverseLab — Open-Source Reverse Engineering Lab & MCP Tool Ecosystem
 
-> 194-article knowledge base, 100+ MCP automation tools for reverse engineering.
+> 195-article knowledge base, 100+ MCP automation tools for reverse engineering.
 > Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.
 
 ## Quick Links
@@ -366,7 +366,7 @@
 - [Self-Referencing Signature Embedding and One-Shot Iterative Convergence](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/07-self-referencing-signature-convergence/)
   Advanced attacker-oriented license mechanism: self-referencing signature embedding (a key slice is recomputed by the program at cold start from the key itself). No signature recovery needed — exploit
 
-## General — 跨领域逆向工程 (20 articles)
+## General — 跨领域逆向工程 (21 articles)
 
 - [Electron ASAR Unpacking and Inter-Process IPC Boundary Reverse Engineering](https://ling71671.github.io/open-reverselab/kb/general/applications/01-electron-asar-ipc/)
   Dissect Electron application ASAR archive format, statically audit BrowserWindow security flags, contextBridge exposures, and ipcMain/ipcRenderer cross-process communication channels.
@@ -388,6 +388,8 @@
   Four-layer methodology from black-box to white-box: XOR pattern auto-detection, Frida dynamic hooking, white-box AES lookup table detection, angr symbolic execution, and Z3 key recovery for custom cry
 - [PRNG Cracking: Recovering Internal State and Seed from Output](https://ling71671.github.io/open-reverselab/kb/general/crypto/03-prng-randomness-cracking/)
   Covers LCG parameter recovery, MT19937 624-output state cloning, V8 XorShift128+ cracking, Java Random seed brute-force, PHP mt_rand seed recovery, and ECDSA nonce reuse private key extraction with co
+- [Firmware Extraction and Filesystem Analysis](https://ling71671.github.io/open-reverselab/kb/general/firmware/01-firmware-extraction-analysis/)
+  The full path from a firmware image to a readable filesystem: identify the container format (raw / trx / FIT / uImage / UBI), extract with binwalk and unblob, mount or unpack squashfs / jffs2 / yaffs2
 - [Linux Kernel Page-Cache Write Family: Copy Fail / Dirty Frag / Fragnesia](https://ling71671.github.io/open-reverselab/kb/general/kernel/01-page-cache-write-family/)
   In-depth analysis of 4 Linux kernel LPE vulnerabilities leveraging splice/vmsplice zero-copy page-cache write primitives: Copy Fail, Dirty Frag (ESP/RxRPC), and Fragnesia, covering root causes, exploi
 - [Slab Cross-Cache Free: KFENCE Exact Size Report Frees SKB Head into Wrong Cache](https://ling71671.github.io/open-reverselab/kb/general/kernel/02-slab-cross-cache/)
@@ -416,4 +418,4 @@
 
 ---
 Generated: 2026-10-18
-Total articles: 194
+Total articles: 195

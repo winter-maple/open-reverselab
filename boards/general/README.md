@@ -39,10 +39,12 @@ kb/general/
     ├── methodology/   逆向方法论
     ├── protocol/      协议逆向
     ├── languages/     语言运行时逆向（Go 等）
-    └── applications/  应用层逆向（Electron 等）
+    ├── applications/  应用层逆向（Electron 等）
+    └── firmware/      固件与嵌入式（提取、文件系统、启动链）
 ```
 
-firmware / hardware / radio / ai-security 等新分类直接在 `techniques/` 下新增子目录。
+hardware / radio / ai-security 三个分类已登记在索引里（`status: planned`），
+正文待写；攻击图节点见 [`techniques/attack-network.md`](../../kb/general/techniques/attack-network.md)。
 
 ## 分析流程
 

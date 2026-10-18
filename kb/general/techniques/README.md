@@ -2,7 +2,7 @@
 
 跨平台逆向技术库。覆盖密码算法、协议、研究型对抗与方法论、Linux 内核漏洞。
 
-## 完整目录（7 类 / 20 篇）
+## 完整目录（8 类 / 21 篇）
 
 ### cheating — 游戏与对抗研究（6）
 
@@ -44,6 +44,10 @@
 ### applications — 应用层逆向（1）
 
 - [`applications/01-electron-asar-ipc.md`](applications/01-electron-asar-ipc.md) — Electron ASAR 归档结构与 IPC 边界攻击面
+
+### firmware — 固件与嵌入式（1）
+
+- [`firmware/01-firmware-extraction-analysis.md`](firmware/01-firmware-extraction-analysis.md) — 固件提取与文件系统分析：容器识别、squashfs/jffs2/ubifs 解包、U-Boot 与设备树、加密与签名边界
 
 ## 文档质量基线
 
