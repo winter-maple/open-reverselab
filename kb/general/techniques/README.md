@@ -2,7 +2,7 @@
 
 跨平台逆向技术库。覆盖密码算法、协议、研究型对抗与方法论、Linux 内核漏洞。
 
-## 完整目录（11 类 / 24 篇）
+## 完整目录（11 类 / 26 篇）
 
 ### cheating — 游戏与对抗研究（6）
 
@@ -24,10 +24,11 @@
 - [`methodology/01-reverse-checklist-first-30-min.md`](methodology/01-reverse-checklist-first-30-min.md) — 拿到样本的前30分钟清单
 - [`methodology/02-toolchain-decision-tree.md`](methodology/02-toolchain-decision-tree.md) — 按信号选工具决策树
 
-### protocol — 协议逆向（2）
+### protocol — 协议逆向（3）
 
 - [`protocol/01-unknown-protocol-reverse.md`](protocol/01-unknown-protocol-reverse.md) — 未知协议逆向方法论
 - [`protocol/02-protobuf-flatbuffers-reverse.md`](protocol/02-protobuf-flatbuffers-reverse.md) — Protobuf / FlatBuffers 无 Schema 逆向
+- [`protocol/03-mqtt-analysis.md`](protocol/03-mqtt-analysis.md) — MQTT 协议分析与 broker 探测
 
 ### kernel — Linux 内核漏洞（5）
 
@@ -37,9 +38,10 @@
 - [`kernel/04-cifswitch-nss-privesc.md`](kernel/04-cifswitch-nss-privesc.md) — CIFSwitch cifs.spnego 身份混淆（QVD-2026-29453）
 - [`kernel/05-pintheft-io-uring-page-cache.md`](kernel/05-pintheft-io-uring-page-cache.md) — PinTheft: RDS zcopy double-free + io_uring 页缓存写入（QVD-2026-27616）
 
-### languages — 语言运行时逆向（1）
+### languages — 语言运行时逆向（2）
 
 - [`languages/01-go-binary-triage.md`](languages/01-go-binary-triage.md) — Go 二进制初筛：BuildInfo / pclntab / 符号与模块还原
+- [`languages/02-rust-binary-triage.md`](languages/02-rust-binary-triage.md) — Rust 二进制初筛：panic 特征、cargo-auditable、符号 demangle
 
 ### applications — 应用层逆向（1）
 

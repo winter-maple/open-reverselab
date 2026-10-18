@@ -82,7 +82,7 @@ kb/                                180+ 篇文章，5 大板块
 ├── ctf-website/techniques/        26 类 118 篇 —— Web 攻击全表面
 ├── apk-reverse/techniques/         8 类  24 篇 —— Android 逆向
 ├── pe-reverse/techniques/         10 类  32 篇 —— Windows PE / 二进制
-├── general/techniques/            11 类  24 篇 —— 密码学 · 协议 · 作弊 · 内核 · 语言 · 固件 · 硬件 · 射频 · AI
+├── general/techniques/            11 类  26 篇 —— 密码学 · 协议 · 作弊 · 内核 · 语言 · 固件 · 硬件 · 射频 · AI
 └── windows/techniques/             4 篇 —— 配置注入 · 持久化 · 组件滥用
 ```
 

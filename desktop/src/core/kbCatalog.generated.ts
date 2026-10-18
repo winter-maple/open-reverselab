@@ -1425,6 +1425,24 @@ export const KB_CATALOG: KbCatalog = {
         "priority": 8
       },
       {
+        "id": "02-rust-binary-triage",
+        "board": "general",
+        "category": "languages",
+        "title": "Rust 二进制初筛与符号还原",
+        "titleEn": "Rust Binary Triage and Symbol Recovery",
+        "summary": "从 Rust 编译产物里快速恢复版本、依赖与函数名：识别 Rust 编译特征（panic 字符串、 mangled symbol、core/alloc/std 痕迹）、解析 cargo-auditable 的 .dep-v0 段、 用 rustfilt 还原 demangle 后的符号、以及 release 构建下符号被剥离后的替代路径。",
+        "signals": [
+          "rust",
+          "cargo",
+          "cargo-auditable",
+          "rustc",
+          "dep-v0",
+          "rust binary"
+        ],
+        "docPath": "kb/general/techniques/languages/02-rust-binary-triage.md",
+        "priority": 8
+      },
+      {
         "id": "01-reverse-checklist-first-30-min",
         "board": "general",
         "category": "methodology",
@@ -1458,24 +1476,6 @@ export const KB_CATALOG: KbCatalog = {
           "anti-debug bypass"
         ],
         "docPath": "kb/general/techniques/methodology/02-toolchain-decision-tree.md",
-        "priority": 8
-      },
-      {
-        "id": "01-wireless-protocol-capture-decode",
-        "board": "general",
-        "category": "radio",
-        "title": "无线协议抓包与解码：BLE / Sub-GHz / LoRa / NFC",
-        "titleEn": "Wireless Protocol Capture and Decode: BLE, Sub-GHz, LoRa and NFC",
-        "summary": "从一段未知无线信号到可读协议字段：频段与调制识别、硬件选型（SDR / BLE 适配器 / Proxmark）、抓包与解调、以及 BLE / Sub-GHz / LoRa / NFC 四类协议的实战路径。 强调「先确认频段与调制，再谈解码」—— 直接上工具盲抓是最常见的浪费。",
-        "signals": [
-          "ble",
-          "bluetooth",
-          "zigbee",
-          "lora",
-          "lorawan",
-          "nfc"
-        ],
-        "docPath": "kb/general/techniques/radio/01-wireless-protocol-capture-decode.md",
         "priority": 8
       }
     ],

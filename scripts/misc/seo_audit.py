@@ -184,6 +184,30 @@ def check_kb_counts() -> list[str]:
                         f"kb-category-mismatch: docs/kb/index.html "
                         f"{board} 声称 {claimed_cat} 分类，实际 {category_count} 分类"
                     )
+
+    # 全局总数：首页与 KB 总览页里的 "N 篇"（不带分类）必须等于全库篇数。
+    # 这个数字长期没人管，从 183 漂到 191 又漂到 204，每次都靠人工发现。
+    total = sum(
+        len([
+            p
+            for p in (ROOT / "kb" / b / "techniques").rglob("*.md")
+            if p.name.lower() != "readme.md" and p.name != "attack-network.md"
+        ])
+        for b in ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows")
+        if (ROOT / "kb" / b / "techniques").exists()
+    )
+    for page in ("index.html", "kb/index.html", "faq.html"):
+        path = DOCS / page
+        if not path.exists():
+            continue
+        html = path.read_text(encoding="utf-8", errors="replace")
+        # 只匹配不带 "分类" 前缀的全局计数
+        for match in re.finditer(r"(\d{2,4})\s*篇(?:知识库|深度技术|技术|逆向工程)?文章", html):
+            claimed = int(match.group(1))
+            if claimed != total:
+                failures.append(
+                    f"kb-total-mismatch: docs/{page} 声称 {claimed} 篇，实际 {total} 篇"
+                )
     return failures
 
 
