@@ -22,7 +22,7 @@ export interface KbCatalog {
 
 export const KB_CATALOG: KbCatalog = {
   "version": 1,
-  "total": 93,
+  "total": 94,
   "boards": {
     "ctf-website": [
       {
@@ -1242,6 +1242,24 @@ export const KB_CATALOG: KbCatalog = {
           "ObRegisterCallbacks"
         ],
         "docPath": "kb/general/techniques/cheating/06-anti-cheat-detection-mechanisms.md",
+        "priority": 9
+      },
+      {
+        "id": "01-firmware-extraction-analysis",
+        "board": "general",
+        "category": "firmware",
+        "title": "固件提取与文件系统分析",
+        "titleEn": "Firmware Extraction and Filesystem Analysis",
+        "summary": "从固件镜像到可读文件系统的完整路径：识别镜像格式（raw / trx / FIT / uImage / UBI）， 用 binwalk 与 unblob 提取，处理 squashfs / jffs2 / yaffs2 / cramfs 的挂载与解包， 解析 U-Boot 环境变量与设备树，最后落到 rootfs 里的凭据、配置、二进制与服务。 含加密分区与签名固件的判定与受限说明。",
+        "signals": [
+          "firmware",
+          "固件",
+          "binwalk",
+          "unblob",
+          "uboot",
+          "u-boot"
+        ],
+        "docPath": "kb/general/techniques/firmware/01-firmware-extraction-analysis.md",
         "priority": 9
       },
       {

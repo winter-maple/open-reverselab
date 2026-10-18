@@ -219,11 +219,19 @@ def test_catalog_excludes_navigation_map():
 
 
 def test_catalog_reports_planned_entries():
-    """零文件条目是待写正文，catalog 要单独列出来而不是丢掉。"""
+    """零文件条目是待写正文，catalog 要单独列出来而不是丢掉。
+
+    firmware 已有正文（从 planned 转为正式条目），这里用仍为 planned 的
+    hardware / radio / ai-security 断言。
+    """
     catalog = web_ctf.kb_catalog("general")["boards"]["general"]
 
-    assert "firmware" in catalog["planned_entries"]
-    assert "hardware" in catalog["planned_entries"]
-    # 待写条目不能伪装成某个分类下的条目
-    for info in catalog["categories"].values():
-        assert "firmware" not in info["entries"]
+    for pending in ("hardware", "radio", "ai-security"):
+        assert pending in catalog["planned_entries"]
+        # 待写条目不能伪装成某个分类下的条目
+        for info in catalog["categories"].values():
+            assert pending not in info["entries"]
+
+    # 已写正文的条目必须从 planned 里消失
+    assert "firmware" not in catalog["planned_entries"]
+    assert "firmware" in catalog["categories"]
