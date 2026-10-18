@@ -50,6 +50,10 @@ BOARD_ALIASES = {
     "ctf_website": "ctf-website",
 }
 
+# Articles that sit directly under techniques/ (the windows board) belong to no
+# category. Deriving one from the path would hand back a filename as a category.
+ROOT_CATEGORY = "(root)"
+
 
 def _resolve_board(board: str) -> str:
     """Map a caller-supplied board name onto a KB root, or raise ToolError."""
@@ -302,10 +306,23 @@ def kb_catalog(board: str = "") -> dict:
             data = json.load(f)
 
         entries = data.get("entries", [])
-        categories = {}
+        categories: dict[str, dict[str, Any]] = {}
+        planned: list[str] = []
         for entry in entries:
-            for f_path in entry.get("files", []):
-                cat = f_path.split("/")[0]
+            files = [f for f in entry.get("files", []) if isinstance(f, str)]
+            if not files:
+                # A planned entry (topic registered, article not written yet)
+                # has no path to derive a category from. Listing it under a
+                # fake category would be worse than naming the gap.
+                planned.append(entry.get("id", ""))
+                continue
+            for f_path in files:
+                # Top-level articles (windows board) have no category
+                # directory; `split("/")[0]` would yield the filename itself.
+                # attack-network.md is a navigation map, not a technique article.
+                if "/" not in f_path and f_path == "attack-network.md":
+                    continue
+                cat = f_path.split("/")[0] if "/" in f_path else ROOT_CATEGORY
                 categories.setdefault(cat, {"files": set(), "entry_ids": []})
                 categories[cat]["files"].add(f_path)
                 if entry["id"] not in categories[cat]["entry_ids"]:
@@ -315,7 +332,10 @@ def kb_catalog(board: str = "") -> dict:
             "version": data.get("version", ""),
             "techniques_dir": str(KB_ROOTS[b].relative_to(REVERSE_ROOT)),
             "total_entries": len(entries),
-            "total_files": sum(len(e.get("files", [])) for e in entries),
+            "total_files": sum(
+                len([f for f in e.get("files", []) if isinstance(f, str)]) for e in entries
+            ),
+            "planned_entries": planned,
             "categories": {
                 cat: {
                     "entry_count": len(info["entry_ids"]),

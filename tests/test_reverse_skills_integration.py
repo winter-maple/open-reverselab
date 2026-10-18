@@ -195,3 +195,35 @@ def test_split_entries_keep_topic_id():
         ids = {entry["id"] for entry in data["entries"]}
         for topic in topic_ids:
             assert topic in ids, f"{board} lost topic entry {topic!r} after split"
+
+
+# ── kb_catalog 分类名 ──
+
+
+def test_catalog_never_uses_a_filename_as_category():
+    """windows 板块文章在 techniques/ 顶层，`split("/")[0]` 会拿到文件名。"""
+    catalog = web_ctf.kb_catalog("windows")["boards"]["windows"]
+
+    assert "(root)" in catalog["categories"]
+    for cat in catalog["categories"]:
+        assert not cat.endswith(".md"), f"category is a filename: {cat!r}"
+
+
+def test_catalog_excludes_navigation_map():
+    """attack-network.md 是导航图，不是技术文章，不该占一个分类。"""
+    catalog = web_ctf.kb_catalog("ctf-website")["boards"]["ctf-website"]
+
+    assert "attack-network.md" not in catalog["categories"]
+    for info in catalog["categories"].values():
+        assert "attack-network.md" not in info["entries"]
+
+
+def test_catalog_reports_planned_entries():
+    """零文件条目是待写正文，catalog 要单独列出来而不是丢掉。"""
+    catalog = web_ctf.kb_catalog("general")["boards"]["general"]
+
+    assert "firmware" in catalog["planned_entries"]
+    assert "hardware" in catalog["planned_entries"]
+    # 待写条目不能伪装成某个分类下的条目
+    for info in catalog["categories"].values():
+        assert "firmware" not in info["entries"]
