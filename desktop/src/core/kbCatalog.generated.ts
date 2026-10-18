@@ -22,7 +22,7 @@ export interface KbCatalog {
 
 export const KB_CATALOG: KbCatalog = {
   "version": 1,
-  "total": 97,
+  "total": 100,
   "boards": {
     "ctf-website": [
       {
@@ -1497,6 +1497,60 @@ export const KB_CATALOG: KbCatalog = {
         ],
         "docPath": "kb/windows/techniques/notepadpp-config-injection.md",
         "priority": 9
+      },
+      {
+        "id": "component-hijack",
+        "board": "windows",
+        "category": "",
+        "title": "组件劫持：COM、DLL 搜索顺序与未加引号服务路径",
+        "titleEn": "Component Hijacking: COM, DLL Search Order and Unquoted Service Paths",
+        "summary": "四类 Windows 组件劫持的判定与验证：COM CLSID 劫持（HKCU 覆盖 HKLM）、 DLL 搜索顺序劫持、未加引号服务路径、PATH 目录优先。每类给出发现方法、 最小验证步骤、以及为什么「目录可写」不等于「能被加载」。",
+        "signals": [
+          "com hijack",
+          "clsid",
+          "dll hijack",
+          "dll search order",
+          "unquoted service path",
+          "path hijack"
+        ],
+        "docPath": "kb/windows/techniques/component-hijack.md",
+        "priority": 8
+      },
+      {
+        "id": "persistence",
+        "board": "windows",
+        "category": "",
+        "title": "Windows 持久化：注册表、服务、计划任务与 WMI",
+        "titleEn": "Windows Persistence: Registry, Services, Scheduled Tasks and WMI",
+        "summary": "Windows 上五类持久化机制的落地方式、验证方法与检测点：Run/RunOnce 注册表键、 启动目录、服务创建、计划任务、WMI 事件订阅。每类给出写入命令、重启复验流程、 以及从防御侧看应该记录什么。强调「写入成功 ≠ 持久化成立」——必须重启验证。",
+        "signals": [
+          "persistence",
+          "run key",
+          "runonce",
+          "startup folder",
+          "scheduled task",
+          "schtasks"
+        ],
+        "docPath": "kb/windows/techniques/persistence.md",
+        "priority": 8
+      },
+      {
+        "id": "browser-native-messaging",
+        "board": "windows",
+        "category": "",
+        "title": "浏览器 Native Messaging：宿主清单与扩展桥接",
+        "titleEn": "Browser Native Messaging: Host Manifests and Extension Bridges",
+        "summary": "浏览器扩展通过 Native Messaging 调用本地可执行程序的机制、清单文件位置与 注册方式、以及由此产生的攻击面：宿主清单替换、扩展 ID 冒用、清单目录写权限。 含 Chrome / Edge / Firefox 的差异与验证方法。",
+        "signals": [
+          "native messaging",
+          "browser extension",
+          "chrome extension",
+          "edge extension",
+          "host manifest",
+          "浏览器扩展"
+        ],
+        "docPath": "kb/windows/techniques/browser-native-messaging.md",
+        "priority": 7
       }
     ]
   }

@@ -26,12 +26,13 @@ PE 二进制"分工。
 
 - [`techniques/notepadpp-config-injection.md`](techniques/notepadpp-config-injection.md) — Notepad++ config.xml 命令注入（CVE-2026-48778）
 
-### 待补路径
+### 持久化
 
-攻击网已登记、正文尚未编写的路径（索引里标 `status: planned`）：
+- [`techniques/persistence.md`](techniques/persistence.md) — Run/RunOnce、启动目录、服务、计划任务、WMI 事件订阅
 
-- 持久化：Run 键 / 服务 / 计划任务 / WMI 事件订阅
-- 组件劫持：COM CLSID / DLL 搜索顺序 / 未加引号服务路径
-- 浏览器 Native Messaging
+### 组件滥用
+
+- [`techniques/component-hijack.md`](techniques/component-hijack.md) — COM CLSID / DLL 搜索顺序 / 未加引号服务路径 / PATH 劫持
+- [`techniques/browser-native-messaging.md`](techniques/browser-native-messaging.md) — 浏览器扩展与本地程序的 Native Messaging 桥接
 
 完整攻击图见 [`techniques/attack-network.md`](techniques/attack-network.md)。
