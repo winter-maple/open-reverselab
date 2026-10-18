@@ -2,7 +2,7 @@
 
 跨平台逆向技术库。覆盖密码算法、协议、研究型对抗与方法论、Linux 内核漏洞。
 
-## 完整目录（10 类 / 23 篇）
+## 完整目录（11 类 / 24 篇）
 
 ### cheating — 游戏与对抗研究（6）
 
@@ -56,6 +56,10 @@
 ### hardware — 硬件与嵌入式调试（1）
 
 - [`hardware/01-debug-port-and-flash-access.md`](hardware/01-debug-port-and-flash-access.md) — 硬件调试口定位与 Flash 读取：UART/JTAG/SWD、openocd、SPI/NAND、glitching 边界
+
+### radio — 无线与射频（1）
+
+- [`radio/01-wireless-protocol-capture-decode.md`](radio/01-wireless-protocol-capture-decode.md) — 无线协议抓包与解码：BLE / Sub-GHz / LoRa / NFC 的频段、调制与重放边界
 
 ## 文档质量基线
 

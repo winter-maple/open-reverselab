@@ -240,6 +240,8 @@ def test_catalog_reports_planned_entries():
             f"{len(planned | categorized)} are accounted for"
         )
 
-    # 至少存在一个 planned 条目，否则这条测试失去意义
-    general = web_ctf.kb_catalog("general")["boards"]["general"]
-    assert general["planned_entries"], "no planned entries left — test is vacuous"
+    # planned 允许为空（所有领域都写完时）。这里只校验它是列表，
+    # 存在性由 test_planned_entry_surfaces_status 用合成索引覆盖。
+    for board in ("general", "windows"):
+        catalog = web_ctf.kb_catalog(board)["boards"][board]
+        assert isinstance(catalog["planned_entries"], list)
