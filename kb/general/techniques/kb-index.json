@@ -35,12 +35,37 @@
         "stream cipher",
         "white-box",
         "feistel",
-        "substitution-permutation"
+        "substitution-permutation",
+        "S-box fingerprinting",
+        "entropy analysis",
+        "magic byte detection",
+        "ECB detection",
+        "hash IV constants",
+        "PKCS padding",
+        "Kasiski examination",
+        "algorithm identification",
+        "crypto constants",
+        "hash IV",
+        "magic bytes",
+        "block cipher mode",
+        "Kasiski",
+        "XOR key recovery",
+        "Frida crypto hooking",
+        "white-box AES",
+        "angr symbolic execution",
+        "Z3 constraint solving",
+        "Berlekamp-Massey",
+        "Feistel detection",
+        "custom encryption",
+        "XOR recovery",
+        "white-box cryptography",
+        "Frida crypto tracing",
+        "angr",
+        "Z3 solver",
+        "LFSR",
+        "Feistel network"
       ],
-      "files": [
-        "crypto/01-algorithm-identification.md",
-        "crypto/02-custom-obfuscation-reverse.md"
-      ],
+      "files": ["crypto/01-algorithm-identification.md", "crypto/02-custom-obfuscation-reverse.md"],
       "priority": 10
     },
     {
@@ -59,11 +84,20 @@
         "ecdsa nonce",
         "nonce reuse",
         "seed recovery",
-        "predictable random"
+        "predictable random",
+        "LCG parameter recovery",
+        "MT19937 state cloning",
+        "XorShift128+ cracking",
+        "ECDSA nonce reuse",
+        "V8 Math.random()",
+        "Java Random cracking",
+        "PHP mt_rand seed recovery",
+        "XorShift128+",
+        "V8 Math.random",
+        "PRNG state recovery",
+        "seed cracking"
       ],
-      "files": [
-        "crypto/03-prng-randomness-cracking.md"
-      ],
+      "files": ["crypto/03-prng-randomness-cracking.md"],
       "priority": 10
     },
     {
@@ -90,12 +124,32 @@
         "checksum",
         "crc",
         "field inference",
-        "grpc"
+        "grpc",
+        "entropy delimit",
+        "CRC reverse",
+        "field classification",
+        "state machine inference",
+        "differential analysis",
+        "magic prefix detection",
+        "length field detection",
+        "protocol reverse engineering",
+        "entropy analysis",
+        "field mapping",
+        "message delimiting",
+        "wire type decoding",
+        "varint",
+        "field type inference",
+        "gRPC reflection",
+        "vtable scanning",
+        "FlatBuffers offset",
+        ".proto skeleton",
+        "schema inference",
+        "wire type",
+        "blackboxprotobuf",
+        "protoscope",
+        "vtable"
       ],
-      "files": [
-        "protocol/01-unknown-protocol-reverse.md",
-        "protocol/02-protobuf-flatbuffers-reverse.md"
-      ],
+      "files": ["protocol/01-unknown-protocol-reverse.md", "protocol/02-protobuf-flatbuffers-reverse.md"],
       "priority": 9
     },
     {
@@ -131,16 +185,73 @@
         "检测机制",
         "integrity check",
         "行为检测",
-        "server-side detection"
+        "server-side detection",
+        "RPM/WPM",
+        "pointer scanning",
+        "ObRegisterCallbacks",
+        "data obfuscation",
+        "kernel driver R/W",
+        "SIMD pattern scan",
+        "memory hacking",
+        "ReadProcessMemory",
+        "pointer chain",
+        "kernel driver",
+        "anti-cheat bypass",
+        "PCILeech",
+        "pattern scan",
+        "XOR obfuscation",
+        "SSL unpinning",
+        "protocol reverse",
+        "checksum bypass",
+        "packet replay",
+        "NFQUEUE",
+        "LD_PRELOAD",
+        "packet interception",
+        "SSL bypass",
+        "protocol reverse engineering",
+        "Man-in-the-Middle",
+        "checksum",
+        "SChannel",
+        "Scapy replay",
+        "DirectX hook",
+        "Present hook",
+        "world-to-screen",
+        "shader modification",
+        "overlay rendering",
+        "depth buffer manipulation",
+        "ImGui ESP",
+        "ImGui overlay",
+        "depth buffer",
+        "VMT hook",
+        "IDXGISwapChain",
+        "chams",
+        "Vanguard VGK.sys",
+        "ETW patching",
+        "manual mapping",
+        "direct syscall",
+        "handle stripping",
+        "EasyAntiCheat",
+        "Ricochet",
+        "ETW bypass",
+        "manual map inject",
+        "GetTickCount hook",
+        "RDTSC hook",
+        "Time.timeScale",
+        "server-side validation",
+        "clock interpolation",
+        "tick manipulation",
+        "speedhack",
+        "deltaTime",
+        "RDTSC",
+        "tick rollback",
+        "anti-cheat detection",
+        "memory scan",
+        "HVCI",
+        "secure boot",
+        "DMA detection",
+        "server-side ML"
       ],
-      "files": [
-        "cheating/01-memory-hacking.md",
-        "cheating/02-packet-interception.md",
-        "cheating/03-esp-wallhack-rendering.md",
-        "cheating/04-anti-cheat-bypass.md",
-        "cheating/05-speedhack-time-manipulation.md",
-        "cheating/06-anti-cheat-detection-mechanisms.md"
-      ],
+      "files": ["cheating/01-memory-hacking.md", "cheating/02-packet-interception.md", "cheating/03-esp-wallhack-rendering.md", "cheating/04-anti-cheat-bypass.md", "cheating/05-speedhack-time-manipulation.md", "cheating/06-anti-cheat-detection-mechanisms.md"],
       "priority": 9
     },
     {
@@ -166,234 +277,104 @@
         "triage",
         "toolchain",
         "决策树",
-        "decision tree"
+        "decision tree",
+        "sample triage",
+        "packer detection",
+        "import analysis",
+        "strings extraction",
+        "entry point analysis",
+        "anti-debug detection",
+        "dynamic planning",
+        "reverse engineering workflow",
+        "static analysis",
+        "dynamic analysis",
+        "PE analysis",
+        "first 30 minutes",
+        "triage checklist",
+        "anti-debug",
+        "tool selection",
+        "file type routing",
+        "obfuscation handling",
+        "encryption analysis",
+        "anti-debug bypass",
+        "MCP tool mapping",
+        "signal routing",
+        "MCP tools",
+        "analysis pipeline",
+        "file type detection",
+        "packer classification"
       ],
-      "files": [
-        "methodology/01-reverse-checklist-first-30-min.md",
-        "methodology/02-toolchain-decision-tree.md"
-      ],
+      "files": ["methodology/01-reverse-checklist-first-30-min.md", "methodology/02-toolchain-decision-tree.md"],
       "priority": 8
     },
     {
       "id": "firmware",
-      "signals": [
-        "firmware",
-        "固件",
-        "binwalk",
-        "uboot",
-        "spl",
-        "bootloader",
-        "flash",
-        "nand",
-        "nor",
-        "squashfs",
-        "jffs2",
-        "yaffs",
-        "cramfs",
-        "initramfs",
-        "device tree",
-        "dtb",
-        "mtd",
-        "ubi",
-        "fit image",
-        "u-boot"
-      ],
+      "signals": ["firmware", "固件", "binwalk", "uboot", "spl", "bootloader", "flash", "nand", "nor", "squashfs", "jffs2", "yaffs", "cramfs", "initramfs", "device tree", "dtb", "mtd", "ubi", "fit image", "u-boot"],
       "files": [],
-      "priority": 9
+      "priority": 9,
+      "status": "planned"
     },
     {
       "id": "hardware",
-      "signals": [
-        "jtag",
-        "swd",
-        "uart",
-        "spi",
-        "i2c",
-        "gpio",
-        "openocd",
-        "logic analyzer",
-        "salae",
-        "flashrom",
-        "chipoff",
-        "glitching",
-        "fault injection",
-        "power analysis",
-        "em probe",
-        "pcb",
-        "schematics"
-      ],
+      "signals": ["jtag", "swd", "uart", "spi", "i2c", "gpio", "openocd", "logic analyzer", "salae", "flashrom", "chipoff", "glitching", "fault injection", "power analysis", "em probe", "pcb", "schematics"],
       "files": [],
-      "priority": 8
+      "priority": 8,
+      "status": "planned"
     },
     {
       "id": "radio",
-      "signals": [
-        "ble",
-        "bluetooth",
-        "zigbee",
-        "lora",
-        "nfc",
-        "rfid",
-        "sdr",
-        "hackrf",
-        "rtl-sdr",
-        "gnuradio",
-        "gps",
-        "wifi",
-        "802.11",
-        "subghz",
-        "fsk",
-        "ask",
-        "ook",
-        "gfsk",
-        "meshtastic",
-        "lorawan"
-      ],
+      "signals": ["ble", "bluetooth", "zigbee", "lora", "nfc", "rfid", "sdr", "hackrf", "rtl-sdr", "gnuradio", "gps", "wifi", "802.11", "subghz", "fsk", "ask", "ook", "gfsk", "meshtastic", "lorawan"],
       "files": [],
-      "priority": 8
+      "priority": 8,
+      "status": "planned"
     },
     {
       "id": "ai-security",
-      "signals": [
-        "ai",
-        "llm",
-        "chatgpt",
-        "gpt",
-        "claude",
-        "prompt injection",
-        "prompt leak",
-        "jailbreak",
-        "越狱",
-        "rag",
-        "retrieval",
-        "vector db",
-        "embedding",
-        "model extraction",
-        "adversarial",
-        "guardrail",
-        "safety",
-        "alignment"
-      ],
+      "signals": ["ai", "llm", "chatgpt", "gpt", "claude", "prompt injection", "prompt leak", "jailbreak", "越狱", "rag", "retrieval", "vector db", "embedding", "model extraction", "adversarial", "guardrail", "safety", "alignment"],
       "files": [],
-      "priority": 8
+      "priority": 8,
+      "status": "planned"
     },
     {
       "id": "kernel-page-cache",
-      "signals": [
-        "page cache poisoning",
-        "splice zero-copy",
-        "in-place decrypt",
-        "kernel privilege escalation",
-        "CVE-2026-31431",
-        "CVE-2026-43284",
-        "CVE-2026-43500",
-        "CVE-2026-46300"
-      ],
-      "files": [
-        "01-kernel/01-page-cache-write-family.md"
-      ],
+      "signals": ["page cache poisoning", "splice zero-copy", "in-place decrypt", "kernel privilege escalation", "CVE-2026-31431", "CVE-2026-43284", "CVE-2026-43500", "CVE-2026-46300", "page cache", "splice", "Copy Fail", "Dirty Frag", "Fragnesia", "Linux kernel", "privilege escalation", "AF_ALG", "ESP-in-TCP"],
+      "files": ["01-kernel/01-page-cache-write-family.md"],
       "priority": 9
     },
     {
       "id": "kernel-slab",
-      "signals": [
-        "slab cross-cache",
-        "KFENCE",
-        "skb_small_head_cache",
-        "SLUB corruption",
-        "BPF_PROG_TEST_RUN",
-        "kfence_ksize",
-        "kmem_cache_free mismatch"
-      ],
-      "files": [
-        "01-kernel/02-slab-cross-cache.md"
-      ],
+      "signals": ["slab cross-cache", "KFENCE", "skb_small_head_cache", "SLUB corruption", "BPF_PROG_TEST_RUN", "kfence_ksize", "kmem_cache_free mismatch", "slab allocator", "CVE-2026-31429", "SLUB", "kernel memory corruption", "cross-cache free"],
+      "files": ["01-kernel/02-slab-cross-cache.md"],
       "priority": 9
     },
     {
       "id": "kernel-fd-theft",
-      "signals": [
-        "fd theft",
-        "ptrace bypass",
-        "pidfd_getfd",
-        "mm-NULL window",
-        "dumpable check",
-        "SUID",
-        "file descriptor stealing"
-      ],
-      "files": [
-        "01-kernel/03-mm-null-ptrace-bypass.md"
-      ],
+      "signals": ["fd theft", "ptrace bypass", "pidfd_getfd", "mm-NULL window", "dumpable check", "SUID", "file descriptor stealing", "CVE-2026-46333", "mm-NULL", "file descriptor theft", "ptrace", "do_exit race", "privilege escalation", "ssh-keysign"],
+      "files": ["01-kernel/03-mm-null-ptrace-bypass.md"],
       "priority": 9
     },
     {
       "id": "kernel-nss",
-      "signals": [
-        "cifs.spnego",
-        "request-key",
-        "NSS module injection",
-        "vet_description missing",
-        "namespace abuse",
-        "cifs.upcall"
-      ],
-      "files": [
-        "01-kernel/04-cifswitch-nss-privesc.md"
-      ],
+      "signals": ["cifs.spnego", "request-key", "NSS module injection", "vet_description missing", "namespace abuse", "cifs.upcall", "QVD-2026-29453", "request_key", "user namespace", "privilege escalation", "sudoers injection", "CIFSwitch"],
+      "files": ["01-kernel/04-cifswitch-nss-privesc.md"],
       "priority": 9
     },
     {
       "id": "kernel-pin-theft",
-      "signals": [
-        "RDS zerocopy",
-        "io_uring",
-        "page cache poisoning",
-        "double-free",
-        "FOLL_PIN",
-        "dangling pointer",
-        "privilege escalation"
-      ],
-      "files": [
-        "01-kernel/05-pintheft-io-uring-page-cache.md"
-      ],
+      "signals": ["RDS zerocopy", "io_uring", "page cache poisoning", "double-free", "FOLL_PIN", "dangling pointer", "privilege escalation", "QVD-2026-27616", "page cache", "kernel LPE", "IORING_OP_READ_FIXED", "struct page"],
+      "files": ["01-kernel/05-pintheft-io-uring-page-cache.md"],
       "priority": 9
     },
     {
       "id": "go-binary",
-      "signals": [
-        "go",
-        "golang",
-        "gopclntab",
-        "pclntab",
-        "buildinfo",
-        "go-buildinfo",
-        "modinfo",
-        "go binary",
-        "go dependencies",
-        "go version"
-      ],
-      "files": [
-        "languages/01-go-binary-triage.md"
-      ],
+      "signals": ["go", "golang", "gopclntab", "pclntab", "buildinfo", "go-buildinfo", "modinfo", "go binary", "go dependencies", "go version", "symbol recovery", "module dependencies", "reverse engineering"],
+      "files": ["languages/01-go-binary-triage.md"],
       "priority": 10
     },
     {
       "id": "electron-app",
-      "signals": [
-        "electron",
-        "asar",
-        "app.asar",
-        "ipcMain",
-        "ipcRenderer",
-        "contextBridge",
-        "nodeIntegration",
-        "contextIsolation",
-        "preload",
-        "electron audit",
-        "electron reverse"
-      ],
-      "files": [
-        "applications/01-electron-asar-ipc.md"
-      ],
+      "signals": ["electron", "asar", "app.asar", "ipcMain", "ipcRenderer", "contextBridge", "nodeIntegration", "contextIsolation", "preload", "electron audit", "electron reverse", "reverse engineering", "Chromium"],
+      "files": ["applications/01-electron-asar-ipc.md"],
       "priority": 10
     }
   ]
