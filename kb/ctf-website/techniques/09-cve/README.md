@@ -7,7 +7,7 @@
 
 ## 完整目录
 
-### 09-cve — CVE 实战（6）
+### 09-cve — CVE 实战（7）
 
 - [`01-browser-sandbox-escape.md`](01-browser-sandbox-escape.md) — Blink UAF → 渲染进程沙箱逃逸（CVE-2026-2441）
 - [`02-redis-zipmap-rce.md`](02-redis-zipmap-rce.md) — Redis RESTORE zipmap 长度前缀不一致（CVE-2026-25243）
@@ -15,11 +15,11 @@
 - [`04-nezha-path-traversal-jwt.md`](04-nezha-path-traversal-jwt.md) — Nezha Monitoring 路径遍历 + JWT 伪造（CVE-2026-53519）
 - [`05-litellm-privesc.md`](05-litellm-privesc.md) — LiteLLM API Key 生成 + 角色自提权（CVE-2026-47101）
 - [`06-nginx-rewrite-heapoverflow.md`](06-nginx-rewrite-heapoverflow.md) — NGINX rewrite set 缓冲区长度错配堆溢出（CVE-2026-42945）
+- [`07-valkey-resp-dos.md`](07-valkey-resp-dos.md) — Valkey RESP 协议预认证 DoS（CVE-2026-27623）
 
-### 11-dos — 拒绝服务（2）
+### 关联：非 09-cve 目录的 CVE 实战
 
-- [`11-dos/01-valkey-resp-dos.md`](../11-dos/01-valkey-resp-dos.md) — Valkey RESP 协议预认证 DoS（CVE-2026-27623）
-- [`02-http2-bomb.md`](../08-infra/http2-attacks.md) — HTTP/2 HPACK 索引引用放大 + 流控停滞（CVE-2026-49975）
+- [`08-infra/http2-attacks.md`](../08-infra/http2-attacks.md) — HTTP/2 HPACK 索引引用放大 + 流控停滞（CVE-2026-49975）
 
 ## 文档质量基线
 
