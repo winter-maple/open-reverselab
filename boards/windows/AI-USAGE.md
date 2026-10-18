@@ -1,6 +1,14 @@
 # Windows AI Usage
 
-分析 Windows PE/二进制时的 AI 工作约定。
+分析 Windows 目标时的 AI 工作约定。先按**分析对象**选分支：
+
+| 对象 | 走哪个知识库 | 路由 |
+|---|---|---|
+| EXE / DLL / SYS 等 PE 二进制 | `kb/pe-reverse/` | `kb_router(board="pe-reverse")` |
+| 软件配置 / 注册表 / 系统组件 | `kb/windows/` | `kb_router(board="windows")` |
+
+下面的工具链和 MCP 清单针对 PE 二进制；非二进制生态攻击面见
+[`kb/windows/techniques/attack-network.md`](../../kb/windows/techniques/attack-network.md)。
 
 ## 默认工具路径
 
@@ -87,4 +95,6 @@
 
 ### 知识库
 
-PE 逆向知识库位于 `kb/pe-reverse/`，当前覆盖 5 个分类 9 篇技术文件（每篇含可运行 C++/Frida 代码）。详见 `kb/pe-reverse/techniques/README.md`。
+PE 逆向知识库位于 `kb/pe-reverse/`，当前覆盖 10 个分类 31 篇技术文件（每篇含可运行 C++/Frida 代码）。详见 `kb/pe-reverse/techniques/README.md`。
+
+非二进制生态攻击面在 `kb/windows/`，见其 [技术索引](../../kb/windows/techniques/README.md)。

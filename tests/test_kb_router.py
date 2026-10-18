@@ -479,12 +479,12 @@ def test_entry_doc_resolves_to_an_existing_path_for_every_board():
         assert (ROOT / hint).exists(), f"{board} 的入口提示指向不存在的文件: {hint}"
 
 
-def test_no_match_hint_falls_back_to_board_readme(capsys):
+def test_no_match_hint_prefers_attack_network_when_present(capsys):
+    """windows 板块已补 attack-network.md，无命中时应指向它而不是 README。"""
     assert kb_router.main(["--board", "windows", "qzxqzxqzxqzx"]) == kb_router.EXIT_NO_MATCH
 
     out = capsys.readouterr().out
-    assert "kb/windows/README.md" in out
-    assert "attack-network" not in out
+    assert "kb/windows/techniques/attack-network.md" in out
 
 
 def test_no_match_hint_keeps_attack_network_when_present(capsys):

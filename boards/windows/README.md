@@ -1,6 +1,14 @@
 # Windows Board
 
-Windows PE/二进制逆向分析板块。
+Windows 平台分析板块。按**分析对象**分成两条线：
+
+| 对象 | 知识库 | 内容 |
+|---|---|---|
+| PE / 二进制样本 | [`kb/pe-reverse/`](../../kb/pe-reverse/README.md) | triage、PE 结构、静态/动态分析、脱壳、Patch、IOC/YARA/Sigma、免杀、license keygen（10 类 31 篇） |
+| 非二进制的 Windows 生态攻击面 | [`kb/windows/`](../../kb/windows/README.md) | 应用配置注入、持久化、系统组件滥用 |
+
+两者的分工线是「分析对象是否为 PE 二进制」：拿到 EXE/DLL 走 pe-reverse，
+拿到「某软件的配置文件 / 注册表 / 系统组件」走 windows。
 
 ## 工具链
 
@@ -19,9 +27,15 @@ Windows PE 分析有一整套 MCP 自动化工具链，涵盖初筛、Ghidra 静
 
 ## 知识库
 
-PE 逆向知识库 `kb/pe-reverse/`：31 篇 C++/Frida 可运行技术文件，覆盖 triage、PE 结构、静态分析、动态分析、脱壳/dump（含 VMP 虚拟化分析与去虚拟化工具链）、patch、IOC/YARA/Sigma。
+- **PE / 二进制样本** → [`kb/pe-reverse/`](../../kb/pe-reverse/README.md)：31 篇可运行技术文件，
+  覆盖 triage、PE 结构、静态分析、动态分析、脱壳/dump（含 VMP 虚拟化分析与去虚拟化工具链）、
+  patch、IOC/YARA/Sigma、免杀、license keygen。
+- **非二进制的生态攻击面** → [`kb/windows/`](../../kb/windows/README.md)：应用配置注入、
+  持久化、系统组件滥用。
 
 ## 分析流程
+
+### PE / 二进制样本
 
 1. 样本放入 `samples/windows/`（恶意样本先进 `samples/_quarantine/`）
 2. 初始识别：DiE → PE-bear → strings
@@ -30,6 +44,13 @@ PE 逆向知识库 `kb/pe-reverse/`：31 篇 C++/Frida 可运行技术文件，�
 5. Patch → 产物放入 `patches/windows/`
 6. IOC/YARA/Sigma → `exports/windows/`
 7. 最终报告 → `reports/windows/`
+
+### 非二进制生态攻击面
+
+1. 定位目标软件的配置/组件入口（config.xml、注册表、服务、计划任务）
+2. 按 `kb/windows/` 攻击网选择路径
+3. 验证代码执行/持久化 → 产物进 `exports/windows/`
+4. 最终报告 → `reports/windows/`
 
 ## 参考
 
