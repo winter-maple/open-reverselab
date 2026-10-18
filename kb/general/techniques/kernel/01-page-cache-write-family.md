@@ -1,5 +1,5 @@
 ---
-id: "general/01-kernel/01-page-cache-write-family"
+id: "general/kernel/01-page-cache-write-family"
 title: "Linux 内核 Page-Cache 写入家族：Copy Fail / Dirty Frag / Fragnesia"
 title_en: "Linux Kernel Page-Cache Write Family: Copy Fail / Dirty Frag / Fragnesia"
 summary: >
@@ -7,7 +7,7 @@ summary: >
 summary_en: >
   In-depth analysis of 4 Linux kernel LPE vulnerabilities leveraging splice/vmsplice zero-copy page-cache write primitives: Copy Fail, Dirty Frag (ESP/RxRPC), and Fragnesia, covering root causes, exploitation chains, and distro impact comparison.
 board: "general"
-category: "01-kernel"
+category: "kernel"
 signals:
   - "page cache poisoning"
   - "splice zero-copy"

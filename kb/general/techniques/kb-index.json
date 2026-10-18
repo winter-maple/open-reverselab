@@ -272,31 +272,31 @@
     {
       "id": "kernel-page-cache",
       "signals": ["page cache poisoning", "splice zero-copy", "in-place decrypt", "kernel privilege escalation", "CVE-2026-31431", "CVE-2026-43284", "CVE-2026-43500", "CVE-2026-46300", "page cache", "splice", "Copy Fail", "Dirty Frag", "Fragnesia", "Linux kernel", "privilege escalation", "AF_ALG", "ESP-in-TCP"],
-      "files": ["01-kernel/01-page-cache-write-family.md"],
+      "files": ["kernel/01-page-cache-write-family.md"],
       "priority": 9
     },
     {
       "id": "kernel-slab",
       "signals": ["slab cross-cache", "KFENCE", "skb_small_head_cache", "SLUB corruption", "BPF_PROG_TEST_RUN", "kfence_ksize", "kmem_cache_free mismatch", "slab allocator", "CVE-2026-31429", "SLUB", "kernel memory corruption", "cross-cache free"],
-      "files": ["01-kernel/02-slab-cross-cache.md"],
+      "files": ["kernel/02-slab-cross-cache.md"],
       "priority": 9
     },
     {
       "id": "kernel-fd-theft",
       "signals": ["fd theft", "ptrace bypass", "pidfd_getfd", "mm-NULL window", "dumpable check", "SUID", "file descriptor stealing", "CVE-2026-46333", "mm-NULL", "file descriptor theft", "ptrace", "do_exit race", "privilege escalation", "ssh-keysign"],
-      "files": ["01-kernel/03-mm-null-ptrace-bypass.md"],
+      "files": ["kernel/03-mm-null-ptrace-bypass.md"],
       "priority": 9
     },
     {
       "id": "kernel-nss",
       "signals": ["cifs.spnego", "request-key", "NSS module injection", "vet_description missing", "namespace abuse", "cifs.upcall", "QVD-2026-29453", "request_key", "user namespace", "privilege escalation", "sudoers injection", "CIFSwitch"],
-      "files": ["01-kernel/04-cifswitch-nss-privesc.md"],
+      "files": ["kernel/04-cifswitch-nss-privesc.md"],
       "priority": 9
     },
     {
       "id": "kernel-pin-theft",
       "signals": ["RDS zerocopy", "io_uring", "page cache poisoning", "double-free", "FOLL_PIN", "dangling pointer", "privilege escalation", "QVD-2026-27616", "page cache", "kernel LPE", "IORING_OP_READ_FIXED", "struct page"],
-      "files": ["01-kernel/05-pintheft-io-uring-page-cache.md"],
+      "files": ["kernel/05-pintheft-io-uring-page-cache.md"],
       "priority": 9
     },
     {

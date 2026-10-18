@@ -1,5 +1,5 @@
 ---
-id: "general/01-kernel/05-pintheft-io-uring-page-cache"
+id: "general/kernel/05-pintheft-io-uring-page-cache"
 title: "RDS zcopy double-free + io_uring dangling struct page*：PinTheft 内核 LPE"
 title_en: "RDS zcopy Double-Free + io_uring Dangling struct page: PinTheft Kernel LPE"
 summary: >
@@ -7,7 +7,7 @@ summary: >
 summary_en: >
   Chains RDS zerocopy error-path double-free with io_uring dangling struct page* to steal FOLL_PIN refcount, free and reclaim pages for a SUID binary, then poison page cache with SHELL_ELF for kernel LPE.
 board: "general"
-category: "01-kernel"
+category: "kernel"
 signals:
   - "RDS zerocopy"
   - "io_uring"
