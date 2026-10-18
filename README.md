@@ -82,7 +82,7 @@ kb/                                180+ articles, 5 boards
 ├── ctf-website/techniques/        26 categories, 118 articles — Web attack surface
 ├── apk-reverse/techniques/         8 categories,  24 articles — Android reverse
 ├── pe-reverse/techniques/         10 categories,  32 articles — Windows PE / binary
-├── general/techniques/            11 categories,  24 articles — Crypto · Protocol · Cheat · Kernel · Languages · Firmware · Hardware · Radio · AI
+├── general/techniques/            11 categories,  26 articles — Crypto · Protocol · Cheat · Kernel · Languages · Firmware · Hardware · Radio · AI
 └── windows/techniques/             4 articles — config injection · persistence · component abuse
 ```
 

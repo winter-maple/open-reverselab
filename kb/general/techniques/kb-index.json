@@ -439,6 +439,18 @@
       "signals": ["electron", "asar", "app.asar", "ipcMain", "ipcRenderer", "contextBridge", "nodeIntegration", "contextIsolation", "preload", "electron audit", "electron reverse", "reverse engineering", "Chromium"],
       "files": ["applications/01-electron-asar-ipc.md"],
       "priority": 10
+    },
+    {
+      "id": "rust-binary",
+      "signals": ["rust", "cargo", "cargo-auditable", "rustc", "dep-v0", "rust binary", "rust demangle", "rustfilt", "panic string", "rust symbol", "crates.io", "rust dependencies", "rustc version", ".dep-v0", "stripped rust binary", "tokio", "serde", "rustfilt demangle", "panic location", "crate dependency"],
+      "files": ["languages/02-rust-binary-triage.md"],
+      "priority": 8
+    },
+    {
+      "id": "mqtt",
+      "signals": ["mqtt", "mqtts", "mosquitto", "emqx", "hivemq", "broker", "publish subscribe", "topic wildcard", "retained message", "will message", "qos", "mqtt packet", "connect", "connack", "subscribe", "publish", "mosquitto_sub", "anonymous mqtt", "mqtt broker", "MQTT broker enumeration"],
+      "files": ["protocol/03-mqtt-analysis.md"],
+      "priority": 8
     }
   ]
 }
