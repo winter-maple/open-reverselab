@@ -22,7 +22,7 @@ export interface KbCatalog {
 
 export const KB_CATALOG: KbCatalog = {
   "version": 1,
-  "total": 92,
+  "total": 93,
   "boards": {
     "ctf-website": [
       {
@@ -434,6 +434,24 @@ export const KB_CATALOG: KbCatalog = {
         "summary": "检测和分析触摸输入注入行为，覆盖 Android 触摸体系三层（/dev/input 事件注入、InputManager.injectInputEvent、AccessibilityService 手势分发），提供自瞄 AI 行为离线判断算法和 Frida Hook 模板。",
         "signals": [],
         "docPath": "kb/apk-reverse/techniques/06-dynamic/03-touch-input-hook.md",
+        "priority": 10
+      },
+      {
+        "id": "04-root-magisk-zygisk-detection",
+        "board": "apk-reverse",
+        "category": "06-dynamic",
+        "title": "Root / Magisk / Zygisk / SELinux 检测与绕过",
+        "titleEn": "Root, Magisk, Zygisk and SELinux Detection and Bypass",
+        "summary": "Android 应用判定运行环境是否为 root 的四类证据来源（su 与路径、Magisk 挂载与隐藏、 Zygisk 注入痕迹、SELinux 上下文），以及每一类在 Frida / Magisk DenyList / Zygisk 模块 下的绕过与复验方法。核心是区分「观察到的」与「推断的」—— 静态字符串命中不等于运行时 真的执行了该检测。",
+        "signals": [
+          "root detection",
+          "magisk",
+          "zygisk",
+          "selinux",
+          "su binary",
+          "safetynet"
+        ],
+        "docPath": "kb/apk-reverse/techniques/06-dynamic/04-root-magisk-zygisk-detection.md",
         "priority": 10
       },
       {

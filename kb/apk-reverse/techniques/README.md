@@ -2,7 +2,7 @@
 
 APK/DEX/SO 逆向技术库。覆盖静态分析、Frida 动态验证、脱壳、Patch 与重打包。
 
-## 完整目录（8 类 / 23 篇）
+## 完整目录（8 类 / 24 篇）
 
 ### 01-dex-java — DEX/Java（1）
 
@@ -32,11 +32,12 @@ APK/DEX/SO 逆向技术库。覆盖静态分析、Frida 动态验证、脱壳、
 - [`05-network/02-license-verification-bypass.md`](05-network/02-license-verification-bypass.md) — 在线验证系统分析与绕过
 - [`05-network/03-tls-pinning-unpinning.md`](05-network/03-tls-pinning-unpinning.md) — TLS Pinning 定位与 Unpinning
 
-### 06-dynamic — 动态插桩（3）
+### 06-dynamic — 动态插桩（4）
 
 - [`06-dynamic/01-memory-rw-hook.md`](06-dynamic/01-memory-rw-hook.md) — 进程内存读写检测与 Hook
 - [`06-dynamic/02-overlay-rendering-hook.md`](06-dynamic/02-overlay-rendering-hook.md) — Overlay 渲染与 ImGui 检测
 - [`06-dynamic/03-touch-input-hook.md`](06-dynamic/03-touch-input-hook.md) — 触摸输入 Hook 与注入分析
+- [`06-dynamic/04-root-magisk-zygisk-detection.md`](06-dynamic/04-root-magisk-zygisk-detection.md) — Root / Magisk / Zygisk / SELinux 检测与绕过
 
 ### 07-packer — 壳与混淆（5）
 

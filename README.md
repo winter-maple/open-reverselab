@@ -80,7 +80,7 @@ The lab is built to be run, not browsed. If a step can't be executed, it doesn't
 ```
 kb/                                180+ articles, 5 boards
 ├── ctf-website/techniques/        26 categories, 118 articles — Web attack surface
-├── apk-reverse/techniques/         8 categories,  23 articles — Android reverse
+├── apk-reverse/techniques/         8 categories,  24 articles — Android reverse
 ├── pe-reverse/techniques/         10 categories,  31 articles — Windows PE / binary
 ├── general/techniques/             7 categories,  20 articles — Crypto · Protocol · Cheat · Kernel · Languages
 └── windows/techniques/             platform-specific PE / config topics
