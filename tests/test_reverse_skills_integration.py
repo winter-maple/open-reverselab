@@ -221,17 +221,25 @@ def test_catalog_excludes_navigation_map():
 def test_catalog_reports_planned_entries():
     """零文件条目是待写正文，catalog 要单独列出来而不是丢掉。
 
-    firmware 已有正文（从 planned 转为正式条目），这里用仍为 planned 的
-    hardware / radio / ai-security 断言。
+    不写死具体 id —— planned 会随文章落地而变化。断言的是不变量：
+    planned 与 categories 互斥，且两者的并集覆盖全部条目。
     """
-    catalog = web_ctf.kb_catalog("general")["boards"]["general"]
+    for board in ("general", "windows"):
+        catalog = web_ctf.kb_catalog(board)["boards"][board]
+        planned = set(catalog["planned_entries"])
+        categorized = {
+            entry_id
+            for info in catalog["categories"].values()
+            for entry_id in info["entries"]
+        }
 
-    for pending in ("hardware", "radio", "ai-security"):
-        assert pending in catalog["planned_entries"]
-        # 待写条目不能伪装成某个分类下的条目
-        for info in catalog["categories"].values():
-            assert pending not in info["entries"]
+        assert not (planned & categorized), f"{board}: planned leaked into categories"
+        # 每个条目要么有正文（出现在某个分类里），要么是 planned
+        assert len(planned | categorized) == catalog["total_entries"], (
+            f"{board}: {catalog['total_entries']} entries but only "
+            f"{len(planned | categorized)} are accounted for"
+        )
 
-    # 已写正文的条目必须从 planned 里消失
-    assert "firmware" not in catalog["planned_entries"]
-    assert "firmware" in catalog["categories"]
+    # 至少存在一个 planned 条目，否则这条测试失去意义
+    general = web_ctf.kb_catalog("general")["boards"]["general"]
+    assert general["planned_entries"], "no planned entries left — test is vacuous"

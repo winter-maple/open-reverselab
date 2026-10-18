@@ -1,6 +1,6 @@
 # ReverseLab — Open-Source Reverse Engineering Lab & MCP Tool Ecosystem
 
-> 195-article knowledge base, 100+ MCP automation tools for reverse engineering.
+> 196-article knowledge base, 100+ MCP automation tools for reverse engineering.
 > Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.
 
 ## Quick Links
@@ -366,8 +366,10 @@
 - [Self-Referencing Signature Embedding and One-Shot Iterative Convergence](https://ling71671.github.io/open-reverselab/kb/pe-reverse/10-license-keygen/07-self-referencing-signature-convergence/)
   Advanced attacker-oriented license mechanism: self-referencing signature embedding (a key slice is recomputed by the program at cold start from the key itself). No signature recovery needed — exploit
 
-## General — 跨领域逆向工程 (21 articles)
+## General — 跨领域逆向工程 (22 articles)
 
+- [LLM Application Attack Surface: Prompt Injection, Jailbreak and RAG Poisoning](https://ling71671.github.io/open-reverselab/kb/general/ai-security/01-llm-attack-surface/)
+  Six attack surfaces of LLM applications: system prompt extraction, direct and indirect prompt injection, jailbreak and guardrail bypass, tool/function abuse, RAG retrieval poisoning, and model or data
 - [Electron ASAR Unpacking and Inter-Process IPC Boundary Reverse Engineering](https://ling71671.github.io/open-reverselab/kb/general/applications/01-electron-asar-ipc/)
   Dissect Electron application ASAR archive format, statically audit BrowserWindow security flags, contextBridge exposures, and ipcMain/ipcRenderer cross-process communication channels.
 - [Memory Searching and Modification](https://ling71671.github.io/open-reverselab/kb/general/cheating/01-memory-hacking/)
@@ -418,4 +420,4 @@
 
 ---
 Generated: 2026-10-18
-Total articles: 195
+Total articles: 196

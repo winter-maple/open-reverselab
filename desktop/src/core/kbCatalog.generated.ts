@@ -22,7 +22,7 @@ export interface KbCatalog {
 
 export const KB_CATALOG: KbCatalog = {
   "version": 1,
-  "total": 94,
+  "total": 95,
   "boards": {
     "ctf-website": [
       {
@@ -1387,6 +1387,24 @@ export const KB_CATALOG: KbCatalog = {
         ],
         "docPath": "kb/general/techniques/protocol/02-protobuf-flatbuffers-reverse.md",
         "priority": 9
+      },
+      {
+        "id": "01-llm-attack-surface",
+        "board": "general",
+        "category": "ai-security",
+        "title": "LLM 应用攻击面：提示注入、越狱与 RAG 投毒",
+        "titleEn": "LLM Application Attack Surface: Prompt Injection, Jailbreak and RAG Poisoning",
+        "summary": "LLM 应用的六类攻击面：系统提示提取、直接与间接提示注入、越狱与护栏绕过、 工具/函数调用滥用、RAG 检索投毒、模型与数据提取。每类给出可验证的探测方法、 判据和边界说明，并区分「模型层限制」与「应用层缺陷」——多数真实问题出在后者。",
+        "signals": [
+          "ai",
+          "llm",
+          "prompt injection",
+          "prompt leak",
+          "system prompt",
+          "jailbreak"
+        ],
+        "docPath": "kb/general/techniques/ai-security/01-llm-attack-surface.md",
+        "priority": 8
       },
       {
         "id": "01-reverse-checklist-first-30-min",
