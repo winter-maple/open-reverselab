@@ -22,7 +22,7 @@ export interface KbCatalog {
 
 export const KB_CATALOG: KbCatalog = {
   "version": 1,
-  "total": 96,
+  "total": 97,
   "boards": {
     "ctf-website": [
       {
@@ -1458,6 +1458,24 @@ export const KB_CATALOG: KbCatalog = {
           "anti-debug bypass"
         ],
         "docPath": "kb/general/techniques/methodology/02-toolchain-decision-tree.md",
+        "priority": 8
+      },
+      {
+        "id": "01-wireless-protocol-capture-decode",
+        "board": "general",
+        "category": "radio",
+        "title": "无线协议抓包与解码：BLE / Sub-GHz / LoRa / NFC",
+        "titleEn": "Wireless Protocol Capture and Decode: BLE, Sub-GHz, LoRa and NFC",
+        "summary": "从一段未知无线信号到可读协议字段：频段与调制识别、硬件选型（SDR / BLE 适配器 / Proxmark）、抓包与解调、以及 BLE / Sub-GHz / LoRa / NFC 四类协议的实战路径。 强调「先确认频段与调制，再谈解码」—— 直接上工具盲抓是最常见的浪费。",
+        "signals": [
+          "ble",
+          "bluetooth",
+          "zigbee",
+          "lora",
+          "lorawan",
+          "nfc"
+        ],
+        "docPath": "kb/general/techniques/radio/01-wireless-protocol-capture-decode.md",
         "priority": 8
       }
     ],

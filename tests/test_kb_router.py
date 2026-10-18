@@ -530,24 +530,36 @@ def test_no_match_hint_lists_every_searched_board(capsys):
         assert f"kb/{board}/" in out
 
 
-def test_planned_entry_surfaces_status():
+def test_planned_entry_surfaces_status(tmp_path, monkeypatch):
     """已登记但无正文的条目要标 status: planned。
 
     零文件命中必须能和「路由失败」区分开，否则 agent 会当成工具缺陷。
-    用当前仍为 planned 的 radio 断言 —— 具体 id 会随文章落地变化，
-    这里选一个最晚才会写到的分类。
+    用合成索引断言 —— 真实索引里的 planned 条目会随文章落地归零，
+    不能拿它当固定夹具。
     """
-    results = kb_router.collect("lora", ["general"])[0]
+    board_dir = tmp_path / "techniques"
+    board_dir.mkdir()
+    (board_dir / "kb-index.json").write_text(
+        json.dumps({
+            "version": "1.0",
+            "entries": [
+                {"id": "planned-topic", "signals": ["lora"], "files": [],
+                 "priority": 8, "status": "planned"},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(kb_router.BOARDS, "fixture", str(board_dir))
 
+    results = kb_router.collect("lora", ["fixture"])[0]
     assert results
     entry = results[0]["entry"]
     assert entry["files"] == []
     assert entry.get("status") == "planned"
 
-    proc = run_cli("--board", "general", "--json", "lora")
-    payload = json.loads(proc.stdout)
-    assert payload["results"][0]["status"] == "planned"
-    assert payload["results"][0]["files"] == []
+    # search_scored 也要保留 status，供 --json 输出使用
+    scored = kb_router.search_scored("lora", [entry], "fixture")
+    assert scored[0]["entry"].get("status") == "planned"
 
 
 # ── CLI / MCP 打分一致性（防两份实现静默漂移） ──
