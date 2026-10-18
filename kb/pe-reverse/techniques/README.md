@@ -2,7 +2,7 @@
 
 Windows PE/二进制逆向技术库。覆盖 triage、静态/动态分析、脱壳、IOC、检测规则、Patch 与许可证/keygen。
 
-## 完整目录（10 类 / 31 篇）
+## 完整目录（10 类 / 32 篇）
 
 ### 01-triage — 初筛（1）
 
@@ -13,13 +13,14 @@ Windows PE/二进制逆向技术库。覆盖 triage、静态/动态分析、脱�
 - [`02-pe-structure/01-pe-header-parsing.md`](02-pe-structure/01-pe-header-parsing.md) — PE 头解析与节区定位
 - [`02-pe-structure/02-tls-callback-analysis.md`](02-pe-structure/02-tls-callback-analysis.md) — TLS Callback 定位与早期执行链
 
-### 03-static-analysis — 静态分析（5）
+### 03-static-analysis — 静态分析（6）
 
 - [`03-static-analysis/01-struct-reconstruction.md`](03-static-analysis/01-struct-reconstruction.md) — 内存结构体逆向重建
 - [`03-static-analysis/02-disasm-jit-asm.md`](03-static-analysis/02-disasm-jit-asm.md) — 反汇编（Zydis）与 JIT 汇编（Xbyak）
 - [`03-static-analysis/03-x64dbg-breakpoints.md`](03-static-analysis/03-x64dbg-breakpoints.md) — x64dbg 断点策略
 - [`03-static-analysis/04-reclass-reconstruction.md`](03-static-analysis/04-reclass-reconstruction.md) — ReClass 结构体实时重建
 - [`03-static-analysis/05-dynamic-api-resolution.md`](03-static-analysis/05-dynamic-api-resolution.md) — 动态 API 解析链还原
+- [`03-static-analysis/06-pdb-symbol-recovery.md`](03-static-analysis/06-pdb-symbol-recovery.md) — PDB 符号恢复与公开符号导入
 
 ### 04-dynamic-analysis — 动态分析（8）
 
