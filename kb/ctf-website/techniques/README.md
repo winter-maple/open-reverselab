@@ -4,6 +4,10 @@ Web CTF / 网站攻防技术库。按信号路由到可复现的攻击路径、�
 
 ## 完整目录（26 类 / 118 篇）
 
+### 00-workflow — 长跑编排（1）
+
+- [`00-workflow/24h-loop-orchestration.md`](00-workflow/24h-loop-orchestration.md) — 24h Web CTF loop 编排：manifest checkpoint、攻击网推进与可恢复重放
+
 ### 01-recon — 信息收集（5）
 
 - [`01-recon/captcha-bypass.md`](01-recon/captcha-bypass.md) — 验证码绕过技术与自动化
@@ -79,10 +83,10 @@ Web CTF / 网站攻防技术库。按信号路由到可复现的攻击路径、�
 - [`09-cve/05-litellm-privesc.md`](09-cve/05-litellm-privesc.md) — LiteLLM API Key 生成 + 角色自提权（CVE-2026-47101）
 - [`09-cve/06-nginx-rewrite-heapoverflow.md`](09-cve/06-nginx-rewrite-heapoverflow.md) — NGINX rewrite set 缓冲区长度错配堆溢出（CVE-2026-42945）
 
-### 11-dos — 拒绝服务（2）
+### 11-dos — CVE 实战拒绝服务（1）
 
 - [`11-dos/01-valkey-resp-dos.md`](11-dos/01-valkey-resp-dos.md) — Valkey RESP 协议预认证 DoS（CVE-2026-27623）
-- [`08-infra/http2-attacks.md`](08-infra/http2-attacks.md) — HTTP/2 HPACK 索引引用放大 + 流控停滞（CVE-2026-49975）
+- HTTP/2 HPACK 索引引用放大 + 流控停滞（CVE-2026-49975）见 [`08-infra/http2-attacks.md`](08-infra/http2-attacks.md)
 
 ### 10-cloud — 云原生（8）
 
@@ -185,6 +189,19 @@ Web CTF / 网站攻防技术库。按信号路由到可复现的攻击路径、�
 - [`23-paywall-bypass/03-network-rule-blocking.md`](23-paywall-bypass/03-network-rule-blocking.md) — Network 规则拦截 — 阻止 Paywall 脚本加载
 - [`23-paywall-bypass/04-content-extraction.md`](23-paywall-bypass/04-content-extraction.md) — 内容提取 — JSON-LD / Next.js / archive.is
 - [`23-paywall-bypass/05-dom-css-manipulation.md`](23-paywall-bypass/05-dom-css-manipulation.md) — DOM / CSS / Storage 操作
+
+### 24-database — 数据库攻击（8）
+
+- [`24-database/00-overview.md`](24-database/00-overview.md) — 数据库攻击全景、证据路由与决策树
+- [`24-database/01-sqli-fundamentals.md`](24-database/01-sqli-fundamentals.md) — SQL 注入上下文、DBMS 指纹、盲注抽取
+- [`24-database/02-sqli-advanced.md`](24-database/02-sqli-advanced.md) — 高级 SQLi：WAF 绕过、二阶、OOB
+- [`24-database/03-nosql-injection.md`](24-database/03-nosql-injection.md) — NoSQL：Mongo 参数解析、Redis/ES/CouchDB
+- [`24-database/04-config-exposure.md`](24-database/04-config-exposure.md) — 配置泄露：.env / config.php / 默认凭证
+- [`24-database/05-backup-log-leak.md`](24-database/05-backup-log-leak.md) — 备份候选生成、日志提取、dump 解析
+- [`24-database/06-card-platform.md`](24-database/06-card-platform.md) — 发卡平台实战：CDK 泄露 + IDOR + XSS
+- [`24-database/07-data-cleaning.md`](24-database/07-data-cleaning.md) — 泄露 dump 抽取、聚类、锚点映射与结构化输出
+
+分类内详细索引见 [`24-database/README.md`](24-database/README.md)。
 
 ## 文档质量基线
 

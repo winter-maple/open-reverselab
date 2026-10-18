@@ -28,12 +28,11 @@ signals:
 mcp_tools:
   - rizin_strings
   - rizin_imports
-  - rizin_xrefs
   - ghidra_headless_analyze
   - ghidra_summary_functions
   - ghidra_summary_function_detail
+  - ghidra_summary_call_focus
   - make_x64dbg_breakpoint_script
-  - debug_script
 keywords:
   - "validation function"
   - "CheckKey"
@@ -208,9 +207,9 @@ sys.stdin.read()
 | 步骤 | 工具 |
 |---|---|
 | 字符串/导入扫描 | `rizin_strings`、`rizin_imports` |
-| xrefs 反查 | `rizin_xrefs`、`ghidra_summary_function_detail` |
+| xrefs 反查 | `ghidra_summary_call_focus`、`ghidra_summary_function_detail` |
 | 反编译候选函数 | `ghidra_headless_analyze`、`ghidra_summary_functions` |
-| 生成 x64dbg 断点脚本 | `make_x64dbg_breakpoint_script`、`debug_script` |
+| 生成 x64dbg 断点脚本 | `make_x64dbg_breakpoint_script` |
 | 记录证据 | `analysis_note`、`workspace_write_text` |
 
 ## 下一跳

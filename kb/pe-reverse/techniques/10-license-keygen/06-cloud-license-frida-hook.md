@@ -33,7 +33,7 @@ mcp_tools:
   - rizin_strings
   - ghidra_summary_function_detail
   - workspace_read_text
-  - analysis_note
+  - triage_to_notes
 keywords:
   - "cloud license"
   - "server-side validation"

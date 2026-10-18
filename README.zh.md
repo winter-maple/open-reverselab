@@ -81,8 +81,8 @@ ReverseLab 是一份「观点鲜明、可直接跑」的逆向工程攻击知识
 kb/                                180+ 篇文章，5 大板块
 ├── ctf-website/techniques/        26 类 118 篇 —— Web 攻击全表面
 ├── apk-reverse/techniques/         8 类  23 篇 —— Android 逆向
-├── pe-reverse/techniques/          9 类  24 篇 —— Windows PE / 二进制
-├── general/techniques/             5 类  17 篇 —— 密码学 · 协议 · 作弊 · IoT · SDR
+├── pe-reverse/techniques/         10 类  31 篇 —— Windows PE / 二进制
+├── general/techniques/             7 类  20 篇 —— 密码学 · 协议 · 作弊 · 内核 · 语言
 └── windows/techniques/             Windows 平台专项
 ```
 

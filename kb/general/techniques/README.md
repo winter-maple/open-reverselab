@@ -2,15 +2,16 @@
 
 跨平台逆向技术库。覆盖密码算法、协议、研究型对抗与方法论、Linux 内核漏洞。
 
-## 完整目录（5 类 / 17 篇）
+## 完整目录（7 类 / 20 篇）
 
-### cheating — 游戏与对抗研究（5）
+### cheating — 游戏与对抗研究（6）
 
 - [`cheating/01-memory-hacking.md`](cheating/01-memory-hacking.md) — 内存搜索与修改
 - [`cheating/02-packet-interception.md`](cheating/02-packet-interception.md) — 封包拦截与修改
 - [`cheating/03-esp-wallhack-rendering.md`](cheating/03-esp-wallhack-rendering.md) — 透视/ESP 渲染技术
 - [`cheating/04-anti-cheat-bypass.md`](cheating/04-anti-cheat-bypass.md) — 反作弊系统绕过
 - [`cheating/05-speedhack-time-manipulation.md`](cheating/05-speedhack-time-manipulation.md) — 加速/时间操控
+- [`cheating/06-anti-cheat-detection-mechanisms.md`](cheating/06-anti-cheat-detection-mechanisms.md) — 反作弊检测机制：内存扫描 / 回调 / ETW / VBS
 
 ### crypto — 密码算法（3）
 
@@ -35,6 +36,14 @@
 - [`01-kernel/03-mm-null-ptrace-bypass.md`](01-kernel/03-mm-null-ptrace-bypass.md) — mm-NULL ptrace check bypass / FD theft（CVE-2026-46333）
 - [`01-kernel/04-cifswitch-nss-privesc.md`](01-kernel/04-cifswitch-nss-privesc.md) — CIFSwitch cifs.spnego 身份混淆（QVD-2026-29453）
 - [`01-kernel/05-pintheft-io-uring-page-cache.md`](01-kernel/05-pintheft-io-uring-page-cache.md) — PinTheft: RDS zcopy double-free + io_uring 页缓存写入（QVD-2026-27616）
+
+### languages — 语言运行时逆向（1）
+
+- [`languages/01-go-binary-triage.md`](languages/01-go-binary-triage.md) — Go 二进制初筛：BuildInfo / pclntab / 符号与模块还原
+
+### applications — 应用层逆向（1）
+
+- [`applications/01-electron-asar-ipc.md`](applications/01-electron-asar-ipc.md) — Electron ASAR 归档结构与 IPC 边界攻击面
 
 ## 文档质量基线
 
