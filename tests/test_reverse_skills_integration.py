@@ -14,11 +14,16 @@ from reverselab_mcp.tools import analysis_notes, web_ctf  # noqa: E402
 
 
 def test_apk_jni_route_references_existing_technique():
+    """JNI 信号必须直接路由到那篇文章，而不是整个 native 分类。
+
+    索引按文章拆分后，命中的条目只带一个文件；这条测试守着拆分结果，
+    避免又退回「一个条目挂六篇」的粗粒度。
+    """
     result = web_ctf.kb_router("JNI_OnLoad RegisterNatives native method", board="apk-reverse")
 
     assert result["total"] >= 1
-    native = next(item for item in result["top"] if item["id"] == "native")
-    assert any(path.endswith("02-native/06-jni-register-natives-tracing.md") for path in native["files"])
+    paths = [path for item in result["top"] for path in item["files"]]
+    assert any(path.endswith("02-native/06-jni-register-natives-tracing.md") for path in paths)
 
 
 def test_apk_index_files_stay_under_techniques_root():
@@ -160,3 +165,33 @@ def test_kb_read_file_autodetects_board():
     result = web_ctf.kb_read_file("02-auth/jwt/00-overview.md")
     assert result["board"] == "ctf-website"
     assert "content" in result
+
+
+def test_no_entry_spans_a_whole_category():
+    """一个条目挂 4+ 篇会让路由结果变成「读这 N 篇」而不是「读这一篇」。
+
+    索引按文章拆分后，剩下的多文件条目只应是 2-3 篇的同主题小分组。
+    """
+    for board in web_ctf.KB_ROOTS:
+        root = web_ctf.KB_ROOTS[board]
+        data = json.loads((root / "kb-index.json").read_text(encoding="utf-8"))
+        for entry in data["entries"]:
+            files = entry.get("files") or []
+            assert len(files) <= 3, (
+                f"{board}/{entry['id']} still bundles {len(files)} articles"
+            )
+
+
+def test_split_entries_keep_topic_id():
+    """拆出的第一条继承原条目 id，查询 jwt / dos 这类词仍能命中主题入口。"""
+    for board, topic_ids in {
+        "ctf-website": ["jwt", "dos", "database-attacks", "paywall-bypass"],
+        "apk-reverse": ["native", "packer"],
+        "pe-reverse": ["static-analysis", "dynamic-analysis", "license-keygen"],
+        "general": ["cheating"],
+    }.items():
+        root = web_ctf.KB_ROOTS[board]
+        data = json.loads((root / "kb-index.json").read_text(encoding="utf-8"))
+        ids = {entry["id"] for entry in data["entries"]}
+        for topic in topic_ids:
+            assert topic in ids, f"{board} lost topic entry {topic!r} after split"
