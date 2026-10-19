@@ -90,7 +90,7 @@ pnpm dev
 | `notes/` | 分析笔记 | Agent 写 | ❌ 否 |
 | `reports/` | 最终报告 | Agent 写 | ❌ 否 |
 | `cases/` | 案例轻量索引 | 你/Agent | ❌ 否 |
-| `kb/` | 191 篇可执行知识库 | 沉淀 | ✅ 是 |
+| `kb/` | 204 篇可执行知识库 | 沉淀 | ✅ 是 |
 | `boards/` | 板块入口说明 | 维护 | ✅ 是 |
 | `tools/` | 工具链与 MCP | 维护 | ✅ 是 |
 | `scripts/` | 自动化脚本 | 维护 | ✅ 是 |
@@ -208,7 +208,7 @@ python scripts/ctf-website/kb_router.py --json "<信号>"             # 机器�
 ### 生成物维护（改了 kb/ 之后）
 
 ```bash
-python scripts/misc/generate_llms_txt.py            # 重生成 docs/llms*.txt
+python scripts/misc/generate_llms_txt.py            # 重生成 site/public/llms*.txt
 python scripts/misc/gen_desktop_kb_catalog.py       # 重生成桌面 KB 目录
 python scripts/misc/gen_vitepress_sidebar.py        # 重生成站点侧栏
 

@@ -1,0 +1,51 @@
+name: desktop-check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-check.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      # tsc 单独跑一次，失败信息比 vite build 里的 esbuild 转译清晰得多。
+      - name: TypeScript check
+        working-directory: desktop
+        run: pnpm exec tsc --noEmit
+
+      # vite build 走 rolldown/esbuild，不做类型检查——tsc 抓类型，
+      # 这一步抓真正的打包错误（导入解析、资源引用、插件配置）。
+      - name: Vite build
+        working-directory: desktop
+        run: pnpm exec vite build

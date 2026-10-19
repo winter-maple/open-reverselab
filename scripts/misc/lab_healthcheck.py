@@ -34,11 +34,15 @@ TOOLS_REPO_CODE_DIRS = {
     Path("tools/proxy_pool"),
 }
 # Gitignored scratch is not repo code: work/ holds local RE output (decompiled
-# Py2 fixtures, third-party clones) and samples/ocsjs/ is a vendored upstream
-# repo. Both legitimately contain non-Python-3 sources.
+# Py2 fixtures, third-party clones), samples/ holds arbitrary study material
+# (vendored repos, unpacked firmware, Py2 samples), and .worktrees/ is a
+# checkout of ignored paths. All legitimately contain non-Python-3 sources.
+# 此前只排除了 samples/ocsjs，导致 samples/example-case 里 vendored 的 Python 2 脚本
+# 让本地 healthcheck 长期 FAIL，而 CI 干净检出没有 samples/ 所以永远绿 ——
+# 本地门禁比 CI 严且假红，是最容易被学会无视的那种告警。
 GITIGNORED_SCRATCH_DIRS = {
     Path("work"),
-    Path("samples/ocsjs"),
+    Path("samples"),
     Path(".worktrees"),
 }
 

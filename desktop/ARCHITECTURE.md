@@ -45,9 +45,9 @@ graph TD
 
     subgraph Host ["基础设施与工具链 (Infrastructure / Host)"]
         TAURI[Tauri v2 / mcp.rs JSON-RPC stdio]
-        MCP[reverse_lab_tools MCP（110 工具）]
+        MCP[reverse_lab_tools MCP（115 工具）]
         TOOLS[Ghidra / Frida / x64dbg / Python]
-        KB[kb/ 191 篇攻击网与技术规范]
+        KB[kb/ 204 篇攻击网与技术规范]
     end
 
     PC -->|executeHarness| CTX

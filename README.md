@@ -47,7 +47,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 ReverseLab is an opinionated, runnable attack-knowledge base for reverse engineers, security researchers, CTF players, and AI Agents. Every article is structured as **`Scenario → Input signal → Method → Attack chain → MCP tool mapping`**, so a human or an Agent can pick up at any entry signal and walk the chain to evidence.
 
 - **5 boards** spanning web, mobile, Windows, and cross-domain reverse work.
-- **180+ articles** organized by attack surface, not by tooling.
+- **204 articles** organized by attack surface, not by tooling.
 - **100+ MCP tools** exposed through `reverse_lab_tools` — curl, frida, ghidra, rizin, yara, triage, kb_router, … all callable from Claude Code, Codex, or any MCP-aware Agent.
 - **Directory-as-convention**: every artifact has a fixed home (`samples/`, `exports/`, `patches/`, `kb/`, `reports/`). Drop-in a sample, follow the chain, ship the report.
 
@@ -78,7 +78,7 @@ The lab is built to be run, not browsed. If a step can't be executed, it doesn't
 ## Knowledge at a glance
 
 ```
-kb/                                180+ articles, 5 boards
+kb/                                204 articles, 5 boards
 ├── ctf-website/techniques/        26 categories, 118 articles — Web attack surface
 ├── apk-reverse/techniques/         8 categories,  24 articles — Android reverse
 ├── pe-reverse/techniques/         10 categories,  32 articles — Windows PE / binary
@@ -137,7 +137,7 @@ Install only the boards you need. Don't dump the full toolchain if you're only d
 <details>
 <summary><b>Windows Defender / antivirus note</b></summary>
 
-After installing CTF / ExploitDB tools, Windows Defender may flag exploit samples or payload documentation — e.g. `tools/ctf-website/exploitdb`, `kb/ctf-website/techniques/24-database/03-nosql-injection.md`, `docs/llms-full.txt`. These contain security test payloads, webshells, shellcode, or ExploitDB samples and are **expected components**.
+After installing CTF / ExploitDB tools, Windows Defender may flag exploit samples or payload documentation — e.g. `tools/ctf-website/exploitdb`, `kb/ctf-website/techniques/24-database/03-nosql-injection.md`, `site/public/llms-full.txt`. These contain security test payloads, webshells, shellcode, or ExploitDB samples and are **expected components**.
 
 We recommend **minimal path exclusions** rather than excluding the entire repo:
 
