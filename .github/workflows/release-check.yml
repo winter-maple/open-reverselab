@@ -40,13 +40,18 @@ jobs:
         run: python scripts/misc/kb_doc_audit.py
       - name: KB frontmatter check
         run: python scripts/misc/add_frontmatter.py --verify
+      # LLM dumps 现在由 site build 生成（site/package.json），不再入库，
+      # 所以没有"过期"这回事；这里只验证生成器能跑通且 URL 形态正确。
+      # 先产出 llms.txt/llms-full.txt（构建产物、不入库），SEO 审计要检查它们。
+      - name: LLM dump generation
+        run: python scripts/misc/generate_llms_txt.py
       - name: SEO audit
         run: python scripts/misc/seo_audit.py
-      # 生成的制品（docs/llms.txt、docs/llms-full.txt）此前没有任何门禁看着，
-      # 会在 KB 长文后静默过期（曾出现 183 篇 vs 实际 191 篇）。
-      # --check 比对内容并忽略 "Generated: <date>" 行，所以跨天不会误报。
-      - name: LLM docs freshness
-        run: python scripts/misc/generate_llms_txt.py --check
+      # 篇数/工具数在 README、site config、FAQ、板块 README 里各写了一遍，
+      # 长期各说各话（同一仓库同时宣称 178+/180+/183/191/204 篇）。
+      # 这个门禁把树上的真实数字与全部文案对齐。
+      - name: Documented counts match the tree
+        run: python scripts/misc/check_doc_counts.py
       # 桌面 KB 导航目录同理：从 kb/ 生成，KB 增删文章后必须重新生成，
       # 否则 app 里会出现指向不存在文件的条目（此前是硬编码列表，已漂移过一轮）。
       - name: Desktop KB catalog freshness

@@ -1,9 +1,9 @@
-Sitemap: https://ling71671.github.io/open-reverselab/sitemap.xml
+Sitemap: https://reverselab.int0.cc/sitemap.xml
 
 User-agent: *
 Allow: /
 
-# LLM crawlers — allow, exclude private paths
+# LLM crawlers — allow the KB, point them at the aggregated dump.
 User-agent: GPTBot
 Allow: /
 Disallow: /cases/
@@ -43,3 +43,7 @@ User-agent: facebookexternalfetcher
 Allow: /
 Disallow: /cases/
 Disallow: /samples/
+
+# Aggregated full-text dump for LLM ingestion
+# https://reverselab.int0.cc/llms.txt
+# https://reverselab.int0.cc/llms-full.txt

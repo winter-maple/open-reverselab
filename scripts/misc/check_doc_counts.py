@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Single source of truth for the numbers quoted across the docs.
+
+The KB article count and the MCP tool count are stated in a dozen files
+(README, USAGE, PRODUCT, site config, FAQ, board READMEs, social preview,
+desktop architecture doc). They drifted independently: the same repo claimed
+178+, 180+, 183, 191 and 204 articles at various points, and 110 vs 115 tools.
+
+This script derives the real numbers from the tree and fails on any document
+that disagrees. Counting semantics come from `gen_vitepress_sidebar.py`
+(`board_counts`), which the site itself uses — importing it keeps a single
+implementation instead of a third copy of the rules.
+
+Usage:
+    python scripts/misc/check_doc_counts.py
+    python scripts/misc/check_doc_counts.py --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+BOARDS = ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows")
+BOARD_ALIASES = {
+    "ctf-website": ["ctf-website", "CTF Website"],
+    "apk-reverse": ["apk-reverse", "APK Reverse"],
+    "pe-reverse": ["pe-reverse", "PE Reverse"],
+    "general": ["general", "General"],
+    "windows": ["windows", "Windows"],
+}
+
+# 受管外部工具（ai-tool-registry.json）与 MCP server 注册的工具数分开统计：
+# 站点 FAQ 说的是前者，MCP README 说的是后者，两者不是同一个数字。
+REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
+MCP_SERVER = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP" / "reverse_lab_tools_mcp.py"
+
+
+def _load_sidebar_module():
+    """导入 gen_vitepress_sidebar，复用它的计数口径。"""
+    path = ROOT / "scripts" / "misc" / "gen_vitepress_sidebar.py"
+    spec = importlib.util.spec_from_file_location("gen_vitepress_sidebar_counts", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def real_counts() -> dict:
+    sidebar = _load_sidebar_module()
+    per_board = sidebar.board_counts()
+    registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    mcp_tools = len(re.findall(r"^@_tool\(\)", MCP_SERVER.read_text(encoding="utf-8"), re.M))
+    return {
+        "per_board": per_board,
+        "articles": sum(v["articles"] for v in per_board.values()),
+        "registry_tools": len(registry.get("tools") or []),
+        "mcp_tools": mcp_tools,
+    }
+
+
+def _read(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+
+
+def _claim(failures: list[str], rel: str, pattern: str, expected: int, label: str) -> None:
+    """文档里的每一个匹配都必须等于 expected；至少匹配一次。"""
+    text = _read(rel)
+    matches = list(re.finditer(pattern, text))
+    if not matches:
+        failures.append(f"{rel}: no claim matched /{pattern}/ (expected {label}={expected})")
+        return
+    for m in matches:
+        claimed = int(m.group(1))
+        if claimed != expected:
+            line = text[: m.start()].count("\n") + 1
+            failures.append(
+                f"{rel}:{line}: {label} says {claimed}, actual {expected} (matched {m.group(0)!r})"
+            )
+
+
+def check_global_article_counts(counts: dict, failures: list[str]) -> None:
+    articles = counts["articles"]
+
+    # 站点（部署源）
+    _claim(failures, "site/index.md", r"(\d+) 篇文章", articles, "articles")
+    _claim(failures, "site/en/index.md", r"(\d+) articles", articles, "articles")
+    _claim(failures, "site/faq.md", r"\*\*(\d+) 篇深度技术文章\*\*", articles, "articles")
+    _claim(failures, "site/en/faq.md", r"\*\*(\d+) in-depth technical articles\*\*", articles, "articles")
+    for pattern in (
+        r"(\d+) 篇可执行知识库",
+        r"(\d+) executable knowledge-base articles",
+    ):
+        text = _read("site/.vitepress/config.mts")
+        for m in re.finditer(pattern, text):
+            if int(m.group(1)) != articles:
+                line = text[: m.start()].count("\n") + 1
+                failures.append(
+                    f"site/.vitepress/config.mts:{line}: articles says {m.group(1)}, actual {articles}"
+                )
+
+    # 仓库文档
+    _claim(failures, "README.md", r"\*\*(\d+) articles\*\*", articles, "articles")
+    _claim(failures, "README.md", r"(\d+) articles, 5 boards", articles, "articles")
+    _claim(failures, "README.zh.md", r"\*\*(\d+) 篇文章\*\*", articles, "articles")
+    _claim(failures, "README.zh.md", r"(\d+) 篇文章，5 大板块", articles, "articles")
+    _claim(failures, "USAGE.md", r"`kb/` \| (\d+) 篇可执行知识库", articles, "articles")
+    _claim(failures, "PRODUCT.md", r"(\d+) 篇可执行知识库文章", articles, "articles")
+    _claim(failures, "PRODUCT.md", r"(\d+) 篇文章的可发现性", articles, "articles")
+    _claim(failures, "desktop/ARCHITECTURE.md", r"(\d+) 篇攻击网", articles, "articles")
+
+
+def check_tool_counts(counts: dict, failures: list[str]) -> None:
+    mcp_tools = counts["mcp_tools"]
+    registry = counts["registry_tools"]
+
+    _claim(failures, "site/mcp-tools.md", r"MCP 服务器另注册 (\d+) 个", mcp_tools, "mcp tools")
+    _claim(
+        failures,
+        "site/en/mcp-tools.md",
+        r"registers a separate set of (\d+) reverse_lab_tools",
+        mcp_tools,
+        "mcp tools",
+    )
+    _claim(failures, "site/mcp-tools.md", r"(\d+) 个受管外部工具", registry, "registry tools")
+    _claim(failures, "site/en/mcp-tools.md", r"(\d+) managed external tools", registry, "registry tools")
+    _claim(
+        failures,
+        "tools/skills/mcp/ReverseLabToolsMCP/README.md",
+        r"`@_tool\(\)` 共 (\d+) 个",
+        mcp_tools,
+        "mcp tools",
+    )
+    _claim(failures, "desktop/ARCHITECTURE.md", r"reverse_lab_tools MCP（(\d+) 工具）", mcp_tools, "mcp tools")
+    _claim(failures, "docs/mcp-metadata-layer.md", r"的 (\d+) 个工具原本只广告", mcp_tools, "mcp tools")
+
+
+def check_board_counts(counts: dict, failures: list[str]) -> None:
+    """kb/ 各板块 README 与 kb/README.md 的「N 类 M 篇」必须等于实际。"""
+    per_board = counts["per_board"]
+
+    for board in BOARDS:
+        expected_articles = per_board[board]["articles"]
+        expected_categories = per_board[board]["categories"]
+
+        # kb/<board>/README.md：标题「... M 篇」+ 正文「N 类、M 篇正文」
+        rel = f"kb/{board}/README.md"
+        if (ROOT / rel).is_file():
+            text = _read(rel)
+            # 标题行：「# ... — ... M 篇」（windows 的标题不带篇数）
+            title = text.splitlines()[0] if text.splitlines() else ""
+            title_match = re.search(r"(\d+) 篇\s*$", title)
+            if title_match and int(title_match.group(1)) != expected_articles:
+                failures.append(
+                    f"{rel}: title says {title_match.group(1)} 篇, actual {expected_articles}"
+                )
+            # 正文行：「共 **N 类、M 篇正文**」
+            body_match = re.search(r"共 \*\*(\d+) 类、(\d+) 篇正文\*\*", text)
+            if body_match:
+                if int(body_match.group(1)) != expected_categories:
+                    failures.append(
+                        f"{rel}: {board} 分类数 says {body_match.group(1)}, actual {expected_categories}"
+                    )
+                if int(body_match.group(2)) != expected_articles:
+                    failures.append(
+                        f"{rel}: {board} 篇数 says {body_match.group(2)}, actual {expected_articles}"
+                    )
+
+        # kb/README.md 表格行：「N 类 M 篇」
+        kb_readme = _read("kb/README.md")
+        row = re.search(
+            r"\[" + re.escape(board) + r"\]\([^)]*\) \| (\d+) 类 (\d+) 篇",
+            kb_readme,
+        )
+        if row:
+            if int(row.group(1)) != expected_categories:
+                failures.append(
+                    f"kb/README.md: {board} 分类数 says {row.group(1)}, actual {expected_categories}"
+                )
+            if int(row.group(2)) != expected_articles:
+                failures.append(
+                    f"kb/README.md: {board} 篇数 says {row.group(2)}, actual {expected_articles}"
+                )
+        else:
+            # windows 行没有分类列（平铺结构），只校验篇数
+            row = re.search(r"\[" + re.escape(board) + r"\]\([^)]*\) \| (\d+) 篇", kb_readme)
+            if row:
+                if int(row.group(1)) != expected_articles:
+                    failures.append(
+                        f"kb/README.md: {board} 篇数 says {row.group(1)}, actual {expected_articles}"
+                    )
+            else:
+                failures.append(f"kb/README.md: no count row for board {board}")
+
+    # 站点 FAQ 的分板块行：「（N 分类 M 篇）」
+    for rel, pattern in (
+        ("site/faq.md", r"(\d+) 分类 (\d+) 篇"),
+        ("site/en/faq.md", r"(\d+) categories, (\d+) articles"),
+    ):
+        text = _read(rel)
+        for line in text.splitlines():
+            if "**" not in line:
+                continue
+            for board, aliases in BOARD_ALIASES.items():
+                if not any(alias in line for alias in aliases):
+                    continue
+                m = re.search(pattern, line)
+                if not m:
+                    continue
+                claimed_cat, claimed_art = int(m.group(1)), int(m.group(2))
+                expected_art = per_board[board]["articles"]
+                expected_cat = per_board[board]["categories"]
+                if claimed_art != expected_art:
+                    failures.append(
+                        f"{rel}: {board} 篇数 says {claimed_art}, actual {expected_art}"
+                    )
+                if expected_cat and claimed_cat != expected_cat:
+                    failures.append(
+                        f"{rel}: {board} 分类数 says {claimed_cat}, actual {expected_cat}"
+                    )
+
+
+def check_social_preview(counts: dict, failures: list[str]) -> None:
+    _claim(
+        failures,
+        "scripts/misc/gen_social_preview.py",
+        r"· (\d+) 篇文章 ·",
+        counts["articles"],
+        "articles",
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true", help="emit machine-readable results")
+    args = parser.parse_args()
+
+    counts = real_counts()
+    failures: list[str] = []
+    check_global_article_counts(counts, failures)
+    check_tool_counts(counts, failures)
+    check_board_counts(counts, failures)
+    check_social_preview(counts, failures)
+
+    if args.json:
+        print(json.dumps({"counts": counts, "failures": failures}, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"articles={counts['articles']} "
+            f"registry_tools={counts['registry_tools']} "
+            f"mcp_tools={counts['mcp_tools']}"
+        )
+        for board, v in counts["per_board"].items():
+            print(f"  {board}: {v['categories']} categories, {v['articles']} articles")
+        print()
+        if failures:
+            print(f"DOC COUNT DRIFT — {len(failures)} issue(s)")
+            for f in failures:
+                print(f"  {f}")
+        else:
+            print("OK — every documented count matches the tree")
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

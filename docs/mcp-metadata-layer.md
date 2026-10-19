@@ -3,7 +3,7 @@
 > `reverse_lab_tools` 的元数据设计：效应表、输出 schema、接线图、错误投影、
 > 验证门禁。面向改这块代码的人（含 AI Agent）。
 
-**背景**：这个 MCP server 的 111 个工具原本只广告 `inputSchema`。宿主 agent
+**背景**：这个 MCP server 的 115 个工具原本只广告 `inputSchema`。宿主 agent
 拿到工具后无从判断副作用、返回结构、上下游、错误含义。2026-10 参照
 `morluto/rea` 的契约层设计补了这层元数据，并经过两轮独立审查加固。
 

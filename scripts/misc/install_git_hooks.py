@@ -37,7 +37,7 @@ PREPUSH_BODY = f"""#!/bin/sh
 # Runs every gate CI enforces, in the same order. Two of them have failed on
 # commits whose public-release-check was green:
 #   - site build catches Vue template errors in Markdown (bare `<id>` in prose)
-#   - llms freshness catches a KB edit without regenerated docs/llms-full.txt
+#   - llms freshness catches a KB edit without regenerated LLM dumps / documented counts
 #
 # Skip the slow site build with:  git push --no-verify
 # Or run the gates directly:      python scripts/misc/prepush_check.py

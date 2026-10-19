@@ -18,6 +18,11 @@ def test_should_compile_python_file_skips_vendored_tool_payloads():
         Path("tools/common/Il2CppDumper/ghidra.py"),
         Path("tools/common/AnyThirdPartyTool/anything.py"),
         Path("tools/windows/some_tool/helper.py"),
+        # samples/ 是任意研究样本（vendored 仓库、解包固件、Py2 脚本），
+        # 不是仓库代码；CI 干净检出没有这个目录，本地不能比 CI 更严。
+        Path("samples/wenxi/repo/native/gopeed/vendor/parse_log.py"),
+        Path("samples/ocsjs/anything.py"),
+        Path("work/anything.py"),
     ]
 
     assert all(not lab_healthcheck.should_compile_python_file(path) for path in skipped_paths)

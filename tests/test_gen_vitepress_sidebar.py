@@ -96,3 +96,19 @@ def test_every_sidebar_link_target_exists():
             else:
                 target = KB.parent / rel
             assert target.is_file(), f"死链: {link} -> {target}"
+
+
+def test_board_categories_count_top_level_only():
+    """分类数按一级目录计：02-auth/jwt 归入 02-auth，不再额外算一类。
+
+    站点首页与 kb/README.md 用的是同一个 categories 字段，口径不一致时
+    ctf-website 会显示 26 类而文档写 25 类。
+    """
+    counts = sidebar_gen.board_counts()
+
+    assert counts["ctf-website"]["categories"] == 25
+    assert counts["apk-reverse"]["categories"] == 8
+    assert counts["pe-reverse"]["categories"] == 10
+    assert counts["general"]["categories"] == 11
+    # windows 是平铺结构，没有分类目录
+    assert counts["windows"]["categories"] == 0

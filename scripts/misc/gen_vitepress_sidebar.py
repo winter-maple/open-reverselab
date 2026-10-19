@@ -200,6 +200,9 @@ def board_counts() -> dict:
                     articles += n
             # bare articles under techniques/ root
             articles += len(article_files(techniques))
+        # 分类数按一级分类目录计（含二级子目录的文章归入其一级分类）。
+        # 此前 02-auth/jwt 被当作 02-auth 之外的第二个分类，README 写 26 类
+        # 而站点显示 25，两边口径对不上。
         out[board] = {"articles": articles, "categories": categories}
     return out
 

@@ -52,6 +52,17 @@ WATCHED_DIRS = [
 # 目录自身可能很大；只记录文件元数据，不读内容。
 SKIP_DIR_NAMES = {"__pycache__", ".git", "node_modules", ".venv", ".pytest_cache"}
 
+# 易失输出：MCP 响应溢出文件按时间戳命名、用完即弃，不是 AV 删除的对象。
+# 把它们算进基线会让每次 --check 都报 LOSS-DETECTED（实测 18 个
+# exports/misc/spill/response-*.json），真删除反而被噪声淹没。
+VOLATILE_DIRS = [
+    "exports/misc/spill",
+]
+
+
+def _is_volatile(rel: str) -> bool:
+    return any(rel == v or rel.startswith(v + "/") for v in VOLATILE_DIRS)
+
 
 def iter_files(base: Path):
     """Walk a watched directory, skipping noise dirs and following no links."""
@@ -72,6 +83,12 @@ def iter_files(base: Path):
                     continue
                 if entry.is_dir():
                     if entry.name in SKIP_DIR_NAMES:
+                        continue
+                    try:
+                        rel_dir = entry.relative_to(ROOT).as_posix()
+                    except ValueError:
+                        continue
+                    if _is_volatile(rel_dir):
                         continue
                     stack.append(entry)
                     continue
@@ -115,8 +132,9 @@ def load_manifest() -> dict[str, dict[str, int]] | None:
 def save_manifest(files: dict[str, dict[str, int]]) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
-        "schema": 1,
+        "schema": 2,
         "watched": WATCHED_DIRS,
+        "volatile": VOLATILE_DIRS,
         "count": len(files),
         "files": files,
     }

@@ -4,8 +4,12 @@
 llms.txt: 项目简介 + 每篇文章一行 (标题 + URL + 摘要)
 llms-full.txt: 所有 KB 文章正文聚合，去隐私/案例内容
 
+产物直接写进 `site/public/`：VitePress 构建时把该目录原样拷到 dist 根，
+所以 llms.txt 与 llms-full.txt 会随站点一起发布。此前它们写在 `docs/`，
+而 `docs/` 早已不是部署源——线上 /llms.txt 一直是 404。
+
 Usage:
-    python scripts/misc/generate_llms_txt.py              # 生成两个文件到 docs/
+    python scripts/misc/generate_llms_txt.py              # 生成两个文件到 site/public/
     python scripts/misc/generate_llms_txt.py --check      # 检查是否过期
 """
 
@@ -18,13 +22,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCS = ROOT / "docs"
+PUBLIC = ROOT / "site" / "public"
+
+# 站点的 canonical 域名与 config.mts 的 sitemap.hostname 保持一致。
+# VitePress 生成的页面 URL 是 `<path>.html` 或 `<path>`（无尾斜杠），
+# 这里必须给 LLM 爬虫可直接 200 的地址，否则 llms.txt 里的链接全是 308/404。
+SITE = "https://reverselab.int0.cc"
 BOARDS = {
-    "ctf-website": (ROOT / "kb/ctf-website/techniques", "https://ling71671.github.io/open-reverselab/kb/ctf-website/"),
-    "apk-reverse": (ROOT / "kb/apk-reverse/techniques", "https://ling71671.github.io/open-reverselab/kb/apk-reverse/"),
-    "pe-reverse": (ROOT / "kb/pe-reverse/techniques", "https://ling71671.github.io/open-reverselab/kb/pe-reverse/"),
-    "general": (ROOT / "kb/general/techniques", "https://ling71671.github.io/open-reverselab/kb/general/"),
-    "windows": (ROOT / "kb/windows/techniques", "https://ling71671.github.io/open-reverselab/kb/windows/"),
+    "ctf-website": ROOT / "kb/ctf-website/techniques",
+    "apk-reverse": ROOT / "kb/apk-reverse/techniques",
+    "pe-reverse": ROOT / "kb/pe-reverse/techniques",
+    "general": ROOT / "kb/general/techniques",
+    "windows": ROOT / "kb/windows/techniques",
 }
 
 BOARD_NAMES = {
@@ -85,7 +94,7 @@ def _get_frontmatter_field(text: str, field: str) -> str:
 def collect_articles() -> list[dict]:
     """收集所有技术文章的基本信息。"""
     articles = []
-    for board, (root, base_url) in BOARDS.items():
+    for board, root in BOARDS.items():
         if not root.exists():
             continue
         for path in sorted(root.rglob("*.md")):
@@ -108,7 +117,8 @@ def collect_articles() -> list[dict]:
 
             rel = path.relative_to(root).as_posix()
             slug = rel.replace(".md", "")
-            url = f"{base_url}techniques/{slug}/" if not base_url.endswith("/") else f"{base_url}{slug}/"
+            # 与线上 canonical 一致：/kb/<board>/techniques/<slug>，无尾斜杠。
+            url = f"{SITE}/kb/{board}/techniques/{slug}"
 
             articles.append({
                 "board": board,
@@ -133,12 +143,12 @@ def generate_llms_txt(articles: list[dict]) -> str:
     lines.append("> Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.")
     lines.append("")
     lines.append("## Quick Links")
-    lines.append("- Landing Page: https://ling71671.github.io/open-reverselab/")
-    lines.append("- Knowledge Base: https://ling71671.github.io/open-reverselab/kb/")
-    lines.append("- MCP Tools: https://ling71671.github.io/open-reverselab/mcp-tools/")
-    lines.append("- FAQ: https://ling71671.github.io/open-reverselab/faq.html")
+    lines.append(f"- Landing Page: {SITE}/")
+    lines.append(f"- Knowledge Base: {SITE}/kb/README")
+    lines.append(f"- MCP Tools: {SITE}/mcp-tools")
+    lines.append(f"- FAQ: {SITE}/faq")
     lines.append("- GitHub: https://github.com/LING71671/open-reverselab")
-    lines.append("- Full LLM dump: https://ling71671.github.io/open-reverselab/llms-full.txt")
+    lines.append(f"- Full LLM dump: {SITE}/llms-full.txt")
     lines.append("")
 
     # 按板块分组
@@ -261,21 +271,22 @@ def main() -> int:
         # （旧实现只检查 exists()，所以内容早已过期的文件依然报 OK。）
         stale = []
         for name, expected in (("llms.txt", llms_content), ("llms-full.txt", full_content)):
-            path = DOCS / name
+            path = PUBLIC / name
             if not path.exists():
-                print(f"MISSING: {name}")
+                print(f"MISSING: site/public/{name}")
                 stale.append(name)
             elif _comparable(path.read_text(encoding="utf-8")) != _comparable(expected):
-                print(f"STALE: {name}")
+                print(f"STALE: site/public/{name}")
                 stale.append(name)
         print("OK" if not stale else "NEEDS REGENERATION")
         return 0 if not stale else 1
 
-    (DOCS / "llms.txt").write_text(llms_content, encoding="utf-8")
-    print(f"  [OK] docs/llms.txt ({len(llms_content)} chars)")
+    PUBLIC.mkdir(parents=True, exist_ok=True)
+    (PUBLIC / "llms.txt").write_text(llms_content, encoding="utf-8")
+    print(f"  [OK] site/public/llms.txt ({len(llms_content)} chars)")
 
-    (DOCS / "llms-full.txt").write_text(full_content, encoding="utf-8")
-    print(f"  [OK] docs/llms-full.txt ({len(full_content)} chars)")
+    (PUBLIC / "llms-full.txt").write_text(full_content, encoding="utf-8")
+    print(f"  [OK] site/public/llms-full.txt ({len(full_content)} chars)")
 
     return 0
 

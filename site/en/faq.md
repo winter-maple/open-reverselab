@@ -1,17 +1,22 @@
+---
+title: FAQ
+description: "Frequently asked questions about ReverseLab: what it is, how the MCP tools and knowledge base are organized, and how to contribute."
+---
+
 # Frequently Asked Questions
 
 Answers to common questions about the ReverseLab project, its MCP tools, the knowledge base, and contributing.
 
 ## 1. What is ReverseLab?
 
-ReverseLab is an open-source reverse engineering lab that combines a knowledge base of **191 in-depth technical articles**, **100+ MCP (Model Context Protocol) automation tools**, and end-to-end automated workflows for CTF / APK / PE analysis. The project follows a "conventions as contracts" design and is built for AI-agent-assisted analysis.
+ReverseLab is an open-source reverse engineering lab that combines a knowledge base of **204 in-depth technical articles**, **100+ MCP (Model Context Protocol) automation tools**, and end-to-end automated workflows for CTF / APK / PE analysis. The project follows a "conventions as contracts" design and is built for AI-agent-assisted analysis.
 
 ## 2. Which areas does the ReverseLab knowledge base cover?
 
-- **CTF Website** (26 categories, 118 articles): JWT / SQLi / SSRF / XSS / CVE / DoS / Payment / Paywall / Signature attacks / API / OAuth / Cloud-native / IAM
-- **APK Reverse** (8 categories, 23 articles): DEX / Native / JNI / IL2CPP / Frida / Pinning / Unpacking / VMP / Repackaging
-- **PE Reverse** (9 categories, 24 articles): Ghidra static analysis / x64dbg dynamic debugging / TLS Callbacks / API Resolvers / VMP virtualization / IOC / YARA / Sigma / Patch / AV evasion
-- **General** (5 categories, 17 articles): Linux kernel exploitation / crypto algorithm identification / PRNG cracking / game cheating and anti-cheat / protocol reversing / firmware / hardware
+- **CTF Website** (25 categories, 118 articles): JWT / SQLi / SSRF / XSS / CVE / DoS / Payment / Paywall / Signature attacks / API / OAuth / Cloud-native / IAM
+- **APK Reverse** (8 categories, 24 articles): DEX / Native / JNI / IL2CPP / Frida / Pinning / Unpacking / VMP / Repackaging
+- **PE Reverse** (10 categories, 32 articles): Ghidra static analysis / x64dbg dynamic debugging / TLS Callbacks / API Resolvers / VMP virtualization / IOC / YARA / Sigma / Patch / AV evasion
+- **General** (11 categories, 26 articles): Linux kernel exploitation / crypto algorithm identification / PRNG cracking / game cheating and anti-cheat / protocol reversing / firmware / hardware
 - **Windows** (1 article): Windows platform configuration-injection deep dive
 
 ## 3. What are MCP tools, and why do they matter?

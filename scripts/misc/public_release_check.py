@@ -48,7 +48,7 @@ CRITICAL_FILES = [
     "scripts/ctf-website/fingerprint_cve_pipeline.py",
 ]
 STUB_MARKERS = ("not yet implemented", "backend not yet configured", "TODO: Plan CVE")
-KB_DERIVED_FILES = {"docs/llms-full.txt", "docs/llms.txt"}
+KB_DERIVED_FILES = {"site/public/llms-full.txt", "site/public/llms.txt"}
 LOCAL_EVIDENCE_ROOTS = {"cases", "exports", "logs", "notes", "reports", "samples", "patches", "projects"}
 LOCAL_EVIDENCE_ALLOWED_NAMES = {"README.md", "AI-USAGE.md", ".gitkeep"}
 

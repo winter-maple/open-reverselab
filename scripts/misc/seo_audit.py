@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""SEO 审计工具 — 检查网站 SEO 健康状态。
+"""SEO 审计工具 — 检查站点源（site/）的 SEO 健康状态。
 
 检查项：
 1. 所有 KB 文章有完整 frontmatter
-2. sitemap.xml 存在且覆盖所有页面
-3. robots.txt 存在
-4. llms.txt 存在且引用有效
-5. 关键 HTML 页面有 meta 标签
-6. 无 broken internal links
+2. 关键页面存在且有 description
+3. robots.txt / llms.txt / llms-full.txt 存在且引用有效
+4. KB 篇数与站点文案一致（委托 check_doc_counts.py）
+5. 无 broken internal links
+
+历史：本脚本曾审计 `docs/` 下的一套手写 HTML。该目录早已不是部署源
+（VitePress 从 `site/` 构建），却仍在被 CI 校验，而真正上线的
+`site/public/llms.txt` 从未被检查——线上 /llms.txt 404 了很久。
+现在只审计 `site/`。
 
 Usage:
     python scripts/misc/seo_audit.py
@@ -19,43 +23,36 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCS = ROOT / "docs"
+SITE = ROOT / "site"
+PUBLIC = SITE / "public"
 
 FM_REQUIRED = ["id:", "title:", "title_en:", "summary:", "summary_en:",
                "board:", "category:", "signals:", "keywords:",
                "difficulty:", "tags:", "language:", "last_updated:"]
 
-SEO_PAGES = [  # 需要 SEO 标签的页面（排除 404）
-    "index.html", "faq.html",
-    "kb/index.html",
-    "kb/ctf-website/index.html",
-    "kb/apk-reverse/index.html",
-    "kb/pe-reverse/index.html",
-    "kb/general/index.html",
-    "kb/windows/index.html",
-    "mcp-tools/index.html",
+# 站点源页面：VitePress 的 .md 入口，必须有 frontmatter description。
+SITE_PAGES = [
+    "index.md",
+    "faq.md",
+    "mcp-tools.md",
+    "en/index.md",
+    "en/faq.md",
+    "en/mcp-tools.md",
 ]
-EXPECTED_PAGES = SEO_PAGES + ["404.html"]  # 404 需要存在但不需要 SEO 标签
-
-EXPECTED_FILES = [
-    "robots.txt", "sitemap.xml", "llms.txt", "llms-full.txt",
-]
+# 必须随站点发布的静态文件（site/public 会被原样拷进 dist 根）。
+PUBLIC_FILES = ["robots.txt", "llms.txt", "llms-full.txt"]
 
 
 def check_frontmatter() -> list[str]:
     """检查所有 KB 文章的 frontmatter 完整性。"""
     failures = []
-    boards_dirs = [
-        ROOT / "kb/ctf-website/techniques",
-        ROOT / "kb/apk-reverse/techniques",
-        ROOT / "kb/pe-reverse/techniques",
-        ROOT / "kb/general/techniques",
-        ROOT / "kb/windows/techniques",
-    ]
-    for board_dir in boards_dirs:
+    for board in ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows"):
+        board_dir = ROOT / "kb" / board / "techniques"
         if not board_dir.exists():
             continue
         for path in board_dir.rglob("*.md"):
@@ -76,146 +73,66 @@ def check_frontmatter() -> list[str]:
     return failures
 
 
-def check_docs_pages() -> list[str]:
-    """检查 docs/ 下必要页面是否存在。"""
+def check_site_pages() -> list[str]:
+    """站点源页面存在，且 frontmatter 里有 title/description。"""
     failures = []
-    for page in EXPECTED_PAGES:
-        if not (DOCS / page).exists():
-            failures.append(f"missing-page: docs/{page}")
-    for f in EXPECTED_FILES:
-        if not (DOCS / f).exists():
-            failures.append(f"missing-file: docs/{f}")
+    for page in SITE_PAGES:
+        path = SITE / page
+        if not path.is_file():
+            failures.append(f"missing-page: site/{page}")
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if not text.lstrip().startswith("---"):
+            failures.append(f"missing-frontmatter: site/{page}")
+            continue
+        end = text.find("---", 3)
+        fm = text[3:end] if end != -1 else ""
+        if not re.search(r"^title:", fm, re.M):
+            failures.append(f"missing-title: site/{page}")
+        if not re.search(r"^description:", fm, re.M):
+            failures.append(f"missing-description: site/{page}")
     return failures
 
 
-def check_meta_tags() -> list[str]:
-    """检查 HTML 页面的 meta 标签（仅 SEO 页面，不含 404）。"""
+def check_public_files() -> list[str]:
+    """随站点发布的静态文件必须存在且非空。"""
     failures = []
-    for page in SEO_PAGES:
-        path = DOCS / page
-        if not path.exists():
-            continue
-        html = path.read_text(encoding="utf-8", errors="replace")
-        if "<title>" not in html:
-            failures.append(f"missing-title-tag: docs/{page}")
-        if 'name="description"' not in html:
-            failures.append(f"missing-meta-description: docs/{page}")
-        if "og:title" not in html:
-            failures.append(f"missing-og-tags: docs/{page}")
+    for name in PUBLIC_FILES:
+        path = PUBLIC / name
+        if not path.is_file():
+            failures.append(f"missing-file: site/public/{name}")
+        elif path.stat().st_size == 0:
+            failures.append(f"empty-file: site/public/{name}")
     return failures
 
 
-def check_sitemap_coverage() -> list[str]:
-    """检查 sitemap 是否覆盖所有主要页面。"""
-    sitemap = DOCS / "sitemap.xml"
-    if not sitemap.exists():
-        return ["sitemap-missing"]
-    content = sitemap.read_text(encoding="utf-8")
+def check_llms_links() -> list[str]:
+    """llms.txt 里的 URL 必须指向 canonical 域名，且文章 URL 形态与站点一致。"""
+    path = PUBLIC / "llms.txt"
+    if not path.is_file():
+        return ["llms.txt missing"]
+    text = path.read_text(encoding="utf-8", errors="replace")
     failures = []
-    for page in SEO_PAGES:
-        if page.replace(".html", "/") not in content and page.replace(".html", "") not in content:
-            url_path = page.replace("index.html", "").replace(".html", "/")
-            if url_path not in content and page not in content:
-                failures.append(f"sitemap-missing-url: {page}")
-    return failures
-
-
-def check_kb_counts() -> list[str]:
-    """docs/kb 手写页里的板块篇数/分类数必须与真实 KB 一致。
-
-    这些 HTML 页面是手写的、没有生成器也没有 CI 门禁，篇数会随 KB 增长而漂移
-    （pe-reverse 曾长期标"9 分类 24 篇"而实际是 10 分类 31 篇）。
-    """
-    failures = []
-    for board in ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows"):
-        board_dir = ROOT / "kb" / board / "techniques"
-        if not board_dir.exists():
-            continue
-        articles = [
-            p
-            for p in board_dir.rglob("*.md")
-            if p.name.lower() != "readme.md" and p.name != "attack-network.md"
-        ]
-        # windows 板块没有二级分类目录，只有顶层文章
-        categories = [d for d in board_dir.iterdir() if d.is_dir() and any(d.rglob("*.md"))]
-        article_count = len(articles)
-        category_count = len(categories)
-        # 分类数为 0 表示该板块是"平铺"结构（文章直接在 techniques/ 下），
-        # "N 分类" 的表述对它不适用——跳过分类校验，只校验篇数。
-        check_categories = category_count > 0
-
-        # 板块自己的页面：校验全部 "N 分类 · M 篇"
-        board_page = DOCS / "kb" / board / "index.html"
-        if board_page.exists():
-            html = board_page.read_text(encoding="utf-8", errors="replace")
-            for match in re.finditer(r"(\d+)\s*分类\s*·\s*(\d+)\s*篇", html):
-                claimed_cat, claimed_art = int(match.group(1)), int(match.group(2))
-                if claimed_art != article_count:
-                    failures.append(
-                        f"kb-count-mismatch: docs/kb/{board}/index.html "
-                        f"声称 {claimed_art} 篇，实际 {article_count} 篇"
-                    )
-                if check_categories and claimed_cat != category_count:
-                    failures.append(
-                        f"kb-category-mismatch: docs/kb/{board}/index.html "
-                        f"声称 {claimed_cat} 分类，实际 {category_count} 分类"
-                    )
-
-        # 总览页：按 <a href="<board>/index.html" ...> 卡片块精确切分
-        overview = DOCS / "kb" / "index.html"
-        if overview.exists():
-            html = overview.read_text(encoding="utf-8", errors="replace")
-            card_re = re.compile(
-                r'<a href="' + re.escape(board) + r'/index\.html"[^>]*>.*?</a>',
-                re.S,
-            )
-            for card in card_re.finditer(html):
-                stat = re.search(r"(\d+)\s*分类\s*·\s*(\d+)\s*篇", card.group(0))
-                if not stat:
-                    continue
-                claimed_cat, claimed_art = int(stat.group(1)), int(stat.group(2))
-                if claimed_art != article_count:
-                    failures.append(
-                        f"kb-count-mismatch: docs/kb/index.html "
-                        f"{board} 声称 {claimed_art} 篇，实际 {article_count} 篇"
-                    )
-                if check_categories and claimed_cat != category_count:
-                    failures.append(
-                        f"kb-category-mismatch: docs/kb/index.html "
-                        f"{board} 声称 {claimed_cat} 分类，实际 {category_count} 分类"
-                    )
-
-    # 全局总数：首页与 KB 总览页里的 "N 篇"（不带分类）必须等于全库篇数。
-    # 这个数字长期没人管，从 183 漂到 191 又漂到 204，每次都靠人工发现。
-    total = sum(
-        len([
-            p
-            for p in (ROOT / "kb" / b / "techniques").rglob("*.md")
-            if p.name.lower() != "readme.md" and p.name != "attack-network.md"
-        ])
-        for b in ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows")
-        if (ROOT / "kb" / b / "techniques").exists()
-    )
-    for page in ("index.html", "kb/index.html", "faq.html"):
-        path = DOCS / page
-        if not path.exists():
-            continue
-        html = path.read_text(encoding="utf-8", errors="replace")
-        # 只匹配不带 "分类" 前缀的全局计数
-        for match in re.finditer(r"(\d{2,4})\s*篇(?:知识库|深度技术|技术|逆向工程)?文章", html):
-            claimed = int(match.group(1))
-            if claimed != total:
-                failures.append(
-                    f"kb-total-mismatch: docs/{page} 声称 {claimed} 篇，实际 {total} 篇"
-                )
+    if "https://reverselab.int0.cc" not in text:
+        failures.append("llms.txt: canonical domain reverselab.int0.cc not referenced")
+    # 旧的 gh-pages 域名仍会 200，但和 sitemap/og:image 的 canonical 不一致。
+    if "ling71671.github.io" in text:
+        failures.append("llms.txt: references the legacy gh-pages domain")
+    # 文章链接形态：/kb/<board>/techniques/<slug>（无 .html、无尾斜杠）
+    bad = re.findall(r"https://reverselab\.int0\.cc/kb/[^\s)]+?\.html", text)
+    if bad:
+        failures.append(f"llms.txt: {len(bad)} article URL(s) end in .html, e.g. {bad[0]}")
+    trailing = re.findall(r"https://reverselab\.int0\.cc/kb/[^\s)]+/\)", text)
+    if trailing:
+        failures.append(f"llms.txt: {len(trailing)} article URL(s) have a trailing slash, e.g. {trailing[0]}")
     return failures
 
 
 def check_robots() -> list[str]:
-    """检查 robots.txt。"""
-    robots = DOCS / "robots.txt"
+    """robots.txt 存在、引用 sitemap、放行 LLM 爬虫。"""
+    robots = PUBLIC / "robots.txt"
     if not robots.exists():
-        return ["robots-missing"]
+        return ["robots-missing: site/public/robots.txt"]
     content = robots.read_text(encoding="utf-8")
     failures = []
     if "Sitemap:" not in content:
@@ -224,7 +141,25 @@ def check_robots() -> list[str]:
         failures.append("robots-missing-gptbot")
     if "Claude-Web" not in content:
         failures.append("robots-missing-claude")
+    if "reverselab.int0.cc" not in content:
+        failures.append("robots-sitemap-not-canonical")
     return failures
+
+
+def check_doc_counts() -> list[str]:
+    """委托 check_doc_counts.py：所有文档里的篇数/工具数必须等于实际。"""
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/misc/check_doc_counts.py"), "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return [f"doc-counts: checker failed to emit JSON (exit {proc.returncode})"]
+    return [f"doc-counts: {f}" for f in payload.get("failures", [])]
 
 
 def main() -> int:
@@ -234,11 +169,11 @@ def main() -> int:
 
     results = {
         "frontmatter": check_frontmatter(),
-        "pages": check_docs_pages(),
-        "meta_tags": check_meta_tags(),
-        "sitemap": check_sitemap_coverage(),
-        "kb_counts": check_kb_counts(),
+        "site_pages": check_site_pages(),
+        "public_files": check_public_files(),
+        "llms_links": check_llms_links(),
         "robots": check_robots(),
+        "doc_counts": check_doc_counts(),
     }
 
     total_failures = sum(len(v) for v in results.values())
