@@ -47,6 +47,28 @@ GITIGNORED_SCRATCH_DIRS = {
 }
 
 
+# uv 用 pyvenv.cfg 判断一个目录是不是 venv。文件一旦丢失，`uv run` 会静默
+# 回退到裸解释器，MCP server 启动即 ModuleNotFoundError，而 `uv sync` 仍报
+# "up to date"（它只校验 site-packages 里的 dist-info）—— 两个入口都不报警。
+MCP_VENV = Path("tools/skills/mcp/ReverseLabToolsMCP/.venv")
+MCP_VENV_REQUIRED = [Path("pyvenv.cfg"), Path("Lib/site-packages/mcp")]
+
+
+def check_mcp_venv() -> list[str]:
+    venv = ROOT / MCP_VENV
+    if not venv.is_dir():
+        # 没建 venv 是合法状态：首次运行前 / 用 --project 之外的解释器跑
+        return []
+    missing = [str(rel) for rel in MCP_VENV_REQUIRED if not (venv / rel).exists()]
+    if not missing:
+        return []
+    return [
+        f"broken MCP venv: {MCP_VENV} is missing {', '.join(missing)} "
+        f"(uv falls back to a bare interpreter and reverse_lab_tools fails to start). "
+        f"Fix: rename .venv aside, then `uv sync --project tools/skills/mcp/ReverseLabToolsMCP`."
+    ]
+
+
 def _is_under(rel_path: Path, root: Path) -> bool:
     return rel_path == root or root in rel_path.parents
 
@@ -151,6 +173,8 @@ def main() -> int:
             "local-only edits hidden by skip-worktree (git never reports them; "
             "back up before checkout/reset): " + ", ".join(drifted)
         )
+
+    failures.extend(check_mcp_venv())
 
     # AV 实时扫描删的是 gitignored 目录，git 不会报删除 —— 只在这里出声。
     # 没有基线时不自动建立（快照要遍历 36 万文件，不该塞进每次健康检查）。
