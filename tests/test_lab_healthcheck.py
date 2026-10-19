@@ -93,3 +93,28 @@ def test_skip_worktree_drift_ignores_crlf_only_differences(tmp_path, monkeypatch
     tracked.write_bytes(b"upstream\r\n")
 
     assert lab_healthcheck.skip_worktree_drift() == []
+
+
+def test_mcp_venv_missing_pyvenv_cfg_is_flagged(tmp_path, monkeypatch):
+    """uv 靠 pyvenv.cfg 判定目录是 venv；文件丢失后 uv run 静默回退到裸解释器，
+    MCP server 启动即 ModuleNotFoundError，而 `uv sync` 仍报 up to date。
+
+    这里用临时 venv 目录验证检测逻辑，不碰真实 .venv。
+    """
+    venv = tmp_path / "venv"
+    (venv / "Lib" / "site-packages" / "mcp").mkdir(parents=True)
+    monkeypatch.setattr(lab_healthcheck, "ROOT", tmp_path)
+    monkeypatch.setattr(lab_healthcheck, "MCP_VENV", Path("venv"))
+
+    failures = lab_healthcheck.check_mcp_venv()
+    assert failures and "pyvenv.cfg" in failures[0]
+
+    (venv / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+    assert lab_healthcheck.check_mcp_venv() == []
+
+
+def test_mcp_venv_absent_is_not_an_error(tmp_path, monkeypatch):
+    """首次运行前没有 .venv 是合法状态，不应报错。"""
+    monkeypatch.setattr(lab_healthcheck, "ROOT", tmp_path)
+    monkeypatch.setattr(lab_healthcheck, "MCP_VENV", Path("does-not-exist"))
+    assert lab_healthcheck.check_mcp_venv() == []
