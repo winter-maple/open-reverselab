@@ -29,7 +29,7 @@ refuse unless `--allow-tracked` is passed.
 
 Usage:
     python scripts/misc/archive_and_prune.py samples/ocsjs --dry-run
-    python scripts/misc/archive_and_prune.py samples/ocsjs --archive-dir E:/Reverse/_archive
+    python scripts/misc/archive_and_prune.py samples/ocsjs --archive-dir _archive
     python scripts/misc/archive_and_prune.py exports/windows/procmon --archive-only
 
 The archive directory is `$REVERSELAB_ARCHIVE_DIR` when set, otherwise
