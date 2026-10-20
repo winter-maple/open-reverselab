@@ -1,7 +1,7 @@
 import shutil
 import subprocess
 import pytest
-from conftest import load_script_module
+from conftest import go_command, load_script_module
 
 go_inspect = load_script_module("scripts/general/go_inspect.py", "go_inspect_test")
 inspect_go_binary = go_inspect.inspect_go_binary
@@ -53,7 +53,7 @@ func CustomBackdoorCheck() { fmt.Println("active") }
 func main() { CustomBackdoorCheck() }
 """)
     exe = tmp_path / "target.exe"
-    subprocess.run(["go", "build", "-o", str(exe), str(src)], check=True, cwd=str(tmp_path))
+    subprocess.run(go_command("build", "-o", str(exe), str(src)), check=True, cwd=str(tmp_path))
 
     res = inspect_go_binary(str(exe))
     assert res["is_go"] is True

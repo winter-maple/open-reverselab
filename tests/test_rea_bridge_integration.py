@@ -10,6 +10,7 @@ if str(MCP_ROOT) not in sys.path:
     sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp.tools import rea_bridge  # noqa: E402
+from conftest import go_command  # noqa: E402
 
 
 def _make_asar(dest: Path, files: dict[str, str]) -> Path:
@@ -92,7 +93,7 @@ func CoreSecurityRoutine() { fmt.Println("active") }
 func main() { CoreSecurityRoutine() }
 """)
     exe = tmp_path / "app.exe"
-    subprocess.run(["go", "build", "-o", str(exe), str(src)], check=True, cwd=str(tmp_path))
+    subprocess.run(go_command("build", "-o", str(exe), str(src)), check=True, cwd=str(tmp_path))
 
     # 1. Run inspect_go_binary
     report = rea_bridge.inspect_go_binary(str(exe), max_user_funcs=50)
