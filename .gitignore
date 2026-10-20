@@ -257,6 +257,12 @@ scripts/crypto_replay/*
 # Private lab workspace: samples, vendor artifacts, VPS ops scripts (never publish)
 lab/
 
+# 2026-10-20 单一根归拢带进来的私有目录
+# _archive/：迁移归档 zip（含删除备份、旧 tmp 快照），纯本地
+_archive/
+# docs/servers/：VPS 连接与运维笔记，含 cpa 配置、隧道脚本、mail-ui 的 .dev.vars
+docs/servers/
+
 # CTF 题目源码与附件（真实目标数据，按 PUBLICATION.md 只留本地）
 src_ctf/
 
