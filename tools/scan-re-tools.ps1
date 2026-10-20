@@ -517,7 +517,7 @@ $tools = @(
         Category = 'Runtime'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\go.exe'
+            'E:\open-reverselab\tools\common\go\bin\go.exe'
         )
         Commands = @('go')
     }
