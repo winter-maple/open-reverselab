@@ -244,9 +244,6 @@ lab/
 # CTF 题目源码与附件（真实目标数据，按 PUBLICATION.md 只留本地）
 src_ctf/
 
-# 与仓库无关的根目录散落文件
-/pelican_bicycle.html
-
 # 改动前备份（保留原件用，永不提交）
 *.work
 *.bak
