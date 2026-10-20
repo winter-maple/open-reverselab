@@ -135,6 +135,22 @@ tools/readme.txt
 # Third-party sample clones (full repos with own .git + node_modules — study material)
 samples/ocsjs/
 
+# 归拢进来的大体积第三方资料（2026-10-20 工具单一根）：二进制/字典/完整克隆
+# 都不进仓库，目录本身保留供本地安装。
+tools/ctf-website/wordlists/seclists/
+tools/skills/reverse-skill/
+tools/common/radare2/
+tools/windows/upx/
+tools/windows/HxD/*.exe
+tools/windows/HxD/unins*.dat
+tools/windows/HxD/unins*.exe
+tools/android/baksmali/*.jar
+# 工具清单与扫描器产物记录本机绝对路径（用户目录、盘符路径），
+# 过不了 public_release_check 门禁，也只对本机有意义。放仓库内经 gitignore
+# 排除，需要时运行 tools\scan-re-tools.ps1 就地重生成。
+tools/TOOL-INVENTORY.md
+tools/re-tools.json
+
 # Local reverse-engineering workspace (never publish — lab artifacts)
 work/
 # 本机私有 scratch（备份、AV 基线、challenge 暂存）。此前只被下面的 `*.work`
