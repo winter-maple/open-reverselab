@@ -122,10 +122,6 @@ tools/skills/mcp/JSHookLocal/dist/
 tools/common/downloads/
 tools/ctf-website/_downloads/
 
-# jadx distribution zip + legacy manual install dir (canonical install: tools/android/jadx)
-tools/jadx.zip
-tools/jadx/
-
 # Installed tool binaries (repo keeps only READMEs/scripts per tools/README.md)
 tools/cheat-engine/
 tools/ReClass.NET_Launcher.exe
