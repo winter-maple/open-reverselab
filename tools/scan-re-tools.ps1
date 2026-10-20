@@ -67,8 +67,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\PE-bear\PE-bear.exe',
-            'E:\open-reverselab\tools\windows\PE-bear_0.7.1_qt6.8_x64_win_vs22\PE-bear.exe'
+            'E:\open-reverselab\tools\windows\PE-bear\PE-bear.exe'
         )
         Commands = @()
     }
@@ -78,8 +77,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\HxD\HxD.exe',
-            'E:\open-reverselab\tools\windows\HxDSetup\HxDSetup.exe'
+            'E:\open-reverselab\tools\windows\HxD\HxD.exe'
         )
         Commands = @('hxd')
     }
