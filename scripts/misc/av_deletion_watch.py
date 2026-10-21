@@ -29,8 +29,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _winlinks import is_link_or_junction as _is_link_or_junction  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 STATE_DIR = ROOT / ".work" / "av-watch"
 MANIFEST = STATE_DIR / "manifest.json"
@@ -64,53 +68,100 @@ def _is_volatile(rel: str) -> bool:
     return any(rel == v or rel.startswith(v + "/") for v in VOLATILE_DIRS)
 
 
-def iter_files(base: Path):
-    """Walk a watched directory, skipping noise dirs and following no links."""
-    if not base.is_dir():
+
+
+def iter_files(base_rel: str, broken_junctions: list[str] | None = None):
+    """Yield (rel_path, size, mtime, group).
+
+    `group` is the storage boundary the file belongs to: the deepest junction
+    directory at or above it, otherwise the first-level directory below the
+    watched root. Grouping by junction boundary (rather than by path depth)
+    matches what can actually go offline at once — one junction target.
+    """
+    base_path = ROOT / base_rel
+    if not base_path.exists():
+        if _is_link_or_junction(base_path):
+            if broken_junctions is not None:
+                broken_junctions.append(base_rel)
         return
-    stack = [base]
+    resolved_root = base_path.resolve()
+    root_str = str(resolved_root)
+    # 监视根本身就是 junction 时，整棵树只有一个存储边界，不再按一级目录拆分。
+    root_is_junction = _is_link_or_junction(base_path)
+    stack = [(resolved_root, base_rel, {root_str}, base_rel)]
     while stack:
-        current = stack.pop()
+        real_dir, rel_prefix, ancestors, group = stack.pop()
         try:
-            entries = list(current.iterdir())
-        except OSError:
-            continue
-        for entry in entries:
-            try:
-                if entry.is_symlink():
-                    # Junction/reparse points may leave the tree entirely; the
-                    # manifest is about local files, so do not descend.
-                    continue
-                if entry.is_dir():
+            with os.scandir(real_dir) as it:
+                for entry in it:
                     if entry.name in SKIP_DIR_NAMES:
                         continue
+                    item_rel = f"{rel_prefix}/{entry.name}"
                     try:
-                        rel_dir = entry.relative_to(ROOT).as_posix()
-                    except ValueError:
+                        if entry.is_file(follow_symlinks=False):
+                            stat = entry.stat()
+                            yield item_rel, stat.st_size, int(stat.st_mtime), group
+                            continue
+
+                        is_link = _is_link_or_junction(entry)
+                        if is_link:
+                            child_path = Path(entry.path)
+                            if not child_path.exists():
+                                if broken_junctions is not None:
+                                    broken_junctions.append(item_rel)
+                                continue
+                            if child_path.is_dir():
+                                if _is_volatile(item_rel):
+                                    continue
+                                resolved_child = child_path.resolve()
+                                canonical = str(resolved_child)
+                                if canonical in ancestors:
+                                    continue
+                                # A junction is its own storage boundary.
+                                stack.append((resolved_child, item_rel, ancestors | {canonical}, item_rel))
+                            else:
+                                stat = entry.stat(follow_symlinks=True)
+                                yield item_rel, stat.st_size, int(stat.st_mtime), group
+                        else:
+                            if entry.is_dir():
+                                if _is_volatile(item_rel):
+                                    continue
+                                # Plain dirs below a plain watched root start a group at depth 1;
+                                # deeper plain dirs inherit their ancestor's group.
+                                next_group = item_rel if (rel_prefix == base_rel and not root_is_junction) else group
+                                stack.append((Path(entry.path), item_rel, ancestors, next_group))
+                    except OSError:
                         continue
-                    if _is_volatile(rel_dir):
-                        continue
-                    stack.append(entry)
-                    continue
-                if not entry.is_file():
-                    continue
-                stat = entry.stat()
-            except OSError:
-                continue
-            yield entry, stat.st_size, int(stat.st_mtime)
+        except OSError:
+            continue
 
 
-def snapshot() -> dict[str, dict[str, int]]:
+def snapshot(
+    broken_junctions: list[str] | None = None,
+    groups: dict[str, int] | None = None,
+) -> dict[str, dict[str, int]]:
     manifest: dict[str, dict[str, int]] = {}
     for rel in WATCHED_DIRS:
-        base = ROOT / rel
-        for path, size, mtime in iter_files(base):
-            try:
-                key = path.relative_to(ROOT).as_posix()
-            except ValueError:
-                continue
-            manifest[key] = {"size": size, "mtime": mtime}
+        for item_rel, size, mtime, group in iter_files(rel, broken_junctions=broken_junctions):
+            manifest[item_rel] = {"size": size, "mtime": mtime}
+            if groups is not None:
+                groups[group] = groups.get(group, 0) + 1
     return manifest
+
+
+def _load_payload() -> dict:
+    """Read and parse the manifest once.
+
+    The manifest is ~74 MB of JSON; `--check` needs `files`, `groups` and
+    `group_counts` from it. Parsing it three times cost several seconds.
+    """
+    if not MANIFEST.exists():
+        return {}
+    try:
+        data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def load_manifest() -> dict[str, dict[str, int]] | None:
@@ -119,23 +170,54 @@ def load_manifest() -> dict[str, dict[str, int]] | None:
     空 dict 是 falsy，直接用它判断存在性会把"合法但空"的基线当成不存在 ——
     当被监视目录被整体清空时，刷新后的基线正好是空的。
     """
-    if not MANIFEST.exists():
-        return None
-    try:
-        data = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    files = data.get("files")
+    files = _load_payload().get("files")
     return files if isinstance(files, dict) else None
 
 
-def save_manifest(files: dict[str, dict[str, int]]) -> None:
+def load_groups() -> list[str]:
+    """基线里记录的存储边界（junction 或 watched root 下的一级目录）。
+
+    旧版本（schema < 3）没有这个字段，返回空列表；调用方会退回按 key
+    推导的粗粒度分组，只会让那一次检查退化，不影响基线本身。
+    """
+    groups = _load_payload().get("groups")
+    return [g for g in groups if isinstance(g, str)] if isinstance(groups, list) else []
+
+
+def load_group_counts() -> dict[str, int]:
+    """基线里每个存储边界的文件数；旧 manifest 返回空 dict。"""
+    counts = _load_payload().get("group_counts")
+    if not isinstance(counts, dict):
+        return {}
+    return {k: v for k, v in counts.items() if isinstance(k, str) and isinstance(v, int)}
+
+
+def _groups_from_keys(files: dict[str, dict[str, int]]) -> list[str]:
+    """Coarse fallback for manifests written before groups were recorded.
+
+    Two path components, which is a superset of "one directory below a
+    watched root" — good enough to keep grouping meaningful for one run.
+    """
+    out: set[str] = set()
+    for key in files:
+        parts = key.split("/")
+        out.add("/".join(parts[:2]) if len(parts) > 2 else key)
+    return sorted(out)
+
+
+def save_manifest(
+    files: dict[str, dict[str, int]],
+    groups: list[str] | None = None,
+    group_counts: dict[str, int] | None = None,
+) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
-        "schema": 2,
+        "schema": 3,
         "watched": WATCHED_DIRS,
         "volatile": VOLATILE_DIRS,
         "count": len(files),
+        "groups": sorted(groups) if groups is not None else _groups_from_keys(files),
+        "group_counts": dict(sorted((group_counts or {}).items())),
         "files": files,
     }
     MANIFEST.write_text(
@@ -143,6 +225,46 @@ def save_manifest(files: dict[str, dict[str, int]]) -> None:
         encoding="utf-8",
     )
 
+
+def group_of(path: str, groups: set[str] | list[str]) -> str:
+    """Longest-prefix match: a nested junction wins over its ancestor group.
+
+    Walks the path's own prefixes from longest to shortest, so the cost is
+    O(path depth) per file instead of O(len(groups)).
+    """
+    pool = groups if isinstance(groups, set) else set(groups)
+    parts = path.split("/")
+    for i in range(len(parts), 0, -1):
+        candidate = "/".join(parts[:i])
+        if candidate in pool:
+            return candidate
+    return parts[0]
+
+
+def zeroed_groups(
+    prev_counts: dict[str, int],
+    curr_counts: dict[str, int],
+    min_files: int = 5,
+) -> list[str]:
+    """Groups that had files in the baseline and have none now.
+
+    A group is a storage boundary: a junction target directory or a
+    first-level directory of a watched root. It going to zero means that
+    boundary is unreachable or was wiped — not a normal single-file loss.
+
+    Both count maps are produced by `snapshot()` during the walk, so this
+    comparison is O(groups) and touches no files.
+
+    `min_files` keeps one-file groups from turning every ordinary deletion
+    into a hard block: a boundary that only ever held one file cannot be
+    distinguished from that file being deleted. Groups below the threshold
+    still show up in the global drop-ratio guard.
+    """
+    return [
+        f"{g} ({n} -> 0)"
+        for g, n in sorted(prev_counts.items())
+        if n >= min_files and curr_counts.get(g, 0) == 0
+    ]
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -152,18 +274,52 @@ def main() -> int:
     ap.add_argument("--strict", action="store_true", help="exit 1 when files are missing")
     ap.add_argument("--no-update", action="store_true", help="do not refresh the baseline after a check")
     ap.add_argument("--limit", type=int, default=50, help="max missing paths to list (default 50)")
+    ap.add_argument("--force", action="store_true", help="force writing snapshot even if broken junctions or empty targets are detected")
     args = ap.parse_args()
 
-    current = snapshot()
+    broken_junctions: list[str] = []
+    current_groups: dict[str, int] = {}
+    current = snapshot(broken_junctions=broken_junctions, groups=current_groups)
 
     if args.snapshot:
-        save_manifest(current)
-        print(json.dumps({
+        if broken_junctions and not args.force:
+            print(json.dumps({
+                "action": "snapshot",
+                "overall": "SNAPSHOT-ABORTED",
+                "error": f"Broken junction(s) detected: {broken_junctions}. Overwriting baseline would drop records for disconnected targets. Use --force to override.",
+                "broken_junctions": broken_junctions,
+                "current_files": len(current),
+            }, ensure_ascii=False, indent=2))
+            return 1
+
+        if len(current) == 0 and not args.force:
+            previous = load_manifest()
+            if previous and len(previous) > 0:
+                print(json.dumps({
+                    "action": "snapshot",
+                    "overall": "SNAPSHOT-ABORTED",
+                    "error": "Scan found 0 files while existing baseline has records. Refusing to write empty baseline. Use --force to override.",
+                    "current_files": 0,
+                }, ensure_ascii=False, indent=2))
+                return 1
+
+        # --force 覆盖时把即将丢弃的基线记录数说清楚，避免"确认删除"和
+        # "盘没挂上手滑加 --force"两种情况长得一样。
+        dropped = 0
+        if args.force:
+            old = load_manifest() or {}
+            dropped = len(set(old) - set(current))
+        save_manifest(current, groups=list(current_groups), group_counts=current_groups)
+        payload = {
             "action": "snapshot",
             "manifest": str(MANIFEST.relative_to(ROOT)),
             "files": len(current),
+            "groups": len(current_groups),
             "watched": WATCHED_DIRS,
-        }, ensure_ascii=False, indent=2))
+        }
+        if dropped:
+            payload["dropped_from_baseline"] = dropped
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
     previous = load_manifest()
@@ -201,10 +357,62 @@ def main() -> int:
             "archive or the upstream tool, and add the path to the AV allowlist."
         )
 
-    if not args.no_update:
-        save_manifest(current)
+    # 分组边界取自"基线里记过的 ∪ 本次扫到的"：目标盘离线时本次扫不到它，
+    # 但基线里的边界还在，归零才能被识别出来。两侧计数都在 walk 时统计，
+    # 这里只做 O(groups) 的比较。
+    stored_counts = load_group_counts()
+    if stored_counts:
+        prev_counts = stored_counts
+    else:
+        # 旧 manifest 没有 group_counts：退回按 key 现算一次。
+        fallback_pool = set(load_groups()) | set(_groups_from_keys(previous))
+        prev_counts = {}
+        for p in previous:
+            g = group_of(p, fallback_pool)
+            prev_counts[g] = prev_counts.get(g, 0) + 1
+    empty_subroots = zeroed_groups(prev_counts, current_groups)
+
+    scan_failed = False
+    drop_ratio = (len(missing) / len(previous)) if previous else 0.0
+
+    if len(current) == 0 and len(previous) > 0:
+        scan_failed = True
+        result["overall"] = "SCAN-FAILED"
+        result["error"] = (
+            "Scan found 0 files while baseline has entries. Watched directories or external "
+            "drives appear offline or unreachable. Baseline update aborted to prevent data loss."
+        )
+    elif broken_junctions:
+        scan_failed = True
+        result["overall"] = "SCAN-FAILED"
+        result["broken_junctions"] = broken_junctions
+        result["error"] = (
+            f"Broken junction(s) detected: {broken_junctions}. External target drive or directory "
+            "may be disconnected. Baseline update aborted to prevent silent record loss."
+        )
+    elif empty_subroots:
+        scan_failed = True
+        result["overall"] = "SCAN-FAILED"
+        result["empty_subroots"] = empty_subroots
+        result["error"] = (
+            f"Subroot target(s) completely emptied or unreachable: {empty_subroots}. "
+            "Likely a disconnected external mount or broken target directory. Baseline update aborted. "
+            "Use --snapshot --force if intentional."
+        )
+    elif len(previous) >= 10 and drop_ratio > 0.10:
+        scan_failed = True
+        result["overall"] = "SCAN-FAILED"
+        result["error"] = (
+            f"Abnormal drop: {len(missing)} of {len(previous)} files missing ({drop_ratio:.1%}, threshold 10%). "
+            "Likely an unmounted volume or disconnected junction. Baseline update aborted. "
+            "Run with --snapshot if this deletion was intentional."
+        )
+    if not args.no_update and not scan_failed:
+        save_manifest(current, groups=list(current_groups), group_counts=current_groups)
 
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if scan_failed:
+        return 1
     return 1 if (missing and args.strict) else 0
 
 

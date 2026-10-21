@@ -45,13 +45,12 @@ import stat
 import subprocess
 import zipfile
 from datetime import datetime
+import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
-# Windows: FILE_ATTRIBUTE_REPARSE_POINT. Junctions and symlinks both carry it.
-_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
-# Only these top-level trees may be pruned by default: local evidence and
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _winlinks import is_reparse_point  # noqa: E402
 # scratch, never repository sources (kb/, scripts/, tools/, ...).
 DEFAULT_PRUNE_ROOTS = frozenset(
     {"cases", "exports", "logs", "notes", "patches", "projects", "reports", "samples", "tmp", "work", ".work"}
@@ -59,16 +58,6 @@ DEFAULT_PRUNE_ROOTS = frozenset(
 # Tracked placeholders that must survive a prune (they are the repo's skeleton).
 SKELETON_NAMES = frozenset({"README.md", "AI-USAGE.md", ".gitkeep"})
 
-
-def is_reparse_point(path: Path) -> bool:
-    """True for junctions and symlinks. Never recurse through these."""
-    try:
-        info = path.lstat()
-    except OSError:
-        return False
-    if stat.S_ISLNK(info.st_mode):
-        return True
-    return bool(getattr(info, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def scan_tree(root: Path) -> tuple[list[Path], list[Path], list[Path], int]:

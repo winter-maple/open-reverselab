@@ -105,7 +105,7 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
         checks.append(
             (
                 "site build",
-                ["npx", "vitepress", "build", "."],
+                ["npm", "run", "build"],  # vitepress build with generators
                 SITE,
                 900,
             )
@@ -132,22 +132,36 @@ def main() -> int:
         action="store_true",
         help="skip the VitePress build (slow, needs site/node_modules)",
     )
+    parser.add_argument("--strict", action="store_true", help="fail if optional dependencies (node_modules) are missing")
     parser.add_argument("--json", action="store_true", help="emit machine-readable results")
     args = parser.parse_args()
 
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(errors="replace")
+            except Exception:
+                pass
+
     if not args.skip_site and not (SITE / "node_modules").is_dir():
         print(
-            f"note: {SITE / 'node_modules'} missing — site build skipped. "
-            "Run `npm ci` in site/ to enable it.",
+            f"[WARN] {SITE / 'node_modules'} missing — site build skipped. "
+            "Run `npm ci` in site/ to enable it (CI enforces npm run build).",
             file=sys.stderr,
         )
+        if args.strict:
+            print("[FAIL] --strict enabled: site/node_modules is required.", file=sys.stderr)
+            return 1
         args.skip_site = True
     if not (ROOT / "desktop" / "node_modules").is_dir():
         print(
-            f"note: {ROOT / 'desktop' / 'node_modules'} missing — desktop checks skipped. "
-            "Run `pnpm install` in desktop/ to enable them.",
+            f"[WARN] {ROOT / 'desktop' / 'node_modules'} missing — desktop checks skipped. "
+            "Run `pnpm install` in desktop/ to enable them (CI enforces desktop types and build).",
             file=sys.stderr,
         )
+        if args.strict:
+            print("[FAIL] --strict enabled: desktop/node_modules is required.", file=sys.stderr)
+            return 1
 
     checks = build_checks(args.skip_site)
     results: list[dict] = []
@@ -174,7 +188,11 @@ def main() -> int:
                 print(f"       {detail}")
 
     if args.json:
-        print(json.dumps({"failures": failures, "results": results}, ensure_ascii=False, indent=2))
+        payload_str = json.dumps({"failures": failures, "results": results}, ensure_ascii=False, indent=2)
+        try:
+            print(payload_str)
+        except UnicodeEncodeError:
+            print(json.dumps({"failures": failures, "results": results}, ensure_ascii=True, indent=2))
     else:
         print()
         print("PASS" if failures == 0 else f"FAILED ({failures} gate(s))")

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import Any, Callable
 
@@ -74,6 +75,110 @@ mcp = FastMCP(SERVER_NAME)
 # 校验发生在 Tool.run() 内部、wrapper 函数之前，只有覆盖 ToolManager 能拦到。
 mcp._tool_manager = make_structured_error_tool_manager()()
 
+def _active_profile() -> str:
+    env_profile = os.environ.get("REVERSELAB_MCP_PROFILE", "").strip().lower()
+    if env_profile:
+        return env_profile
+    for i, arg in enumerate(sys.argv):
+        if arg == "--profile" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1].strip().lower()
+        if arg.startswith("--profile="):
+            return arg.split("=", 1)[1].strip().lower()
+    return "all"
+
+
+_ACTIVE_PROFILE = _active_profile()
+
+
+def _is_tool_in_profile(tool_name: str, profile: str) -> bool:
+    if profile in {"", "all", "full"}:
+        return True
+
+    is_common = not (
+        tool_name.startswith("android_")
+        or tool_name.startswith("ctf_")
+        or tool_name.startswith("run_ctf")
+        or tool_name.startswith("run_sqlmap")
+        or tool_name.startswith("http_probe")
+        or tool_name.startswith("burp_")
+        or any(
+            tool_name.startswith(p)
+            for p in [
+                "ghidra_",
+                "rizin_",
+                "triage_",
+                "die_",
+                "search_pattern",
+                "patch_bytes",
+                "patch_pattern",
+                "patch_pe",
+                "pe_",
+                "make_x64dbg",
+                "make_procmon",
+                "make_pe",
+                "procmon_",
+                "make_yara",
+                "make_sigma",
+                "sample_",
+                "extract_iocs",
+                "refine_ioc",
+                "extract_frida",
+                "postprocess_frida",
+                "solve_crypto",
+                "carve_payloads",
+                "make_crypto",
+            ]
+        )
+    )
+
+    if profile in {"minimal", "core"}:
+        return is_common
+
+    if profile in {"android", "apk", "apk-reverse"}:
+        return is_common or tool_name.startswith("android_") or "android" in tool_name
+
+    if profile in {"pe", "pe-reverse", "windows"}:
+        return is_common or any(
+            tool_name.startswith(p)
+            for p in [
+                "ghidra_",
+                "rizin_",
+                "triage_",
+                "die_",
+                "search_pattern",
+                "patch_bytes",
+                "patch_pattern",
+                "patch_pe",
+                "pe_",
+                "make_x64dbg",
+                "make_procmon",
+                "make_pe",
+                "procmon_",
+                "make_yara",
+                "make_sigma",
+                "sample_",
+                "extract_iocs",
+                "refine_ioc",
+                "extract_frida",
+                "postprocess_frida",
+                "solve_crypto",
+                "carve_payloads",
+                "make_crypto",
+            ]
+        )
+
+    if profile in {"ctf", "web", "ctf-website"}:
+        return (
+            is_common
+            or tool_name.startswith("ctf_")
+            or tool_name.startswith("run_ctf")
+            or tool_name.startswith("run_sqlmap")
+            or tool_name.startswith("http_probe")
+            or tool_name.startswith("burp_")
+        )
+
+    return True
+
 
 # 工具注册的唯一入口：注解从 effects.EFFECTS 按函数名机械派生，不手写。
 # 缺条目的工具在这里 KeyError，服务起不来 —— 这是刻意的，注解是宿主 agent
@@ -97,9 +202,9 @@ def _tool(
 
     def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
         tool_name = name or func.__name__
+        if not _is_tool_in_profile(tool_name, _ACTIVE_PROFILE):
+            return func
         meta = tool_meta(tool_name)
-        # 不用 **{...} 展开：pyrefly 会把 dict[str, Any] 逐项对到 mcp.tool 的
-        # 所有参数（title/description/icons/structured_output）上报类型错误。
         return mcp.tool(
             name=tool_name,
             annotations=annotations_for(tool_name),
@@ -1950,6 +2055,7 @@ def _android_mumu_test() -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="ReverseLab local tools MCP server")
+    parser.add_argument("--profile", default="all", help="tool profile to register (all, android, pe, ctf, minimal)")
     parser.add_argument("--self-test", metavar="FILE", help="run tool self-test against a file and exit")
     parser.add_argument("--headless-test", metavar="FILE", help="run Ghidra headless smoke test against a file and exit")
     parser.add_argument("--summary-test", nargs="?", const="", metavar="SUMMARY_JSON", help="run Ghidra summary query smoke test and exit")

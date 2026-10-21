@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -97,7 +98,7 @@ def _request_tools(cfg: dict) -> tuple[list[dict] | None, str]:
 
     command = cfg["command"]
     args = [str(a) for a in cfg.get("args", [])]
-    env = {**os.environ, **(cfg.get("env") or {})}
+    env = {**os.environ, **(cfg.get("env") or {}), "REVERSELAB_MCP_PROFILE": "all"}
 
     try:
         proc = subprocess.run(
@@ -207,7 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     for name in sorted(configs):
         tools, error = _request_tools(configs[name])
         if tools is None:
-            # 拉不到的 server 在 --check 下只在已有快照时才算问题。
+            # Transient handshake / spawn jitter retry
+            time.sleep(0.5)
+            tools, error = _request_tools(configs[name])
+        if tools is None:
             exists = (OUT_ROOT / name / "tools").exists()
             if args.check and exists:
                 problems.append(f"{name}: {error} (snapshot exists but cannot be verified)")

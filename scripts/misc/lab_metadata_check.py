@@ -118,7 +118,7 @@ def _run_server(calls: list[tuple[str, dict[str, Any]]]) -> dict[int, Any]:
         errors="replace",
         bufsize=1,
         cwd=str(ROOT),
-        env={**os.environ, **(cfg.get("env") or {})},
+        env={**os.environ, **(cfg.get("env") or {}), "REVERSELAB_MCP_PROFILE": "all"},
     )
     responses: dict[int, Any] = {}
     lock = threading.Lock()

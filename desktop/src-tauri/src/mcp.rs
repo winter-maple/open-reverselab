@@ -75,12 +75,68 @@ impl Shared {
     }
 }
 
+#[cfg(windows)]
+struct JobObject {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl JobObject {
+    fn new() -> Option<Self> {
+        use windows_sys::Win32::System::JobObjects::*;
+        unsafe {
+            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if handle.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let res = SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if res == 0 {
+                windows_sys::Win32::Foundation::CloseHandle(handle);
+                return None;
+            }
+            Some(JobObject { handle })
+        }
+    }
+
+    fn assign_child(&self, child: &Child) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        unsafe {
+            AssignProcessToJobObject(self.handle, child.as_raw_handle() as _);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for JobObject {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.handle.is_null() {
+                windows_sys::Win32::Foundation::CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+unsafe impl Send for JobObject {}
+#[cfg(windows)]
+unsafe impl Sync for JobObject {}
 /// A live MCP stdio session.
 pub struct McpClient {
     child: Child,
     stdin: ChildStdin,
     shared: Arc<Mutex<Shared>>,
     next_id: AtomicI64,
+    #[cfg(windows)]
+    _job: Option<JobObject>,
 }
 
 impl McpClient {
@@ -171,11 +227,22 @@ impl McpClient {
             for _line in reader.lines() {}
         });
 
+        #[cfg(windows)]
+        let job = {
+            let j = JobObject::new();
+            if let Some(job_obj) = &j {
+                job_obj.assign_child(&child);
+            }
+            j
+        };
+
         let mut client = McpClient {
             child,
             stdin,
             shared,
             next_id: AtomicI64::new(1),
+            #[cfg(windows)]
+            _job: job,
         };
 
         client.handshake()?;
