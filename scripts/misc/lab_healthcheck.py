@@ -5,14 +5,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import py_compile
 import subprocess
 import sys
 import warnings
 from pathlib import Path
-
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _winlinks import is_junction as _is_junction  # noqa: E402
 REQUIRED_DIRS = [
     "boards", "cases", "exports", "kb", "logs", "notes", "patches",
     "projects", "reports", "samples", "scripts", "templates", "tools", "tmp",
@@ -84,6 +85,19 @@ def should_compile_python_file(rel_path: Path) -> bool:
     return True
 
 
+
+
+def iter_python_files(root: Path):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in {".git", ".venv", "venv", "node_modules"}
+            and not _is_junction(os.path.join(dirpath, d))
+        ]
+        for f in filenames:
+            if f.endswith(".py"):
+                yield Path(dirpath) / f
+
 def compile_python_file(path: Path) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
@@ -144,7 +158,7 @@ def main() -> int:
         if not (ROOT / rel).is_file():
             failures.append(f"missing core file: {rel}")
 
-    for path in ROOT.rglob("*.py"):
+    for path in iter_python_files(ROOT):
         rel_path = path.relative_to(ROOT)
         if not should_compile_python_file(rel_path):
             continue
@@ -191,7 +205,12 @@ def main() -> int:
                 timeout=900,
             )
             report = json.loads(proc.stdout)
-            if report.get("missing_count"):
+            if report.get("overall") == "SCAN-FAILED":
+                advisories.append(
+                    f"AV deletion watch scan failed: {report.get('error', 'target unreachable')}. "
+                    "Junctions or external storage may be offline."
+                )
+            elif report.get("missing_count"):
                 advisories.append(
                     f"{report['missing_count']} file(s) disappeared from gitignored dirs "
                     f"(AV real-time scan is the known cause; git will not report these). "
@@ -200,7 +219,6 @@ def main() -> int:
         except Exception:
             # 健康检查不该因为这个可选检查而失败
             pass
-
     payload = {
         "root": str(ROOT),
         "overall": "PASS" if not failures else "FAIL",
