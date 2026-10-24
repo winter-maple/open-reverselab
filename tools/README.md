@@ -19,31 +19,17 @@
 
 每个子目录下都有 `README.md` 说明对应工具的下载地址和安装步骤。部分工具需要 Java/Python 环境。
 
-## 本机：二进制存放位置（2026-10-20 起）
+## 二进制存放位置（仓库外）
 
-仓库只跟踪各工具目录下的 `README.md` 等说明文件；**实体二进制全部放在仓库外**：
+`tools/` 各目录只跟踪 `README.md` 等说明文件，**实体二进制不入仓库**：clone 后按各子目录 README 的说明下载安装到对应位置即可。
 
-```
-E:\dev-tools\re-tools\        ← 实体（约 6.8 G）
-├── android\                  apktool / baksmali / jadx / mobile / frida-arm64 / uber-apk-signer
-├── common\                   ghidra_12.1.2_PUBLIC / go / radare2 / flatter / Il2CppDumper / maven / downloads
-├── ctf-website\              burp / exploitdb / sqlmap / dirsearch / jwt_tool / tplmap / wordlists(seclists)
-└── windows\                  x64dbg / Cutter / die / HxD / nmap / PE-bear / ProcessMonitor / procdump / reclass / scylla / upx
-```
-
-`tools\` 下对应 34 个目录是 **NTFS junction**，指向上述目标。因此：
-
-- 所有封装器（`tools\bin\*.bat`）、PATH、MCP 配置、`scan-re-tools.ps1` 的路径**无需任何改动**
-- `git status` 不受影响（junction 对 git 透明）
-- 删除本仓库不会带走二进制；反之移动二进制只需重建 junction
-
-核对 junction：
+Windows 上如需把大体积工具放到仓库之外（例如独立的工具/数据盘），可用 NTFS junction 把 `tools/` 下的工具目录挂回仓库路径，封装器、PATH、MCP 配置均无需改动：
 
 ```powershell
-Get-ChildItem 'E:\open-reverselab\tools' -Recurse -Force -Directory |
-  Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } |
-  ForEach-Object { '{0} -> {1}' -f $_.FullName, $_.Target }
+python scripts/misc/setup_junctions.py --check    # 校验 junction（仓库骨架 + 本地合成的 data 条目）
+python scripts/misc/setup_junctions.py --create   # 重建缺失 junction
 ```
 
-> 注意：`tools\skills\`、`tools\bin\` 与 `tools\*.md` 仍是仓库内真实文件（git 跟踪），没有 junction。
-> 遍历 `tools/` 时若工具跟随链接，会进入 `E:\dev-tools`；用 `-NoRecurse` 或按需处理。
+- 工具/数据存储根通过环境变量 `REVERSELAB_TOOLS_ROOT`、`REVERSELAB_DATA_ROOT` 指定（或命令行 `--tools-root` / `--data-root`）
+- 仓库只跟踪骨架清单 `scripts/misc/junctions_manifest.tools.json`（仅工具目录名）；data 目录条目在运行时按约定本地合成，不入库
+- 细节见 `scripts/misc/README.md` 的「Junction 清单的隐私边界」

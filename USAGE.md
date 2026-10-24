@@ -159,6 +159,20 @@ python scripts/misc/av_deletion_watch.py --check --strict   # 有丢失时退出
 它列为 advisory（不影响退出码）。**根治手段只有 AV 白名单** —— 这个工具把
 静默丢失变成可见丢失，不能阻止删除。
 
+### 工具二进制外置（Windows junction）
+
+仓库只有工具骨架，二进制按 `tools/` 各子目录 README 安装；大体积工具可放到
+仓库之外，用 NTFS junction 挂回 `tools/`，封装器与 PATH 不用改：
+
+```powershell
+python scripts/misc/setup_junctions.py --check    # 校验 junction（仓库骨架 + 本地合成 data 条目）
+python scripts/misc/setup_junctions.py --create   # 重建缺失 junction
+```
+
+存储根用环境变量 `REVERSELAB_TOOLS_ROOT` / `REVERSELAB_DATA_ROOT` 指定；仓库只
+跟踪骨架清单 `scripts/misc/junctions_manifest.tools.json`，细节见
+`scripts/misc/README.md` 的「Junction 清单的隐私边界」。
+
 ### MCP 配置：两份，各司其职
 
 `reverse_lab_tools` 在两处定义，**这不是重复，是有意分工**：
