@@ -1,0 +1,172 @@
+[
+  {
+    "link": "tools/android/apktool",
+    "base": "tools",
+    "target_rel": "android/apktool"
+  },
+  {
+    "link": "tools/android/baksmali",
+    "base": "tools",
+    "target_rel": "android/baksmali"
+  },
+  {
+    "link": "tools/android/frida-arm64",
+    "base": "tools",
+    "target_rel": "android/frida-arm64"
+  },
+  {
+    "link": "tools/android/jadx",
+    "base": "tools",
+    "target_rel": "android/jadx"
+  },
+  {
+    "link": "tools/android/mobile",
+    "base": "tools",
+    "target_rel": "android/mobile"
+  },
+  {
+    "link": "tools/android/uber-apk-signer",
+    "base": "tools",
+    "target_rel": "android/uber-apk-signer"
+  },
+  {
+    "link": "tools/cheat-engine",
+    "base": "tools",
+    "target_rel": "cheat-engine"
+  },
+  {
+    "link": "tools/common/Il2CppDumper",
+    "base": "tools",
+    "target_rel": "common/Il2CppDumper"
+  },
+  {
+    "link": "tools/common/apache-maven-3.9.11",
+    "base": "tools",
+    "target_rel": "common/apache-maven-3.9.11"
+  },
+  {
+    "link": "tools/common/downloads",
+    "base": "tools",
+    "target_rel": "common/downloads"
+  },
+  {
+    "link": "tools/common/flatter",
+    "base": "tools",
+    "target_rel": "common/flatter"
+  },
+  {
+    "link": "tools/common/ghidra_12.1.2_PUBLIC",
+    "base": "tools",
+    "target_rel": "common/ghidra_12.1.2_PUBLIC"
+  },
+  {
+    "link": "tools/common/go",
+    "base": "tools",
+    "target_rel": "common/go"
+  },
+  {
+    "link": "tools/common/radare2",
+    "base": "tools",
+    "target_rel": "common/radare2"
+  },
+  {
+    "link": "tools/ctf-website/burp",
+    "base": "tools",
+    "target_rel": "ctf-website/burp"
+  },
+  {
+    "link": "tools/ctf-website/dirsearch",
+    "base": "tools",
+    "target_rel": "ctf-website/dirsearch"
+  },
+  {
+    "link": "tools/ctf-website/exploitdb",
+    "base": "tools",
+    "target_rel": "ctf-website/exploitdb"
+  },
+  {
+    "link": "tools/ctf-website/jwt_tool",
+    "base": "tools",
+    "target_rel": "ctf-website/jwt_tool"
+  },
+  {
+    "link": "tools/ctf-website/sqlmap",
+    "base": "tools",
+    "target_rel": "ctf-website/sqlmap"
+  },
+  {
+    "link": "tools/ctf-website/tplmap",
+    "base": "tools",
+    "target_rel": "ctf-website/tplmap"
+  },
+  {
+    "link": "tools/ctf-website/wordlists",
+    "base": "tools",
+    "target_rel": "ctf-website/wordlists"
+  },
+  {
+    "link": "tools/windows/Cutter",
+    "base": "tools",
+    "target_rel": "windows/Cutter"
+  },
+  {
+    "link": "tools/windows/Cutter-v2.4.1-Windows-x86_64",
+    "base": "tools",
+    "target_rel": "windows/Cutter-v2.4.1-Windows-x86_64"
+  },
+  {
+    "link": "tools/windows/Cutter-v2.4.1-Windows-x86_64/Cutter-v2.4.1-Windows-x86_64",
+    "base": "relative",
+    "target_rel": "tools/windows/Cutter/Cutter-v2.5.0-Windows-x86_64"
+  },
+  {
+    "link": "tools/windows/HxD",
+    "base": "tools",
+    "target_rel": "windows/HxD"
+  },
+  {
+    "link": "tools/windows/PE-bear",
+    "base": "tools",
+    "target_rel": "windows/PE-bear"
+  },
+  {
+    "link": "tools/windows/ProcessMonitor",
+    "base": "tools",
+    "target_rel": "windows/ProcessMonitor"
+  },
+  {
+    "link": "tools/windows/die",
+    "base": "tools",
+    "target_rel": "windows/die"
+  },
+  {
+    "link": "tools/windows/nmap",
+    "base": "tools",
+    "target_rel": "windows/nmap"
+  },
+  {
+    "link": "tools/windows/procdump",
+    "base": "tools",
+    "target_rel": "windows/procdump"
+  },
+  {
+    "link": "tools/windows/reclass",
+    "base": "tools",
+    "target_rel": "windows/reclass"
+  },
+  {
+    "link": "tools/windows/scylla",
+    "base": "tools",
+    "target_rel": "windows/scylla"
+  },
+  {
+    "link": "tools/windows/upx",
+    "base": "tools",
+    "target_rel": "windows/upx"
+  },
+  {
+    "link": "tools/windows/x64dbg",
+    "base": "tools",
+    "target_rel": "windows/x64dbg"
+  }
+]

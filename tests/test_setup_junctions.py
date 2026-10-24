@@ -2,23 +2,129 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
+import pytest
 from conftest import load_script_module
 
 ROOT = Path(__file__).resolve().parents[1]
 setup_junctions = load_script_module("scripts/misc/setup_junctions.py", "setup_junctions_test")
 
+SKELETON_PATH = ROOT / "scripts" / "misc" / "junctions_manifest.tools.json"
+LOCAL_MANIFEST_PATH = ROOT / "scripts" / "misc" / "junctions_manifest.json"
 
-def test_manifest_file_exists_and_is_valid():
-    manifest_path = ROOT / "scripts" / "misc" / "junctions_manifest.json"
-    assert manifest_path.is_file()
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+def test_tools_skeleton_is_valid_and_has_no_data_entries():
+    """Tracked skeleton carries only public tool entries; data entries must stay local."""
+    assert SKELETON_PATH.is_file()
+    data = json.loads(SKELETON_PATH.read_text(encoding="utf-8"))
     assert isinstance(data, list)
-    assert len(data) >= 100
+    assert len(data) >= 30
     for entry in data:
-        assert "link" in entry
-        assert "base" in entry
-        assert "target_rel" in entry
+        assert set(entry) == {"link", "base", "target_rel"}
+        assert entry["base"] in {"tools", "relative"}
+
+
+def test_local_manifest_when_present_is_valid_full_manifest():
+    """junctions_manifest.json is machine-local; when generated it must be a valid full manifest."""
+    if not LOCAL_MANIFEST_PATH.is_file():
+        pytest.skip("local manifest is generated per machine (setup_junctions.py --write-manifest)")
+    data = json.loads(LOCAL_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert isinstance(data, list)
+    assert len(data) >= 30
+    for entry in data:
+        assert set(entry) == {"link", "base", "target_rel"}
         assert entry["base"] in {"tools", "data", "relative"}
+    assert any(entry["base"] == "data" for entry in data)
+
+
+def test_load_skeleton_filters_data_entries(tmp_path):
+    """A legacy full manifest passed as skeleton must not leak its (stale) data entries."""
+    legacy = tmp_path / "full_manifest.json"
+    legacy.write_text(
+        json.dumps(
+            [
+                {"link": "tools/android/jadx", "base": "tools", "target_rel": "android/jadx"},
+                {"link": "cases/private-case-name", "base": "data", "target_rel": "cases/private-case-name"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert setup_junctions.load_skeleton(legacy) == [
+        {"link": "tools/android/jadx", "base": "tools", "target_rel": "android/jadx"},
+    ]
+
+
+def _make_data_root(tmp_path: Path) -> Path:
+    """Fake DATA_ROOT covering every convention mode plus the known exceptions."""
+    data_root = tmp_path / "data_root"
+    # cases: flat children; stray files must never produce entries
+    (data_root / "cases" / "case-a").mkdir(parents=True)
+    (data_root / "cases" / "case-b").mkdir()
+    (data_root / "cases" / "notes.txt").write_text("file, not a case", encoding="utf-8")
+    # exports: children category, whole category, unknown category (defaults to whole)
+    (data_root / "exports" / "android" / "report-1").mkdir(parents=True)
+    (data_root / "exports" / "android" / "meta.json").write_text("file child ignored", encoding="utf-8")
+    (data_root / "exports" / "ctf" / "never-linked-child").mkdir(parents=True)
+    (data_root / "exports" / "brand-new").mkdir(parents=True)
+    # patches: whole category
+    (data_root / "patches" / "android").mkdir(parents=True)
+    # projects: children, whole, and an empty children dir (projects/misc-style: zero entries)
+    (data_root / "projects" / "general" / "esp-framework").mkdir(parents=True)
+    (data_root / "projects" / "misc").mkdir(parents=True)
+    (data_root / "projects" / "redacted-case-3").mkdir(parents=True)
+    # samples: children + whole
+    (data_root / "samples" / "android" / "apk-x").mkdir(parents=True)
+    (data_root / "samples" / "redacted-case").mkdir(parents=True)
+    # work: repo-root junction target
+    (data_root / "work").mkdir()
+    return data_root
+
+
+def test_synthesize_data_entries_follows_conventions(tmp_path):
+    entries = setup_junctions.synthesize_data_entries(_make_data_root(tmp_path))
+    assert entries == [
+        {"link": "cases/case-a", "base": "data", "target_rel": "cases/case-a"},
+        {"link": "cases/case-b", "base": "data", "target_rel": "cases/case-b"},
+        {"link": "exports/android/report-1", "base": "data", "target_rel": "exports/android/report-1"},
+        {"link": "exports/brand-new", "base": "data", "target_rel": "exports/brand-new"},
+        {"link": "exports/ctf", "base": "data", "target_rel": "exports/ctf"},
+        {"link": "patches/android", "base": "data", "target_rel": "patches/android"},
+        {"link": "projects/general/esp-framework", "base": "data", "target_rel": "projects/general/esp-framework"},
+        {"link": "projects/redacted-case-3", "base": "data", "target_rel": "projects/redacted-case-3"},
+        {"link": "samples/android/apk-x", "base": "data", "target_rel": "samples/android/apk-x"},
+        {"link": "samples/example-case", "base": "data", "target_rel": "samples/example-case"},
+        {"link": "work", "base": "data", "target_rel": "work"},
+    ]
+
+
+def test_synthesize_data_entries_skips_missing_root_and_missing_root_link(tmp_path):
+    # Entire data root absent -> no entries (and no stray "work" root link).
+    assert setup_junctions.synthesize_data_entries(tmp_path / "missing") == []
+    # Data root present without a work dir -> no root-link entry.
+    data_root = tmp_path / "partial"
+    (data_root / "cases" / "case-a").mkdir(parents=True)
+    assert setup_junctions.synthesize_data_entries(data_root) == [
+        {"link": "cases/case-a", "base": "data", "target_rel": "cases/case-a"},
+    ]
+
+
+def test_build_effective_manifest_orders_and_writes_idempotently(tmp_path):
+    data_root = _make_data_root(tmp_path)
+    skeleton = [{"link": "tools/android/jadx", "base": "tools", "target_rel": "android/jadx"}]
+
+    merged = setup_junctions.build_effective_manifest(skeleton, data_root)
+    # Convention-top data entries first, skeleton in the middle, repo-root data links last.
+    assert merged[0]["link"] == "cases/case-a"
+    assert merged[-1]["link"] == "work"
+    assert merged[-2] == skeleton[0]
+
+    out = tmp_path / "junctions_manifest.json"
+    setup_junctions.write_local_manifest(merged, out)
+    first = out.read_text(encoding="utf-8")
+    setup_junctions.write_local_manifest(setup_junctions.build_effective_manifest(skeleton, data_root), out)
+    assert out.read_text(encoding="utf-8") == first
+    assert json.loads(first)[0]["base"] == "data"
+    assert json.loads(first)[-1]["link"] == "work"
 
 
 def test_check_junctions_on_mock_tree(tmp_path, monkeypatch):
@@ -50,4 +156,31 @@ def test_check_junctions_on_mock_tree(tmp_path, monkeypatch):
     # Second check: should now be valid
     res2 = setup_junctions.check_junctions(manifest, tools_root, data_root)
     assert res2["valid_count"] == 2
+    assert res2["missing_link_count"] == 0
+
+
+def test_check_and_create_on_merged_view(tmp_path, monkeypatch):
+    """--check/--create operate on skeleton + synthesized data entries, no E: dependency."""
+    tools_root = tmp_path / "tools_root"
+    data_root = _make_data_root(tmp_path)
+    tools_root.mkdir()
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(setup_junctions, "ROOT", repo)
+
+    skeleton = [{"link": "tools/subtool", "base": "tools", "target_rel": "subtool"}]
+    manifest = setup_junctions.build_effective_manifest(skeleton, data_root)
+    assert len(manifest) == 12  # 1 tool + 11 synthesized data entries
+
+    res = setup_junctions.check_junctions(manifest, tools_root, data_root)
+    assert res["total"] == 12
+    assert res["missing_link_count"] == 12
+
+    c_res = setup_junctions.create_junctions(manifest, tools_root, data_root)
+    assert c_res["created_count"] == 12
+    assert c_res["failed_count"] == 0
+
+    res2 = setup_junctions.check_junctions(manifest, tools_root, data_root)
+    assert res2["valid_count"] == 12
     assert res2["missing_link_count"] == 0

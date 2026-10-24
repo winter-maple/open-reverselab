@@ -62,6 +62,30 @@ def is_allowed_public_skeleton(rel: Path) -> bool:
     return False
 
 
+def junction_manifest_failures(path: Path, parsed: object) -> list[str]:
+    """被跟踪的 scripts/*.json 不得携带 junction 清单的 data 条目。
+
+    data 条目（`{"link": "cases/...", "base": "data", ...}`）索引全部私有
+    case/export 目录名；仓库只允许跟踪工具骨架 junctions_manifest.tools.json。
+    完整清单由 setup_junctions.py --write-manifest 在本机生成、被 .gitignore 排除。
+    """
+    rel = path.relative_to(ROOT)
+    if rel.parts[0] != "scripts" or not isinstance(parsed, list):
+        return []
+    data_entries = [
+        item
+        for item in parsed
+        if isinstance(item, dict) and item.get("base") == "data" and {"link", "target_rel"} <= item.keys()
+    ]
+    if not data_entries:
+        return []
+    return [
+        f"junction manifest data entries must stay local ({len(data_entries)} in {rel.as_posix()}): "
+        f"track only scripts/misc/junctions_manifest.tools.json and regenerate the full manifest "
+        f"with setup_junctions.py --write-manifest"
+    ]
+
+
 def sniff_text(path: Path) -> bool:
     """按内容判断是否文本。
 
@@ -226,9 +250,11 @@ def main() -> int:
                 failures.append(f"python syntax: {path.relative_to(ROOT)}: {exc}")
         if path.suffix == ".json":
             try:
-                json.loads(path.read_text(encoding="utf-8"))
+                parsed = json.loads(path.read_text(encoding="utf-8"))
             except Exception as exc:
                 failures.append(f"json parse: {path.relative_to(ROOT)}: {exc}")
+                continue
+            failures.extend(junction_manifest_failures(path, parsed))
 
     if not scoped:
         mcp = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))

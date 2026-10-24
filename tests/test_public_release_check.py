@@ -60,6 +60,72 @@ def test_local_evidence_roots_allow_only_public_skeletons():
         assert not public_release_check.is_allowed_public_skeleton(public_release_check.Path(rel))
 
 
+# ── junction 清单隐私边界：data 条目（私有 case/export 目录名索引）不得进被跟踪的 scripts/*.json ──
+
+
+def test_junction_manifest_guard_unit():
+    manifest_shape = [
+        {"link": "tools/android/jadx", "base": "tools", "target_rel": "android/jadx"},
+        {"link": "cases/2026-99-99-private-case", "base": "data", "target_rel": "cases/2026-99-99-private-case"},
+    ]
+    scripts_probe = public_release_check.ROOT / "scripts" / "_probe_manifest.json"
+    assert public_release_check.junction_manifest_failures(scripts_probe, manifest_shape)
+    assert public_release_check.junction_manifest_failures(scripts_probe, manifest_shape[:1]) == []
+    # dict-shaped json (package.json etc.) and non-scripts paths never fire
+    assert public_release_check.junction_manifest_failures(scripts_probe, {"base": "data"}) == []
+    elsewhere = public_release_check.ROOT / "exports" / "_probe_manifest.json"
+    assert public_release_check.junction_manifest_failures(elsewhere, manifest_shape) == []
+
+
+def test_gate_blocks_junction_manifest_data_entries(tmp_path):
+    """端到端：被扫描清单里出现带 data 条目的 junction manifest 必须让门禁 FAIL。"""
+    probe = ROOT / "scripts" / "misc" / "_gate_probe_manifest.json"
+    probe_payload = json.dumps(
+        [
+            {"link": "tools/android/jadx", "base": "tools", "target_rel": "android/jadx"},
+            {"link": "cases/2026-99-99-private-case-name", "base": "data", "target_rel": "cases/2026-99-99-private-case-name"},
+        ],
+        ensure_ascii=False,
+        indent=2,
+    )
+    try:
+        probe.write_text(probe_payload, encoding="utf-8")
+        paths_file = tmp_path / "paths.txt"
+        paths_file.write_text(probe.relative_to(ROOT).as_posix() + "\n", encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(GATE), "--paths-from", str(paths_file)],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        assert proc.returncode == 1, proc.stdout
+        failures = json.loads(proc.stdout)["failures"]
+        assert any("junction manifest data entries" in f for f in failures), failures
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def test_gate_allows_tracked_tools_skeleton(tmp_path):
+    """工具骨架（无 data 条目）必须能过门禁。"""
+    skeleton = ROOT / "scripts" / "misc" / "junctions_manifest.tools.json"
+    assert skeleton.is_file()
+    paths_file = tmp_path / "paths.txt"
+    paths_file.write_text(skeleton.relative_to(ROOT).as_posix() + "\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--paths-from", str(paths_file)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout
+
+
 # ── 后缀白名单盲区（修复前 .html / .bat / 无后缀源码等一律漏扫） ──
 
 

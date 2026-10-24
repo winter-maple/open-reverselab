@@ -22,6 +22,7 @@
 - `remove_disclaimer.py` — 确认后删除中英 `DISCLAIMER*`，并剥离 README 免责声明节（减少 AI 过度解读）
 - `pdf_extract.py` / `pdf_render.py` / `pdf_crop.py` — PDF 研读三件套（依赖 PyMuPDF）：导出全文+图片清单、整页渲染 PNG（200 DPI）、按 `0..1` 页面比例裁区域出高 DPI 图，供 OCR-by-vision 读取扫描版文档
   - `python scripts/misc/pdf_extract.py <pdf>` / `pdf_render.py <pdf> <outdir>` / `pdf_crop.py <pdf> <page1based> <x0> <y0> <x1> <y1> <out.png> [dpi]`
+- `setup_junctions.py` — 检查/重建指向仓库外 tools/data 根的 NTFS junction（详见下文「Junction 清单的隐私边界」）
 
 工作区卫生检查：
 
@@ -34,6 +35,22 @@ python scripts/misc/workspace_audit.py --strict --no-usage
 目录视为问题；已忽略根目录杂项和 junction 兼容别名只作信息展示。
 
 `审计器不写入文件。`严格模式仅用于准备提交或归档前；日常 CTF/RE 案例仍可以保留在本地工作区。
+
+## Junction 清单的隐私边界
+
+仓库只跟踪**工具骨架** `junctions_manifest.tools.json`（tools/relative 条目 —— 工具名是公开信息）。
+data 条目（`cases/`、`exports/` 等的私有 case/export 目录名索引）不入库：
+`setup_junctions.py` 运行时按 `DATA_TOP_CONVENTIONS` / `DATA_ROOT_LINKS` 约定扫描
+`REVERSELAB_DATA_ROOT`（默认 `E:\lab-data`）实时合成，因此清单永远与本机 lab-data 现状一致，
+新增 case/exports 目录自动获得 junction。完整清单可用 `--write-manifest` 生成为本地
+`junctions_manifest.json`（已被 `.gitignore` 排除；`public_release_check.py` 会拦截任何
+携带 data 条目的被跟踪 `scripts/*.json`）。
+
+```powershell
+python scripts/misc/setup_junctions.py --check           # 校验合并视图（骨架 + 合成 data 条目）
+python scripts/misc/setup_junctions.py --create          # 重建缺失 junction 并刷新本地清单
+python scripts/misc/setup_junctions.py --write-manifest  # 仅重新生成本地完整清单
+```
 
 ## macOS/Linux quick start
 
