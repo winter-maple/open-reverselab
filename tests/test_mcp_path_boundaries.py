@@ -22,6 +22,7 @@ sys.path.insert(0, str(MCP_ROOT))
 from reverselab_mcp.errors import ToolError  # noqa: E402
 from reverselab_mcp.paths import ensure_child_path  # noqa: E402
 from reverselab_mcp.tools import android_mumu  # noqa: E402
+from conftest import patch_android_everywhere  # noqa: E402
 
 
 # ── ensure_child_path ──
@@ -62,8 +63,8 @@ def test_ensure_child_path_rejects_traversal_across_multiple_segments(tmp_path):
 def test_app_output_dir_refuses_traversal(tmp_path, monkeypatch, package_name):
     exports = tmp_path / "exports" / "android"
     exports.mkdir(parents=True)
-    monkeypatch.setattr(android_mumu, "ANDROID_EXPORTS_DIR", exports)
-    monkeypatch.setattr(android_mumu, "_find_existing_app_output_dir", lambda _name: None)
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", exports)
+    patch_android_everywhere(monkeypatch, "_find_existing_app_output_dir", lambda _name: None)
 
     destination = android_mumu._app_output_dir(package_name)
 
@@ -75,8 +76,8 @@ def test_app_output_dir_refuses_traversal(tmp_path, monkeypatch, package_name):
 def test_app_output_dir_keeps_normal_package_name(tmp_path, monkeypatch):
     exports = tmp_path / "exports" / "android"
     exports.mkdir(parents=True)
-    monkeypatch.setattr(android_mumu, "ANDROID_EXPORTS_DIR", exports)
-    monkeypatch.setattr(android_mumu, "_find_existing_app_output_dir", lambda _name: None)
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", exports)
+    patch_android_everywhere(monkeypatch, "_find_existing_app_output_dir", lambda _name: None)
 
     destination = android_mumu._app_output_dir("com.example.app")
 
@@ -87,8 +88,8 @@ def test_app_output_dir_keeps_normal_package_name(tmp_path, monkeypatch):
 def test_package_output_dir_refuses_traversal(tmp_path, monkeypatch):
     exports = tmp_path / "exports" / "android"
     exports.mkdir(parents=True)
-    monkeypatch.setattr(android_mumu, "ANDROID_EXPORTS_DIR", exports)
-    monkeypatch.setattr(android_mumu, "_find_existing_app_output_dir", lambda _name: None)
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", exports)
+    patch_android_everywhere(monkeypatch, "_find_existing_app_output_dir", lambda _name: None)
 
     destination = android_mumu._package_output_dir(r"..\..\evil")
 
@@ -141,8 +142,8 @@ def test_pull_via_mumu_shell_does_not_leave_expansion_live(monkeypatch):
         captured["args"] = args
         return 0, "", ""
 
-    monkeypatch.setattr(android_mumu, "_mumu_cli", fake_mumu_cli)
-    monkeypatch.setattr(android_mumu, "_mumu_vmindex", lambda: "0")
+    patch_android_everywhere(monkeypatch, "_mumu_cli", fake_mumu_cli)
+    patch_android_everywhere(monkeypatch, "_mumu_vmindex", lambda: "0")
 
     android_mumu._pull_via_mumu_shell("/tmp/$(touch /tmp/pwned)", Path("/dev/null"))
 
@@ -156,7 +157,7 @@ def test_pull_via_mumu_shell_does_not_leave_expansion_live(monkeypatch):
 
 @pytest.mark.parametrize("version", ["..\\..\\evil", "../../evil", "17.17.0; rm -rf /", ""])
 def test_frida_binary_rejects_bad_version(tmp_path, monkeypatch, version):
-    monkeypatch.setattr(android_mumu, "REVERSE_ROOT", tmp_path)
+    patch_android_everywhere(monkeypatch, "REVERSE_ROOT", tmp_path)
 
     with pytest.raises(ToolError):
         android_mumu._frida_binary(version, "android-x86_64")
@@ -164,7 +165,7 @@ def test_frida_binary_rejects_bad_version(tmp_path, monkeypatch, version):
 
 @pytest.mark.parametrize("arch", ["..\\evil", "android x86_64", "a/b", ""])
 def test_frida_binary_rejects_bad_arch(tmp_path, monkeypatch, arch):
-    monkeypatch.setattr(android_mumu, "REVERSE_ROOT", tmp_path)
+    patch_android_everywhere(monkeypatch, "REVERSE_ROOT", tmp_path)
 
     with pytest.raises(ToolError):
         android_mumu._frida_binary("17.17.0", arch)
@@ -175,7 +176,7 @@ def test_frida_binary_rejects_non_elf_payload(tmp_path, monkeypatch):
     frida-server binary."""
     import lzma
 
-    monkeypatch.setattr(android_mumu, "REVERSE_ROOT", tmp_path)
+    patch_android_everywhere(monkeypatch, "REVERSE_ROOT", tmp_path)
     cache = tmp_path / "tools" / "android" / "mobile" / "frida"
     cache.mkdir(parents=True)
     archive = cache / "frida-server-17.17.0-android-x86_64.xz"
@@ -188,7 +189,7 @@ def test_frida_binary_rejects_non_elf_payload(tmp_path, monkeypatch):
 def test_frida_binary_accepts_valid_elf(tmp_path, monkeypatch):
     import lzma
 
-    monkeypatch.setattr(android_mumu, "REVERSE_ROOT", tmp_path)
+    patch_android_everywhere(monkeypatch, "REVERSE_ROOT", tmp_path)
     cache = tmp_path / "tools" / "android" / "mobile" / "frida"
     cache.mkdir(parents=True)
     archive = cache / "frida-server-17.17.0-android-x86_64.xz"

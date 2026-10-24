@@ -12,6 +12,7 @@ sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp.errors import ToolError  # noqa: E402
 from reverselab_mcp.tools import android_mumu  # noqa: E402
+from conftest import patch_android_everywhere  # noqa: E402
 
 
 def test_loader_aware_template_is_declared_and_renderable():
@@ -59,12 +60,12 @@ def test_register_natives_template_emits_bounded_mapping_evidence():
 def test_shell_mumu_fallback_escapes_quotes_without_python_312_syntax(monkeypatch):
     called = {}
 
-    monkeypatch.setattr(android_mumu, "IS_WINDOWS", True)
-    monkeypatch.setattr(android_mumu, "_is_default_mumu_serial", lambda serial: True)
-    monkeypatch.setattr(android_mumu, "_mumu_cli_available", lambda: True)
-    monkeypatch.setattr(android_mumu, "_adb", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("adb unavailable")))
-    monkeypatch.setattr(
-        android_mumu,
+    patch_android_everywhere(monkeypatch, "IS_WINDOWS", True)
+    patch_android_everywhere(monkeypatch, "_is_default_mumu_serial", lambda serial: True)
+    patch_android_everywhere(monkeypatch, "_mumu_cli_available", lambda: True)
+    patch_android_everywhere(monkeypatch, "_adb", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("adb unavailable")))
+    patch_android_everywhere(
+        monkeypatch,
         "_mumu_cli",
         lambda args, **kwargs: (called.update({"args": args}) or (0, "", "")),
     )
@@ -75,11 +76,11 @@ def test_shell_mumu_fallback_escapes_quotes_without_python_312_syntax(monkeypatc
 
 
 def test_mumu_fallback_gate_is_disabled_when_cli_is_absent(monkeypatch):
-    monkeypatch.setattr(android_mumu, "IS_WINDOWS", True)
-    monkeypatch.setattr(android_mumu, "MUMU_CLI_EXE", Path("C:/definitely/not/here/mumu-cli.exe"))
-    monkeypatch.setattr(android_mumu, "_adb", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("adb unavailable")))
-    monkeypatch.setattr(
-        android_mumu,
+    patch_android_everywhere(monkeypatch, "IS_WINDOWS", True)
+    patch_android_everywhere(monkeypatch, "MUMU_CLI_EXE", Path("C:/definitely/not/here/mumu-cli.exe"))
+    patch_android_everywhere(monkeypatch, "_adb", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("adb unavailable")))
+    patch_android_everywhere(
+        monkeypatch,
         "_mumu_cli",
         lambda args, **kwargs: (_ for _ in ()).throw(AssertionError("mumu-cli must not be invoked")),
     )
@@ -170,13 +171,13 @@ def test_run_script_does_not_double_prepend_prelude(monkeypatch):
         captured["source"] = source
         return {"device": {}, "target": "x", "mode": "attach", "resolved_pid": 1, "spawned_pid": None, "messages": [], "message_count": 0}
 
-    monkeypatch.setattr(android_mumu, "_host_frida_json", fake_host)
-    monkeypatch.setattr(android_mumu, "_serial", lambda serial="": "127.0.0.1:5555")
-    monkeypatch.setattr(android_mumu, "append_audit", lambda payload: {"operation_id": "test"})
+    patch_android_everywhere(monkeypatch, "_host_frida_json", fake_host)
+    patch_android_everywhere(monkeypatch, "_serial", lambda serial="": "127.0.0.1:5555")
+    patch_android_everywhere(monkeypatch, "append_audit", lambda payload: {"operation_id": "test"})
     # 从模块自身常量派生，不要硬编码机器绝对路径（会带出用户名并被
     # public_release_check 判为泄露，且换机器即失效）。
-    monkeypatch.setattr(
-        android_mumu,
+    patch_android_everywhere(
+        monkeypatch,
         "_android_output_path",
         lambda *a, **k: android_mumu.ANDROID_EXPORTS_DIR / "_test.json",
     )
@@ -204,18 +205,18 @@ def test_explicit_non_tcp_serial_is_not_replaced_by_reachable_tcp_candidate(monk
     # emulator-5554 / 真机 serial 不含 ":"，_tcp_open 恒为 False。旧实现让它输给
     # 任何可达的 TCP 候选端口（AVD 被静默换成 127.0.0.1:5555），frida 匹配不到
     # 设备，于是服务端明明在跑却报 frida_server_running=false。
-    monkeypatch.setattr(android_mumu, "_mumu_info", lambda: {})
-    monkeypatch.setattr(
-        android_mumu, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
+    patch_android_everywhere(monkeypatch, "_mumu_info", lambda: {})
+    patch_android_everywhere(
+        monkeypatch, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
     )
 
     assert android_mumu._serial("emulator-5554") == "emulator-5554"
 
 
 def test_unreachable_tcp_serial_still_falls_through_to_open_candidate(monkeypatch):
-    monkeypatch.setattr(android_mumu, "_mumu_info", lambda: {})
-    monkeypatch.setattr(
-        android_mumu, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
+    patch_android_everywhere(monkeypatch, "_mumu_info", lambda: {})
+    patch_android_everywhere(
+        monkeypatch, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
     )
 
     # 显式 TCP 端点不可达时仍须退回可达候选，否则 MuMu 的自动发现会失效
@@ -228,10 +229,10 @@ def test_adb_connect_returns_fast_path_for_adb_managed_device(monkeypatch):
     # emulator-5554 会白等 20s 超时，还往 adb server 里塞一个 offline 垃圾 transport。
     calls = []
 
-    monkeypatch.setattr(android_mumu, "_online_adb_serials", lambda: ["emulator-5554"])
-    monkeypatch.setattr(android_mumu, "_mumu_info", lambda: {})
-    monkeypatch.setattr(android_mumu, "_tcp_open", lambda serial, timeout_seconds=0.5: False)
-    monkeypatch.setattr(android_mumu, "_adb", lambda *args, **kwargs: (calls.append(args) or (0, "", "")))
+    patch_android_everywhere(monkeypatch, "_online_adb_serials", lambda: ["emulator-5554"])
+    patch_android_everywhere(monkeypatch, "_mumu_info", lambda: {})
+    patch_android_everywhere(monkeypatch, "_tcp_open", lambda serial, timeout_seconds=0.5: False)
+    patch_android_everywhere(monkeypatch, "_adb", lambda *args, **kwargs: (calls.append(args) or (0, "", "")))
 
     result = android_mumu.android_adb_connect("emulator-5554")
 
@@ -242,12 +243,12 @@ def test_adb_connect_returns_fast_path_for_adb_managed_device(monkeypatch):
 
 
 def test_adb_connect_still_uses_tcp_path_when_no_adb_device(monkeypatch):
-    monkeypatch.setattr(android_mumu, "_online_adb_serials", list)
-    monkeypatch.setattr(android_mumu, "_mumu_info", lambda: {})
-    monkeypatch.setattr(
-        android_mumu, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
+    patch_android_everywhere(monkeypatch, "_online_adb_serials", list)
+    patch_android_everywhere(monkeypatch, "_mumu_info", lambda: {})
+    patch_android_everywhere(
+        monkeypatch, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
     )
-    monkeypatch.setattr(android_mumu, "_adb", lambda args, **kwargs: (0, "connected to 127.0.0.1:5555", ""))
+    patch_android_everywhere(monkeypatch, "_adb", lambda args, **kwargs: (0, "connected to 127.0.0.1:5555", ""))
 
     result = android_mumu.android_adb_connect("")
 
@@ -274,8 +275,8 @@ def test_ensure_server_returns_job_handle_when_slow(monkeypatch):
         release.wait(10)
         return {"operation_id": "op-slow", "method": "powershell"}
 
-    monkeypatch.setattr(android_mumu, "_android_frida_ensure_server_blocking", slow)
-    monkeypatch.setattr(android_mumu, "_serial", lambda serial="": "emulator-5554")
+    patch_android_everywhere(monkeypatch, "_android_frida_ensure_server_blocking", slow)
+    patch_android_everywhere(monkeypatch, "_serial", lambda serial="": "emulator-5554")
 
     handle = android_mumu.android_frida_ensure_server("emulator-5554", wait_seconds=1)
 
@@ -296,15 +297,15 @@ def test_ensure_server_returns_job_handle_when_slow(monkeypatch):
 
 
 def test_ensure_server_returns_result_directly_when_fast(monkeypatch):
-    monkeypatch.setattr(
-        android_mumu,
+    patch_android_everywhere(
+        monkeypatch,
         "_android_frida_ensure_server_blocking",
         lambda serial, version, arch, remote_path="/data/local/tmp/frida-server", force=False: {
             "operation_id": "op-fast",
             "method": "powershell",
         },
     )
-    monkeypatch.setattr(android_mumu, "_serial", lambda serial="": "emulator-5554")
+    patch_android_everywhere(monkeypatch, "_serial", lambda serial="": "emulator-5554")
 
     result = android_mumu.android_frida_ensure_server("emulator-5554", wait_seconds=5)
 
@@ -319,8 +320,8 @@ def test_ensure_server_passes_force_through(monkeypatch):
         captured["force"] = force
         return {"operation_id": "op-force", "method": "powershell"}
 
-    monkeypatch.setattr(android_mumu, "_android_frida_ensure_server_blocking", fake)
-    monkeypatch.setattr(android_mumu, "_serial", lambda serial="": "emulator-5554")
+    patch_android_everywhere(monkeypatch, "_android_frida_ensure_server_blocking", fake)
+    patch_android_everywhere(monkeypatch, "_serial", lambda serial="": "emulator-5554")
 
     android_mumu.android_frida_ensure_server("emulator-5554", wait_seconds=5, force=True)
 

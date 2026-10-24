@@ -4,6 +4,13 @@ All notable changes to the open-reverseLab project will be documented in this fi
 
 ## [Unreleased]
 
+### Changed — android_mumu 拆包
+
+- `refactor(mcp)`：`reverselab_mcp/tools/android_mumu.py`（约 3060 行）拆为 `android_mumu/` 包 —— 9 个按主题的子模块（mumu-cli 执行器 / serial 发现 / adb·shell·root 方言 / 输出路径 / 远端传输 / Frida 模板库 / Frida 运行时 / 设备与包工具 / 编排 recipe）+ 再导出全部名字的门面 `__init__.py`，`from reverselab_mcp.tools import android_mumu` 的既有用法不变
+  - 各子模块保持原文件内符号顺序（常量先于依赖它的 def，求值顺序不变）；子模块依赖是单向 DAG；后台作业状态（`_INSTALL_JOBS` 表 + 锁 + 历史上限）与唯一读写它的两个工具同住 `_frida_runtime`
+  - 测试 monkeypatch 迁移：原「patch 单模块命名空间即影响全部调用方」的语义由 `conftest.patch_android_everywhere` 全量重绑定复刻 —— 同名绑定散在定义方与各 import 方，漏掉任何一个 patch 就会静默失效（本机碰巧通过、CI 才红）
+  - AST 门禁不降级：效应交叉校验按「模块 = 包内子模块拼接源码」展开，调用图深度与单文件时一致；路径拼接回归改为扫包目录
+
 ### Changed — MCP 工具注册并源
 
 - `refactor(mcp)`：115 个工具的广告契约（签名 / docstring / 返回 TypedDict / audit 标志）从入口文件的手写转发 wrapper 下沉到 `reverselab_mcp/tools/*.py` 的实现函数上，`@_tool()` 装饰器即注册；契约单源维护，广告面与实现不再有双源漂移

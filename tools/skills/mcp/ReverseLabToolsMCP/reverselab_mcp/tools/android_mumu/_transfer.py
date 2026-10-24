@@ -1,0 +1,265 @@
+"""远端文件系统操作：mumu shell base64 传输、目录树/归档/快照、push/pull 工具。
+
+2026-10-24 由单文件 android_mumu.py 按主题拆出；门面见 __init__.py。
+"""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from typing import Any
+
+from ...audit import append_audit, audit_log_path
+from ...config import ANDROID_EXPORTS_DIR
+from ...errors import ToolError
+from ...paths import ensure_under, resolve_file
+from ...registry import _tool
+from ...utils import slug
+from ._exec import _adb, _sh_quote, _shell, _shell_stdout, _su_cmd
+from ._mumu_cli import _mumu_cli, _mumu_vmindex
+from ._paths import _android_output_path
+from ._serial import _is_default_mumu_serial, _serial
+
+
+def _pull_via_mumu_shell(remote_path: str, destination: Path, timeout: int = 300) -> None:
+    code, stdout, stderr = _mumu_cli(
+        ["sh", "--vmindex", _mumu_vmindex(), "--cmd", _su_cmd(f"base64 {_sh_quote(remote_path)}")],
+        timeout=timeout,
+        check=True,
+    )
+    if code != 0:
+        raise ToolError(f"mumu shell pull failed: {stderr or stdout}")
+    compact = "".join(stdout.split())
+    try:
+        data = base64.b64decode(compact, validate=False)
+    except Exception as exc:
+        raise ToolError("failed to decode base64 data from MuMu shell") from exc
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(data)
+
+
+def _push_via_mumu_shell(source: Path, remote_path: str, timeout: int = 300) -> None:
+    data = base64.b64encode(source.read_bytes()).decode("ascii")
+    remote_b64 = f"{remote_path}.reverselab.b64"
+    quoted_path = _sh_quote(remote_path)
+    quoted_b64 = _sh_quote(remote_b64)
+    setup = _su_cmd(f"mkdir -p $(dirname {quoted_path}) && : > {quoted_b64}")
+    _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", setup], timeout=timeout, check=True)
+    chunk_size = 2048
+    for index in range(0, len(data), chunk_size):
+        chunk = data[index:index + chunk_size]
+        append = _su_cmd(f"printf %s {_sh_quote(chunk)} >> {quoted_b64}")
+        _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", append], timeout=timeout, check=True)
+    finalize = _su_cmd(f"base64 -d {quoted_b64} > {quoted_path} && rm -f {quoted_b64}")
+    _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", finalize], timeout=timeout, check=True)
+
+
+def _remote_path_exists(path: str, serial: str = "", as_root: bool = True) -> bool:
+    code = _shell(f"test -e {_sh_quote(path)}", serial=serial, as_root=as_root, timeout=20).get("returncode", 1)
+    return code == 0
+
+
+def _remote_dir_exists(path: str, serial: str = "", as_root: bool = True) -> bool:
+    code = _shell(f"test -d {_sh_quote(path)}", serial=serial, as_root=as_root, timeout=20).get("returncode", 1)
+    return code == 0
+
+
+def _package_private_dirs(package_name: str, serial: str = "") -> list[str]:
+    output = _shell_stdout(
+        f"dumpsys package {_sh_quote(package_name)} | grep -E 'dataDir=|credentialProtectedDataDir=|deviceProtectedDataDir='",
+        serial=serial,
+        timeout=60,
+    )
+    found: list[str] = []
+    for line in output.splitlines():
+        line = line.strip()
+        if "=" not in line:
+            continue
+        _, value = line.split("=", 1)
+        value = value.strip()
+        if value and value not in found:
+            found.append(value)
+    for candidate in [
+        f"/data/user/0/{package_name}",
+        f"/data/user_de/0/{package_name}",
+        f"/data/data/{package_name}",
+    ]:
+        if candidate not in found and _remote_dir_exists(candidate, serial=serial, as_root=True):
+            found.append(candidate)
+    return found
+
+
+def _list_remote_tree(path: str, serial: str = "", max_depth: int = 2, max_entries: int = 200) -> list[str]:
+    depth = max(1, int(max_depth))
+    entries = max(1, int(max_entries))
+    command = f'find "{path}" -maxdepth {depth} \\( -type d -o -type f \\) | head -n {entries}'
+    stdout = _shell_stdout(command, serial=serial, as_root=True, timeout=60)
+    return [line.strip() for line in stdout.splitlines() if line.strip()]
+
+
+def _archive_remote_dir(remote_dir: str, local_destination: Path, serial: str = "", timeout: int = 600) -> dict[str, Any]:
+    archive_name = f"reverselab-{slug(Path(remote_dir).name or 'dir')}.tgz"
+    remote_archive = f"/sdcard/Download/{archive_name}"
+    parent = str(Path(remote_dir).parent).replace("\\", "/")
+    leaf = Path(remote_dir).name
+    _shell(f'rm -f "{remote_archive}"', serial=serial, as_root=True, timeout=30)
+    _shell(
+        f'tar -czf "{remote_archive}" -C "{parent}" "{leaf}"',
+        serial=serial,
+        as_root=True,
+        timeout=timeout,
+    )
+    local_destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _adb(["pull", remote_archive, str(local_destination)], serial=_serial(serial), timeout=timeout, check=True)
+    except Exception:
+        if not _is_default_mumu_serial(serial):
+            raise
+        _pull_via_mumu_shell(remote_archive, local_destination, timeout=timeout)
+    finally:
+        _shell(f'rm -f "{remote_archive}"', serial=serial, as_root=True, timeout=30)
+    return {
+        "remote_dir": remote_dir,
+        "remote_archive": remote_archive,
+        "local_archive": str(local_destination),
+        "size_bytes": local_destination.stat().st_size if local_destination.exists() else 0,
+    }
+
+
+def _snapshot_package_subdirs(
+    package_name: str,
+    serial: str = "",
+    subdirs: list[str] | None = None,
+    max_depth: int = 2,
+    max_entries: int = 200,
+) -> dict[str, Any]:
+    normalized_subdirs = [item.strip() for item in (subdirs or ["shared_prefs", "databases", "files"]) if item.strip()]
+    roots = []
+    for root_dir in _package_private_dirs(package_name, serial):
+        root_item: dict[str, Any] = {
+            "path": root_dir,
+            "exists": _remote_dir_exists(root_dir, serial=serial, as_root=True),
+            "selected_subdirs": [],
+        }
+        if root_item["exists"]:
+            for subdir_name in normalized_subdirs:
+                candidate = f"{root_dir.rstrip('/')}/{subdir_name}"
+                listing = _list_remote_tree(candidate, serial=serial, max_depth=max_depth, max_entries=max_entries) if _remote_dir_exists(candidate, serial=serial, as_root=True) else []
+                root_item["selected_subdirs"].append(
+                    {
+                        "path": candidate,
+                        "name": subdir_name,
+                        "exists": bool(listing) or _remote_dir_exists(candidate, serial=serial, as_root=True),
+                        "listing": listing,
+                    }
+                )
+        roots.append(root_item)
+    return {
+        "package_name": package_name,
+        "subdirs": normalized_subdirs,
+        "roots": roots,
+    }
+
+
+def _build_runtime_diff(before_snapshot: dict[str, Any], after_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    before_map: dict[str, set[str]] = {}
+    after_map: dict[str, set[str]] = {}
+    for root in before_snapshot.get("roots", []):
+        for item in root.get("selected_subdirs", []):
+            before_map[item["path"]] = set(item.get("listing", []))
+    for root in after_snapshot.get("roots", []):
+        for item in root.get("selected_subdirs", []):
+            after_map[item["path"]] = set(item.get("listing", []))
+    all_paths = sorted(set(before_map) | set(after_map))
+    diffs = []
+    for path in all_paths:
+        before_entries = before_map.get(path, set())
+        after_entries = after_map.get(path, set())
+        added = sorted(after_entries - before_entries)
+        removed = sorted(before_entries - after_entries)
+        diffs.append(
+            {
+                "path": path,
+                "before_count": len(before_entries),
+                "after_count": len(after_entries),
+                "added_count": len(added),
+                "removed_count": len(removed),
+                "added": added[:100],
+                "removed": removed[:100],
+            }
+        )
+    return diffs
+
+
+@_tool()
+def android_push_file(local_path: str, remote_path: str, serial: str = "") -> dict[str, Any]:
+    """把本地文件推送到 Android 设备。"""
+    source = resolve_file(local_path)
+    if not remote_path.strip():
+        raise ToolError("remote_path is required")
+    target = _serial(serial)
+    try:
+        code, stdout, stderr = _adb(["push", str(source), remote_path.strip()], serial=target, timeout=300, check=True)
+    except Exception:
+        if not _is_default_mumu_serial(serial):
+            raise
+        _push_via_mumu_shell(source, remote_path.strip(), timeout=300)
+        code, stdout, stderr = 0, "", ""
+    audit_record = append_audit(
+        {
+            "action": "android_push_file",
+            "status": "ok",
+            "serial": target,
+            "source_path": str(source),
+            "remote_path": remote_path.strip(),
+        }
+    )
+    return {
+        "operation_id": audit_record["operation_id"],
+        "serial": target,
+        "source_path": str(source),
+        "remote_path": remote_path.strip(),
+        "returncode": code,
+        "stdout": stdout,
+        "stderr": stderr,
+        "audit_log": str(audit_log_path()),
+    }
+
+
+@_tool()
+def android_pull_file(remote_path: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
+    """从 Android 设备拉取文件到 exports\\android。"""
+    if not remote_path.strip():
+        raise ToolError("remote_path is required")
+    target = _serial(serial)
+    if output_path.strip():
+        destination = Path(output_path).expanduser().resolve()
+        ensure_under(destination, [ANDROID_EXPORTS_DIR], "android pull output")
+    else:
+        destination = _android_output_path("", f"pull-{slug(Path(remote_path).name or 'artifact')}", Path(remote_path).suffix or ".bin")
+    try:
+        code, stdout, stderr = _adb(["pull", remote_path.strip(), str(destination)], serial=target, timeout=300, check=True)
+    except Exception:
+        if not _is_default_mumu_serial(serial):
+            raise
+        _pull_via_mumu_shell(remote_path.strip(), destination, timeout=300)
+        code, stdout, stderr = 0, "", ""
+    audit_record = append_audit(
+        {
+            "action": "android_pull_file",
+            "status": "ok",
+            "serial": target,
+            "remote_path": remote_path.strip(),
+            "destination_path": str(destination),
+        }
+    )
+    return {
+        "operation_id": audit_record["operation_id"],
+        "serial": target,
+        "remote_path": remote_path.strip(),
+        "destination_path": str(destination),
+        "returncode": code,
+        "stdout": stdout,
+        "stderr": stderr,
+        "audit_log": str(audit_log_path()),
+    }

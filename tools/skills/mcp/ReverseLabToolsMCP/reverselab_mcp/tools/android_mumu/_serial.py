@@ -1,0 +1,88 @@
+"""MuMu/Android serial 发现：候选组装、TCP 可达性探测、最终解析。
+
+2026-10-24 由单文件 android_mumu.py 按主题拆出；门面见 __init__.py。
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+from typing import Any
+
+from ...config import MUMU_DEFAULT_SERIAL
+from ._mumu_cli import _mumu_cli, _mumu_cli_available, _mumu_vmindex
+
+
+def _mumu_info() -> dict[str, Any]:
+    try:
+        _, stdout, _ = _mumu_cli(["info", "--vmindex", _mumu_vmindex()], timeout=20, check=True)
+        value = json.loads(stdout)
+        if isinstance(value, dict):
+            return value
+    except Exception:
+        pass
+    return {}
+
+
+def _candidate_serials(serial: str = "") -> list[str]:
+    candidates: list[str] = []
+    if serial.strip():
+        candidates.append(serial.strip())
+    info = _mumu_info()
+    adb_port = info.get("adb_port")
+    if isinstance(adb_port, int) and adb_port > 0:
+        candidates.append(f"127.0.0.1:{adb_port}")
+    candidates.extend([MUMU_DEFAULT_SERIAL, "127.0.0.1:5555"])
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for item in candidates:
+        if item and item not in seen:
+            seen.add(item)
+            deduped.append(item)
+    return deduped
+
+
+def _tcp_open(serial: str, timeout_seconds: float = 0.5) -> bool:
+    if ":" not in serial:
+        return False
+    host, port_text = serial.rsplit(":", 1)
+    try:
+        port = int(port_text)
+    except ValueError:
+        return False
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout_seconds)
+    try:
+        sock.connect((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _serial(serial: str = "") -> str:
+    explicit = serial.strip()
+    # 非 TCP 端点（emulator-5554、真机 serial）在 _tcp_open 下恒为 False，
+    # 旧逻辑会在任何 TCP 候选端口可达时把它静默替换掉——AVD 场景被换成
+    # 127.0.0.1:5555，frida 的 matched_device 就永远是 null，报 frida_server_running=false
+    # 而实际服务端在跑。显式传入即优先，与 boards/android/AI-USAGE.md 的说明一致。
+    if explicit and ":" not in explicit:
+        return explicit
+    for candidate in _candidate_serials(serial):
+        if _tcp_open(candidate):
+            return candidate
+    return _candidate_serials(serial)[0]
+
+
+def _is_default_mumu_serial(serial: str) -> bool:
+    """True when the mumu-cli fallback can actually serve this serial.
+
+    A 127.0.0.1:* endpoint looks like MuMu, but the CLI is what provides the
+    fallback; without it the caller must surface the original adb error instead
+    of failing later with a confusing 'mumu-cli not found'.
+    """
+    if not _mumu_cli_available():
+        return False
+    candidate = serial.strip() or _serial("")
+    return candidate.startswith("127.0.0.1:")
