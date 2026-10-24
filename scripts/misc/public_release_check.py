@@ -48,6 +48,12 @@ CRITICAL_FILES = [
     "scripts/ctf-website/fingerprint_cve_pipeline.py",
 ]
 STUB_MARKERS = ("not yet implemented", "backend not yet configured", "TODO: Plan CVE")
+# 无论本机清单是否存在都必须拦截的已知泄露字面量（.gitignore / 脚本默认值曾携带）。
+# 写成隐式拼接段：本门禁会扫描自身在内的全部 tracked 文件，检测器源码里不能出现完整 token。
+FORBIDDEN_CASE_LITERALS = (
+    "android-yxy-utopia-" "super-bypass-" "20260704",
+    "qan8-duanxiao-" "payment",
+)
 KB_DERIVED_FILES = {"site/public/llms-full.txt", "site/public/llms.txt"}
 LOCAL_EVIDENCE_ROOTS = {"cases", "exports", "logs", "notes", "reports", "samples", "patches", "projects"}
 LOCAL_EVIDENCE_ALLOWED_NAMES = {"README.md", "AI-USAGE.md", ".gitkeep"}
@@ -84,6 +90,64 @@ def junction_manifest_failures(path: Path, parsed: object) -> list[str]:
         f"track only scripts/misc/junctions_manifest.tools.json and regenerate the full manifest "
         f"with setup_junctions.py --write-manifest"
     ]
+
+
+# 日期前缀：`YYYY-MM-` 或 `YYYY-MM-DD-`。剥离后的裸形式只有在仍含 `-`（多词、
+# 足够特异）时才参与匹配 —— 剥完只剩单个通用词（如 attach）的 case 会在正常
+# 文本里误报，而剥成 `xxxx-nnnnn` 这类多词形式依然特异。
+_CASE_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?-")
+# 本机清单自身按定义包含全部 case 名，不参与扫描。
+_CASE_MANIFEST = "scripts/misc/junctions_manifest.json"
+
+
+def private_case_name_failures(files: list[Path]) -> list[str]:
+    """被跟踪文件不得携带本机 cases/ 目录的私有 case 名。
+
+    读取本机 scripts/misc/junctions_manifest.json（不存在则静默跳过，门禁保持
+    可移植），收集 cases/ 条目的子目录名，同时匹配完整形式与去掉日期前缀的裸
+    形式 —— .gitignore:234 曾存裸形式（清单里带 `2026-07-` 前缀），只匹配完整
+    形式就漏掉了它。另有两个已知泄露字面量（FORBIDDEN_CASE_LITERALS，源码里
+    拆段书写）无论清单是否存在都会拦截。
+
+    已接受的债务（不检查）：类别昵称 `yxy-utopia` / `wenxi` / `buu-challenges` /
+    `ghidra_apk_activation` 是 setup_junctions.py SYNC_MODES 的功能键，
+    `projects/windows/ghidra-headless` 出现在 MCP config.py，tests/ 夹具也用这些
+    昵称 —— 它们与磁盘真实数据目录名一一对应，改名必须连真实目录一起改，
+    超出本门禁范围。
+
+    修复方式：ignore 规则下沉到 .git/info/exclude，代码默认值改为通用占位符。
+    """
+    tokens = set(FORBIDDEN_CASE_LITERALS)
+    try:
+        manifest = json.loads((ROOT / _CASE_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = None
+    if isinstance(manifest, list):
+        for item in manifest:
+            link = item.get("link") if isinstance(item, dict) else None
+            if not isinstance(link, str) or not link.startswith("cases/"):
+                continue
+            child = link.rstrip("/").rsplit("/", 1)[-1]
+            tokens.add(child)
+            stripped = _CASE_DATE_PREFIX.sub("", child)
+            if stripped != child and "-" in stripped:
+                tokens.add(stripped)
+    failures: list[str] = []
+    for path in files:
+        rel = path.relative_to(ROOT)
+        if rel.as_posix() == _CASE_MANIFEST:
+            continue
+        if path.suffix.lower() not in TEXT_EXTS and path.name not in {"LICENSE", ".env.example"}:
+            if not sniff_text(path):
+                continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for token in sorted(tokens):
+            if token in text:
+                failures.append(
+                    f"private case name: {rel.as_posix()} contains '{token}': "
+                    f"move ignore rules to .git/info/exclude and generalize code defaults"
+                )
+    return failures
 
 
 def sniff_text(path: Path) -> bool:
@@ -262,6 +326,8 @@ def main() -> int:
             for arg in entry.get("args", []):
                 if isinstance(arg, str) and arg.endswith((".py", ".js")) and not (ROOT / arg).is_file():
                     failures.append(f"MCP {name} missing local entry: {arg}")
+
+    failures.extend(private_case_name_failures(files))
 
     # This public repository intentionally avoids publishing personal commit
     # addresses. Contributors can override this locally only when they have

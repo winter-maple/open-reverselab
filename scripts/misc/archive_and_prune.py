@@ -7,8 +7,8 @@ Pruning local evidence (`samples/`, `exports/`, `cases/`, `projects/`, ...) is a
 routine maintenance task, but the obvious implementations get three things wrong
 on Windows:
 
-1. **Reparse points get followed.** `exports/apk-reverse`,
-   `cases/[removed-private-case]`, `projects/apk-reverse` and friends are
+1. **Reparse points get followed.** `exports/<board>`,
+   `cases/<case-name>`, `projects/<board>` and friends are
    junctions into `E:\\Reverse\\archives\\...`. A recursive delete that follows
    them destroys real data outside the repository.
 2. **Read-only files abort the delete.** Git marks `.git/objects/pack/*.idx`
@@ -217,7 +217,7 @@ def resolve_target(raw: str) -> tuple[Path | None, str | None]:
     if not target.is_absolute():
         target = ROOT / target
     # Check for a junction *before* resolving: `resolve()` would silently turn
-    # `exports/apk-reverse` into its E:\... target and lose the reason we refuse.
+    # `exports/<board>` into its E:\... target and lose the reason we refuse.
     if is_reparse_point(target):
         return None, f"target is itself a junction/symlink: {target}"
     try:

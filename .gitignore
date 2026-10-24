@@ -230,11 +230,9 @@ reports/starx/
 
 # Local CTF session scripts, plans, and unpack outputs (never publish).
 # 一次性脚本按约定归 cases/<case>/scripts/（cases/ 整目录已忽略），
-# 这里只保留仍在原处的本地目录，不再按案例名逐条追加。
-scripts/ctf-website/[removed-private-case]/
+# 私有 case 名的忽略规则已下沉到本机 .git/info/exclude，不再进 tracked 文件。
 scripts/tmp/
 docs/superpowers/plans/
-projects/android/[removed-private-case]/
 
 # Local scratch scripts (repo only keeps .gitkeep placeholder)
 tmp/*

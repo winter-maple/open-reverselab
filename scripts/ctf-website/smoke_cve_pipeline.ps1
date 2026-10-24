@@ -1,5 +1,6 @@
 param(
     [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
+    [string]$CaseName = ($(if ($env:REVERSELAB_SMOKE_CASE) { $env:REVERSELAB_SMOKE_CASE } else { "smoke-case" })),
     [switch]$RunNetwork
 )
 
@@ -11,7 +12,7 @@ function New-Dir([string]$Path) {
     }
 }
 
-$caseDir = Join-Path $Root "cases\[removed-private-case]"
+$caseDir = Join-Path $Root (Join-Path "cases" $CaseName)
 $reportDir = Join-Path $Root "reports\ctf-website\smoke"
 $fixtureDir = Join-Path $Root "tests\fixtures\cve-chain"
 $plannerOut = Join-Path $reportDir "chain"
@@ -28,7 +29,7 @@ $manifestPath = Join-Path $reportDir "ai_manifest.smoke.json"
 $nextMd = Join-Path $reportDir "ai_next.smoke.md"
 $manifest = [ordered]@{
     schema = "reverselab.ctf_website.ai_manifest.v1"
-    case = "[removed-private-case]"
+    case = $CaseName
     board = "ctf-website"
     target = @{ url = "http://127.0.0.1:8080/" }
     paths = @{ case = $caseDir }
