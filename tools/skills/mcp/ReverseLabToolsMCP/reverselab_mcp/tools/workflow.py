@@ -20,6 +20,7 @@ from . import (
     triage,
     yara_stub,
 )
+from ..registry import _tool
 
 
 DEFAULT_DEBUG_PRESETS = "loader,file,registry,network,process,crypto,antidebug,ui"
@@ -193,6 +194,7 @@ def _write_battleplan_report(
     return path
 
 
+@_tool(audit=True)
 def sample_full_workup(
     sample_path: str,
     summary_path: str = "",
@@ -202,7 +204,12 @@ def sample_full_workup(
     report_path: str = "",
     ghidra_timeout_seconds: int = 1800,
 ) -> dict[str, Any]:
-    """Run an evidence-producing reverse-engineering workflow for one sample."""
+    """一键自动逆向工作流：triage、可选 Ghidra、重点函数队列、x64dbg/Procmon 计划、IOC、YARA/Sigma 草案和总控 manifest。
+
+一次调用串起多个阶段，**在 exports/ 和 notes/ 下写出多份产物**，并在总控 manifest 里
+记录各阶段结果与路径。run_ghidra=True 会真的拉起 Ghidra headless 分析（耗时以分钟计，
+大样本可能超过默认超时）。overwrite_note=True（默认）会**覆盖同名的既有分析笔记** ——
+对已有手工补充的笔记，先改成 False 或换样本名。任一步失败不中止整体，失败原因记进 manifest。"""
     sample = str(resolve_file(sample_path))
     steps: dict[str, dict[str, Any]] = {}
 
@@ -607,12 +614,18 @@ def _execute_action(action: dict[str, Any]) -> dict[str, Any]:
     return {"status": "skipped", "reason": f"unsupported action kind: {kind}"}
 
 
+@_tool(audit=True)
 def sample_autopilot_round(
     manifest_path: str = "",
     max_actions: int = 4,
     execute: bool = False,
 ) -> dict[str, Any]:
-    """Plan or execute the next AI reverse-engineering round from a battleplan manifest."""
+    """从 battleplan manifest 自动规划/执行下一轮逆向动作：补 Ghidra、生成函数断点、行为断点、unpacking 断点和 Procmon 视图。
+
+读取已有 battleplan manifest 并推进**一轮**，把新状态写回 manifest 与 exports/。
+execute=False（默认）只规划、列出将要执行的动作，不产生副作用；execute=True 才真的执行
+（含拉起 Ghidra、写脚本文件）。需要 manifest 已存在 —— 先用 sample_full_workup 生成第一份。
+循环调用本工具即可多轮推进，每轮的动作数由 max_actions 限制。"""
     resolved_manifest, manifest = _load_manifest(manifest_path)
     action_queue = _build_action_queue(manifest, max_actions)
     executed: list[dict[str, Any]] = []

@@ -30,6 +30,7 @@ from ..config import (
 from ..errors import ToolError
 from ..paths import check_tool, ensure_under, resolve_file
 from ..runner import launch, run
+from ..registry import _tool
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,9 @@ def _spec(tool_id: str) -> ToolSpec:
     return TOOLBOX[normalized]
 
 
+@_tool()
 def toolbox_list() -> dict[str, Any]:
+    """列出 ReverseLab allowlist 工具箱：DiE、Rizin/Cutter、Ghidra、PE-bear、Procmon、x64dbg。"""
     tools: list[dict[str, Any]] = []
     for spec in sorted(TOOLBOX.values(), key=lambda item: (item.category, item.tool_id)):
         tools.append(
@@ -144,7 +147,9 @@ def toolbox_list() -> dict[str, Any]:
     }
 
 
+@_tool()
 def toolbox_version(tool_id: str, timeout: int = 30) -> dict[str, Any]:
+    """对 allowlist 中支持安全版本探测的 CLI 工具执行版本查询。"""
     spec = _spec(tool_id)
     _check_supported(spec)
     check_tool(spec.path, spec.tool_id)
@@ -161,7 +166,14 @@ def toolbox_version(tool_id: str, timeout: int = 30) -> dict[str, Any]:
     }
 
 
+@_tool()
 def toolbox_launch(tool_id: str, target_path: str = "", extra_args: str = "", visible: bool = True) -> dict[str, Any]:
+    """启动 allowlist 中的 GUI/交互工具，可选打开目标文件；不提供任意 shell。
+
+在**当前用户的桌面会话**里拉起外部程序（x64dbg / PE-bear / Ghidra / Cutter / Procmon 等），
+可选把 target_path 作为参数传给它。visible=False 可无窗口启动。工具必须在 allowlist 里 ——
+不接受任意命令，这是刻意的（对比 run_ctf_tool 的 args 透传）。
+启动的进程不受本 MCP 管理，不会在会话结束时自动关闭。"""
     spec = _spec(tool_id)
     _check_supported(spec)
     check_tool(spec.path, spec.tool_id)
@@ -260,7 +272,9 @@ def _procmon_processes() -> list[dict[str, str]]:
     return rows
 
 
+@_tool()
 def procmon_start_capture(pml_path: str = "", quiet: bool = True) -> dict[str, Any]:
+    """启动 Procmon64 capture，backing file 默认写入 exports\\procmon。"""
     spec = _spec("procmon64")
     _check_supported(spec)
     check_tool(spec.path, spec.tool_id)
@@ -280,7 +294,9 @@ def procmon_start_capture(pml_path: str = "", quiet: bool = True) -> dict[str, A
     }
 
 
+@_tool()
 def procmon_stop_capture(timeout: int = 30) -> dict[str, Any]:
+    """停止 Procmon capture。"""
     spec = _spec("procmon64")
     _check_supported(spec)
     check_tool(spec.path, spec.tool_id)
@@ -304,6 +320,7 @@ def procmon_stop_capture(timeout: int = 30) -> dict[str, Any]:
     }
 
 
+@_tool()
 def procmon_export_csv(
     pml_path: str,
     output_path: str = "",
@@ -312,6 +329,7 @@ def procmon_export_csv(
     terminate_when_done: bool = True,
     wait_timeout: int = 60,
 ) -> dict[str, Any]:
+    """将 exports\\procmon 下的 PML 导出为 CSV，可选加载 Procmon 配置并应用当前过滤器。"""
     spec = _spec("procmon64")
     _check_supported(spec)
     check_tool(spec.path, spec.tool_id)

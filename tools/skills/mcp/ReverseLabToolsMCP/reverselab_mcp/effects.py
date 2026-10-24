@@ -30,6 +30,7 @@ agent 只能靠工具名和中文描述猜。
 from __future__ import annotations
 
 import ast
+from pathlib import Path
 from typing import Any
 
 # ── 效应组合的命名预设 ──────────────────────────────────────────────
@@ -119,8 +120,8 @@ EXECUTES_FOREIGN: dict[str, bool] = {
 
 
 # ── 逐工具审计 ──────────────────────────────────────────────────────
-# 键集合必须与 reverse_lab_tools_mcp.py 里 @mcp.tool() 注册的函数完全一致，
-# 由 tests/test_mcp_tool_effects.py 强制。
+# 键集合必须与 tools 包上 @_tool() 注册的函数完全一致（registered_tool_defs
+# 扫描），由 tests/test_mcp_tool_effects.py 强制。
 EFFECTS: dict[str, dict[str, bool]] = {
     # ── triage / 初筛 ──
     "hash_file": READ_ONLY,
@@ -469,3 +470,40 @@ def tool_name_from_ast(node: Any) -> str:
             if isinstance(value, str) and value:
                 return value
     return getattr(node, "name", "")
+
+
+def registered_tool_defs(tools_root: Path) -> list[tuple[str, str, str, ast.FunctionDef]]:
+    """扫描 tools 包里所有 @_tool() 装饰的函数，返回注册清单。
+
+    每项是 (tool_name, module_name, func_name, node)：
+
+    - tool_name 经 `tool_name_from_ast()` 解析（显式名优先）
+    - module_name 对单文件模块是文件名 stem；对包（如 android_mumu/）是包
+      目录名 —— 与 `from reverselab_mcp.tools import <module>` 的名字一致
+    - node 是装饰函数的 AST 节点，参数表 / 返回注解 / docstring 都能直接取
+
+    2026-10-24 并源重构后，注册发生在各 tools 模块的实现函数上（见
+    reverselab_mcp/registry.py），AST 扫描器不再解析入口脚本。所有扫描器
+    共用这里 —— 各自实现清单提取会各自漂移，那是双登记的另一种形态。
+    """
+    results: list[tuple[str, str, str, ast.FunctionDef]] = []
+    for path in sorted(tools_root.rglob("*.py")):
+        rel = path.relative_to(tools_root)
+        module_name = rel.with_suffix("").parts[0]
+        if module_name == "__init__":
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError):
+            continue
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            if not any(
+                isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
+                for d in node.decorator_list
+            ):
+                continue
+            results.append((tool_name_from_ast(node), module_name, node.name, node))
+    results.sort(key=lambda item: (item[1], item[3].lineno))
+    return results

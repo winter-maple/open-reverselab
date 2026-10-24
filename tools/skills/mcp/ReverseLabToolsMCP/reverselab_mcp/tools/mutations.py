@@ -11,6 +11,8 @@ from ..paths import resolve_file, resolve_generated_artifact, resolve_patch_outp
 from ..pe import address_to_offset
 from ..utils import slug
 from .triage import hashes
+from ..registry import _tool
+from ..schemas import PeAddressToOffsetResult, SearchPatternResult
 
 
 def _hash_or_none(path: Path) -> dict[str, Any] | None:
@@ -32,7 +34,9 @@ def _copy_file(source: Path, destination: Path, overwrite: bool) -> None:
     shutil.copy2(source, destination)
 
 
+@_tool()
 def copy_sample_to_patches(path: str, case_name: str = "", output_name: str = "", overwrite: bool = False) -> dict[str, Any]:
+    """复制样本到 patches 目录，原始样本不变，并写入 audit log。"""
     source = resolve_file(path)
     destination_dir = _case_dir(source, case_name)
     destination = destination_dir / (slug(output_name) if output_name else source.name)
@@ -61,6 +65,7 @@ def copy_sample_to_patches(path: str, case_name: str = "", output_name: str = ""
     }
 
 
+@_tool()
 def patch_bytes(
     path: str,
     offset: int,
@@ -69,6 +74,12 @@ def patch_bytes(
     case_name: str = "",
     overwrite: bool = False,
 ) -> dict[str, Any]:
+    """复制输入文件到 patches 后修改指定 offset 的字节；不原地修改样本。
+
+**原样本一个字节都不动** —— 先把输入复制到 patches/<case>/ 下的副本，再在副本上写字节。
+offset 是文件偏移（不是 RVA/VA），越界即报错。new_bytes_hex 是十六进制串，长度不限。
+副本名可复现，重复调用会按 overwrite 决定是否覆盖既有副本。
+改动写入 mutation audit log，可用 generate_patch_report 汇总。"""
     source = resolve_file(path)
     if offset < 0:
         raise ToolError("offset must be >= 0")
@@ -166,7 +177,9 @@ def _pattern_matches(data: bytes, start: int, values: list[int], masks: list[boo
     return True
 
 
-def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: int = 50) -> dict[str, Any]:
+@_tool()
+def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: int = 50) -> SearchPatternResult:
+    """按十六进制 pattern 搜索文件，支持 ?? 通配。"""
     source = resolve_file(path)
     if start_offset < 0:
         raise ToolError("start_offset must be >= 0")
@@ -200,6 +213,7 @@ def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: 
     }
 
 
+@_tool()
 def patch_pattern(
     path: str,
     pattern: str,
@@ -211,6 +225,7 @@ def patch_pattern(
     case_name: str = "",
     overwrite: bool = False,
 ) -> dict[str, Any]:
+    """按十六进制 pattern 定位后 patch 副本字节；pattern 支持 ?? 通配。"""
     source = resolve_file(path)
     values, _ = _parse_pattern(pattern)
     new_bytes = _parse_hex_bytes(new_bytes_hex)
@@ -272,7 +287,9 @@ def patch_pattern(
     }
 
 
-def pe_address_to_offset(path: str, address: int | str, address_type: str = "auto") -> dict[str, Any]:
+@_tool()
+def pe_address_to_offset(path: str, address: str, address_type: str = "auto") -> PeAddressToOffsetResult:
+    """将 PE 的 file offset/RVA/VA 映射为文件偏移。"""
     source = resolve_file(path)
     mapping = address_to_offset(source, address, address_type)
     return {
@@ -284,15 +301,22 @@ def pe_address_to_offset(path: str, address: int | str, address_type: str = "aut
     }
 
 
+@_tool()
 def patch_pe_bytes(
     path: str,
-    address: int | str,
+    address: str,
     new_bytes_hex: str,
     address_type: str = "auto",
     output_path: str = "",
     case_name: str = "",
     overwrite: bool = False,
 ) -> dict[str, Any]:
+    """按 PE file offset/RVA/VA 定位后 patch 副本字节；不原地修改样本。
+
+**原样本一个字节都不动** —— 复制到 patches/ 后在副本上改。address_type 决定 address 怎么解释：
+"auto" 按取值猜，"file" / "rva" / "va" 强制指定。VA 需要读 PE 的 ImageBase 才能换算，
+所以对已映射/未映射的地址语义不同 —— 拿不准时先用 pe_address_to_offset 验证换算结果。
+改动写入 mutation audit log。"""
     source = resolve_file(path)
     mapping = address_to_offset(source, address, address_type)
     result = patch_bytes(
@@ -340,7 +364,9 @@ def patch_pe_bytes(
     }
 
 
+@_tool()
 def list_generated_artifacts(root: str = "patches", limit: int = 100) -> dict[str, Any]:
+    """列出 exports/patches/projects/reports 中的工具生成物。"""
     root_map = {
         "exports": GENERATED_ROOTS[0],
         "patches": PATCHES_DIR,
@@ -373,7 +399,14 @@ def list_generated_artifacts(root: str = "patches", limit: int = 100) -> dict[st
     }
 
 
+@_tool()
 def delete_generated_artifact(path: str, dry_run: bool = True) -> dict[str, Any]:
+    """删除工具生成目录内的文件/目录；默认 dry_run=True。
+
+dry_run=True（默认）只报告将要删除什么。传 dry_run=False 才真删 ——
+**exports/patches/projects/reports 下的产物会被移除，无法从本工具恢复**。
+只允许删除工具生成目录内的路径，越界拒绝。删除动作写入 audit log。
+若要保留某次分析的产物，先复制到 notes/ 或别处再删。"""
     target = resolve_generated_artifact(path)
     before_hashes = _hash_or_none(target)
     target_type = "directory" if target.is_dir() else "file"
@@ -404,5 +437,7 @@ def delete_generated_artifact(path: str, dry_run: bool = True) -> dict[str, Any]
     }
 
 
-def audit_tail(limit: int = 50) -> dict[str, Any]:
+@_tool()
+def mutation_audit_tail(limit: int = 50) -> dict[str, Any]:
+    """读取 mutation audit log 尾部记录。"""
     return read_audit_tail(limit)

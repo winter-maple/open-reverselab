@@ -8,6 +8,7 @@ from ..audit import append_audit, audit_log_path
 from ..config import EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, SCRIPTS_DIR
 from ..errors import ToolError
 from ..paths import ensure_under
+from ..registry import _tool
 
 
 TEXT_ROOTS = [
@@ -65,18 +66,15 @@ def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
     return resolved
 
 
-def workspace_read_text(
-    path: str,
-    max_chars: int = 12000,
-    offset: int = 0,
-) -> dict[str, Any]:
-    """读 workspace 下的文本文件，支持按字符偏移分段。
+@_tool()
+def workspace_read_text(path: str, max_chars: int = 12000, offset: int = 0) -> dict[str, Any]:
+    """读取 notes/reports/scripts/exports 下的文本文件内容，适合 AI 后续处理。
 
-    offset 用于读取超出单次上限的文件 —— 尤其是 clip_response 溢出落盘的
-    完整响应（exports/misc/spill/response-*.json），那些文件常有几百 KB，
-    一次 max_chars 读不完。响应里的 next_offset 就是下一次调用的 offset，
-    读完为 None。
-    """
+    只读，不修改任何文件。单次返回上限由 max_chars 控制（默认 12000 字符）。
+    文件更长时用 offset 分段续读 —— 响应里的 next_offset 就是下一次的 offset，
+    读到底时为 null。这主要是给 clip_response 溢出落盘的完整响应用的
+    （exports/misc/spill/response-*.json，常有几百 KB）。
+    路径必须落在白名单目录内，扩展名必须是文本类，越界或二进制拒绝。"""
     target = _resolve_text_target(path, must_exist=True)
     stat = target.stat()
     limit = max(1, max_chars)
@@ -98,6 +96,7 @@ def workspace_read_text(
     }
 
 
+@_tool()
 def workspace_write_text(
     path: str,
     content: str,
@@ -105,6 +104,7 @@ def workspace_write_text(
     create_dirs: bool = True,
     overwrite: bool = True,
 ) -> dict[str, Any]:
+    """在 notes/reports/scripts/exports 下创建或更新文本文件。"""
     target = _resolve_text_target(path, must_exist=False)
     normalized_mode = mode.strip().lower()
     if normalized_mode not in {"replace", "append", "prepend"}:
@@ -152,7 +152,9 @@ def workspace_write_text(
     }
 
 
+@_tool()
 def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
+    """复制 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
     source = _resolve_artifact_target(path, must_exist=True)
     destination = _resolve_artifact_target(destination_path, must_exist=False)
     if destination.exists() and not overwrite:
@@ -187,7 +189,9 @@ def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = 
     }
 
 
+@_tool()
 def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
+    """移动或重命名 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
     source = _resolve_artifact_target(path, must_exist=True)
     destination = _resolve_artifact_target(destination_path, must_exist=False)
     if destination.exists():
@@ -220,7 +224,14 @@ def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = 
     }
 
 
+@_tool()
 def workspace_delete_artifact(path: str, dry_run: bool = True) -> dict[str, Any]:
+    """删除 notes/reports/scripts/exports/patches/projects 下的文件或目录；默认 dry_run=True。
+
+dry_run=True（默认）只报告将要删除什么，不动任何文件。传 dry_run=False 才真删 ——
+**手写的 notes/ 与 reports/ 同样在删除范围内，且无法从本工具恢复**。
+这是本仓库唯一能删掉人工产物的工具；删除前确认目标不是唯一的分析记录。
+越界路径拒绝；删除动作写入 audit log。"""
     target = _resolve_artifact_target(path, must_exist=True)
     kind = "directory" if target.is_dir() else "file"
     if not dry_run:

@@ -22,9 +22,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
 SCHEMAS = MCP_ROOT / "reverselab_mcp" / "schemas.py"
 sys.path.insert(0, str(MCP_ROOT))
+
+from reverselab_mcp.effects import registered_tool_defs  # noqa: E402
 
 
 def _schema_module():
@@ -46,20 +48,12 @@ def _typed_dicts() -> dict[str, ast.ClassDef]:
 
 
 def _annotated_tools() -> dict[str, str]:
-    """工具名 -> 声明的返回类型名。"""
-    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
+    """工具名 -> 声明的返回类型名（扫描 tools 包上的 @_tool() 实现函数）。"""
     out = {}
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if not any(
-            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
-            for d in node.decorator_list
-        ):
-            continue
+    for tool, _module, _func, node in registered_tool_defs(TOOLS_DIR):
         ret = node.returns
         if isinstance(ret, ast.Name):
-            out[node.name] = ret.id
+            out[tool] = ret.id
     return out
 
 
@@ -176,7 +170,7 @@ SCHEMA_TO_TOOL = {
     "AndroidDeviceInfoResult": ("android_mumu", "android_device_info"),
     "AndroidListPackagesResult": ("android_mumu", "android_list_packages"),
     "KbRouterResult": ("web_ctf", "kb_router"),
-    "ToolGraphResult": ("__artifact_edges__", "graph"),
+    "ToolGraphResult": ("mcp_update", "mcp_tool_graph"),
 }
 
 # 信封/包装层产生的键，任何工具都可能带，不参与逐工具校验。

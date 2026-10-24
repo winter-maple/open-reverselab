@@ -25,43 +25,28 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
 sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp.effects import (  # noqa: E402
     EFFECTS,
     annotation_flags,
+    registered_tool_defs,
     tool_name_from_ast,
 )
 
+# 2026-10-24 并源重构：@_tool() 挂在各 tools 模块的实现函数上（见
+# reverselab_mcp/registry.py），扫描入口从单一入口脚本换成 tools 包。
+TOOL_DEFS = registered_tool_defs(TOOLS_DIR)
+
 
 def _registered_tool_names() -> list[str]:
-    """AST 扫描 @_tool() 装饰的函数名，不 import 入口（避免拉起 FastMCP）。"""
-    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
-    names = []
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if any(
-            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
-            for d in node.decorator_list
-        ):
-            names.append(tool_name_from_ast(node))
-    return names
+    """AST 扫描 @_tool() 装饰的函数名，不 import 注册器（避免拉起 FastMCP）。"""
+    return [tool for tool, _module, _func, _node in TOOL_DEFS]
 
 
 def _tool_docstrings() -> dict[str, str]:
-    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
-    out = {}
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if any(
-            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
-            for d in node.decorator_list
-        ):
-            out[tool_name_from_ast(node)] = ast.get_docstring(node) or ""
-    return out
+    return {tool: ast.get_docstring(node) or "" for tool, _module, _func, node in TOOL_DEFS}
 
 
 # 描述里出现这些词，暗示工具会起进程 / 跑外部代码 / 改设备。
@@ -155,22 +140,22 @@ def test_destructive_tools_declare_a_destructive_effect():
 
 
 def test_annotations_are_derived_not_handwritten():
-    """广告出的注解必须等于从效应表算出的值（防止有人在别处手改）。"""
-    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if not any(
-            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
-            for d in node.decorator_list
-        ):
-            continue
-        # _tool() 不接受参数，注解只可能来自 EFFECTS
+    """广告出的注解必须等于从效应表算出的值（防止有人在别处手改）。
+
+    @_tool() 只开两个口子：显式工具名（位置参数，str）与 audit（关键字，
+    bool）——注解永远从效应表派生，装饰器上不存在第三个参数位。
+    """
+    for _tool_name, module, _func, node in TOOL_DEFS:
         for d in node.decorator_list:
-            if isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool":
-                assert not d.args and not d.keywords, (
-                    f"{node.name} 的 @_tool() 带了参数；注解必须从效应表派生"
-                )
+            if not (isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"):
+                continue
+            assert len(d.args) <= 1 and all(
+                isinstance(a, ast.Constant) and isinstance(a.value, str) for a in d.args
+            ), f"{module}.{node.name} 的 @_tool() 位置参数只允许显式工具名"
+            assert {kw.arg for kw in d.keywords} <= {"audit"}, (
+                f"{module}.{node.name} 的 @_tool() 带了越权关键字；"
+                f"注解必须从效应表派生"
+            )
 
 
 def test_execution_wording_implies_declared_effect():
@@ -272,16 +257,7 @@ def test_all_registered_tools_resolve_to_declared_effects():
     `node.name`（函数名），这条用 `tool_name_from_ast`（公开名）。
     两者当前一致，但一旦有人用了显式名字，只有这条会正确地失败。
     """
-    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
-    resolved = {
-        tool_name_from_ast(node)
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef)
-        and any(
-            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
-            for d in node.decorator_list
-        )
-    }
+    resolved = {tool for tool, _module, _func, _node in TOOL_DEFS}
     assert resolved == set(EFFECTS), (
         f"未声明效应的工具: {sorted(resolved - set(EFFECTS))}\n"
         f"效应表里的幽灵条目: {sorted(set(EFFECTS) - resolved)}"

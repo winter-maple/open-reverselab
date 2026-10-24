@@ -9,6 +9,7 @@ from ..config import DEBUG_SCRIPTS_DIR, EXPORTS_ROOT, SCRIPTS_DIR
 from ..paths import ensure_under, resolve_file
 from ..utils import slug
 from . import ghidra_summary, triage
+from ..registry import _tool
 
 
 CRYPTO_APIS = [
@@ -321,6 +322,7 @@ def _plan_path(sample_name: str, mode: str, output_path: str) -> Path:
     return base / f"{slug(Path(sample_name).stem)}-{mode}-crypto-unpack-plan-{_stamp()}.json"
 
 
+@_tool(audit=True)
 def make_pe_crypto_unpack_plan(
     sample_path: str,
     summary_path: str = "",
@@ -329,6 +331,7 @@ def make_pe_crypto_unpack_plan(
     include_frida: bool = True,
     focus_limit: int = 12,
 ) -> dict[str, Any]:
+    """生成 PE 解密/去壳动态分析包：x64dbg 断点脚本、Windows Frida hook、重点函数队列和 JSON plan。"""
     normalized_mode = mode.strip().lower() or "both"
     if normalized_mode not in {"crypto", "unpack", "both"}:
         raise ValueError("mode must be one of: crypto, unpack, both")

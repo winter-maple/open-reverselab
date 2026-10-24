@@ -49,11 +49,12 @@ sys.path.insert(0, str(MCP_ROOT))
 # 键是 "<文件>:<行号>"，行号变了条目就会变成 stale 并让测试失败 —— 这是刻意的，
 # 强制复查而不是让例外表默默漂移。
 ALLOWED_EXCEPTIONS: dict[str, str] = {
-    "tools/toolbox.py:60": "段来自 allowlist 常量表（_tool_path），调用方无法影响",
-    "tools/toolbox.py:64": "段来自 allowlist 常量表（_ghidra_gui_path），调用方无法影响",
-    "tools/unpack_intake.py:138": "段来自 relative_to()，必在白名单内",
-    "tools/crypto_unpack.py:138": "mode 已在函数入口白名单校验为 crypto/unpack/both",
-    "tools/toolbox.py:227": "source_log 来自 _resolve_procmon_log，已 ensure_under 校验",
+    # 2026-10-24 并源重构插入 import/docstring 后行号整体漂移，逐处复查重锚。
+    "tools/toolbox.py:61": "局部变量穿透的已知局限：exe_name 由 allowlist 工具名派生（.exe 后缀），调用方无法影响",
+    "tools/toolbox.py:65": "段是 ghidraRun.bat/ghidraRun 二选一的常量，调用方无法影响",
+    "tools/unpack_intake.py:139": "safe_subdir 已过 slug() 净化，是局部变量（穿透是已知局限）",
+    "tools/crypto_unpack.py:139": "mode 已在函数入口白名单校验为 crypto/unpack/both",
+    "tools/toolbox.py:239": "source_log 来自 _resolve_procmon_log，已 ensure_under 校验",
 }
 
 

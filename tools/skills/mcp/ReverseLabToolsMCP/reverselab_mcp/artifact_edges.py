@@ -28,7 +28,7 @@ consumer 的 accepted_formats 里，否则测试失败。Ghidra summary 是唯�
 
 from __future__ import annotations
 
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 
 class ArtifactEdge(NamedTuple):
@@ -237,48 +237,3 @@ def describe_edges(tool: str) -> str:
         refs = ", ".join(f"{e.from_key} -> {e.to_tool}" for e in downstream)
         parts.append(f"输出去向: {refs}")
     return "; ".join(parts)
-
-
-def graph(tool: str = "") -> dict[str, Any]:
-    """完整的工具接线图，或单个工具的相关边。
-
-    给 agent 一次调用拿到全景，不必逐个工具读 `_meta`。只读，不执行任何工具。
-
-    返回结构：
-
-      tools  涉及的产者/消费者工具名（排序）
-      edges  边列表，每条含 from/key、to/param、可选的 format
-      counts 边数统计
-    """
-    selected = (
-        [e for e in ARTIFACT_EDGES if e.from_tool == tool or e.to_tool == tool]
-        if tool.strip()
-        else list(ARTIFACT_EDGES)
-    )
-
-    edges: list[dict[str, Any]] = []
-    for e in selected:
-        row: dict[str, Any] = {
-            "from": e.from_tool,
-            "key": e.from_key,
-            "to": e.to_tool,
-            "param": e.to_param,
-        }
-        if e.note:
-            row["note"] = e.note
-        if e.format:
-            row["format"] = e.format
-            row["accepted_formats"] = sorted(e.accepted_formats)
-        edges.append(row)
-
-    tools = sorted({e.from_tool for e in selected} | {e.to_tool for e in selected})
-    return {
-        "tools": tools,
-        "edges": edges,
-        "counts": {
-            "edges": len(edges),
-            "tools": len(tools),
-            "with_format": sum(1 for e in selected if e.format),
-        },
-        "query": tool,
-    }

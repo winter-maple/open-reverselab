@@ -2,6 +2,17 @@
 
 All notable changes to the open-reverseLab project will be documented in this file.
 
+## [Unreleased]
+
+### Changed — MCP 工具注册并源
+
+- `refactor(mcp)`：115 个工具的广告契约（签名 / docstring / 返回 TypedDict / audit 标志）从入口文件的手写转发 wrapper 下沉到 `reverselab_mcp/tools/*.py` 的实现函数上，`@_tool()` 装饰器即注册；契约单源维护，广告面与实现不再有双源漂移
+  - 新增 `reverselab_mcp/registry.py`：注册落账唯一入口 —— profile 过滤、`_safe_call`（错误投影 + 响应裁剪 + 审计）包装、FastMCP 延迟实例化（`build_mcp()`）；mcp SDK 只在 server 入口需要，测试走系统 Python 不受影响
+  - 装饰器返回原函数：模块内互调（recipe → android_install_apk 等）不经错误投影，异常语义与重构前一致
+  - `reverse_lab_tools_mcp.py` 从 2174 行缩至约 630 行，只保留工具模块 import（触发注册）、`build_mcp()` 实例化、CLI 自检与 `mcp.run()`；`mcp_tool_graph` / `project_skills_status` 实现迁入 `mcp_update.py`
+  - 6 个 AST 扫描测试与 `scripts/misc/check_doc_counts.py` 改经 `effects.registered_tool_defs()` 扫描 tools 包，不再解析入口脚本
+  - 验证：`mcps/` 目录快照 115 个工具逐字节零漂移；`lab_metadata_check.py` 全项 PASS；全量 pytest 通过
+
 ## [1.2.1] - 2026-09-07
 
 单一 release 标签 `v1.2.1`。本版本为纯文档 / 品牌变更，无分平台产物差异，也不需要重新下载工具链。

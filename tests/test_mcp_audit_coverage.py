@@ -17,21 +17,21 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
 sys.path.insert(0, str(MCP_ROOT))
 
+from reverselab_mcp.effects import registered_tool_defs  # noqa: E402
 
-def _load_entry():
-    """入口脚本 import mcp.server.fastmcp，该依赖只装在项目 uv 环境里。
+TOOL_DEFS = registered_tool_defs(TOOLS_DIR)
+
+
+def _load_registry():
+    """registry import mcp.server.fastmcp，该依赖只装在项目 uv 环境里。
     只有需要真正 import 的用例才走这里；AST 类用例不依赖它。"""
     pytest.importorskip("mcp.server.fastmcp", reason="mcp SDK not installed in this interpreter")
-    import reverse_lab_tools_mcp as entry
+    from reverselab_mcp import registry
 
-    return entry
-
-
-def _entry_source() -> str:
-    return ENTRY.read_text(encoding="utf-8")
+    return registry
 
 
 def _is_tool_decorator(node: ast.expr) -> bool:
@@ -40,7 +40,7 @@ def _is_tool_decorator(node: ast.expr) -> bool:
     2026-10-13: 从 `@mcp.tool()` 改成 `@_tool()` —— 注解改由
     `reverselab_mcp.effects` 按函数名派生。两个写法都认，避免扫描逻辑
     与注册写法绑死（tests/test_mcp_tool_effects.py 另有一条键集合相等的
-    主闸门）。
+    主闸门）。2026-10-24 并源后注册发生在 tools 模块上。
     """
     if not isinstance(node, ast.Call):
         return False
@@ -51,26 +51,36 @@ def _is_tool_decorator(node: ast.expr) -> bool:
 
 
 def _tool_functions() -> list[ast.FunctionDef]:
-    tree = ast.parse(_entry_source())
-    found = []
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if any(_is_tool_decorator(d) for d in node.decorator_list):
-            found.append(node)
-    return found
+    return [node for _tool_name, _module, _func, node in TOOL_DEFS]
 
 
 def test_every_registered_tool_goes_through_safe_call():
-    """clip_response lives in _safe_call; a tool that returns directly is an
-    unbounded write to the MCP stdio pipe."""
-    offenders = []
-    for func in _tool_functions():
-        body = ast.dump(ast.Module(body=func.body, type_ignores=[]))
-        if "_safe_call" not in body:
-            offenders.append(func.name)
+    """clip_response lives in the _safe_call wrapper that registry._tool applies;
+    a tool registered any other way is an unbounded write to the MCP stdio pipe.
 
-    assert not offenders, f"tools bypassing _safe_call: {offenders}"
+    行为级验证：一个经 @_tool 注册的抛异常实现，必须以错误信封返回而不是
+    把异常抛给协议层；同时装饰器返回原函数，模块内互调仍是裸实现。
+    """
+    registry = _load_registry()
+
+    @registry._tool(name="_probe_safe_call_regression")
+    def _probe_safe_call() -> dict:
+        raise RuntimeError("boom-probe")
+
+    # 装饰器返回原函数 —— 模块级名字不经过错误投影
+    with pytest.raises(RuntimeError):
+        _probe_safe_call()
+
+    # build_mcp() 落账时给 FastMCP 的就是这个 _safe_wrapper 产物
+    reg = next(r for r in registry._REGISTRATIONS if r.tool_name == "_probe_safe_call_regression")
+    result = registry._safe_wrapper(reg)()
+    assert isinstance(result, dict) and result.get("error"), (
+        "注册路径绕过了 _safe_call：异常没有被投影成错误信封"
+    )
+
+    server = registry.build_mcp()
+    tool_obj = server._tool_manager.get_tool("_probe_safe_call_regression")
+    assert tool_obj is not None, "注册路径坏了：@_tool 记录的项没有被 build_mcp 落账"
 
 
 def test_tool_count_matches_readme_claim():
@@ -107,24 +117,29 @@ def test_file_producing_tools_request_audit():
         "ctf_new_challenge",
         "ctf_save_request",
     }
-    by_name = {f.name: f for f in _tool_functions()}
+    by_name = {node.name: node for node in _tool_functions()}
 
     missing = []
     for name in sorted(expected):
-        func = by_name.get(name)
-        if func is None:
+        node = by_name.get(name)
+        if node is None:
             missing.append(f"{name} (tool not found)")
             continue
-        dumped = ast.dump(ast.Module(body=func.body, type_ignores=[]))
-        if "audit=True" not in dumped and "'audit'" not in dumped:
+        audit_flags = [
+            kw.value.value
+            for d in node.decorator_list
+            if isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
+            for kw in d.keywords
+            if kw.arg == "audit"
+        ]
+        if not audit_flags:
             missing.append(name)
 
     assert not missing, f"file-producing tools without audit=True: {missing}"
 
 
 def test_audit_helper_records_artifacts_and_never_raises(tmp_path, monkeypatch):
-    sys.path.insert(0, str(MCP_ROOT))
-    entry = _load_entry()
+    registry = _load_registry()
     from reverselab_mcp import audit
 
     log = tmp_path / "audit.jsonl"
@@ -133,7 +148,7 @@ def test_audit_helper_records_artifacts_and_never_raises(tmp_path, monkeypatch):
     def sample_tool(sample_path: str) -> dict:
         return {"output_path": "exports/x.json", "count": 3}
 
-    entry._audit_tool_call(sample_tool, ("a.exe",), {}, {"output_path": "exports/x.json"}, "ok")
+    registry._audit_tool_call(sample_tool, ("a.exe",), {}, {"output_path": "exports/x.json"}, "ok")
 
     record = json.loads(log.read_text(encoding="utf-8").strip())
     assert record["action"] == "sample_tool"
@@ -143,24 +158,22 @@ def test_audit_helper_records_artifacts_and_never_raises(tmp_path, monkeypatch):
 
 def test_audit_helper_swallows_failures(monkeypatch):
     """An audit write failure must not turn a successful analysis into an error."""
-    sys.path.insert(0, str(MCP_ROOT))
-    entry = _load_entry()
+    registry = _load_registry()
 
     def boom(_record):
         raise OSError("disk full")
 
-    monkeypatch.setattr(entry, "append_audit", boom)
+    monkeypatch.setattr(registry, "append_audit", boom)
 
     def sample_tool() -> dict:
         return {}
 
     # 不应抛出
-    entry._audit_tool_call(sample_tool, (), {}, {}, "ok")
+    registry._audit_tool_call(sample_tool, (), {}, {}, "ok")
 
 
 def test_safe_call_audits_errors_too(tmp_path, monkeypatch):
-    sys.path.insert(0, str(MCP_ROOT))
-    entry = _load_entry()
+    registry = _load_registry()
     from reverselab_mcp import audit
 
     log = tmp_path / "audit.jsonl"
@@ -169,7 +182,7 @@ def test_safe_call_audits_errors_too(tmp_path, monkeypatch):
     def failing_tool() -> dict:
         raise RuntimeError("nope")
 
-    response = entry._safe_call(failing_tool, audit=True)
+    response = registry._safe_call(failing_tool, audit=True)
 
     assert "error" in response
     record = json.loads(log.read_text(encoding="utf-8").strip())

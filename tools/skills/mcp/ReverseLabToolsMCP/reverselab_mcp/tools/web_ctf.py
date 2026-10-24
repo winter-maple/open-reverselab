@@ -20,6 +20,8 @@ from typing import Any
 from ..config import REVERSE_ROOT, SCRIPTS_DIR
 from ..errors import ToolError
 from ..paths import ensure_child_path, ensure_under
+from ..registry import _tool
+from ..schemas import KbRouterResult
 
 # ── KB roots for all boards ──
 # 板块清单必须与 scripts/ctf-website/kb_router.py 的 BOARDS 及
@@ -79,10 +81,9 @@ BURP_DIR = CTF_TOOLS_DIR / "burp"
 
 # ── HTTP Probe ──
 
-def http_probe(url: str, timeout: int = 15) -> dict:
-    """Probe a URL: GET headers, body preview, cookies, server fingerprint."""
-    # urlopen happily accepts file://, which turns a "probe this URL" tool into
-    # a local file reader. Only the two network schemes this tool is for.
+@_tool()
+def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
+    """对目标 URL 发起 GET 探测，收集 header/body/cookie/指纹。"""
     scheme = url.split("://", 1)[0].strip().lower() if "://" in url else ""
     if scheme not in {"http", "https"}:
         return {
@@ -216,12 +217,9 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
     return results, ""
 
 
-def kb_router(query: str, board: str = "") -> dict:
-    """按攻击信号搜索知识库（支持所有板块），返回匹配的技术文件和路径。
-
-    board 参数可选：'ctf-website' | 'apk-reverse' | 'pe-reverse' | 'general' | 'windows'
-    | ''（全部搜索）。也接受 android/apk、pe、web/ctf 等别名。
-    """
+@_tool()
+def kb_router(query: str, board: str = "") -> KbRouterResult:
+    """按攻击信号搜索知识库（支持所有板块），返回匹配的技术文件和路径。board 可选: ctf-website|apk-reverse|pe-reverse，不传则全部搜索。"""
     resolved = _resolve_board(board)
     boards = [resolved] if resolved else list(KB_ROOTS.keys())
     all_results: list[dict] = []
@@ -251,14 +249,9 @@ def kb_router(query: str, board: str = "") -> dict:
     }
 
 
-def kb_read_file(technique_path: str, board: str = "") -> dict:
-    """读取知识库技术文件内容。自动检测板块或通过 board 参数指定。
-
-    路径格式如 '02-auth/jwt/01-alg-none.md'（ctf-website）
-    或 '04-crypto/01-game-encryption-patterns.md'（apk-reverse）
-    或 '01-triage/01-aob-signature-scan.md'（pe-reverse）
-    或 'notepadpp-config-injection.md'（windows，该板块文章在 techniques 顶层）
-    """
+@_tool()
+def kb_read_file(technique_path: str, board: str = "") -> dict[str, Any]:
+    """读取知识库技术文件内容。自动检测板块或通过 board 参数指定。路径格式如 '02-auth/jwt/01-alg-none.md'（ctf-website）或 '04-crypto/01-game-encryption-patterns.md'（apk-reverse）或 '01-triage/01-aob-signature-scan.md'（pe-reverse）。"""
     resolved_board = _resolve_board(board)
 
     # Auto-detect board from path if not specified. ensure_under raises
@@ -304,11 +297,9 @@ def kb_read_file(technique_path: str, board: str = "") -> dict:
     }
 
 
-def kb_catalog(board: str = "") -> dict:
-    """列出知识库所有板块、分类、条目数和文件数。
-
-    board 参数可选：不传则列出所有板块。也接受 android/apk、pe、web/ctf 等别名。
-    """
+@_tool()
+def kb_catalog(board: str = "") -> dict[str, Any]:
+    """列出知识库所有板块、分类、条目数和文件数。board 可选: ctf-website|apk-reverse|pe-reverse，不传则列出全部板块。"""
     resolved = _resolve_board(board)
     boards = [resolved] if resolved else list(KB_ROOTS.keys())
     all_catalogs: dict[str, Any] = {}
@@ -367,8 +358,9 @@ def kb_catalog(board: str = "") -> dict:
 
     return {"boards": all_catalogs}
 
-def ctf_new_challenge(name: str, url: str = "") -> dict:
-    """Create a new CTF challenge case directory."""
+@_tool(audit=True)
+def ctf_new_challenge(name: str, url: str = "") -> dict[str, Any]:
+    """创建新的 CTF 题目 case 目录，从模板初始化。"""
     safe_name = _safe_case_name(name)
     try:
         case_dir = ensure_child_path(REVERSE_ROOT / "cases", safe_name, label="case dir")
@@ -424,14 +416,15 @@ def _resolve_manifest_file(manifest_path: str) -> Path:
     return resolved
 
 
+@_tool()
 def ctf_autopilot_round(
     manifest_path: str,
     max_actions: int = 4,
     execute: bool = False,
     allow_network_cve: bool = False,
     timeout: int = 600,
-) -> dict:
-    """Run one stateful Web CTF autopilot round against an ai_manifest.json."""
+) -> dict[str, Any]:
+    """读取 Web CTF ai_manifest.json，执行一轮带 checkpoint 的 autopilot 计划/allowlist 动作。"""
     if not CTF_AUTOPILOT.exists():
         return {"error": f"ctf_autopilot.py not found: {CTF_AUTOPILOT}"}
     try:
@@ -570,8 +563,15 @@ def _tool_command(tool: str) -> tuple[list[str] | None, dict]:
     }
 
 
-def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict:
-    """Run a CTF tool (sqlmap, dirsearch, jwt_tool, tplmap)."""
+@_tool()
+def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict[str, Any]:
+    """运行 CTF 工具。tool: sqlmap/dirsearch/jwt_tool/tplmap。args: 命令行参数。
+
+**执行第三方安全工具**，args 按 shell 词法切分后作为真实 argv 传给目标脚本
+（Windows 上走 cmd 回退分支时会拒绝含 cmd 元字符的参数）。
+工具会对**调用方指定的目标**发起真实网络请求 —— sqlmap 的注入探测、dirsearch 的目录爆破
+都是主动扫描流量。只对 lab 内网 / 自建靶机使用。timeout 默认 120s，到时终止子进程。
+stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
     if tool not in _CTF_TOOL_MAP:
         available = ", ".join(_CTF_TOOL_MAP)
         return {"error": f"unknown tool: {tool}. Available: {available}"}
@@ -622,8 +622,9 @@ def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict:
         return {"tool": tool, "args": args, "error": str(e)}
 
 
-def ctf_tool_status() -> dict:
-    """Check installation status of all CTF tools."""
+@_tool()
+def ctf_tool_status() -> dict[str, Any]:
+    """检查 CTF 工具安装状态。"""
     status = {}
     for name, entry in _CTF_TOOL_MAP.items():
         status[name] = {
@@ -645,8 +646,9 @@ def _safe_case_name(case_name: str) -> str:
     return safe.strip("._") or "default"
 
 
-def ctf_save_request(raw_request: str, case_name: str = "default", filename: str = "request.txt") -> dict:
-    """Save a raw HTTP request under exports/ctf-website for Burp/sqlmap replay."""
+@_tool(audit=True)
+def ctf_save_request(raw_request: str, case_name: str = "default", filename: str = "request.txt") -> dict[str, Any]:
+    """保存 raw HTTP request 到 exports/ctf-website/<case>/requests，供 Burp Repeater/Intruder 或 sqlmap -r 使用。"""
     if not raw_request.strip():
         return {"error": "raw_request is required"}
     safe_filename = Path(filename or "request.txt").name
@@ -667,8 +669,9 @@ def ctf_save_request(raw_request: str, case_name: str = "default", filename: str
     }
 
 
-def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: int = 300) -> dict:
-    """Run sqlmap against a saved raw HTTP request file."""
+@_tool()
+def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: int = 300) -> dict[str, Any]:
+    """用 sqlmap -r 运行已保存的 raw HTTP request。"""
     try:
         resolved = Path(request_path).expanduser()
         if not resolved.is_absolute():
@@ -688,8 +691,9 @@ def _find_burp_jars() -> list[Path]:
     return sorted(set(jars), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
 
 
-def burp_status() -> dict:
-    """Check Burp Suite local jar/wrapper status without launching the GUI."""
+@_tool()
+def burp_status() -> dict[str, Any]:
+    """检查 Burp Suite JAR、wrapper 和默认代理状态；不启动 GUI。"""
     jars = _find_burp_jars()
     wrapper = BIN_DIR / "burp.bat"
     return {
@@ -708,12 +712,9 @@ def burp_status() -> dict:
     }
 
 
-def burp_launch(extra_args: str = "", launch: bool = False) -> dict:
-    """Build or optionally launch the Burp Suite command.
-
-    launch defaults to False so smoke tests and agents can inspect the command
-    without opening a GUI. Set launch=True only on an explicit user request.
-    """
+@_tool()
+def burp_launch(extra_args: str = "", launch: bool = False) -> dict[str, Any]:
+    """生成或可选启动 Burp Suite。默认 launch=False，只返回命令，不弹 GUI。"""
     jars = _find_burp_jars()
     if not jars:
         return {

@@ -10,8 +10,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from ..artifact_edges import ARTIFACT_EDGES
 from ..config import REPORTS_DIR, REVERSE_ROOT
+from ..registry import _tool
 from ..runner import run
+from ..schemas import ToolGraphResult
 
 
 NPM_TIMEOUT = 45
@@ -273,7 +276,9 @@ def _entry_audit(name: str, source: str, entry: dict[str, Any]) -> dict[str, Any
     return result
 
 
+@_tool()
 def mcp_update_audit(include_global: bool = True, include_workspace: bool = True) -> dict[str, Any]:
+    """审计工作区/全局 MCP 配置中的本地 Git、npm、PyPI/uvx 工具是否有上游更新或弃用风险。"""
     entries: list[dict[str, Any]] = []
     if include_workspace:
         for name, entry in sorted(_workspace_mcp_servers().items()):
@@ -362,4 +367,88 @@ def mcp_update_report(output_path: str = "", include_global: bool = True, includ
     return {
         "output_path": str(output),
         "audit": audit,
+    }
+
+
+@_tool()
+def mcp_tool_graph(tool: str = "") -> ToolGraphResult:
+    """返回工具之间的产物接线图：哪个工具产出的键可以喂给哪个工具的哪个参数。
+
+    只读，不执行任何工具。不传 tool 时返回全图（27 条边）；传 tool 时只返回
+    与该工具相关的边（上游 + 下游）。
+
+    用途：agent 想知道「跑完 A 之后能接着跑什么」「这个 summary_path 参数该
+    填谁产出的」，一次调用就能拿到，不必逐个工具读 _meta。
+
+    每条边含 producer 的键、consumer 的参数、以及产物格式标识（有格式约束时）。
+    格式标识对应产物的 `export_schema` 字段 —— 例如 Ghidra summary 是
+    `reverselab-ghidra-summary-v2`，读取方会拒绝未知格式而不是尽力解析。
+    """
+    selected = (
+        [e for e in ARTIFACT_EDGES if e.from_tool == tool or e.to_tool == tool]
+        if tool.strip()
+        else list(ARTIFACT_EDGES)
+    )
+
+    edges: list[dict[str, Any]] = []
+    for e in selected:
+        row: dict[str, Any] = {
+            "from": e.from_tool,
+            "key": e.from_key,
+            "to": e.to_tool,
+            "param": e.to_param,
+        }
+        if e.note:
+            row["note"] = e.note
+        if e.format:
+            row["format"] = e.format
+            row["accepted_formats"] = sorted(e.accepted_formats)
+        edges.append(row)
+
+    tools = sorted({e.from_tool for e in selected} | {e.to_tool for e in selected})
+    return {
+        "tools": tools,
+        "edges": edges,
+        "counts": {
+            "edges": len(edges),
+            "tools": len(tools),
+            "with_format": sum(1 for e in selected if e.format),
+        },
+        "query": tool,
+    }
+
+
+@_tool()
+def project_skills_status() -> dict[str, Any]:
+    """查看项目级 skills/MCP 安装状态和推荐安装命令。"""
+    skills_dir = REVERSE_ROOT / "tools" / "skills" / "mcp"
+    status = {
+        "ghidra_mcp": {
+            "path": str((skills_dir / "GhidraMCP" / "bridge_mcp_ghidra.py").relative_to(REVERSE_ROOT)),
+            "installed": (skills_dir / "GhidraMCP" / "bridge_mcp_ghidra.py").exists(),
+            "install": "git clone https://github.com/LaurieWired/GhidraMCP.git tools/skills/mcp/GhidraMCP",
+        },
+        "jshook": {
+            "path": str((skills_dir / "JSHookLocal" / "dist" / "index.js").relative_to(REVERSE_ROOT)),
+            "installed": (skills_dir / "JSHookLocal" / "dist" / "index.js").exists(),
+            # 2026-07: 上游 GitHub 仓库 wuji1/jshook-reverse-tool 已删除 (404)，
+            # 项目迁移至 npm：npm pack @ai-jshook/mcp + tar 解压即可恢复本目录结构。
+            "install": "cd tools/skills/mcp/JSHookLocal && $t = npm pack @ai-jshook/mcp 2>$null | Select-Object -Last 1 && tar -xzf $t --strip-components=1 && Remove-Item $t",
+        },
+        "reverse_lab_tools": {
+            "path": str((skills_dir / "ReverseLabToolsMCP" / "reverse_lab_tools_mcp.py").relative_to(REVERSE_ROOT)),
+            "installed": (skills_dir / "ReverseLabToolsMCP" / "reverse_lab_tools_mcp.py").exists(),
+            "install": "cd tools/skills/mcp/ReverseLabToolsMCP && uv sync",
+        },
+    }
+    installed = sum(1 for s in status.values() if s["installed"])
+    return {
+        "skills": status,
+        "installed": installed,
+        "total": len(status),
+        "project_root": str(REVERSE_ROOT),
+        "next": (
+            "All skills ready" if installed == len(status)
+            else f"Run install commands above for missing skills ({len(status) - installed} remaining)"
+        ),
     }

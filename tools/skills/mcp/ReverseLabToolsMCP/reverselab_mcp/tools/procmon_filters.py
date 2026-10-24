@@ -10,6 +10,7 @@ from ..errors import ToolError
 from ..paths import ensure_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
+from ..registry import _tool
 
 
 PRESET_FILTERS: dict[str, dict[str, Any]] = {
@@ -464,6 +465,7 @@ def _write_markdown(
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+@_tool(audit=True)
 def make_procmon_filters(
     sample_path: str = "",
     summary_path: str = "",
@@ -473,6 +475,7 @@ def make_procmon_filters(
     include_noise_excludes: bool = True,
     max_path_hints: int = 8,
 ) -> dict[str, Any]:
+    """根据样本导入表和 Ghidra summary 生成 Procmon 过滤计划，写入 scripts\\procmon。"""
     if not sample_path and not summary_path:
         raise ToolError("sample_path or summary_path is required")
 

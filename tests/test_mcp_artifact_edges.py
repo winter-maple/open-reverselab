@@ -26,11 +26,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
 PKG = MCP_ROOT / "reverselab_mcp"
 sys.path.insert(0, str(MCP_ROOT))
 
-from reverselab_mcp.effects import tool_name_from_ast  # noqa: E402
+from reverselab_mcp.effects import registered_tool_defs  # noqa: E402
 from reverselab_mcp.artifact_edges import (  # noqa: E402
     ARTIFACT_EDGES,
     describe_edges,
@@ -40,20 +40,12 @@ from reverselab_mcp.artifact_edges import (  # noqa: E402
 
 
 def _tool_params() -> dict[str, set[str]]:
-    """工具名 -> 参数名集合。"""
-    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
+    """工具名 -> 参数名集合（tools 包上的 @_tool() 实现函数）。"""
     out = {}
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if not any(
-            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
-            for d in node.decorator_list
-        ):
-            continue
+    for tool, _module, _func, node in registered_tool_defs(TOOLS_DIR):
         args = node.args
         names = {a.arg for a in (*args.args, *args.kwonlyargs, *args.posonlyargs)}
-        out[tool_name_from_ast(node)] = names
+        out[tool] = names
     return out
 
 
@@ -123,11 +115,8 @@ def _declared_output_keys(tool: str) -> set[str]:
     import reverselab_mcp.schemas as schemas
 
     importlib.reload(schemas)
-    entry_tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
-    for node in entry_tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if tool_name_from_ast(node) != tool:
+    for registered, _module, _func, node in registered_tool_defs(TOOLS_DIR):
+        if registered != tool:
             continue
         ret = node.returns
         if isinstance(ret, ast.Name) and hasattr(schemas, ret.id):

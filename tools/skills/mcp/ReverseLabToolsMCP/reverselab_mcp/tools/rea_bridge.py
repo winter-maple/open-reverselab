@@ -9,11 +9,12 @@ REA-inspired tools for ReverseLab MCP:
 from __future__ import annotations
 
 import importlib.util
-from typing import Any, Dict
+from typing import Any
 
 from ..config import REVERSE_ROOT
 from ..evidence_ledger import inspect_analysis_view as inspect_analysis_view_impl, list_evidence, record_evidence
 from ..paths import ensure_child_path, resolve_file, resolve_target
+from ..registry import _tool
 
 
 def _get_script_module(rel_path: str, module_name: str) -> Any:
@@ -26,7 +27,9 @@ def _get_script_module(rel_path: str, module_name: str) -> Any:
     return mod
 
 
-def inspect_go_binary(path: str, max_user_funcs: int = 100) -> Dict[str, Any]:
+@_tool()
+def inspect_go_binary(path: str, max_user_funcs: int = 100) -> dict[str, Any]:
+    """纯静态分析 Go 二进制，提取版本、module 依赖与 pclntab 函数符号。"""
     resolved = resolve_file(path)
     mod = _get_script_module("scripts/general/go_inspect.py", "go_inspect")
     res_full = mod.inspect_go_binary(str(resolved), max_user_funcs=None)
@@ -48,7 +51,9 @@ def inspect_go_binary(path: str, max_user_funcs: int = 100) -> Dict[str, Any]:
     return res_full
 
 
-def analyze_electron_app(path: str, extract_to: str = "") -> Dict[str, Any]:
+@_tool()
+def analyze_electron_app(path: str, extract_to: str = "") -> dict[str, Any]:
+    """静态分析 Electron ASAR 包或解包应用目录，提取配置、安全项与 IPC 映射。"""
     resolved = resolve_target(path)
     mod = _get_script_module("scripts/electron/inspect_electron.py", "inspect_electron")
     extract_dest = extract_to if extract_to else None
@@ -67,13 +72,15 @@ def analyze_electron_app(path: str, extract_to: str = "") -> Dict[str, Any]:
     return res
 
 
+@_tool()
 def inspect_analysis_view(
     source_ref: str,
     facet: str = "summary",
     offset: int = 0,
     limit: int = 50,
     filter_query: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
+    """对分析结果或 Ghidra summary 进行分面切片与按需分页读取，防止上下文超限。"""
     return inspect_analysis_view_impl(
         source_ref=source_ref,
         facet=facet,
@@ -83,6 +90,8 @@ def inspect_analysis_view(
     )
 
 
-def list_evidence_records(limit: int = 30) -> Dict[str, Any]:
+@_tool()
+def list_evidence_records(limit: int = 30) -> dict[str, Any]:
+    """列出当前工作区会话保留的分析证据记录清单。"""
     items = list_evidence(limit=limit)
     return {"total_records": len(items), "records": items}

@@ -9,6 +9,8 @@ from ..config import DIEC_EXE, EXPORTS_DIR, RZ_BIN_EXE
 from ..paths import check_tool, resolve_file
 from ..runner import run
 from ..utils import json_or_text, limited_list, sanitize_line
+from ..registry import _tool
+from ..schemas import ExternalToolResult, HashFileResult, RizinBinInfoResult, RizinImportsResult, RizinSectionsResult, RizinStringsResult, TriagePeResult
 
 
 def hashes(path: Path) -> dict[str, Any]:
@@ -152,11 +154,15 @@ def markdown_triage(result: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def hash_file(path: str) -> dict[str, Any]:
+@_tool()
+def hash_file(path: str) -> HashFileResult:
+    """计算文件 MD5/SHA1/SHA256 和大小。"""
     return hashes(resolve_file(path))
 
 
-def die_scan(path: str, deep: bool = False, heuristic: bool = False, entropy: bool = False) -> dict[str, Any]:
+@_tool()
+def die_scan(path: str, deep: bool = False, heuristic: bool = False, entropy: bool = False) -> ExternalToolResult:
+    """使用 DiE/diec 扫描文件类型、编译器、packer/signature。默认 JSON 输出。"""
     target = resolve_file(path)
     args = ["-j"]
     if deep:
@@ -168,25 +174,35 @@ def die_scan(path: str, deep: bool = False, heuristic: bool = False, entropy: bo
     return die_json(target, args)
 
 
-def rizin_bin_info(path: str) -> dict[str, Any]:
+@_tool()
+def rizin_bin_info(path: str) -> RizinBinInfoResult:
+    """使用 rz-bin -j -I 输出二进制基础信息。"""
     return rz_bin_json(resolve_file(path), "-I")
 
 
-def rizin_sections(path: str) -> dict[str, Any]:
+@_tool()
+def rizin_sections(path: str) -> RizinSectionsResult:
+    """使用 rz-bin -j -S 输出节区信息。"""
     return rz_bin_json(resolve_file(path), "-S")
 
 
-def rizin_imports(path: str, limit: int = 300) -> dict[str, Any]:
+@_tool()
+def rizin_imports(path: str, limit: int = 300) -> RizinImportsResult:
+    """使用 rz-bin -j -i 输出导入表，可限制返回数量。"""
     result = rz_bin_json(resolve_file(path), "-i")
     result["stdout"] = limited_list(result.get("stdout"), "imports", limit)
     return result
 
 
-def rizin_strings(path: str, limit: int = 300) -> dict[str, Any]:
+@_tool()
+def rizin_strings(path: str, limit: int = 300) -> RizinStringsResult:
+    """使用 rz-bin -zz 输出 raw strings 文本行，可限制返回数量。"""
     return rz_strings_text(resolve_file(path), limit)
 
 
-def triage_pe(path: str, write_markdown: bool = False) -> dict[str, Any]:
+@_tool(audit=True)
+def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult:
+    """组合 hash、DiE、rz-bin info/sections/imports/strings，生成只读初筛结果。"""
     target = resolve_file(path)
     result: dict[str, Any] = {
         "hashes": hashes(target),

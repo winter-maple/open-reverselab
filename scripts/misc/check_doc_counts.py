@@ -39,7 +39,7 @@ BOARD_ALIASES = {
 # 受管外部工具（ai-tool-registry.json）与 MCP server 注册的工具数分开统计：
 # 站点 FAQ 说的是前者，MCP README 说的是后者，两者不是同一个数字。
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
-MCP_SERVER = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP" / "reverse_lab_tools_mcp.py"
+MCP_TOOLS_DIR = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP" / "reverselab_mcp" / "tools"
 
 
 def _load_sidebar_module():
@@ -57,7 +57,10 @@ def real_counts() -> dict:
     sidebar = _load_sidebar_module()
     per_board = sidebar.board_counts()
     registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
-    mcp_tools = len(re.findall(r"^@_tool\(\)", MCP_SERVER.read_text(encoding="utf-8"), re.M))
+    mcp_tools = sum(
+        len(re.findall(r"^@_tool\(", path.read_text(encoding="utf-8"), re.M))
+        for path in sorted(MCP_TOOLS_DIR.rglob("*.py"))
+    )
     return {
         "per_board": per_board,
         "articles": sum(v["articles"] for v in per_board.values()),
