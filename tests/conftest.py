@@ -33,3 +33,35 @@ def go_command(*args: str) -> list[str]:
     if exe.lower().endswith((".bat", ".cmd")):
         return [os.environ.get("COMSPEC", "cmd.exe"), "/c", exe, *args]
     return [exe, *args]
+
+
+ANDROID_SUBMODULES = (
+    "_mumu_cli",
+    "_serial",
+    "_exec",
+    "_paths",
+    "_transfer",
+    "_frida_templates",
+    "_frida_runtime",
+    "_apps",
+    "_recipes",
+)
+
+
+def patch_android_everywhere(monkeypatch, name: str, value) -> None:
+    """把名字重绑定到 android_mumu 包内持有它的每个子模块。
+
+    2026-10-24 android_mumu 拆包前，monkeypatch 打在单模块命名空间上就影响
+    全部调用方；拆包后同名绑定散在「定义方 + import 方」多个子模块，只有
+    全量重绑定才复刻原有爆炸半径 —— 漏掉任何一个，patch 都会静默失效
+    （测试可能在本机碰巧通过，到 CI 才红）。
+    """
+    import importlib
+
+    patched = 0
+    for sub in ANDROID_SUBMODULES:
+        mod = importlib.import_module(f"reverselab_mcp.tools.android_mumu.{sub}")
+        if hasattr(mod, name):
+            monkeypatch.setattr(mod, name, value)
+            patched += 1
+    assert patched > 0, f"{name} 不在任何 android_mumu 子模块里"

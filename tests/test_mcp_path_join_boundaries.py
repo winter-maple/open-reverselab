@@ -203,8 +203,15 @@ def test_exception_reasons_are_substantive():
 
 
 def test_known_bad_patterns_stay_fixed():
-    """回归：2026-10-12 报告里两处越界必须保持已修状态。"""
-    android = (PKG_ROOT / "tools" / "android_mumu.py").read_text(encoding="utf-8")
+    """回归：2026-10-12 报告里两处越界必须保持已修状态。
+
+    2026-10-24 android_mumu 拆包后改为扫全部子模块（拼接点可能落在任何
+    一个主题模块里）。
+    """
+    android_dir = PKG_ROOT / "tools" / "android_mumu"
+    android = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(android_dir.rglob("*.py"))
+    )
     assert "ensure_child_path(ANDROID_EXPORTS_DIR" in android, (
         "android_mumu._app_output_dir 必须走 ensure_child_path —— "
         "package_name 直接拼路径会让 `..\\..\\evil` 越出 exports/android"
