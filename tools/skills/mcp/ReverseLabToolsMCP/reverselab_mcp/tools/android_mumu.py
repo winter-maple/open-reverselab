@@ -19,6 +19,8 @@ from ..errors import ToolError
 from ..paths import check_tool, ensure_child_path, ensure_under, resolve_file
 from ..runner import run
 from ..utils import contains, slug
+from ..registry import _tool
+from ..schemas import AndroidDeviceInfoResult, AndroidListPackagesResult
 
 
 def _mumu_info() -> dict[str, Any]:
@@ -612,7 +614,9 @@ def _focused_logcat_lines(log_path: Path, package_name: str, limit: int = 200) -
     }
 
 
+@_tool()
 def android_mumu_instance_info(serial: str = "") -> dict[str, Any]:
+    """读取 MuMu 当前实例状态、候选 serial 和 adb 可达性。"""
     info = _mumu_info()
     candidates = _candidate_serials(serial)
     candidate_status = [{"serial": item, "tcp_open": _tcp_open(item)} for item in candidates]
@@ -626,7 +630,9 @@ def android_mumu_instance_info(serial: str = "") -> dict[str, Any]:
     }
 
 
+@_tool()
 def android_adb_connect(serial: str = "") -> dict[str, Any]:
+    """连接 MuMu/Android ADB 端点；默认使用 MuMu 当前实例 serial。"""
     attempts = []
     last_stdout = ""
     last_stderr = ""
@@ -687,7 +693,9 @@ def android_adb_connect(serial: str = "") -> dict[str, Any]:
     }
 
 
+@_tool()
 def android_adb_devices() -> dict[str, Any]:
+    """列出当前 adb devices -l。"""
     code, stdout, stderr = _adb(["devices", "-l"], timeout=20, check=True)
     devices = []
     for line in stdout.splitlines():
@@ -718,7 +726,9 @@ def android_adb_devices() -> dict[str, Any]:
     }
 
 
-def android_device_info(serial: str = "") -> dict[str, Any]:
+@_tool()
+def android_device_info(serial: str = "") -> AndroidDeviceInfoResult:
+    """读取 Android 设备的 model/sdk/abi/fingerprint/root 状态。"""
     target = _serial(serial)
     props = {
         "ro.product.model": "",
@@ -744,7 +754,9 @@ def android_device_info(serial: str = "") -> dict[str, Any]:
     }
 
 
-def android_list_packages(serial: str = "", query: str = "", limit: int = 200) -> dict[str, Any]:
+@_tool()
+def android_list_packages(serial: str = "", query: str = "", limit: int = 200) -> AndroidListPackagesResult:
+    """列出 Android 包名，可按 query 过滤。"""
     target = _serial(serial)
     output = _shell("pm list packages", serial=target, timeout=30)
     packages = []
@@ -765,7 +777,13 @@ def android_list_packages(serial: str = "", query: str = "", limit: int = 200) -
     }
 
 
+@_tool()
 def android_install_apk(apk_path: str, serial: str = "", reinstall: bool = True, grant_permissions: bool = False) -> dict[str, Any]:
+    """通过 adb install 把 APK 装进 MuMu/Android 设备。
+
+装的是**设备上**的包，不是本地文件 —— 会覆盖同包名的既有安装（reinstall=True 时），
+该包在设备上的数据随之丢失。grant_permissions=True 会把 manifest 声明的运行时权限
+一次性授予，跳过系统弹窗。不改动本地 APK 文件。失败时 adb 的原始输出在 stdout/stderr 里。"""
     source = resolve_file(apk_path)
     target = _serial(serial)
     try:
@@ -803,7 +821,13 @@ def android_install_apk(apk_path: str, serial: str = "", reinstall: bool = True,
     }
 
 
+@_tool()
 def android_uninstall_package(package_name: str, serial: str = "", keep_data: bool = False) -> dict[str, Any]:
+    """卸载 Android 包。
+
+从**设备上**移除该包。keep_data=False（默认）连同应用数据一起删除，设备上无法恢复；
+keep_data=True 保留 /data/data/<pkg> 下的数据。包不存在时 adb 报错并原样返回。
+只影响指定的 serial，不触碰其他设备。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -838,7 +862,9 @@ def android_uninstall_package(package_name: str, serial: str = "", keep_data: bo
     }
 
 
+@_tool()
 def android_start_package(package_name: str, activity: str = "", serial: str = "") -> dict[str, Any]:
+    """启动 Android app；未指定 activity 时走 monkey 启动默认入口。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -875,7 +901,13 @@ def android_start_package(package_name: str, activity: str = "", serial: str = "
     }
 
 
+@_tool()
 def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
+    """强制停止 Android app。
+
+等价于 `am force-stop`：终止该包的所有进程，等同于用户在设置里点"强行停止"。
+未保存的应用内状态丢失；不会卸载、不清数据、不影响其他包。
+包未在运行时静默成功（幂等）。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -903,12 +935,9 @@ def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
     }
 
 
-def android_logcat_dump(
-    serial: str = "",
-    output_path: str = "",
-    clear_before: bool = False,
-    max_lines: int = 2000,
-) -> dict[str, Any]:
+@_tool()
+def android_logcat_dump(serial: str = "", output_path: str = "", clear_before: bool = False, max_lines: int = 2000) -> dict[str, Any]:
+    """导出当前设备 logcat 到 exports\\android。"""
     target = _serial(serial)
     if clear_before:
         try:
@@ -941,7 +970,13 @@ def android_logcat_dump(
     }
 
 
+@_tool()
 def android_clear_logcat(serial: str = "") -> dict[str, Any]:
+    """清空当前设备 logcat 缓冲区。
+
+`adb logcat -c`。清掉的是**整个设备**的环形缓冲区，不只是本工具的会话 ——
+其他工具/进程此前写入的日志一并丢失，无法恢复。清空后立刻开始记录才能拿到完整启动日志；
+若要先清再复现，用 android_logcat_dump 的 clear_before=True 一步完成。"""
     target = _serial(serial)
     try:
         code, stdout, stderr = _adb(["logcat", "-c"], serial=target, timeout=30, check=True)
@@ -961,7 +996,9 @@ def android_clear_logcat(serial: str = "") -> dict[str, Any]:
     }
 
 
+@_tool()
 def android_push_file(local_path: str, remote_path: str, serial: str = "") -> dict[str, Any]:
+    """把本地文件推送到 Android 设备。"""
     source = resolve_file(local_path)
     if not remote_path.strip():
         raise ToolError("remote_path is required")
@@ -994,7 +1031,9 @@ def android_push_file(local_path: str, remote_path: str, serial: str = "") -> di
     }
 
 
+@_tool()
 def android_pull_file(remote_path: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
+    """从 Android 设备拉取文件到 exports\\android。"""
     if not remote_path.strip():
         raise ToolError("remote_path is required")
     target = _serial(serial)
@@ -1031,7 +1070,9 @@ def android_pull_file(remote_path: str, serial: str = "", output_path: str = "")
     }
 
 
+@_tool()
 def android_current_activity(serial: str = "") -> dict[str, Any]:
+    """读取当前前台 Activity。"""
     target = _serial(serial)
     output = _shell("dumpsys activity top | grep -E 'ACTIVITY|ResumedActivity|mResumedActivity|topResumedActivity'", serial=target, timeout=60)
     lines = [line.strip() for line in output["stdout"].splitlines() if line.strip()]
@@ -1053,7 +1094,9 @@ def android_current_activity(serial: str = "") -> dict[str, Any]:
     }
 
 
+@_tool()
 def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]:
+    """读取包对应的 base.apk / split APK 路径。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -1071,7 +1114,9 @@ def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]
     }
 
 
+@_tool()
 def android_pull_package_apk(package_name: str, serial: str = "") -> dict[str, Any]:
+    """把设备上的包 APK 拉回 exports\\android\\packages。"""
     paths_result = android_package_paths(package_name, serial)
     target = _serial(serial)
     pulled = []
@@ -1115,7 +1160,9 @@ def android_pull_package_apk(package_name: str, serial: str = "") -> dict[str, A
     }
 
 
+@_tool()
 def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[str, Any]:
+    """抓取当前设备屏幕截图。"""
     target = _serial(serial)
     remote_path = "/sdcard/Download/reverselab-screenshot.png"
     _shell(f"screencap -p {_sh_quote(remote_path)}", serial=target, timeout=60)
@@ -1141,7 +1188,9 @@ def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[
     }
 
 
+@_tool()
 def android_package_info(package_name: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
+    """导出 dumpsys package 结果，便于分析权限、组件和安装状态。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -1302,14 +1351,26 @@ def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
     return snapshot
 
 
+@_tool()
 def android_frida_ensure_server(
     serial: str = "",
-    version: str = DEFAULT_FRIDA_VERSION,
+    version: str = "",
     arch: str = "android-x86_64",
     wait_seconds: int = 25,
     force: bool = False,
 ) -> dict[str, Any]:
-    """部署并启动 frida-server；超过 wait_seconds 未完成则返回 job_id 供轮询。"""
+    """在 MuMu/Android root 设备上部署并启动 frida-server。
+
+    version 留空 = 用实现里的默认值（必须与 host frida client 的 major.minor 一致）。
+    这里刻意不再复制一份版本号：曾出现包装层停留在 17.9.8 而实现已升到 17.17.0，
+    不显式传版本时会部署旧版并握手失败。
+
+    部署在后台线程里跑：wait_seconds 内完成就直接返回结果，否则返回 job_id，
+    用 android_frida_install_status 轮询。这样不会撞上 MCP 客户端 30s 超时。
+    force=True 强制整份重推 frida-server（默认按设备端 sha256 一致则跳过）。
+    """
+    # 广告默认值保持 ""（docstring 解释语义），真实默认值只此一处定义。
+    version = version or DEFAULT_FRIDA_VERSION
     target = _serial(serial)
     job_id = uuid.uuid4().hex[:12]
     job: dict[str, Any] = {
@@ -1348,8 +1409,9 @@ def android_frida_ensure_server(
     return _job_snapshot(job)
 
 
+@_tool()
 def android_frida_install_status(job_id: str = "") -> dict[str, Any]:
-    """查询 frida-server 部署作业；不传 job_id 时列出最近的作业。"""
+    """查询 frida-server 部署作业状态；不传 job_id 时列出最近的作业。"""
     with _INSTALL_JOBS_LOCK:
         if job_id:
             job = _INSTALL_JOBS.get(job_id)
@@ -1375,7 +1437,9 @@ def _host_frida_json(source: str) -> dict[str, Any]:
     return value
 
 
+@_tool()
 def android_frida_status(serial: str = "") -> dict[str, Any]:
+    """检查 frida-server 进程和桌面端 Frida 是否能枚举该设备。"""
     target = _serial(serial)
     ps_result = _shell("ps -A | grep frida-server", serial=target, as_root=True, timeout=20)
     script = f"""
@@ -1398,7 +1462,9 @@ print(json.dumps({{"devices": devices, "matched_device": matched}}, ensure_ascii
     }
 
 
+@_tool()
 def android_frida_processes(serial: str = "", query: str = "", limit: int = 50) -> dict[str, Any]:
+    """通过桌面端 Frida 枚举 Android 设备进程。"""
     target = _serial(serial)
     script = f"""
 import frida, json
@@ -1487,6 +1553,7 @@ def _frida_bridge_prelude() -> str:
     )
 
 
+@_tool()
 def android_frida_run_script(
     target: str,
     script_source: str,
@@ -1495,6 +1562,13 @@ def android_frida_run_script(
     duration_seconds: int = 10,
     output_path: str = "",
 ) -> dict[str, Any]:
+    """对指定进程/包运行一次性 Frida JS 脚本，收集 send() 消息并导出 JSON。
+
+**执行调用方提供的 JavaScript** —— 脚本在目标进程内以该进程的权限运行，能读写其内存、
+调用其函数、发起网络请求。脚本内容不做沙箱限制，不做静态审查。mode="attach" 附着到
+已运行进程，mode="spawn" 先启动再附着（后者需要目标包可启动）。
+duration_seconds 上限 120；到时自动 detach 并写结果 JSON 到 exports/android。
+需要设备侧 frida-server 已就绪（见 android_frida_ensure_server）。"""
     if not target.strip():
         raise ToolError("target is required")
     if not script_source.strip():
@@ -2414,7 +2488,9 @@ if (addr) {
 }
 
 
+@_tool()
 def android_frida_template_library() -> dict[str, Any]:
+    """列出可直接复用的 Frida JS 模板。"""
     templates = []
     for template_id, item in sorted(FRIDA_TEMPLATE_LIBRARY.items()):
         templates.append(
@@ -2431,7 +2507,9 @@ def android_frida_template_library() -> dict[str, Any]:
     }
 
 
+@_tool()
 def android_frida_render_template(template_id: str, substitutions_json: str = "") -> dict[str, Any]:
+    """渲染 Frida 模板为可直接运行的 JS 源码。"""
     normalized = template_id.strip()
     if normalized not in FRIDA_TEMPLATE_LIBRARY:
         known = ", ".join(sorted(FRIDA_TEMPLATE_LIBRARY))
@@ -2464,6 +2542,7 @@ def android_frida_render_template(template_id: str, substitutions_json: str = ""
     }
 
 
+@_tool()
 def android_app_baseline(
     package_name: str = "",
     apk_path: str = "",
@@ -2475,6 +2554,7 @@ def android_app_baseline(
     logcat_lines: int = 400,
     output_path: str = "",
 ) -> dict[str, Any]:
+    """安装/启动 APK 或已装包，收集 Activity、APK 路径、package info、logcat、Frida 进程基线。"""
     target = _serial(serial)
     if not package_name.strip() and not apk_path.strip():
         raise ToolError("package_name or apk_path is required")
@@ -2571,6 +2651,7 @@ def android_app_baseline(
     }
 
 
+@_tool()
 def android_pull_artifact_recipe(
     package_name: str,
     serial: str = "",
@@ -2581,6 +2662,7 @@ def android_pull_artifact_recipe(
     max_logcat_lines: int = 400,
     output_path: str = "",
 ) -> dict[str, Any]:
+    """按包名回拉 APK、截图、包信息、logcat，并写出一份 artifact manifest。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -2638,6 +2720,7 @@ def android_pull_artifact_recipe(
     }
 
 
+@_tool()
 def android_package_fs_recipe(
     package_name: str,
     serial: str = "",
@@ -2647,6 +2730,7 @@ def android_package_fs_recipe(
     max_entries: int = 200,
     output_path: str = "",
 ) -> dict[str, Any]:
+    """按包名取证私有目录，列结构并按需回拉 shared_prefs/databases/files 归档。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -2718,6 +2802,7 @@ def android_package_fs_recipe(
     }
 
 
+@_tool()
 def android_runtime_file_watch_recipe(
     package_name: str,
     serial: str = "",
@@ -2728,6 +2813,7 @@ def android_runtime_file_watch_recipe(
     max_entries: int = 200,
     output_path: str = "",
 ) -> dict[str, Any]:
+    """对包目录做运行前后快照，输出 shared_prefs/databases/files 的差异清单。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -2775,6 +2861,7 @@ def android_runtime_file_watch_recipe(
     }
 
 
+@_tool()
 def android_http_observation_recipe(
     package_name: str,
     serial: str = "",
@@ -2786,6 +2873,7 @@ def android_http_observation_recipe(
     template_ids_csv: str = "webview_navigation,webview_js_bridge,okhttp_newcall,okhttp_response",
     output_path: str = "",
 ) -> dict[str, Any]:
+    """对已登录/已安装 Android 包做 HTTP/WebView/OkHttp 运行时观察，输出 Frida + logcat 证据汇总。"""
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -2940,6 +3028,7 @@ ANDROID_CRYPTO_UNPACK_TEMPLATES = (
 )
 
 
+@_tool()
 def android_crypto_unpack_recipe(
     package_name: str,
     serial: str = "",
@@ -2951,7 +3040,7 @@ def android_crypto_unpack_recipe(
     template_ids_csv: str = ANDROID_CRYPTO_UNPACK_TEMPLATES,
     output_path: str = "",
 ) -> dict[str, Any]:
-    """Run Android decrypt/unpack runtime probes with Frida and logcat evidence."""
+    """Android 解密/去壳 runtime recipe：Frida 抓 Cipher/key/iv/hash/dex loader/dlopen/mmap/RegisterNatives。"""
     result = android_http_observation_recipe(
         package_name=package_name,
         serial=serial,

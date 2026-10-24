@@ -13,6 +13,7 @@ from ..paths import ensure_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .procmon_filters import PRESET_FILTERS
+from ..registry import _tool
 
 
 URL_RE = re.compile(r"https?://[^\s\"'<>`]+", re.IGNORECASE)
@@ -336,12 +337,14 @@ def _write_refined_markdown(path: Path, payload: dict[str, Any]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+@_tool(audit=True)
 def extract_iocs_from_summary(
     summary_path: str = "",
     sample_path: str = "",
     note_path: str = "",
     output_path: str = "",
 ) -> dict[str, Any]:
+    """从 Ghidra summary、triage 字符串和分析笔记中提取 IOC 与行为线索，写入 exports\\iocs。"""
     summary_data: dict[str, Any] = {}
     resolved_summary = ""
     if summary_path:
@@ -406,7 +409,9 @@ def extract_iocs_from_summary(
     }
 
 
+@_tool(audit=True)
 def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, Any]:
+    """将 IOC 条目按 static_confirmed / mixed / note_only 分层，便于后续 YARA / Sigma 精修。"""
     source_path = _resolve_ioc_json_path(ioc_json_path)
     data = json.loads(source_path.read_text(encoding="utf-8", errors="replace"))
     if not isinstance(data, dict):

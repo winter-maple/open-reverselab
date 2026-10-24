@@ -8,6 +8,7 @@ from ..audit import audit_log_path, read_audit_records
 from ..config import REPORTS_DIR
 from ..paths import is_relative_to
 from ..utils import slug
+from ..registry import _tool
 
 
 PATCH_ACTIONS = {"patch_bytes", "patch_pe_bytes", "patch_pattern"}
@@ -46,12 +47,14 @@ def _record_line(record: dict[str, Any]) -> str:
     )
 
 
+@_tool(audit=True)
 def generate_patch_report(
     output_path: str = "",
     source_contains: str = "",
     destination_contains: str = "",
     limit: int = 200,
 ) -> dict[str, Any]:
+    """从 mutation audit log 生成 Markdown patch report。"""
     records = [
         record
         for record in read_audit_records()

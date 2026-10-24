@@ -12,6 +12,7 @@ from ..paths import ensure_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .debug_scripts import PRESET_APIS
+from ..registry import _tool
 
 
 DEFAULT_NOISY_STRINGS = {
@@ -397,6 +398,7 @@ def _write_manifest(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+@_tool(audit=True)
 def make_yara_stub(
     sample_path: str = "",
     summary_path: str = "",
@@ -406,6 +408,7 @@ def make_yara_stub(
     max_strings: int = 10,
     max_imports: int = 6,
 ) -> dict[str, Any]:
+    """根据样本、Ghidra summary 和 IOC 产物生成可继续精修的 YARA 草案，写入 exports\\yara。"""
     if not any([sample_path, summary_path, ioc_json_path]):
         raise ToolError("at least one of sample_path, summary_path, ioc_json_path is required")
 

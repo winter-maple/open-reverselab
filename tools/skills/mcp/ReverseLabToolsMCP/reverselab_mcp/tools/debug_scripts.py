@@ -9,6 +9,7 @@ from ..errors import ToolError
 from ..paths import ensure_under, resolve_file, resolve_summary
 from ..utils import match_any, slug
 from . import ghidra_summary, triage
+from ..registry import _tool
 
 
 PRESET_APIS: dict[str, list[str]] = {
@@ -311,6 +312,7 @@ def _build_function_breakpoints(
     return breakpoints, str(path)
 
 
+@_tool(audit=True)
 def make_x64dbg_breakpoint_script(
     sample_path: str = "",
     summary_path: str = "",
@@ -321,6 +323,7 @@ def make_x64dbg_breakpoint_script(
     function_addresses: str = "",
     function_limit: int = 10,
 ) -> dict[str, Any]:
+    """根据 triage/Ghidra summary 生成 x64dbg 断点脚本，写入 scripts\\debug。"""
     if not any([sample_path, summary_path, presets, api_names, function_query, function_addresses]):
         raise ToolError("at least one of sample_path, summary_path, presets, api_names, function_query, function_addresses is required")
 

@@ -7,6 +7,7 @@ from ..audit import append_audit, audit_log_path
 from ..config import HOST_PYTHON_EXE
 from ..errors import ToolError
 from ..runner import run
+from ..registry import _tool
 
 
 PACKAGE_MAP = {
@@ -42,7 +43,9 @@ def _run_host_python_json(source: str) -> dict[str, Any]:
     return value
 
 
+@_tool()
 def python_re_tool_status() -> dict[str, Any]:
+    """检查 LIEF/Frida/angr/capstone/keystone 等 Python 逆向库是否已安装。"""
     payload = {
         "package_map": {tool_id: list(packages) for tool_id, packages in PACKAGE_MAP.items()},
     }
@@ -57,7 +60,9 @@ print(json.dumps({{"python_executable": sys.executable, "tools": tools, "install
     return _run_host_python_json(script)
 
 
+@_tool()
 def python_re_tool_install(tool_id: str, version: str = "", user_scope: bool = True, timeout: int = 600) -> dict[str, Any]:
+    """按 allowlist 安装 Python 逆向库，例如 lief、frida、angr。"""
     normalized = _normalize_tool_id(tool_id)
     packages = [f"{pkg}=={version}" if version.strip() else pkg for pkg in PACKAGE_MAP[normalized]]
     args = [str(HOST_PYTHON_EXE), "-m", "pip", "install"]
@@ -88,7 +93,9 @@ def python_re_tool_install(tool_id: str, version: str = "", user_scope: bool = T
     }
 
 
+@_tool()
 def python_re_tool_version(tool_id: str) -> dict[str, Any]:
+    """查询指定 Python 逆向库的版本和模块路径。"""
     normalized = _normalize_tool_id(tool_id)
     script = f"""
 import importlib, importlib.util, json, pathlib, sys

@@ -12,6 +12,7 @@ from ..config import EXPORTS_ROOT, SAMPLES_DIR, SCRIPTS_DIR
 from ..paths import ensure_under, resolve_file
 from ..utils import slug
 from . import triage
+from ..registry import _tool
 
 
 UNPACK_EXPORTS_DIR = EXPORTS_ROOT / "unpack"
@@ -140,6 +141,7 @@ def _sample_path(source: Path, kind: str, offset: int, suffix: str, output_subdi
     return out_dir / f"{slug(source.stem)}-{kind}-off{offset:x}{suffix}"
 
 
+@_tool(audit=True)
 def carve_payloads_from_dump(
     source_path: str,
     output_subdir: str = "",
@@ -148,7 +150,7 @@ def carve_payloads_from_dump(
     min_size: int = 256,
     run_triage: bool = True,
 ) -> dict[str, Any]:
-    """Carve PE/DEX payloads from a dump or decrypted buffer and prepare them for the next analysis round."""
+    """从 dump/decrypted buffer 中自动 carve PE/DEX payload，并可导入 samples\\unpacked 供下一轮分析。"""
     source, data = _read_source(source_path)
     candidates: list[dict[str, Any]] = []
     for offset, kind in _candidate_offsets(data):
@@ -253,6 +255,7 @@ def _buffer_bytes(message: dict[str, Any], source: Path) -> bytes | None:
     return None
 
 
+@_tool(audit=True)
 def extract_frida_buffers(
     result_json_path: str,
     output_subdir: str = "",
@@ -260,7 +263,7 @@ def extract_frida_buffers(
     import_to_samples: bool = True,
     max_buffers: int = 50,
 ) -> dict[str, Any]:
-    """Materialize Frida binary message payloads and optionally carve PE/DEX payloads from them."""
+    """从 Frida JSON 的 data_hex 消息中落盘二进制 buffer，并可自动 carve PE/DEX payload。"""
     source, data = _load_json(result_json_path)
     messages = _messages_from_result(data)
     safe_subdir = slug(output_subdir) if output_subdir.strip() else slug(source.stem)
@@ -341,8 +344,9 @@ def _dedupe(items: list[dict[str, Any]], keys: list[str]) -> list[dict[str, Any]
     return out
 
 
+@_tool(audit=True)
 def parse_android_crypto_unpack_result(result_json_path: str, output_path: str = "") -> dict[str, Any]:
-    """Extract Android crypto/unpack evidence from android_crypto_unpack_recipe or android_frida_run_script JSON."""
+    """解析 android_crypto_unpack_recipe/Frida JSON，提取 key/iv、crypto op、动态 dex、native loader、mmap/mprotect、RegisterNatives 证据。"""
     source, data = _load_json(result_json_path)
     payloads = _payloads(_messages_from_result(data))
     key_iv: list[dict[str, Any]] = []
@@ -616,13 +620,14 @@ def _candidate_output_path(source: Path, index: int, label: str, direction: str,
     return out_dir / f"{slug(source.stem)}-{index:03d}-{slug(label)}-{slug(direction)}-{_stamp()}.bin"
 
 
+@_tool(audit=True)
 def solve_crypto_from_evidence(
     result_json_path: str,
     output_subdir: str = "",
     algorithm_hint: str = "",
     carve_matches: bool = True,
 ) -> dict[str, Any]:
-    """Automatically try common crypto/hash transforms from Frida key/IV/input/output evidence."""
+    """从 Frida key/IV/input/output evidence 自动尝试常见解密/hash/HMAC，落盘命中结果并可继续 carve PE/DEX。"""
     source, data = _load_json(result_json_path)
     messages = _messages_from_result(data)
     evidence = _crypto_evidence_from_messages(messages)
@@ -706,6 +711,7 @@ def solve_crypto_from_evidence(
     return manifest
 
 
+@_tool(audit=True)
 def postprocess_frida_crypto_result(
     result_json_path: str,
     output_subdir: str = "",
@@ -714,7 +720,7 @@ def postprocess_frida_crypto_result(
     extract_buffers: bool = True,
     carve: bool = True,
 ) -> dict[str, Any]:
-    """Run the full Frida crypto/unpack intake chain: parse, solve, replay scaffold, buffer extract/carve."""
+    """对 Frida crypto/unpack JSON 一键执行 parse、solve、replay scaffold、buffer extract/carve，并输出总 manifest。"""
     source, data = _load_json(result_json_path)
     messages = _messages_from_result(data)
     evidence = _crypto_evidence_from_messages(messages)
@@ -905,12 +911,13 @@ if __name__ == "__main__":
 '''
 
 
+@_tool(audit=True)
 def make_crypto_replay_scaffold(
     result_json_path: str,
     output_path: str = "",
     algorithm_hint: str = "",
 ) -> dict[str, Any]:
-    """Generate a runnable Python crypto replay scaffold from Frida crypto evidence."""
+    """从 Frida crypto 证据生成可运行的 Python 解密/Hash/HMAC 复现脚本骨架。"""
     source, data = _load_json(result_json_path)
     messages = _messages_from_result(data)
     evidence = _crypto_evidence_from_messages(messages)

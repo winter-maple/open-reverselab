@@ -16,7 +16,8 @@
 
 | 模块 | 职责 |
 |---|---|
-| `reverselab_mcp/effects.py` | 效应表 + MCP 注解派生 + AST 工具名解析 |
+| `reverselab_mcp/registry.py` | 注册落账唯一入口：FastMCP 实例化、profile 过滤、`_safe_call` 包装 |
+| `reverselab_mcp/effects.py` | 效应表 + MCP 注解派生 + AST 工具名解析与注册清单扫描 |
 | `reverselab_mcp/schemas.py` | 高频工具的返回结构（TypedDict） |
 | `reverselab_mcp/artifact_edges.py` | 工具接线图 + `mcp_tool_graph()` |
 | `reverselab_mcp/error_projection.py` | 错误分类 + 修复建议 |
@@ -66,17 +67,35 @@ destroys_device_state   可能破坏调用方无法恢复的状态（隐含 writ
 
 ### 注册入口
 
+**2026-10-24 并源**：`@_tool()` 直接挂在 `reverselab_mcp/tools/*.py` 的实现
+函数上（`from ..registry import _tool`）—— 签名、docstring、返回 TypedDict
+就是广告契约，单源维护。入口脚本不再有手写转发 wrapper，双源漂移从结构上
+消除。
+
 ```python
 @_tool()                    # 函数名即工具名
 def hash_file(path: str) -> HashFileResult: ...
+
+@_tool(audit=True)          # 会落盘产物的工具声明审计
+def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult: ...
 
 @_tool("public_name")       # 显式工具名
 def internal_helper() -> dict: ...
 ```
 
+两条设计约束：
+
+- **装饰器返回原函数** —— FastMCP 拿到的是 registry 统一包的 `_safe_call`
+  包装（错误投影 + 响应裁剪 + 审计），但模块级名字保持裸实现，模块内互调
+  （recipe → android_install_apk 等）不经错误投影。
+- **registry 不在 import 期拉起 FastMCP** —— 装饰时只做纯记录，
+  `build_mcp()` 在 server 入口实例化。mcp SDK 只装在 uv 项目环境，测试走
+  系统 Python 也要能 import 各 tools 模块（与 `annotations_for` /
+  `input_guard` 的延迟导入同一套约定）。
+
 工具名是公开 API 契约，函数名是实现细节。所有 AST 扫描器统一用
-`effects.tool_name_from_ast()` 解析装饰器 —— 否则两者不一致时各扫描器会各解析
-各的，静默错位。
+`effects.tool_name_from_ast()` 解析装饰器、经 `effects.registered_tool_defs()`
+拿全量清单 —— 否则两者不一致时各扫描器会各解析各的，静默错位。
 
 ---
 
@@ -289,12 +308,14 @@ Gate 2  lab_metadata_check.py               只在动了 MCP 文件时跑，~2.5
 ## 8. 改这块代码时的检查清单
 
 **加工具**：
-1. `effects.py` 的 `EFFECTS` 加条目 —— 否则服务器起不来
-2. 描述里若出现「运行/安装/启动」等词，必须声明对应效应或在
+1. 在 tools 模块的实现函数上挂 `@_tool()`（落盘产物加 `audit=True`）——
+   签名 / docstring / 返回类型即广告契约，不写转发 wrapper
+2. `effects.py` 的 `EFFECTS` 加条目 —— 否则服务器起不来
+3. 描述里若出现「运行/安装/启动」等词，必须声明对应效应或在
    `EXECUTION_WORDING_EXCEPTIONS` 写明理由
-3. 有产物且会被下游消费 → `artifact_edges.py` 加边
-4. 高频工具 → `schemas.py` 加 TypedDict（含 `error` 与 `error_detail`）
-5. 跑 `python scripts/misc/gen_mcp_tool_catalog.py` 重新生成快照
+4. 有产物且会被下游消费 → `artifact_edges.py` 加边
+5. 高频工具 → `schemas.py` 加 TypedDict（含 `error` 与 `error_detail`）
+6. 跑 `python scripts/misc/gen_mcp_tool_catalog.py` 重新生成快照
 
 **改返回结构**：同步改 `schemas.py`；`test_schema_keys_exist_in_owning_tool_only`
 会校验字段真的被那个工具产出。

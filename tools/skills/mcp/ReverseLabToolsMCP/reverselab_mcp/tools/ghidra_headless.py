@@ -7,8 +7,10 @@ from ..config import GHIDRA_EXPORTS_DIR, GHIDRA_HEADLESS_BAT, GHIDRA_PROJECTS_DI
 from ..paths import check_tool, resolve_file
 from ..runner import run
 from ..utils import read_text, slug
+from ..registry import _tool
 
 
+@_tool(audit=True)
 def ghidra_headless_analyze(
     path: str,
     project_name: str = "",
@@ -19,6 +21,7 @@ def ghidra_headless_analyze(
     string_limit: int = 300,
     import_limit: int = 300,
 ) -> dict[str, Any]:
+    """调用 Ghidra analyzeHeadless 导入并自动分析样本，导出 JSON 摘要；不执行样本。"""
     target = resolve_file(path)
     check_tool(GHIDRA_HEADLESS_BAT, GHIDRA_HEADLESS_BAT.name)
 

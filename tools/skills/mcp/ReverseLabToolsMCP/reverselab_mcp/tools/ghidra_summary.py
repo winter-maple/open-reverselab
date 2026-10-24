@@ -8,6 +8,8 @@ from ..errors import ToolError
 from ..paths import resolve_summary
 from ..utils import contains, match_any
 from .procmon_filters import PRESET_FILTERS
+from ..registry import _tool
+from ..schemas import GhidraSummaryListResult
 
 
 # 已知的 summary 导出格式。Java 侧写 export_schema，缺字段的是 v1 之前的产物。
@@ -54,7 +56,9 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
     return path, data
 
 
-def ghidra_summary_list(limit: int = 20) -> dict[str, Any]:
+@_tool()
+def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
+    """列出 exports\\windows\\ghidra 下已导出的 Ghidra summary JSON。"""
     GHIDRA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     items = []
     for path in sorted(GHIDRA_EXPORTS_DIR.glob("*-ghidra-summary.json"), key=lambda item: item.stat().st_mtime, reverse=True):
@@ -72,7 +76,9 @@ def ghidra_summary_list(limit: int = 20) -> dict[str, Any]:
     }
 
 
+@_tool()
 def ghidra_summary_overview(summary_path: str = "") -> dict[str, Any]:
+    """读取 Ghidra summary 的总体信息，不返回完整 functions/imports/strings。"""
     path, data = load_summary(summary_path)
     return {
         "summary_path": str(path),
@@ -88,6 +94,7 @@ def ghidra_summary_overview(summary_path: str = "") -> dict[str, Any]:
     }
 
 
+@_tool()
 def ghidra_summary_function_detail(
     summary_path: str = "",
     address: str = "",
@@ -95,6 +102,7 @@ def ghidra_summary_function_detail(
     include_decompile: bool = True,
     max_decompile_chars: int = 12000,
 ) -> dict[str, Any]:
+    """按地址或函数名读取单个 Ghidra 函数的 callers/callees/import_refs/string_refs/decompile 证据。"""
     path, data = load_summary(summary_path)
     items = data.get("functions", [])
     if not isinstance(items, list):
@@ -136,7 +144,9 @@ def ghidra_summary_function_detail(
     }
 
 
+@_tool()
 def ghidra_summary_functions(summary_path: str = "", query: str = "", address: str = "", limit: int = 50) -> dict[str, Any]:
+    """从已导出的 Ghidra summary 中按函数名、signature 或地址过滤 functions。"""
     path, data = load_summary(summary_path)
     items = data.get("functions", [])
     if not isinstance(items, list):
@@ -165,6 +175,7 @@ def ghidra_summary_functions(summary_path: str = "", query: str = "", address: s
     }
 
 
+@_tool()
 def ghidra_summary_imports(
     summary_path: str = "",
     query: str = "",
@@ -172,6 +183,7 @@ def ghidra_summary_imports(
     min_refs: int = 0,
     limit: int = 50,
 ) -> dict[str, Any]:
+    """从已导出的 Ghidra summary 中按 API 名、namespace/library、引用数过滤 imports。"""
     path, data = load_summary(summary_path)
     items = data.get("imports", [])
     if not isinstance(items, list):
@@ -201,12 +213,14 @@ def ghidra_summary_imports(
     }
 
 
+@_tool()
 def ghidra_summary_strings(
     summary_path: str = "",
     query: str = "",
     min_length: int = 0,
     limit: int = 50,
 ) -> dict[str, Any]:
+    """从已导出的 Ghidra summary 中按字符串内容、地址、最小长度过滤 strings。"""
     path, data = load_summary(summary_path)
     items = data.get("strings", [])
     if not isinstance(items, list):
@@ -428,6 +442,7 @@ def _score_function(item: dict[str, Any], terms: list[str]) -> tuple[int, list[s
     return score, reasons
 
 
+@_tool()
 def ghidra_summary_call_focus(
     summary_path: str = "",
     query: str = "",
@@ -435,6 +450,7 @@ def ghidra_summary_call_focus(
     min_body_size: int = 32,
     limit: int = 12,
 ) -> dict[str, Any]:
+    """基于 Ghidra xrefs/calls/decompile/imports/strings 给出函数阅读优先级；兼容 legacy summary。"""
     path, data = load_summary(summary_path)
     functions = data.get("functions", [])
     imports = data.get("imports", [])

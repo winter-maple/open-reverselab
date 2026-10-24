@@ -10,6 +10,7 @@ from ..paths import ensure_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .procmon_filters import PRESET_FILTERS
+from ..registry import _tool
 
 
 def _default_output_path(sample_name: str) -> Path:
@@ -122,6 +123,7 @@ def _function_evidence_cue(function: dict[str, Any]) -> str:
     return ", ".join(cues) if cues else "review xrefs/decompile"
 
 
+@_tool(audit=True)
 def triage_to_notes(
     sample_path: str,
     summary_path: str = "",
@@ -131,6 +133,7 @@ def triage_to_notes(
     max_imports: int = 20,
     max_strings: int = 20,
 ) -> dict[str, Any]:
+    """根据 triage 和可选的 Ghidra summary 生成分析笔记骨架，写入 notes\\*.md。"""
     resolved_sample = resolve_file(sample_path)
     triage_result = triage.triage_pe(str(resolved_sample), write_markdown=False)
 

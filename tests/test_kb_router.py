@@ -627,22 +627,20 @@ def test_gui_route_signal_delegates_to_mcp_scoring():
 
 # ── MCP README 工具表与实现防漂移 ──
 
-MCP_ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
 MCP_README = MCP_ROOT / "README.md"
+MCP_TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
 
 
 def _registered_tool_names() -> set[str]:
-    """从入口源码提取工具注册的函数名（无需导入 mcp 依赖）。
+    """从 tools 包提取 @_tool() 注册的工具名（无需导入 mcp 依赖）。
 
     2026-10-13: 装饰器从 `@mcp.tool()` 改为 `@_tool()`，注解由
-    `reverselab_mcp.effects` 按函数名派生。两种写法都认。
+    `reverselab_mcp.effects` 按函数名派生。2026-10-24 并源后注册发生在
+    各 tools 模块的实现函数上，扫描入口换成共享的 registered_tool_defs。
     """
-    import re
+    from reverselab_mcp.effects import registered_tool_defs
 
-    src = MCP_ENTRY.read_text(encoding="utf-8")
-    names = set(re.findall(r"@_tool\(\)\s*\ndef\s+(\w+)", src))
-    names |= set(re.findall(r"@mcp\.tool\(\)\s*\ndef\s+(\w+)", src))
-    return names
+    return {tool for tool, _module, _func, _node in registered_tool_defs(MCP_TOOLS_DIR)}
 
 
 def test_mcp_readme_lists_only_registered_tools():

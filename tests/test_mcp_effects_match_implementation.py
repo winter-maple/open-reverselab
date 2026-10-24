@@ -31,11 +31,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-ENTRY = MCP_ROOT / "reverse_lab_tools_mcp.py"
+TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
 PKG = MCP_ROOT / "reverselab_mcp"
 sys.path.insert(0, str(MCP_ROOT))
 
-from reverselab_mcp.effects import EFFECTS, tool_name_from_ast  # noqa: E402
+from reverselab_mcp.effects import EFFECTS, registered_tool_defs  # noqa: E402
 
 
 # 已知会误导判定的模式：这些是「读」而不是「写/改」。
@@ -52,38 +52,31 @@ IDEMPOTENT_MKDIR_ALLOWED = {
 }
 
 # 工具 -> 实现模块.函数
+# 2026-10-24 并源后注册就在实现函数上，扫描 tools 包即得映射，不再解析入口。
 @lru_cache(maxsize=1)
 def _tool_impls() -> dict[str, str]:
-    tree = ast.parse(ENTRY.read_text(encoding="utf-8"))
-    out = {}
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if not any(
-            isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
-            for d in node.decorator_list
-        ):
-            continue
-        for sub in ast.walk(node):
-            if (
-                isinstance(sub, ast.Call)
-                and getattr(sub.func, "id", "") == "_safe_call"
-                and sub.args
-                and isinstance(sub.args[0], ast.Attribute)
-            ):
-                out[tool_name_from_ast(node)] = (
-                    f"{getattr(sub.args[0].value, 'id', '?')}.{sub.args[0].attr}"
-                )
-                break
-    return out
+    return {
+        tool: f"{module}.{func}"
+        for tool, module, func, _node in registered_tool_defs(TOOLS_DIR)
+    }
 
 
 @lru_cache(maxsize=1)
 def _module_sources() -> dict[str, str]:
-    return {
-        p.stem: p.read_text(encoding="utf-8")
-        for p in (PKG / "tools").glob("*.py")
-    }
+    """模块名 -> 源码。包目录（如 android_mumu/）拼接全部子模块：
+
+    调用图展开按「模块 = 一个源码串」工作，拼接后函数名索引与同模块
+    递归展开的语义不变 —— 拆包不削弱这条门禁。
+    """
+    sources: dict[str, str] = {}
+    for entry in TOOLS_DIR.iterdir():
+        if entry.is_file() and entry.suffix == ".py":
+            sources[entry.stem] = entry.read_text(encoding="utf-8")
+        elif entry.is_dir():
+            sources[entry.name] = "\n\n".join(
+                p.read_text(encoding="utf-8") for p in sorted(entry.rglob("*.py"))
+            )
+    return sources
 
 
 @lru_cache(maxsize=None)

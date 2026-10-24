@@ -10,6 +10,8 @@ from ..errors import ToolError
 from ..paths import ensure_under, is_relative_to
 from ..utils import slug
 from .triage import hashes
+from ..registry import _tool
+from ..schemas import ListSamplesResult
 
 
 def _resolve_any_file(path: str) -> Path:
@@ -54,6 +56,7 @@ def _copy_or_move(source: Path, destination: Path, overwrite: bool, move: bool) 
         shutil.copy2(source, destination)
 
 
+@_tool()
 def import_sample(
     source_path: str,
     destination_name: str = "",
@@ -61,6 +64,7 @@ def import_sample(
     overwrite: bool = False,
     move_source: bool = False,
 ) -> dict[str, Any]:
+    """导入文件到 samples，可选 move；适合把外部样本纳入工作台。"""
     source = _resolve_any_file(source_path)
     destination = _sample_destination(destination_name or source.name, destination_subdir)
     if source.resolve() == destination.resolve():
@@ -93,7 +97,9 @@ def import_sample(
     }
 
 
-def list_samples(limit: int = 200, subdir: str = "") -> dict[str, Any]:
+@_tool()
+def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
+    """列出 samples 下样本，可按子目录过滤。"""
     base = SAMPLES_DIR
     if subdir.strip():
         base = SAMPLES_DIR.joinpath(*[slug(part) for part in subdir.replace("\\", "/").split("/") if part.strip()])
@@ -124,7 +130,9 @@ def list_samples(limit: int = 200, subdir: str = "") -> dict[str, Any]:
     }
 
 
+@_tool()
 def rename_sample(path: str, new_name: str, overwrite: bool = False) -> dict[str, Any]:
+    """重命名 samples 下的样本文件。"""
     source = _resolve_sample_path(path)
     destination = source.with_name(slug(new_name))
     ensure_under(destination, [SAMPLES_DIR], "renamed sample")
@@ -149,7 +157,9 @@ def rename_sample(path: str, new_name: str, overwrite: bool = False) -> dict[str
     }
 
 
+@_tool()
 def copy_sample(path: str, destination_name: str = "", destination_subdir: str = "", overwrite: bool = False) -> dict[str, Any]:
+    """复制 samples 下的样本到另一个 samples 位置。"""
     source = _resolve_sample_path(path)
     destination = _sample_destination(destination_name or source.name, destination_subdir)
     if source.resolve() == destination.resolve():
@@ -175,7 +185,9 @@ def copy_sample(path: str, destination_name: str = "", destination_subdir: str =
     }
 
 
+@_tool()
 def move_sample(path: str, destination_name: str = "", destination_subdir: str = "", overwrite: bool = False) -> dict[str, Any]:
+    """移动或整理 samples 下的样本。"""
     source = _resolve_sample_path(path)
     destination = _sample_destination(destination_name or source.name, destination_subdir)
     if source.resolve() == destination.resolve():
@@ -199,7 +211,9 @@ def move_sample(path: str, destination_name: str = "", destination_subdir: str =
     }
 
 
+@_tool()
 def quarantine_sample(path: str, overwrite: bool = False) -> dict[str, Any]:
+    """把 samples 下样本移入 samples\\_quarantine。"""
     source = _resolve_sample_path(path)
     relative_parent = source.parent.relative_to(SAMPLES_DIR)
     destination = (SAMPLE_QUARANTINE_DIR / relative_parent / source.name).resolve()
@@ -223,7 +237,13 @@ def quarantine_sample(path: str, overwrite: bool = False) -> dict[str, Any]:
     }
 
 
+@_tool()
 def delete_sample(path: str, dry_run: bool = True) -> dict[str, Any]:
+    """删除 samples 下样本；默认 dry_run=True。
+
+    dry_run=True（默认）只报告将要删除什么，不动任何文件。传 dry_run=False 才真删 ——
+    **文件从磁盘移除，无法从本工具恢复**（仓库外的备份不算）。删除动作写入 mutation audit log。
+    删除前如需保留证据，先用 quarantine_sample 移入 samples/_quarantine。"""
     source = _resolve_sample_path(path)
     if is_relative_to(source, SAMPLE_QUARANTINE_DIR.resolve()):
         target_class = "quarantine_sample"

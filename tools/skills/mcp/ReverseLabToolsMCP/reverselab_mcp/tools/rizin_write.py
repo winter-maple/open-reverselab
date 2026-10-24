@@ -11,6 +11,7 @@ from ..paths import check_tool, resolve_file, resolve_patch_output
 from ..runner import run
 from ..utils import slug
 from .triage import hashes
+from ..registry import _tool
 
 
 def _case_output(source: Path, case_name: str, suffix: str = "") -> Path:
@@ -61,6 +62,7 @@ def _run_rizin_write(path: Path, offset: int, command: str, timeout: int) -> dic
     }
 
 
+@_tool()
 def rizin_write_bytes(
     path: str,
     offset: int,
@@ -70,6 +72,7 @@ def rizin_write_bytes(
     overwrite: bool = False,
     timeout: int = 30,
 ) -> dict[str, Any]:
+    """使用 Rizin raw write 在 patches 副本上写入十六进制字节。"""
     source = resolve_file(path)
     compact = _normalize_hex_bytes(new_bytes_hex)
     destination = _copy_to_output(source, output_path, case_name or f"{source.stem}_rizin_wx_{offset:x}", overwrite)
@@ -102,6 +105,7 @@ def rizin_write_bytes(
     }
 
 
+@_tool()
 def rizin_assemble_bytes(
     assembly: str,
     arch: str = "x86",
@@ -109,6 +113,7 @@ def rizin_assemble_bytes(
     cpu: str = "",
     syntax: str = "",
 ) -> dict[str, Any]:
+    """调用 rz-asm 把汇编文本转成机器码。"""
     check_tool(RZ_ASM_EXE, "rz-asm")
     if not assembly.strip():
         raise ToolError("assembly is required")
@@ -138,6 +143,7 @@ def rizin_assemble_bytes(
     }
 
 
+@_tool()
 def rizin_assemble_patch(
     path: str,
     offset: int,
@@ -151,6 +157,7 @@ def rizin_assemble_patch(
     overwrite: bool = False,
     timeout: int = 30,
 ) -> dict[str, Any]:
+    """先用 rz-asm 汇编，再对 patches 副本做 patch。"""
     assembled = rizin_assemble_bytes(assembly=assembly, arch=arch, bits=bits, cpu=cpu, syntax=syntax)
     result = rizin_write_bytes(
         path=path,
