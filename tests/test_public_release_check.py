@@ -323,3 +323,87 @@ def test_published_noreply_email_is_not_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(public_release_check, "ROOT", repo)
 
     assert public_release_check._published_personal_emails() == []
+
+
+# ── 私有 case 名门禁：cases/ 子目录名（完整 + 去日期前缀裸形式）不得进被跟踪文件 ──
+
+
+def _case_manifest_repo(tmp_path, manifest_entries: list[dict] | None):
+    """搭一个带本机 junctions_manifest.json 与被跟踪探针文件的假 ROOT。"""
+    root = tmp_path / "root"
+    (root / "scripts" / "misc").mkdir(parents=True)
+    if manifest_entries is not None:
+        (root / "scripts" / "misc" / "junctions_manifest.json").write_text(
+            json.dumps(manifest_entries, ensure_ascii=False), encoding="utf-8"
+        )
+    (root / "notes").mkdir()
+    probe = root / "notes" / "probe.md"
+    return root, probe
+
+
+def test_case_name_guard_fails_on_full_child_name(tmp_path, monkeypatch):
+    """(a) 假本机清单 + 被跟踪文件携带完整 case 子目录名 → 必须报。"""
+    child = "2026-99-01-private-smoke-case-name"
+    root, probe = _case_manifest_repo(
+        tmp_path,
+        [{"link": f"cases/{child}", "base": "data", "target_rel": f"cases/{child}"}],
+    )
+    probe.write_text(f"see cases/{child}/scripts for details\n", encoding="utf-8")
+    monkeypatch.setattr(public_release_check, "ROOT", root)
+
+    failures = public_release_check.private_case_name_failures([probe])
+
+    assert failures, "full case child name must be reported"
+    assert any(child in f and "private case name" in f for f in failures), failures
+
+
+def test_case_name_guard_skips_when_manifest_absent(tmp_path, monkeypatch):
+    """(b) 本机清单不存在 → 静默跳过，门禁保持可移植（仅字面量仍生效）。"""
+    root, probe = _case_manifest_repo(tmp_path, None)
+    probe.write_text("see cases/2026-11-11-totally-private-case/scripts\n", encoding="utf-8")
+    monkeypatch.setattr(public_release_check, "ROOT", root)
+
+    assert public_release_check.private_case_name_failures([probe]) == []
+
+
+def test_case_name_guard_detects_date_stripped_token(tmp_path, monkeypatch):
+    """(c) 清单存带日期前缀的 私有 case、tracked 文件存裸形式 → 必须报。
+
+    这正是 .gitignore:234 当初漏掉的回归形态；裸形式单词条（attach 类）不得误报。
+    """
+    child = "2026-07-12-private-sample-like-case"
+    root, probe = _case_manifest_repo(
+        tmp_path,
+        [{"link": f"cases/{child}", "base": "data", "target_rel": f"cases/{child}"}],
+    )
+    probe.write_text("ignoring private-sample-like-case/ locally\n", encoding="utf-8")
+    monkeypatch.setattr(public_release_check, "ROOT", root)
+
+    failures = public_release_check.private_case_name_failures([probe])
+    assert any("private-sample-like-case" in f for f in failures), failures
+
+    # 去日期前缀后只剩单个通用词的 case（如 2026-08-07-review）不参与裸形式匹配
+    root2, probe2 = _case_manifest_repo(
+        tmp_path / "sub",
+        [{"link": "cases/2026-08-07-review", "base": "data", "target_rel": "cases/2026-08-07-review"}],
+    )
+    probe2.write_text("review handlers are documented here\n", encoding="utf-8")
+    monkeypatch.setattr(public_release_check, "ROOT", root2)
+    assert public_release_check.private_case_name_failures([probe2]) == []
+
+
+def test_case_name_guard_literals_fire_without_manifest(tmp_path, monkeypatch):
+    """两个已知泄露字面量无论清单是否存在都必须拦截。token 拆段书写。"""
+    root, probe = _case_manifest_repo(tmp_path, None)
+    first, second = public_release_check.FORBIDDEN_CASE_LITERALS
+    probe.write_text(
+        f"scripts/ctf-website/{'redacted-case-2'}/\n"
+        f"projects/android/{'redacted-case-1'}/\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(public_release_check, "ROOT", root)
+
+    failures = public_release_check.private_case_name_failures([probe])
+    joined = "\n".join(failures)
+    assert first in joined
+    assert second in joined
