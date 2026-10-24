@@ -146,6 +146,11 @@ tools/android/baksmali/*.jar
 # 排除，需要时运行 tools\scan-re-tools.ps1 就地重生成。
 tools/TOOL-INVENTORY.md
 tools/re-tools.json
+# junctions_manifest.json 由 setup_junctions.py --write-manifest 在本机生成：完整清单里
+# 的 data 条目索引全部私有 case/export 目录名，不能入库。仓库只跟踪工具骨架
+# junctions_manifest.tools.json；public_release_check.py 拦截任何带 data 条目的
+# 被跟踪 scripts/*.json。
+scripts/misc/junctions_manifest.json
 
 # Local reverse-engineering workspace (never publish — lab artifacts)
 work/
