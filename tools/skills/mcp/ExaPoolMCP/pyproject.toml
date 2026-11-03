@@ -1,0 +1,13 @@
+[project]
+name = "exa-pool-mcp"
+version = "0.1.0"
+description = "Multi-key Exa search proxy exposed as an MCP server"
+license = "GPL-3.0-only"
+requires-python = ">=3.10"
+dependencies = [
+  "mcp>=1.2.0,<2",
+  "httpx>=0.27.0,<1",
+]
+
+[tool.uv]
+package = false

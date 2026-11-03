@@ -282,6 +282,22 @@ Python 脚本应具备：
 
 ## 工具使用偏好
 
+### MCP 服务器分工（硬要求）
+
+本机同时挂载 `rea`（通用分析引擎）与 `reverse_lab_tools`（仓库自建实验台）。两者在
+Android ADB、Frida、PE 初筛、Ghidra/rizin、Electron 上能力重叠，按以下规则选型；
+完整对照表见 `tools/skills/mcp/README.md`：
+
+- 深挖二进制、xref/调用图追踪、跨版本/跨构建对比、单函数伪代码 → `rea`。
+- 样本入库/哈希/隔离、副本 patch、Procmon、IOC/YARA/Sigma、CTF 工作流、KB 查询、
+  Android recipe、MuMu 操作 → `reverse_lab_tools`。
+- Ghidra：交互式逐函数分析用 `rea`；可重复批处理与 JSON 摘要用
+  `ghidra_headless_analyze` + `ghidra_summary_*`。
+- 同名工具（如 `inspect_go_binary`）默认用 `reverse_lab_tools`。
+- **同一设备/目标同一时间只允许一边驱动**：不要同时执行 ADB 命令或建立 Frida 会话。
+- `rea` 是宿主机级依赖，不在仓库 `.mcp.json` 中；缺失时用 `reverse_lab_tools`
+  独立完成，不阻塞流程。
+
 ### Ghidra
 
 优先用于：
