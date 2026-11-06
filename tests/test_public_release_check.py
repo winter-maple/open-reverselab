@@ -303,6 +303,32 @@ def test_unpushed_commits_ignores_published_history(tmp_path, monkeypatch):
     assert found == [], found
 
 
+
+def test_unpushed_commits_skips_github_web_flow_committer(tmp_path, monkeypatch):
+    """GitHub 合并外部 PR 时 committer 为 noreply@github.com，不应因 PR 作者个人邮箱阻断 (#22)。"""
+    repo = tmp_path / "r"
+    _init_repo(repo)
+    (repo / "pr.txt").write_text("pr", encoding="utf-8")
+    _git(repo, "add", "-A")
+    env = {
+        **dict(public_release_check.os.environ),
+        "GIT_AUTHOR_NAME": "External Contributor",
+        "GIT_AUTHOR_EMAIL": "contributor@gmail.com",
+        "GIT_COMMITTER_NAME": "GitHub",
+        "GIT_COMMITTER_EMAIL": "noreply@github.com",
+    }
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "commit", "-q", "-m", "Merge PR"],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr
+    monkeypatch.setattr(public_release_check, "ROOT", repo)
+    assert public_release_check._unpushed_commits() == []
+
 def test_published_personal_emails_are_reported(tmp_path, monkeypatch):
     repo = tmp_path / "r"
     _init_repo(repo)
