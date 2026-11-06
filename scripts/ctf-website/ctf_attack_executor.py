@@ -74,7 +74,24 @@ def display_path(path: Path) -> str:
         return str(path.resolve())
 
 
-def request_url(url: str, *, timeout: float = 8.0, headers: dict[str, str] | None = None, max_body: int = 256 * 1024) -> dict[str, Any]:
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def http_error_301(self, req, fp, code, msg, headers):
+        return fp
+
+    http_error_302 = http_error_301
+    http_error_303 = http_error_301
+    http_error_307 = http_error_301
+    http_error_308 = http_error_301
+
+
+def request_url(
+    url: str,
+    *,
+    timeout: float = 8.0,
+    headers: dict[str, str] | None = None,
+    max_body: int = 256 * 1024,
+    follow_redirects: bool = True,
+) -> dict[str, Any]:
     req_headers = {"User-Agent": DEFAULT_USER_AGENT, "Accept": "text/html,application/json,*/*"}
     if headers:
         req_headers.update(headers)
@@ -82,12 +99,20 @@ def request_url(url: str, *, timeout: float = 8.0, headers: dict[str, str] | Non
     started = time.time()
     ctx = ssl.create_default_context()
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        if follow_redirects:
+            cm = urllib.request.urlopen(req, timeout=timeout, context=ctx)
+        else:
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPSHandler(context=ctx), _NoRedirectHandler()
+            )
+            cm = opener.open(req, timeout=timeout)
+        with cm as resp:
             body = resp.read(max_body)
+            status = getattr(resp, "status", getattr(resp, "code", 200))
             return {
                 "url": url,
                 "final_url": resp.geturl(),
-                "status": resp.status,
+                "status": status,
                 "elapsed_ms": round((time.time() - started) * 1000, 2),
                 "headers": dict(resp.headers.items()),
                 "body_text": body.decode("utf-8", errors="replace"),
@@ -309,7 +334,7 @@ def probe_open_redirect(manifest: dict[str, Any], manifest_path: Path, *, redire
     for url, key in candidates[:limit]:
         for payload in payloads:
             probe_url = append_query(url, {key: payload})
-            resp = request_url(probe_url, max_body=8192)
+            resp = request_url(probe_url, max_body=8192, follow_redirects=False)
             location = ""
             for header, value in (resp.get("headers") or {}).items():
                 if header.lower() == "location":

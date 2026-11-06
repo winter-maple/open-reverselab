@@ -17,9 +17,9 @@ from typing import Any, Dict, List, Optional, Tuple
 BUILDINFO_MAGIC = b"\xff Go buildinf:"
 PCLNTAB_MAGICS = {
     b"\xf1\xff\xff\xff": "go1.20+",
-    b"\xf0\xff\xff\xff": "go1.18",
-    b"\xfa\xff\xff\xff": "go1.16",
-    b"\xfb\xff\xff\xff": "go1.2",
+    b"\xf0\xff\xff\xff": "go1.18-1.19",
+    b"\xfa\xff\xff\xff": "go1.16-1.17",
+    b"\xfb\xff\xff\xff": "go1.2-1.15",
 }
 MODULE_START = bytes.fromhex("3077af0c9274080241e1c107e6d618e6")
 MODULE_END = bytes.fromhex("f932433186182072008242104116d8f2")
@@ -171,48 +171,147 @@ def parse_pclntab_functions(data: bytes) -> Tuple[List[str], Optional[Dict[str, 
             if ptr_size not in (4, 8) or min_lc not in (1, 2, 4):
                 continue
 
-            fmt = "<QQQQQQQQ" if ptr_size == 8 else "<IIIIIIII"
-            try:
-                (
-                    nfunc,
-                    nfiles,
-                    text_start,
-                    funcname_offset,
-                    cu_offset,
-                    filetab_offset,
-                    pctab_offset,
-                    pcln_offset,
-                ) = struct.unpack_from(fmt, data, pos + 8)
-            except Exception:
-                continue
+            if ver_tag in ("go1.18", "go1.18-1.19", "go1.20+"):
+                fmt = "<QQQQQQQQ" if ptr_size == 8 else "<IIIIIIII"
+                try:
+                    (
+                        nfunc,
+                        nfiles,
+                        text_start,
+                        funcname_offset,
+                        cu_offset,
+                        filetab_offset,
+                        pctab_offset,
+                        pcln_offset,
+                    ) = struct.unpack_from(fmt, data, pos + 8)
+                except Exception:
+                    continue
 
-            # Sanity checks
-            if nfunc == 0 or nfunc > 500000 or funcname_offset == 0:
-                continue
+                # Sanity checks
+                if nfunc == 0 or nfunc > 500000 or funcname_offset == 0:
+                    continue
 
-            # Determine funcnametab bounds
-            tab_start = pos + funcname_offset
-            tab_end = pos + cu_offset if cu_offset > funcname_offset else tab_start + 65536
-            if tab_start >= len(data):
-                continue
-            tab_end = min(tab_end, len(data))
+                # Determine funcnametab bounds
+                tab_start = pos + funcname_offset
+                candidates = [
+                    off
+                    for off in (cu_offset, filetab_offset, pctab_offset, pcln_offset)
+                    if off > funcname_offset
+                ]
+                tab_end = pos + min(candidates) if candidates else tab_start + 65536
+                if tab_start >= len(data):
+                    continue
+                tab_end = min(tab_end, len(data))
 
-            names_block = data[tab_start:tab_end]
-            raw_names = [
-                s.decode("utf-8", errors="ignore")
-                for s in names_block.split(b"\x00")
-                if s and len(s) > 1 and b"\n" not in s
-            ]
+                names_block = data[tab_start:tab_end]
+                raw_names = [
+                    s.decode("utf-8", errors="ignore")
+                    for s in names_block.split(b"\x00")
+                    if s and len(s) > 1 and b"\n" not in s
+                ]
 
-            if raw_names:
-                meta = {
-                    "pclntab_offset": pos,
-                    "pclntab_version": ver_tag,
-                    "ptr_size": ptr_size,
-                    "nfunc_declared": nfunc,
-                    "nfiles": nfiles,
-                }
-                return raw_names, meta
+                if raw_names:
+                    meta = {
+                        "pclntab_offset": pos,
+                        "pclntab_version": ver_tag,
+                        "ptr_size": ptr_size,
+                        "nfunc_declared": nfunc,
+                        "nfiles": nfiles,
+                    }
+                    return raw_names, meta
+
+            elif ver_tag in ("go1.16", "go1.16-1.17"):
+                fmt = "<QQQQQQQ" if ptr_size == 8 else "<IIIIIII"
+                try:
+                    (
+                        nfunc,
+                        nfiles,
+                        funcname_offset,
+                        cu_offset,
+                        filetab_offset,
+                        pctab_offset,
+                        pcln_offset,
+                    ) = struct.unpack_from(fmt, data, pos + 8)
+                except Exception:
+                    continue
+
+                # Sanity checks
+                if nfunc == 0 or nfunc > 500000 or funcname_offset == 0:
+                    continue
+
+                # Determine funcnametab bounds
+                tab_start = pos + funcname_offset
+                candidates = [
+                    off
+                    for off in (cu_offset, filetab_offset, pctab_offset, pcln_offset)
+                    if off > funcname_offset
+                ]
+                tab_end = pos + min(candidates) if candidates else tab_start + 65536
+                if tab_start >= len(data):
+                    continue
+                tab_end = min(tab_end, len(data))
+
+                names_block = data[tab_start:tab_end]
+                raw_names = [
+                    s.decode("utf-8", errors="ignore")
+                    for s in names_block.split(b"\x00")
+                    if s and len(s) > 1 and b"\n" not in s
+                ]
+
+                if raw_names:
+                    meta = {
+                        "pclntab_offset": pos,
+                        "pclntab_version": ver_tag,
+                        "ptr_size": ptr_size,
+                        "nfunc_declared": nfunc,
+                        "nfiles": nfiles,
+                    }
+                    return raw_names, meta
+
+            elif ver_tag in ("go1.2", "go1.2-1.15"):
+                try:
+                    nfunc = struct.unpack_from(
+                        "<Q" if ptr_size == 8 else "<I", data, pos + 8
+                    )[0]
+                except Exception:
+                    continue
+
+                if nfunc == 0 or nfunc > 500000:
+                    continue
+
+                functab_start = pos + 8 + ptr_size
+                raw_names = []
+                for i in range(nfunc):
+                    func_off_pos = functab_start + (2 * i + 1) * ptr_size
+                    if func_off_pos + ptr_size > len(data):
+                        break
+                    func_off = struct.unpack_from(
+                        "<Q" if ptr_size == 8 else "<I", data, func_off_pos
+                    )[0]
+                    func_struct_pos = pos + func_off
+                    if func_struct_pos + ptr_size + 4 <= len(data):
+                        name_off = struct.unpack_from(
+                            "<i", data, func_struct_pos + ptr_size
+                        )[0]
+                        name_pos = pos + name_off
+                        if 0 <= name_pos < len(data):
+                            end_name = data.find(b"\x00", name_pos)
+                            if end_name != -1 and 1 < (end_name - name_pos) < 1024:
+                                s = data[name_pos:end_name].decode(
+                                    "utf-8", errors="ignore"
+                                )
+                                if s and "\n" not in s:
+                                    raw_names.append(s)
+
+                if raw_names:
+                    meta = {
+                        "pclntab_offset": pos,
+                        "pclntab_version": ver_tag,
+                        "ptr_size": ptr_size,
+                        "nfunc_declared": nfunc,
+                        "nfiles": 0,
+                    }
+                    return raw_names, meta
 
     return [], None
 

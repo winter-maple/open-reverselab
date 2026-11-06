@@ -124,7 +124,10 @@ def run(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
                     os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
                 except OSError:
                     proc.kill()
-            proc.communicate()
+            try:
+                proc.communicate(timeout=3)
+            except Exception:
+                pass
         raise
     finally:
         _close_job(job)

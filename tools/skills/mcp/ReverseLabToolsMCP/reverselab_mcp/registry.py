@@ -185,6 +185,7 @@ class _Registration(NamedTuple):
 
 
 # 装饰时只记录；FastMCP 实例化在 build_mcp()（延迟到 server 入口）。
+_ALL_TOOL_NAMES: list[str] = []
 _REGISTRATIONS: list[_Registration] = []
 
 
@@ -212,6 +213,8 @@ def _tool(
 
     def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
         tool_name = name or func.__name__
+        if not tool_name.startswith("_"):
+            _ALL_TOOL_NAMES.append(tool_name)
         if not _is_tool_in_profile(tool_name, _ACTIVE_PROFILE):
             return func
         _REGISTRATIONS.append(_Registration(tool_name, func, audit))
@@ -219,6 +222,33 @@ def _tool(
 
     return decorate
 
+
+def profile_summary() -> dict[str, Any]:
+    """汇总各 profile 包含的工具数与明细，供 --list-profiles 与配置脚本消费。"""
+    from .config import PACKAGE_ROOT
+    from .effects import registered_tool_defs
+
+    all_tools = (
+        list(dict.fromkeys(_ALL_TOOL_NAMES))
+        if len(_ALL_TOOL_NAMES) >= 100
+        else [t for t, _m, _f, _n in registered_tool_defs(PACKAGE_ROOT / "reverselab_mcp" / "tools")]
+    )
+    profiles = ("core", "pe", "android", "ctf", "all")
+    total = len(all_tools)
+    summary: dict[str, Any] = {
+        "active_profile": _ACTIVE_PROFILE,
+        "active_tool_count": len(_REGISTRATIONS) or len([t for t in all_tools if _is_tool_in_profile(t, _ACTIVE_PROFILE)]),
+        "total_tool_count": total,
+        "profiles": {},
+    }
+    for p in profiles:
+        matched = [t for t in all_tools if _is_tool_in_profile(t, p)]
+        summary["profiles"][p] = {
+            "tool_count": len(matched),
+            "reduction_pct": round((1 - len(matched) / max(1, total)) * 100, 1),
+            "tools": matched,
+        }
+    return summary
 
 def _safe_wrapper(reg: _Registration) -> Callable[..., Any]:
     """把裸实现包成注册进 FastMCP 的函数：_safe_call 语义 + 实现的签名契约。"""
@@ -305,7 +335,7 @@ def _audit_tool_call(
         artifacts = {
             key: value
             for key, value in response.items()
-            if key.endswith("_path") or key in {"path", "output_path", "report_path", "note_path", "manifest_path"}
+            if (key.endswith("_path") or key in {"path", "output_path", "report_path", "note_path", "manifest_path"})
             and isinstance(value, str)
         }
         append_audit(

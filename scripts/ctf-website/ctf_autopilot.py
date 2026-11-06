@@ -156,6 +156,7 @@ def collect_http_baseline(manifest: dict[str, Any], manifest_path: Path) -> dict
             "artifact": display_path(body_path) if body_path.exists() else "",
         },
     )
+    save_manifest(manifest_path, manifest)
     return {
         "status": "executed",
         "handler": "collect_http_baseline",
@@ -193,6 +194,7 @@ def create_fingerprint_template(manifest: dict[str, Any], manifest_path: Path) -
             "note": "Fill product/version evidence before running CVE correlation.",
         },
     )
+    save_manifest(manifest_path, manifest)
     return {"status": "executed", "handler": "create_fingerprint_template", "path": str(out_path)}
 
 
@@ -202,6 +204,9 @@ def run_command(cmd: list[str], timeout: int) -> dict[str, Any]:
         cwd=str(ROOT),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
         timeout=timeout,
     )
     return {

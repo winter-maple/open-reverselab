@@ -214,9 +214,10 @@ HOST_PYTHON_EXE = next(
 )
 
 # ── Security: allow-listed roots ──
-ALLOWED_ROOTS = [
-    REVERSE_ROOT,
-]
+_raw_data_root = os.environ.get("REVERSELAB_DATA_ROOT", r"E:\lab-data" if IS_WINDOWS else "").strip()
+DATA_ROOT: Path | None = Path(_raw_data_root).expanduser().resolve() if _raw_data_root else None
+
+ALLOWED_ROOTS = [REVERSE_ROOT] + ([DATA_ROOT] if DATA_ROOT is not None and DATA_ROOT.exists() else [])
 
 GENERATED_ROOTS = [
     REVERSE_ROOT / "exports",

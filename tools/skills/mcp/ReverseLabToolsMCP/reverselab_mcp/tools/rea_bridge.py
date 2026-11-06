@@ -9,11 +9,12 @@ REA-inspired tools for ReverseLab MCP:
 from __future__ import annotations
 
 import importlib.util
+from pathlib import Path
 from typing import Any
 
 from ..config import REVERSE_ROOT
 from ..evidence_ledger import inspect_analysis_view as inspect_analysis_view_impl, list_evidence, record_evidence
-from ..paths import ensure_child_path, resolve_file, resolve_target
+from ..paths import ensure_child_path, ensure_under, resolve_file, resolve_target
 from ..registry import _tool
 
 
@@ -56,7 +57,7 @@ def analyze_electron_app(path: str, extract_to: str = "") -> dict[str, Any]:
     """静态分析 Electron ASAR 包或解包应用目录，提取配置、安全项与 IPC 映射。"""
     resolved = resolve_target(path)
     mod = _get_script_module("scripts/electron/inspect_electron.py", "inspect_electron")
-    extract_dest = extract_to if extract_to else None
+    extract_dest = str(ensure_under(Path(extract_to), [REVERSE_ROOT / "exports"], "extract_to")) if extract_to else None
     res = mod.inspect_electron_app(str(resolved), extract_to=extract_dest)
 
     if res.get("is_electron"):

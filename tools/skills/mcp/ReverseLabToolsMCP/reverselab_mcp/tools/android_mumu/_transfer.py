@@ -45,7 +45,7 @@ def _push_via_mumu_shell(source: Path, remote_path: str, timeout: int = 300) -> 
     quoted_b64 = _sh_quote(remote_b64)
     setup = _su_cmd(f"mkdir -p $(dirname {quoted_path}) && : > {quoted_b64}")
     _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", setup], timeout=timeout, check=True)
-    chunk_size = 2048
+    chunk_size = 32768
     for index in range(0, len(data), chunk_size):
         chunk = data[index:index + chunk_size]
         append = _su_cmd(f"printf %s {_sh_quote(chunk)} >> {quoted_b64}")
@@ -102,9 +102,9 @@ def _archive_remote_dir(remote_dir: str, local_destination: Path, serial: str = 
     remote_archive = f"/sdcard/Download/{archive_name}"
     parent = str(Path(remote_dir).parent).replace("\\", "/")
     leaf = Path(remote_dir).name
-    _shell(f'rm -f "{remote_archive}"', serial=serial, as_root=True, timeout=30)
+    _shell(f"rm -f {_sh_quote(remote_archive)}", serial=serial, as_root=True, timeout=30)
     _shell(
-        f'tar -czf "{remote_archive}" -C "{parent}" "{leaf}"',
+        f"tar -czf {_sh_quote(remote_archive)} -C {_sh_quote(parent)} {_sh_quote(leaf)}",
         serial=serial,
         as_root=True,
         timeout=timeout,
@@ -117,7 +117,7 @@ def _archive_remote_dir(remote_dir: str, local_destination: Path, serial: str = 
             raise
         _pull_via_mumu_shell(remote_archive, local_destination, timeout=timeout)
     finally:
-        _shell(f'rm -f "{remote_archive}"', serial=serial, as_root=True, timeout=30)
+        _shell(f"rm -f {_sh_quote(remote_archive)}", serial=serial, as_root=True, timeout=30)
     return {
         "remote_dir": remote_dir,
         "remote_archive": remote_archive,
@@ -235,6 +235,7 @@ def android_pull_file(remote_path: str, serial: str = "", output_path: str = "")
     if output_path.strip():
         destination = Path(output_path).expanduser().resolve()
         ensure_under(destination, [ANDROID_EXPORTS_DIR], "android pull output")
+        destination.parent.mkdir(parents=True, exist_ok=True)
     else:
         destination = _android_output_path("", f"pull-{slug(Path(remote_path).name or 'artifact')}", Path(remote_path).suffix or ".bin")
     try:

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from ..audit import append_audit, audit_log_path
-from ..config import ALLOWED_ROOTS, SAMPLES_DIR, SAMPLE_QUARANTINE_DIR
+from ..config import ALLOWED_ROOTS, DATA_ROOT, SAMPLES_DIR, SAMPLE_QUARANTINE_DIR
 from ..errors import ToolError
 from ..paths import ensure_under, is_relative_to
 from ..utils import slug
@@ -97,6 +97,20 @@ def import_sample(
     }
 
 
+def _relative_to_samples(target: Path) -> Path:
+    for candidate in (SAMPLES_DIR, SAMPLES_DIR.resolve()):
+        try:
+            return target.relative_to(candidate)
+        except ValueError:
+            pass
+    if DATA_ROOT is not None and DATA_ROOT.exists():
+        try:
+            return target.resolve().relative_to((DATA_ROOT / "samples").resolve())
+        except ValueError:
+            pass
+    raise ToolError(f"sample path is outside samples directory: {target}")
+
+
 @_tool()
 def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     """列出 samples 下样本，可按子目录过滤。"""
@@ -110,17 +124,18 @@ def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     for path in sorted(base.rglob("*"), key=lambda item: item.stat().st_mtime if item.exists() else 0, reverse=True):
         if len(items) >= max(0, limit):
             break
-        if path.is_dir():
+        if path.is_dir() or ".git" in path.parts:
             continue
         stat = path.stat()
+        rel_path = _relative_to_samples(path)
         items.append(
             {
                 "path": str(path),
-                "relative_path": str(path.relative_to(SAMPLES_DIR)),
+                "relative_path": str(rel_path),
                 "name": path.name,
                 "size": stat.st_size,
                 "mtime": stat.st_mtime,
-                "sha256": hashes(path)["sha256"],
+                "sha256": hashes(path)["sha256"] if stat.st_size <= 32 * 1024 * 1024 else "",
             }
         )
     return {
@@ -215,7 +230,9 @@ def move_sample(path: str, destination_name: str = "", destination_subdir: str =
 def quarantine_sample(path: str, overwrite: bool = False) -> dict[str, Any]:
     """把 samples 下样本移入 samples\\_quarantine。"""
     source = _resolve_sample_path(path)
-    relative_parent = source.parent.relative_to(SAMPLES_DIR)
+    if is_relative_to(source, SAMPLE_QUARANTINE_DIR.resolve()):
+        raise ToolError("sample is already in quarantine")
+    relative_parent = _relative_to_samples(source.parent)
     destination = (SAMPLE_QUARANTINE_DIR / relative_parent / source.name).resolve()
     ensure_under(destination, [SAMPLES_DIR], "quarantine path")
     _copy_or_move(source, destination, overwrite=overwrite, move=True)

@@ -63,7 +63,9 @@ KB_INDEX = os.path.join(TECHNIQUES_DIR, "kb-index.json")
 SCORE_SIGNAL = 10
 SCORE_ID = 5
 SCORE_FILE = 3
-
+SCORE_TOKEN_SIGNAL = 3
+SCORE_TOKEN_ID = 2
+SCORE_TOKEN_FILE = 1
 # 低于这个长度视为无效信号：否则 query in signal 恒真，"" 会命中全库
 MIN_QUERY_LEN = 2
 TOP_DEFAULT = 10
@@ -75,7 +77,8 @@ TOP_MAX = 50
 MIN_REVERSE_SUBSTRING_LEN = 5
 
 _WORD_RE = re.compile(r"[a-z0-9_]+")
-
+_QUERY_TOKEN_RE = re.compile(r"[a-z0-9_.\-:\u4e00-\u9fff]+")
+_KB_INDEX_CACHE: dict[str, tuple[int, int, list]] = {}
 EXIT_OK = 0
 EXIT_NO_MATCH = 1
 EXIT_USAGE = 2
@@ -155,16 +158,15 @@ def index_path(board: str = DEFAULT_BOARD) -> str:
 
 
 def load_index(board: str = DEFAULT_BOARD):
-    """读取指定 board 的索引条目。
-
-    Raises:
-        ValueError: board 名称未知。
-        IndexUnavailable: 索引文件缺失、不可读或 JSON 结构损坏。
-    """
+    """读取指定 board 的索引条目（带 mtime/size 缓存）。"""
     path = index_path(board)
     if not os.path.exists(path):
         raise IndexUnavailable(f"kb-index.json not found at {path}")
     try:
+        st = os.stat(path)
+        cached = _KB_INDEX_CACHE.get(path)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as exc:
@@ -172,8 +174,8 @@ def load_index(board: str = DEFAULT_BOARD):
     entries = data.get("entries", [])
     if not isinstance(entries, list):
         raise IndexUnavailable(f"malformed kb-index.json at {path}: 'entries' is not a list")
+    _KB_INDEX_CACHE[path] = (st.st_mtime_ns, st.st_size, entries)
     return entries
-
 
 def _signal_matches(query_lower: str, sig_lower: str) -> bool:
     """信号与查询的匹配规则（CLI 与 MCP 必须一致）。
@@ -196,10 +198,7 @@ def _signal_matches(query_lower: str, sig_lower: str) -> bool:
 
 
 def _score_entry(query_lower: str, entry: dict) -> int:
-    """按 id / signals / files 打分。
-
-    空字符串 signal 或 file 一律跳过（'' in query 恒真，会把全库拉进来）。
-    """
+    """按 id / signals / files 打分，多词查询未直接命中整串时回退到分词交集打分。"""
     score = 0
     entry_id = entry.get("id", "")
     if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
@@ -212,8 +211,26 @@ def _score_entry(query_lower: str, entry: dict) -> int:
     for rel in entry.get("files") or []:
         if isinstance(rel, str) and rel and query_lower in rel.lower():
             score += SCORE_FILE
-    return score
 
+    if score == 0 and " " in query_lower:
+        tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if len(t) >= MIN_QUERY_LEN]
+        if len(tokens) >= 2:
+            for tok in dict.fromkeys(tokens):
+                if isinstance(entry_id, str) and entry_id:
+                    id_low = entry_id.lower()
+                    if tok in _WORD_RE.findall(id_low) or (len(tok) >= MIN_REVERSE_SUBSTRING_LEN and tok in id_low):
+                        score += SCORE_TOKEN_ID
+                if any(
+                    isinstance(sig, str) and sig and _signal_matches(tok, sig.lower())
+                    for sig in (entry.get("signals") or [])
+                ):
+                    score += SCORE_TOKEN_SIGNAL
+                if len(tok) >= MIN_REVERSE_SUBSTRING_LEN and any(
+                    isinstance(rel, str) and rel and tok in rel.lower()
+                    for rel in (entry.get("files") or [])
+                ):
+                    score += SCORE_TOKEN_FILE
+    return score
 
 def search_scored(query: str, entries, board: str = DEFAULT_BOARD):
     """返回 [{"score", "priority", "entry", "board"}]，按 (score, priority) 降序。

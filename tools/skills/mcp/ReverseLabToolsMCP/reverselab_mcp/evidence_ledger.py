@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -57,7 +58,7 @@ def record_evidence(
         "data": data,
     }
 
-    temp_path = ensure_child_path(EVIDENCE_DIR, f"{safe_id}.tmp.{os.getpid()}", label="evidence_temp")
+    temp_path = ensure_child_path(EVIDENCE_DIR, f"{safe_id}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}", label="evidence_temp")
     temp_path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     temp_path.replace(file_path)
 

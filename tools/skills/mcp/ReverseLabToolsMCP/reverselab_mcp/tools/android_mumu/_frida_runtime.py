@@ -332,12 +332,14 @@ def android_frida_ensure_server(
 
     def worker() -> None:
         try:
-            job["result"] = _android_frida_ensure_server_blocking(target, version, arch, force=force)
-            job["status"] = "finished"
+            res = _android_frida_ensure_server_blocking(target, version, arch, force=force)
+            with _INSTALL_JOBS_LOCK:
+                job["result"] = res
+                job["status"] = "finished"
         except Exception as exc:  # noqa: BLE001 - 失败原因要回传给轮询方
-            job["error"] = str(exc)
-            job["status"] = "failed"
-
+            with _INSTALL_JOBS_LOCK:
+                job["error"] = str(exc)
+                job["status"] = "failed"
     threading.Thread(target=worker, name=f"frida-install-{job_id}", daemon=True).start()
 
     deadline = time.time() + max(0, wait_seconds)
@@ -468,6 +470,7 @@ target = {json.dumps(target, ensure_ascii=False)}
 source = {json.dumps(combined_source, ensure_ascii=False)}
 mode = {json.dumps(normalized_mode, ensure_ascii=False)}
 duration = {duration}
+destination = Path({json.dumps(str(destination), ensure_ascii=False)})
 try:
     import frida_tools
     _BRIDGE_DIR = Path(frida_tools.__file__).parent / "bridges"

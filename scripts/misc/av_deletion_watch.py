@@ -149,19 +149,31 @@ def snapshot(
     return manifest
 
 
+_PAYLOAD_CACHE: tuple[tuple[Path, int, int], dict] | None = None
+
+
 def _load_payload() -> dict:
     """Read and parse the manifest once.
 
     The manifest is ~74 MB of JSON; `--check` needs `files`, `groups` and
     `group_counts` from it. Parsing it three times cost several seconds.
     """
+    global _PAYLOAD_CACHE
     if not MANIFEST.exists():
+        _PAYLOAD_CACHE = None
         return {}
     try:
+        st = MANIFEST.stat()
+        cache_key = (MANIFEST, st.st_mtime_ns, st.st_size)
+        if _PAYLOAD_CACHE is not None and _PAYLOAD_CACHE[0] == cache_key:
+            return _PAYLOAD_CACHE[1]
         data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        res = data if isinstance(data, dict) else {}
+        _PAYLOAD_CACHE = (cache_key, res)
+        return res
     except (OSError, json.JSONDecodeError):
+        _PAYLOAD_CACHE = None
         return {}
-    return data if isinstance(data, dict) else {}
 
 
 def load_manifest() -> dict[str, dict[str, int]] | None:
@@ -210,6 +222,7 @@ def save_manifest(
     groups: list[str] | None = None,
     group_counts: dict[str, int] | None = None,
 ) -> None:
+    global _PAYLOAD_CACHE
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema": 3,
@@ -224,6 +237,7 @@ def save_manifest(
         json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
+    _PAYLOAD_CACHE = None
 
 
 def group_of(path: str, groups: set[str] | list[str]) -> str:

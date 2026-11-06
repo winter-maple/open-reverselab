@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .config import ALLOWED_ROOTS, GENERATED_ROOTS, GHIDRA_EXPORTS_DIR, PATCHES_DIR
+from .config import ALLOWED_ROOTS, DATA_ROOT, GENERATED_ROOTS, GHIDRA_EXPORTS_DIR, PATCHES_DIR, REVERSE_ROOT
 from .errors import ToolError
 
 
@@ -11,7 +11,20 @@ def is_relative_to(path: Path, root: Path) -> bool:
         path.relative_to(root)
         return True
     except ValueError:
-        return False
+        pass
+    if DATA_ROOT is not None and DATA_ROOT.exists():
+        try:
+            rel_to_repo = root.resolve().relative_to(REVERSE_ROOT.resolve())
+            data_equiv = (DATA_ROOT / rel_to_repo).resolve()
+            try:
+                path.relative_to(data_equiv)
+                return True
+            except ValueError:
+                path.resolve().relative_to(data_equiv)
+                return True
+        except ValueError:
+            pass
+    return False
 
 
 def ensure_child_path(root: Path, *parts: str, label: str) -> Path:

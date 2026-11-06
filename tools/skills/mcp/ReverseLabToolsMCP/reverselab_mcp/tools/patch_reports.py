@@ -55,10 +55,18 @@ def generate_patch_report(
     limit: int = 200,
 ) -> dict[str, Any]:
     """从 mutation audit log 生成 Markdown patch report。"""
+    all_audit = read_audit_records()
+    delegated_patch_ids = {
+        record["patch_bytes_operation_id"]
+        for record in all_audit
+        if record.get("patch_bytes_operation_id")
+    }
     records = [
         record
-        for record in read_audit_records()
-        if record.get("action") in PATCH_ACTIONS and _matches_filter(record, source_contains, destination_contains)
+        for record in all_audit
+        if record.get("action") in PATCH_ACTIONS
+        and not (record.get("action") == "patch_bytes" and record.get("operation_id") in delegated_patch_ids)
+        and _matches_filter(record, source_contains, destination_contains)
     ]
     selected = records[-max(0, limit):]
 

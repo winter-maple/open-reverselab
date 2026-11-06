@@ -128,6 +128,9 @@ def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
 SCORE_SIGNAL = 10
 SCORE_ID = 5
 SCORE_FILE = 3
+SCORE_TOKEN_SIGNAL = 3
+SCORE_TOKEN_ID = 2
+SCORE_TOKEN_FILE = 1
 
 # 低于此长度视为无效信号：否则 query in signal 恒真，"" 会命中全库。
 MIN_QUERY_LEN = 2
@@ -137,8 +140,8 @@ MIN_QUERY_LEN = 2
 # MIN_REVERSE_SUBSTRING_LEN 保持一致。
 MIN_REVERSE_SUBSTRING_LEN = 5
 _WORD_RE = re.compile(r"[a-z0-9_]+")
-
-
+_QUERY_TOKEN_RE = re.compile(r"[a-z0-9_.\-:\u4e00-\u9fff]+")
+_KB_INDEX_CACHE: dict[str, tuple[int, int, list[dict[str, Any]]]] = {}
 def _signal_matches(query_lower: str, sig_lower: str) -> bool:
     """信号与查询的匹配规则，必须与 kb_router._signal_matches 一致。"""
     if not sig_lower:
@@ -152,18 +155,50 @@ def _signal_matches(query_lower: str, sig_lower: str) -> bool:
     return query_lower in _WORD_RE.findall(sig_lower)
 
 
-def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
-    """Search a single KB board's index.
+def _score_kb_entry(query_lower: str, entry: dict[str, Any]) -> int:
+    score = 0
+    entry_id = entry.get("id", "")
+    if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
+        score += SCORE_ID
+    for sig in entry.get("signals") or []:
+        if not isinstance(sig, str) or not sig:
+            continue
+        if _signal_matches(query_lower, sig.lower()):
+            score += SCORE_SIGNAL
+    for f in entry.get("files") or []:
+        if isinstance(f, str) and f and query_lower in f.lower():
+            score += SCORE_FILE
 
-    Returns (results, unavailable_reason)。unavailable_reason 非空表示索引本身
-    不可用，调用方必须把它与"信号无命中"区分开 —— 旧实现两者都返回空列表，
-    会把"索引挂了"静默降级成"知识库没覆盖"。
-    """
-    techniques_dir = KB_ROOTS[board]
-    index_path = techniques_dir / "kb-index.json"
+    if score == 0 and " " in query_lower:
+        tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if len(t) >= MIN_QUERY_LEN]
+        if len(tokens) >= 2:
+            for tok in dict.fromkeys(tokens):
+                if isinstance(entry_id, str) and entry_id:
+                    id_low = entry_id.lower()
+                    if tok in _WORD_RE.findall(id_low) or (len(tok) >= MIN_REVERSE_SUBSTRING_LEN and tok in id_low):
+                        score += SCORE_TOKEN_ID
+                if any(
+                    isinstance(sig, str) and sig and _signal_matches(tok, sig.lower())
+                    for sig in (entry.get("signals") or [])
+                ):
+                    score += SCORE_TOKEN_SIGNAL
+                if len(tok) >= MIN_REVERSE_SUBSTRING_LEN and any(
+                    isinstance(f, str) and f and tok in f.lower()
+                    for f in (entry.get("files") or [])
+                ):
+                    score += SCORE_TOKEN_FILE
+    return score
+
+
+def _load_kb_entries_cached(index_path: Path) -> tuple[list[dict[str, Any]], str]:
     if not index_path.exists():
         return [], f"kb-index.json not found at {index_path}"
     try:
+        st = index_path.stat()
+        key = str(index_path)
+        cached = _KB_INDEX_CACHE.get(key)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2], ""
         with open(index_path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as exc:
@@ -172,31 +207,27 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
     entries = data.get("entries", [])
     if not isinstance(entries, list):
         return [], f"malformed kb-index.json at {index_path}"
+    _KB_INDEX_CACHE[str(index_path)] = (st.st_mtime_ns, st.st_size, entries)
+    return entries, ""
+
+
+def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
+    """Search a single KB board's index."""
+    techniques_dir = KB_ROOTS[board]
+    index_path = techniques_dir / "kb-index.json"
+    entries, err = _load_kb_entries_cached(index_path)
+    if err:
+        return [], err
 
     query_lower = query.strip().lower()
     if len(query_lower) < MIN_QUERY_LEN:
         return [], ""
 
-    # 显式标注为 list[dict[str, Any]]：不标注时 pyrefly 会把 dict 的值推断成
-    # str | list[str] | int 的联合类型，下面排序键里的 -r["score"] 就会报
-    # "Unary `-` is not supported on `list[str]`"。
     results: list[dict[str, Any]] = []
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        score = 0
-        entry_id = entry.get("id", "")
-        if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
-            score += SCORE_ID
-        for sig in entry.get("signals") or []:
-            # 空字符串 signal 会让 `sig in query` 恒真，把全库拉进来
-            if not isinstance(sig, str) or not sig:
-                continue
-            if _signal_matches(query_lower, sig.lower()):
-                score += SCORE_SIGNAL
-        for f in entry.get("files") or []:
-            if isinstance(f, str) and f and query_lower in f.lower():
-                score += SCORE_FILE
+        score = _score_kb_entry(query_lower, entry)
         if score > 0:
             results.append({
                 "board": board,
@@ -252,8 +283,23 @@ def kb_router(query: str, board: str = "") -> KbRouterResult:
 @_tool()
 def kb_read_file(technique_path: str, board: str = "") -> dict[str, Any]:
     """读取知识库技术文件内容。自动检测板块或通过 board 参数指定。路径格式如 '02-auth/jwt/01-alg-none.md'（ctf-website）或 '04-crypto/01-game-encryption-patterns.md'（apk-reverse）或 '01-triage/01-aob-signature-scan.md'（pe-reverse）。"""
-    resolved_board = _resolve_board(board)
+    norm = technique_path.replace("\\", "/").strip()
+    if norm.startswith("kb/"):
+        parts = norm.split("/")
+        if len(parts) >= 4 and parts[2] == "techniques":
+            detected_board = _resolve_board(parts[1])
+            if detected_board:
+                board = board or detected_board
+                technique_path = "/".join(parts[3:])
+        elif len(parts) >= 3:
+            detected_board = _resolve_board(parts[1])
+            if detected_board:
+                board = board or detected_board
+                technique_path = "/".join(parts[2:])
+        else:
+            technique_path = "/".join(parts[1:])
 
+    resolved_board = _resolve_board(board)
     # Auto-detect board from path if not specified. ensure_under raises
     # ToolError (a RuntimeError), not ValueError — catching the wrong type here
     # used to abort on the first board and made auto-detection dead code.
@@ -454,6 +500,8 @@ def ctf_autopilot_round(
             cwd=str(REVERSE_ROOT),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             stdin=subprocess.DEVNULL,  # 子进程不能继承 MCP stdio 管道: 交互式工具(sqlmap "Press Enter")会阻塞到超时
             timeout=max(timeout + 30, 60),
         )
@@ -499,9 +547,11 @@ _CTF_TOOL_MAP: dict[str, dict[str, Path]] = {
 
 
 def _split_args(args: str) -> list[str]:
-    """Split a user-supplied command line while preserving quoted URL/request args."""
+    """Split a user-supplied command line while preserving Windows backslashes and escaped quotes."""
     if not args:
         return []
+    if "\\" in args:
+        args = re.sub(r'\\(?!")', r"\\\\", args)
     return shlex.split(args, posix=True)
 
 
@@ -605,6 +655,8 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             stdin=subprocess.DEVNULL,  # 同上: 给 EOF 而不是继承 MCP 管道
             timeout=timeout,
         )

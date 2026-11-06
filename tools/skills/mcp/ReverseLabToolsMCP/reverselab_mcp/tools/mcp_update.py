@@ -12,6 +12,7 @@ from typing import Any
 
 from ..artifact_edges import ARTIFACT_EDGES
 from ..config import REPORTS_DIR, REVERSE_ROOT
+from ..paths import is_relative_to
 from ..registry import _tool
 from ..runner import run
 from ..schemas import ToolGraphResult
@@ -309,7 +310,7 @@ def _report_output_path(output_path: str = "") -> Path:
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     if output_path:
         resolved = Path(output_path).expanduser().resolve()
-        if not str(resolved).lower().startswith(str(REPORTS_DIR.resolve()).lower()):
+        if not is_relative_to(resolved, REPORTS_DIR.resolve()):
             raise ValueError(f"report output must be under {REPORTS_DIR}: {resolved}")
         if resolved.suffix.lower() != ".md":
             raise ValueError(f"report output must use .md suffix: {resolved}")

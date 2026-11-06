@@ -134,7 +134,7 @@ def _summary_focus(summary_path: str, mode: str, limit: int) -> list[dict[str, A
     return [item for item in result.get("suggested_functions", []) if isinstance(item, dict)]
 
 
-def _x64dbg_script(sample_name: str, mode: str, apis: list[str], focus_functions: list[dict[str, Any]]) -> Path:
+def _x64dbg_script(sample_name: str, mode: str, apis: list[str], focus_functions: list[dict[str, Any]], summary_path: str = "") -> Path:
     DEBUG_SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
     path = DEBUG_SCRIPTS_DIR / f"{slug(sample_name)}-{mode}-crypto-unpack-{_stamp()}.txt"
     lines = [
@@ -150,16 +150,42 @@ def _x64dbg_script(sample_name: str, mode: str, apis: list[str], focus_functions
         lines.append(f"bp {api}")
     if focus_functions:
         lines.extend(["", "// Focus function breakpoints (module-relative RVA)"])
-        image_base = None
+        image_base: int | None = None
+        if summary_path.strip():
+            try:
+                _p, sdata = ghidra_summary.load_summary(summary_path)
+                raw_base = sdata.get("program", {}).get("image_base")
+                if raw_base is not None:
+                    image_base = int(str(raw_base).strip().lower().replace("0x", ""), 16)
+            except Exception:
+                image_base = None
+
         for item in focus_functions:
+            if image_base is None:
+                raw_base = item.get("image_base") or (item.get("program", {}).get("image_base") if isinstance(item.get("program"), dict) else None)
+                if raw_base is not None:
+                    try:
+                        image_base = int(str(raw_base).strip().lower().replace("0x", ""), 16)
+                    except (ValueError, TypeError):
+                        pass
+
             entry = str(item.get("entry", "")).replace("0x", "")
-            if len(entry) >= 8:
+            if len(entry) >= 6:
                 try:
                     value = int(entry, 16)
-                    if image_base is None:
-                        image_base = value & 0xFFFFFFFFFFFF0000
-                    rva = value - image_base
-                    lines.append(f"bp mod.main()+0x{rva:X} // {item.get('name', '')} score={item.get('score', '')}")
+                    curr_base = image_base
+                    if curr_base is None:
+                        if value >= 0x140000000:
+                            curr_base = 0x140000000
+                        elif 0x400000 <= value < 0x80000000:
+                            curr_base = 0x400000
+                        else:
+                            curr_base = value & ~0xFFFF
+                        if image_base is None:
+                            image_base = curr_base
+                    rva = value - curr_base
+                    if rva >= 0:
+                        lines.append(f"bp mod.main()+0x{rva:X} // {item.get('name', '')} score={item.get('score', '')}")
                 except ValueError:
                     continue
     lines.extend(
@@ -359,7 +385,7 @@ def make_pe_crypto_unpack_plan(
             string_hits.append(item)
 
     focus_functions = _summary_focus(summary_path, normalized_mode, max(1, focus_limit))
-    x64dbg_path = _x64dbg_script(sample.name, normalized_mode, selected_apis, focus_functions)
+    x64dbg_path = _x64dbg_script(sample.name, normalized_mode, selected_apis, focus_functions, summary_path=summary_path)
     frida_path = _frida_script(sample.name, normalized_mode, selected_apis) if include_frida else None
     destination = _plan_path(sample.name, normalized_mode, output_path)
 
