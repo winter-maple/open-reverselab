@@ -4,6 +4,20 @@ All notable changes to the open-reverseLab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added & Fixed — MCP 加固、Profile 切分与 Desktop Harness 升级
+
+- `feat(mcp)`：新增 `--list-profiles` 与 `scripts/misc/switch_mcp_profile.py`，支持按任务面切换 `core`（35）/ `ctf`（44）/ `android`（66）/ `pe`（75）/ `all`（115）工具集，最高裁剪 69.6% 上下文开销
+- `fix(mcp)`：集中修复 15 项路径边界、并发与工具链执行隐患（配套 `tests/test_bugfix_regressions.py` 19 项回归单测）：
+  - `paths.is_relative_to` 与 `sample_crud` 兼容 NTFS Junction（`REVERSELAB_DATA_ROOT`）及非 Windows 空配置，消除外部数据目录越界误判
+  - `workspace_crud` 拒绝删除 `ARTIFACT_ROOTS` 根自身并保护核心脚本目录免受写/删覆盖
+  - `android_mumu` 修复 MuMu shell fallback 的 `as_root` 反转、Frida 子脚本 `destination` 缺失、`_INSTALL_JOBS` 写锁竞争及远端传输引号转义（分块提升至 32 KB）
+  - `runner.run` 超时 kill 后追加有界 `communicate(timeout=3)` 防管道死锁；`audit.append_audit` 加互斥锁；`evidence_ledger` 临时文件补充随机后缀防并发碰撞
+  - `mutations.search_pattern` 改为正则字节搜索（支持重叠命中与 `??` 通配）；`kb_router` 增加索引缓存与多词分词打分（CLI 与 MCP 双端对齐）；`web_ctf._split_args` 兼顾 Windows 反斜杠与转义双引号；`triage_pe` 线程池并发提速；`go_inspect.py` 补齐 Go 1.2–1.20+ `pclntab` 解析；`inspect_electron.py` 改为按需流式读取 ASAR 并拦截目录穿越
+- `feat(desktop)`：Tauri 后端与 Harness 状态机升级：
+  - `src-tauri/src/{lib.rs,mcp.rs}`：抽出 `Arc<Mutex<mcp::Shared>>` 免阻塞读取连接状态，增加 `connect_lock` 双重检查锁串行化按需建连，`mcp_disconnect` 异步化，识别带 `error_detail` 的错误信封并在写失败时清理 `pending`
+  - `harnessGraph.ts` / `HarnessContext.tsx`：接入 `AbortSignal` 支持随时中止执行，按样本类型（PE / APK·DEX / Electron ASAR / Go）分派静态初筛与字节码特征搜索，会话维度隔离保存 `steps` 与 `deliverables`
+  - `llmService.ts` / `SettingsModal.tsx`：支持本地免密模型网关（`127.0.0.1` / `localhost`）与 `/v1/models` 动态拉取，隔离弹窗草稿态避免未保存写入 `localStorage`；`vite.config.ts` 配置 Rolldown vendor 分包消除超大 chunk 告警
+
 ### Changed — android_mumu 拆包
 
 - `refactor(mcp)`：`reverselab_mcp/tools/android_mumu.py`（约 3060 行）拆为 `android_mumu/` 包 —— 9 个按主题的子模块（mumu-cli 执行器 / serial 发现 / adb·shell·root 方言 / 输出路径 / 远端传输 / Frida 模板库 / Frida 运行时 / 设备与包工具 / 编排 recipe）+ 再导出全部名字的门面 `__init__.py`，`from reverselab_mcp.tools import android_mumu` 的既有用法不变
