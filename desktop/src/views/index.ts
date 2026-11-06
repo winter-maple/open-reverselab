@@ -10,3 +10,5 @@ export * from "./overlays/ToolMonitorDrawer";
 export * from "./overlays/LootCard";
 export * from "./settings/SettingsModal";
 export * from "./kb/KbNavigator";
+export * from "./kb/MarkdownViewer";
+export * from "./chat/AgentChatView";
