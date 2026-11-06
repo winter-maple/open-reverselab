@@ -9,6 +9,23 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
 
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-react", test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/, priority: 30 },
+            { name: "vendor-flow", test: /[\\/]node_modules[\\/]@xyflow[\\/]/, priority: 25 },
+            { name: "vendor-zod", test: /[\\/]node_modules[\\/]zod[\\/]/, priority: 25 },
+            { name: "vendor-langsmith", test: /[\\/]node_modules[\\/](?:langsmith|js-tiktoken|mustache|uuid|p-queue|p-retry)[\\/]/, priority: 22 },
+            { name: "vendor-langchain-core", test: /[\\/]node_modules[\\/]@langchain[\\/]core[\\/]/, priority: 20 },
+            { name: "vendor-langgraph", test: /[\\/]node_modules[\\/]@langchain[\\/]langgraph/, priority: 10 },
+            { name: "vendor-icons", test: /[\\/]node_modules[\\/]lucide-react[\\/]/, priority: 15 },
+          ],
+        },
+      },
+    },
+  },
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors
@@ -17,7 +34,7 @@ export default defineConfig(() => ({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
+    host: host || "127.0.0.1",
     hmr: host
       ? {
           protocol: "ws",

@@ -113,7 +113,7 @@ export function Sidebar({
               <span>{t.sidebar.environment}</span>
             </div>
             <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
-              109 {t.sidebar.toolsUnit}
+              115 {t.sidebar.toolsUnit}
             </span>
           </button>
 

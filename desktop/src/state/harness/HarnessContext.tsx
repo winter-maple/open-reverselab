@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
 import { GraphStep, LogEntry, DiagnosticItem, SessionItem, Deliverables, HarnessView, HarnessMode } from "../../core";
 import { logger, diagnosticService } from "../../services";
 import { createHarnessEngine } from "../../engine/harnessGraph";
@@ -16,6 +16,7 @@ interface HarnessContextType {
   isRunning: boolean;
   isToolMonitorOpen: boolean;
   executeHarness: (target: string, prompt: string, mode: HarnessMode) => Promise<void>;
+  stopHarness: () => void;
   runDiagnostics: () => Promise<void>;
   clearLogs: () => void;
   newSession: () => void;
@@ -45,42 +46,51 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   const [isRunning, setIsRunning] = useState(false);
   const [isToolMonitorOpen, setIsToolMonitorOpen] = useState(false);
 
+  const runningRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const activeSessionRef = useRef(activeSessionId);
+  activeSessionRef.current = activeSessionId;
+
   useEffect(() => {
     return logger.subscribe((entry) => {
-      setLogs((prev) => [...prev, entry]);
+      setLogs((prev) => [...prev.slice(-999), entry]);
     });
   }, []);
 
   const currentSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
 
-  const handleGraphEvent = useCallback(
-    (event: { type: "NODE_EVENT" | "LOOT_REVEAL"; step?: GraphStep; deliverables?: Deliverables }) => {
-      if (event.type === "NODE_EVENT" && event.step) {
-        const step = event.step;
-        setSteps((prev) => {
-          const idx = prev.findIndex((s) => s.id === step.id);
-          if (idx >= 0) {
-            const next = [...prev];
-            next[idx] = step;
-            return next;
-          }
-          return [...prev, step];
-        });
-
-        if (step.status === "running") {
-          logger.tool(step.agentId, `${step.title}: ${step.detail}`, undefined, { kbRef: step.kbRef });
-        } else if (step.status === "done" && step.evidence) {
-          logger.evidence(step.agentId, step.title, step.evidence);
-        }
-      } else if (event.type === "LOOT_REVEAL" && event.deliverables) {
-        setDeliverables(event.deliverables);
-        logger.info("main", "Mission complete. Deliverables card generated.", event.deliverables);
-      }
-    },
-    []
-  );
-
   const executeHarness = async (target: string, prompt: string, mode: HarnessMode) => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    let sessionId = activeSessionId;
+    if (!sessionId || !sessions.some((s) => s.id === sessionId)) {
+      sessionId = `sess-${Date.now()}`;
+      const created: SessionItem = {
+        id: sessionId,
+        title: prompt.slice(0, 16) || "新建逆向会话",
+        target,
+        time: "Just now",
+        status: "running",
+        steps: [],
+        deliverables: null,
+      };
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(sessionId);
+      activeSessionRef.current = sessionId;
+    } else {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? { ...s, target, title: prompt.slice(0, 16) || s.title, status: "running", steps: [], deliverables: null }
+            : s
+        )
+      );
+    }
+
     setIsRunning(true);
     setSteps([]);
     setSelectedStep(null);
@@ -88,20 +98,54 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
 
     logger.info("main", `Starting ${mode.toUpperCase()} session on ${target}: ${prompt}`);
 
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id === activeSessionId
-          ? { ...s, target, title: prompt.slice(0, 16), status: "running" }
-          : s
-      )
-    );
+    let sessionSteps: GraphStep[] = [];
+    let sessionDeliverables: Deliverables | null = null;
+    let runFailed = false;
+
+    const onSessionEvent = (event: {
+      type: "NODE_EVENT" | "LOOT_REVEAL";
+      step?: GraphStep;
+      deliverables?: Deliverables;
+    }) => {
+      if (event.type === "NODE_EVENT" && event.step) {
+        const step = event.step;
+        const idx = sessionSteps.findIndex((s) => s.id === step.id);
+        if (idx >= 0) {
+          sessionSteps = [...sessionSteps];
+          sessionSteps[idx] = step;
+        } else {
+          sessionSteps = [...sessionSteps, step];
+        }
+        setSessions((prev) =>
+          prev.map((s) => (s.id === sessionId ? { ...s, steps: sessionSteps } : s))
+        );
+        if (activeSessionRef.current === sessionId) {
+          setSteps(sessionSteps);
+        }
+        if (step.status === "running") {
+          logger.tool(step.agentId, `${step.title}: ${step.detail}`, undefined, { kbRef: step.kbRef });
+        } else if (step.status === "done" && step.evidence) {
+          logger.evidence(step.agentId, step.title, step.evidence);
+        }
+      } else if (event.type === "LOOT_REVEAL" && event.deliverables) {
+        sessionDeliverables = event.deliverables;
+        setSessions((prev) =>
+          prev.map((s) => (s.id === sessionId ? { ...s, deliverables: sessionDeliverables } : s))
+        );
+        if (activeSessionRef.current === sessionId) {
+          setDeliverables(event.deliverables);
+        }
+        logger.info("main", "Mission complete. Deliverables card generated.", event.deliverables);
+      }
+    };
 
     try {
-      const app = createHarnessEngine(handleGraphEvent);
+      const app = createHarnessEngine(onSessionEvent, controller.signal);
       await app.invoke(
         {
           target,
           wish: prompt,
+          mode,
           board: "",
           triageInfo: {},
           steps: [],
@@ -110,19 +154,33 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         },
         {
           recursionLimit: 50,
-          configurable: { thread_id: `harness-${Date.now()}` },
+          configurable: { thread_id: `harness-${sessionId}-${Date.now()}` },
         }
       );
+      if (sessionSteps.length > 0 && sessionSteps.every((s) => s.status === "failed")) {
+        runFailed = true;
+      }
     } catch (err) {
+      runFailed = true;
       logger.error("main", "Harness execution failed", err);
       console.error("Harness error:", err);
     } finally {
+      runningRef.current = false;
+      abortRef.current = null;
       setIsRunning(false);
+      const finalStatus = controller.signal.aborted || runFailed ? "failed" : "completed";
       setSessions((prev) =>
-        prev.map((s) => (s.id === activeSessionId ? { ...s, status: "completed" } : s))
+        prev.map((s) => (s.id === sessionId ? { ...s, status: finalStatus } : s))
       );
     }
   };
+
+  const stopHarness = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      logger.warn("main", "User requested harness stop.");
+    }
+  }, []);
 
   const runDiagnostics = async () => {
     const results = await diagnosticService.runFullDiagnostics(currentSession?.target);
@@ -142,23 +200,26 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       target: "",
       time: "Just now",
       status: "idle",
+      steps: [],
+      deliverables: null,
     };
     setSessions((prev) => [item, ...prev]);
     setActiveSessionId(newId);
+    activeSessionRef.current = newId;
     setSteps([]);
     setSelectedStep(null);
     setDeliverables(null);
-    setIsRunning(false);
     logger.info("main", `Created new session ${newId}`);
   };
 
   const selectSession = (id: string) => {
     setActiveSessionId(id);
-    setSteps([]);
+    activeSessionRef.current = id;
+    const targetSession = sessions.find((s) => s.id === id);
+    setSteps(targetSession?.steps ?? []);
     setSelectedStep(null);
-    setDeliverables(null);
+    setDeliverables(targetSession?.deliverables ?? null);
   };
-
   return (
     <HarnessContext.Provider
       value={{
@@ -174,6 +235,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         isRunning,
         isToolMonitorOpen,
         executeHarness,
+        stopHarness,
         runDiagnostics,
         clearLogs,
         newSession,
