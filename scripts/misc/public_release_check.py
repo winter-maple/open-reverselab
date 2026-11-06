@@ -178,7 +178,7 @@ def _unpushed_commits() -> list[tuple[str, str]]:
     """
     try:
         output = subprocess.check_output(
-            ["git", "-C", str(ROOT), "log", "--format=%h\t%ae", "HEAD", "--not", "--remotes"],
+            ["git", "-C", str(ROOT), "log", "--format=%h\t%ae\t%ce", "HEAD", "--not", "--remotes"],
             text=True,
             encoding="utf-8",
             stderr=subprocess.DEVNULL,
@@ -189,8 +189,15 @@ def _unpushed_commits() -> list[tuple[str, str]]:
     for line in output.splitlines():
         if not line.strip():
             continue
-        short, _, email = line.partition("\t")
-        commits.append((short.strip(), email.strip()))
+        parts = line.split("\t")
+        short = parts[0].strip()
+        author_email = parts[1].strip() if len(parts) > 1 else ""
+        committer_email = parts[2].strip() if len(parts) > 2 else ""
+        # GitHub web-flow / squash merges keep the external PR author's email
+        # while using noreply@github.com as committer (#22).
+        if committer_email and "noreply" in committer_email.lower():
+            continue
+        commits.append((short, author_email))
     return commits
 
 
