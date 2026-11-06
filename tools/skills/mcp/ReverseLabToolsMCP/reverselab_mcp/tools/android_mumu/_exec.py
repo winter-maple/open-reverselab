@@ -96,7 +96,7 @@ def _shell(command: str, serial: str = "", as_root: bool = False, timeout: int =
         if not _is_default_mumu_serial(serial):
             raise
         escaped = command.replace('"', '\\"')
-        wrapped = command if as_root else f'su -c "{escaped}"'
+        wrapped = f'su -c "{escaped}"' if as_root else command
         code, stdout, stderr = _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", wrapped], timeout=timeout, check=True)
     return {
         "command": command,

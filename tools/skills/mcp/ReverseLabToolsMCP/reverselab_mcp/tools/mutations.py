@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -170,11 +171,12 @@ def _parse_hex_bytes(hex_text: str) -> bytes:
         raise ToolError(f"invalid hex bytes: {hex_text}") from exc
 
 
-def _pattern_matches(data: bytes, start: int, values: list[int], masks: list[bool]) -> bool:
-    for index, expected in enumerate(values):
-        if masks[index] and data[start + index] != expected:
-            return False
-    return True
+def _compile_pattern_regex(values: list[int], masks: list[bool]) -> re.Pattern[bytes]:
+    parts = [
+        re.escape(bytes([expected])) if mask else b"."
+        for expected, mask in zip(values, masks)
+    ]
+    return re.compile(b"".join(parts), re.DOTALL)
 
 
 @_tool()
@@ -185,24 +187,28 @@ def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: 
         raise ToolError("start_offset must be >= 0")
     values, masks = _parse_pattern(pattern)
     pattern_len = len(values)
+    pattern_re = _compile_pattern_regex(values, masks)
 
     data = source.read_bytes()
-    matches = []
+    matches: list[Any] = []
+    limit = max(0, max_matches)
     end = len(data) - pattern_len
-    if end < start_offset:
-        end = start_offset - 1
-    for offset in range(start_offset, end + 1):
-        if _pattern_matches(data, offset, values, masks):
-            matches.append(
-                {
-                    "offset": offset,
-                    "offset_hex": f"0x{offset:X}",
-                    "matched_bytes_hex": data[offset:offset + pattern_len].hex().upper(),
-                }
-            )
-            if len(matches) >= max(0, max_matches):
-                break
-
+    pos = start_offset
+    while limit > 0 and pos <= end:
+        m = pattern_re.search(data, pos)
+        if m is None:
+            break
+        offset = m.start()
+        matches.append(
+            {
+                "offset": offset,
+                "offset_hex": f"0x{offset:X}",
+                "matched_bytes_hex": data[offset:offset + pattern_len].hex().upper(),
+            }
+        )
+        if len(matches) >= limit:
+            break
+        pos = offset + 1
     return {
         "path": str(source),
         "pattern": pattern,
@@ -291,7 +297,7 @@ def patch_pattern(
 def pe_address_to_offset(path: str, address: str, address_type: str = "auto") -> PeAddressToOffsetResult:
     """将 PE 的 file offset/RVA/VA 映射为文件偏移。"""
     source = resolve_file(path)
-    mapping = address_to_offset(source, address, address_type)
+    mapping: Any = address_to_offset(source, address, address_type)
     return {
         "path": str(source),
         **mapping,

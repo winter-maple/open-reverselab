@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any
 
 from .config import AUDIT_LOG
 
+_AUDIT_LOCK = threading.Lock()
 
 def new_operation_id() -> str:
     return str(uuid.uuid4())
@@ -24,8 +26,9 @@ def append_audit(record: dict[str, Any]) -> dict[str, Any]:
         "timestamp": record.get("timestamp") or utc_now(),
         **record,
     }
-    with AUDIT_LOG.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(normalized, ensure_ascii=False, sort_keys=True) + "\n")
+    with _AUDIT_LOCK:
+        with AUDIT_LOG.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(normalized, ensure_ascii=False, sort_keys=True) + "\n")
     return normalized
 
 

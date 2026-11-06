@@ -103,7 +103,7 @@ def test_ctf_autopilot_round_invokes_controller(tmp_path, monkeypatch):
         stdout = '{"ok": true}'
         stderr = ""
 
-    def fake_run(cmd, cwd, capture_output, text, timeout, stdin=None):
+    def fake_run(cmd, cwd, capture_output, text, timeout, stdin=None, **_kwargs):
         called.update({"cmd": cmd, "cwd": cwd, "timeout": timeout, "stdin": stdin})
         return FakeCompleted()
 

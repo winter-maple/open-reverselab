@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ from ..registry import _tool
 from ..schemas import ExternalToolResult, HashFileResult, RizinBinInfoResult, RizinImportsResult, RizinSectionsResult, RizinStringsResult, TriagePeResult
 
 
-def hashes(path: Path) -> dict[str, Any]:
+def hashes(path: Path) -> Any:
     md5 = hashlib.md5()
     sha1 = hashlib.sha1()
     sha256 = hashlib.sha256()
@@ -33,7 +34,7 @@ def hashes(path: Path) -> dict[str, Any]:
     }
 
 
-def rz_bin_json(path: Path, option: str, timeout: int = 60) -> dict[str, Any]:
+def rz_bin_json(path: Path, option: str, timeout: int = 60) -> Any:
     check_tool(RZ_BIN_EXE, RZ_BIN_EXE.name)
     code, stdout, stderr = run([str(RZ_BIN_EXE), "-j", option, str(path)], timeout=timeout)
     return {
@@ -45,7 +46,7 @@ def rz_bin_json(path: Path, option: str, timeout: int = 60) -> dict[str, Any]:
     }
 
 
-def die_json(path: Path, args: list[str], timeout: int = 60) -> dict[str, Any]:
+def die_json(path: Path, args: list[str], timeout: int = 60) -> Any:
     check_tool(DIEC_EXE, DIEC_EXE.name)
     code, stdout, stderr = run([str(DIEC_EXE), *args, str(path)], timeout=timeout)
     return {
@@ -57,7 +58,7 @@ def die_json(path: Path, args: list[str], timeout: int = 60) -> dict[str, Any]:
     }
 
 
-def rz_strings_text(path: Path, limit: int, timeout: int = 60) -> dict[str, Any]:
+def rz_strings_text(path: Path, limit: int, timeout: int = 60) -> Any:
     check_tool(RZ_BIN_EXE, RZ_BIN_EXE.name)
     code, stdout, stderr = run([str(RZ_BIN_EXE), "-zz", str(path)], timeout=timeout)
     lines = [sanitize_line(line) for line in stdout.splitlines() if line.strip()]
@@ -204,14 +205,22 @@ def rizin_strings(path: str, limit: int = 300) -> RizinStringsResult:
 def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult:
     """组合 hash、DiE、rz-bin info/sections/imports/strings，生成只读初筛结果。"""
     target = resolve_file(path)
-    result: dict[str, Any] = {
-        "hashes": hashes(target),
-        "die_scan": die_json(target, ["-j"]),
-        "die_entropy": die_json(target, ["-j", "-e"]),
-        "rizin_info": rz_bin_json(target, "-I"),
-        "sections": rz_bin_json(target, "-S"),
-        "imports": rizin_imports(str(target), limit=500),
-        "strings": rizin_strings(str(target), limit=500),
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_hashes = pool.submit(lambda: hashes(target))
+        f_die = pool.submit(lambda: die_json(target, ["-j"]))
+        f_entropy = pool.submit(lambda: die_json(target, ["-j", "-e"]))
+        f_info = pool.submit(lambda: rz_bin_json(target, "-I"))
+        f_sections = pool.submit(lambda: rz_bin_json(target, "-S"))
+        f_imports = pool.submit(lambda: rizin_imports(str(target), limit=500))
+        f_strings = pool.submit(lambda: rizin_strings(str(target), limit=500))
+    result: Any = {
+        "hashes": f_hashes.result(),
+        "die_scan": f_die.result(),
+        "die_entropy": f_entropy.result(),
+        "rizin_info": f_info.result(),
+        "sections": f_sections.result(),
+        "imports": f_imports.result(),
+        "strings": f_strings.result(),
     }
     if write_markdown:
         EXPORTS_DIR.mkdir(parents=True, exist_ok=True)

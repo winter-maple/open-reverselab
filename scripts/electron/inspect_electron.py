@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import struct
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -21,30 +22,41 @@ class AsarArchive:
 
     def __init__(self, file_path: str):
         self.file_path = file_path
+        self.asar_path = Path(file_path)
         self._data: Optional[bytes] = None
+        self._file_size: int = 0
+        self._data_offset: int = 0
         self.header_json: Dict[str, Any] = {}
         self.header_size: int = 0
         self.files: Dict[str, Tuple[int, int]] = {}  # rel_path -> (offset, size)
 
     def load(self) -> None:
-        with open(self.file_path, "rb") as f:
-            self._data = f.read()
-
-        if len(self._data) < 16:
+        self.asar_path = Path(self.file_path)
+        self._file_size = self.asar_path.stat().st_size
+        if self._file_size < 16:
             raise ValueError("File too small to be a valid ASAR archive.")
 
-        pickle_size, payload_size, pickle_len, json_len = struct.unpack_from(
-            "<IIII", self._data, 0
-        )
-        if pickle_size != 4:
-            raise ValueError(f"Invalid ASAR pickle size: {pickle_size}")
+        with open(self.asar_path, "rb") as f:
+            header_prefix = f.read(16)
+            if len(header_prefix) < 16:
+                raise ValueError("File too small to be a valid ASAR archive.")
 
-        if 16 + json_len > len(self._data):
-            raise ValueError("Corrupt ASAR: header length exceeds file size.")
+            pickle_size, payload_size, pickle_len, json_len = struct.unpack_from(
+                "<IIII", header_prefix, 0
+            )
+            if pickle_size != 4:
+                raise ValueError(f"Invalid ASAR pickle size: {pickle_size}")
 
-        header_bytes = self._data[16 : 16 + json_len]
+            if 16 + json_len > self._file_size:
+                raise ValueError("Corrupt ASAR: header length exceeds file size.")
+
+            header_bytes = f.read(json_len)
+            if len(header_bytes) < json_len:
+                raise ValueError("Corrupt ASAR: header truncated.")
+
         self.header_json = json.loads(header_bytes.decode("utf-8"))
         self.header_size = 16 + json_len
+        self._data_offset = self.header_size
 
         # Flatten directory tree
         self._flatten_tree(self.header_json.get("files", {}), "")
@@ -64,20 +76,27 @@ class AsarArchive:
         if rel not in self.files:
             return None
         offset, size = self.files[rel]
-        start = self.header_size + offset
-        if self._data is None or start + size > len(self._data):
+        start = self._data_offset + offset
+        if start + size > self._file_size:
             return None
-        return self._data[start : start + size]
+        try:
+            with open(self.asar_path, "rb") as f:
+                f.seek(start)
+                return f.read(size)
+        except OSError:
+            return None
 
     def extract_all(self, dest_dir: str) -> int:
+        dest_root = Path(dest_dir).resolve()
         count = 0
-        for rel, (offset, size) in self.files.items():
-            out_path = os.path.join(dest_dir, rel.replace("/", os.sep))
-            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        for rel in self.files:
+            out_path = (dest_root / rel.lstrip("/\\")).resolve()
+            if not out_path.is_relative_to(dest_root):
+                continue
             content = self.read_file(rel)
             if content is not None:
-                with open(out_path, "wb") as f:
-                    f.write(content)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_bytes(content)
                 count += 1
         return count
 

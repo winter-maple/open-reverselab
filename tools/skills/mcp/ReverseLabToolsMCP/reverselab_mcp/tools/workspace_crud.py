@@ -7,7 +7,7 @@ from typing import Any
 from ..audit import append_audit, audit_log_path
 from ..config import EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, SCRIPTS_DIR
 from ..errors import ToolError
-from ..paths import ensure_under
+from ..paths import ensure_under, is_relative_to
 from ..registry import _tool
 
 
@@ -27,6 +27,25 @@ ARTIFACT_ROOTS = [
     PROJECTS_DIR,
 ]
 
+PROTECTED_SCRIPT_DIRS = [
+    SCRIPTS_DIR / d
+    for d in ("misc", "ctf-website", "_shared", "general", "electron", "android", "windows")
+]
+
+ALLOWED_SCRIPT_OVERRIDE_DIRS = [
+    SCRIPTS_DIR / "windows" / "debug",
+    SCRIPTS_DIR / "windows" / "procmon",
+    SCRIPTS_DIR / "frida",
+]
+
+
+def _check_script_protection(target: Path, action: str) -> None:
+    for allowed in ALLOWED_SCRIPT_OVERRIDE_DIRS:
+        if is_relative_to(target, allowed.resolve()):
+            return
+    for protected in PROTECTED_SCRIPT_DIRS:
+        if is_relative_to(target, protected.resolve()):
+            raise ToolError(f"refusing to {action} protected core script path: {target}")
 TEXT_EXTENSIONS = {
     ".cmd",
     ".csv",
@@ -46,7 +65,10 @@ TEXT_EXTENSIONS = {
 def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
     if not path:
         raise ToolError("path is required")
-    resolved = Path(path).expanduser().resolve(strict=must_exist)
+    try:
+        resolved = Path(path).expanduser().resolve(strict=must_exist)
+    except FileNotFoundError as exc:
+        raise ToolError(f"path does not exist: {path}") from exc
     ensure_under(resolved, TEXT_ROOTS, "workspace text path")
     if resolved.suffix.lower() not in TEXT_EXTENSIONS:
         allowed = ", ".join(sorted(TEXT_EXTENSIONS))
@@ -59,8 +81,13 @@ def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
 def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
     if not path:
         raise ToolError("path is required")
-    resolved = Path(path).expanduser().resolve(strict=must_exist)
+    try:
+        resolved = Path(path).expanduser().resolve(strict=must_exist)
+    except FileNotFoundError as exc:
+        raise ToolError(f"path does not exist: {path}") from exc
     ensure_under(resolved, ARTIFACT_ROOTS, "workspace artifact path")
+    if any(resolved == r.resolve() for r in ARTIFACT_ROOTS):
+        raise ToolError(f"refusing to operate on artifact root itself: {resolved}")
     if must_exist and not resolved.exists():
         raise ToolError(f"path does not exist: {resolved}")
     return resolved
@@ -106,6 +133,7 @@ def workspace_write_text(
 ) -> dict[str, Any]:
     """在 notes/reports/scripts/exports 下创建或更新文本文件。"""
     target = _resolve_text_target(path, must_exist=False)
+    _check_script_protection(target, "write")
     normalized_mode = mode.strip().lower()
     if normalized_mode not in {"replace", "append", "prepend"}:
         raise ToolError("mode must be one of: replace, append, prepend")
@@ -193,7 +221,9 @@ def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = 
 def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
     """移动或重命名 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
     source = _resolve_artifact_target(path, must_exist=True)
+    _check_script_protection(source, "move")
     destination = _resolve_artifact_target(destination_path, must_exist=False)
+    _check_script_protection(destination, "overwrite")
     if destination.exists():
         if not overwrite:
             raise ToolError(f"destination already exists: {destination}")
@@ -233,6 +263,7 @@ dry_run=True（默认）只报告将要删除什么，不动任何文件。传 d
 这是本仓库唯一能删掉人工产物的工具；删除前确认目标不是唯一的分析记录。
 越界路径拒绝；删除动作写入 audit log。"""
     target = _resolve_artifact_target(path, must_exist=True)
+    _check_script_protection(target, "delete")
     kind = "directory" if target.is_dir() else "file"
     if not dry_run:
         if target.is_dir():

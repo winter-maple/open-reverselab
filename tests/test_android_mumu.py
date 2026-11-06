@@ -70,7 +70,7 @@ def test_shell_mumu_fallback_escapes_quotes_without_python_312_syntax(monkeypatc
         lambda args, **kwargs: (called.update({"args": args}) or (0, "", "")),
     )
 
-    android_mumu._shell('echo "quoted"', as_root=False)
+    android_mumu._shell('echo "quoted"', as_root=True)
 
     assert 'su -c "echo \\"quoted\\""' in called["args"]
 

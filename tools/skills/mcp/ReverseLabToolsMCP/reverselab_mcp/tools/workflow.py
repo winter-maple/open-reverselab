@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..config import DEBUG_SCRIPTS_DIR, REPORTS_DIR
-from ..paths import resolve_file
+from ..paths import is_relative_to, resolve_file
 from ..utils import slug
 from . import (
     analysis_notes,
@@ -104,7 +104,7 @@ def _write_battleplan_report(
     sample_name = Path(sample_path).name
     if output_path:
         path = Path(output_path).expanduser().resolve()
-        if not str(path).lower().startswith(str(REPORTS_DIR.resolve()).lower()):
+        if not is_relative_to(path, REPORTS_DIR.resolve()):
             raise ValueError(f"battleplan report must be under {REPORTS_DIR}: {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
     else:

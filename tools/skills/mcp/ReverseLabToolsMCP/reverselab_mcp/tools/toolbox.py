@@ -369,21 +369,27 @@ def procmon_export_csv(
     deadline = time.time() + max(1, wait_timeout)
     exported = False
     observed_size = 0
+    last_size = -1
     while time.time() < deadline:
         if output.exists():
-            observed_size = output.stat().st_size
-            exported = True
-            break
+            current_size = output.stat().st_size
+            if current_size > 0 and current_size == last_size:
+                observed_size = current_size
+                exported = True
+                break
+            last_size = current_size
+            time.sleep(1.0)
+            continue
         time.sleep(0.5)
 
     auto_terminated = False
-    terminate_result: dict[str, Any] | None = None
+    terminate_result: Any = None
     force_kill_result: dict[str, Any] | None = None
     existing_after = _procmon_processes()
     if terminate_when_done and not existing_before:
         time.sleep(1.0)
         terminate_result = procmon_stop_capture(timeout=30)
-        auto_terminated = terminate_result.get("returncode") == 0
+        auto_terminated = bool(terminate_result and terminate_result.get("returncode") == 0)
         time.sleep(5.0)
         kill_code, kill_stdout, kill_stderr = run(["taskkill", "/IM", "Procmon64.exe", "/F"], timeout=30)
         force_kill_result = {

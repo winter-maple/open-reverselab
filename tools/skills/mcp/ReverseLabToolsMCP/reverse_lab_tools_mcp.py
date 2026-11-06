@@ -14,7 +14,7 @@ import sys
 
 from reverselab_mcp.config import REVERSE_ROOT, SERVER_NAME, linked_worktree_notice
 from reverselab_mcp.paths import resolve_file
-from reverselab_mcp.registry import _safe_call, build_mcp
+from reverselab_mcp.registry import _safe_call, build_mcp, profile_summary
 
 # import 各工具模块：模块级 @_tool() 装饰器在 import 时完成注册。
 # 广告契约（签名/docstring/返回类型）与实现在同一处，见 reverselab_mcp/registry.py。
@@ -549,7 +549,12 @@ def main() -> None:
     parser.add_argument("--sample-autopilot-round-test", nargs="?", const="", metavar="MANIFEST_JSON", help="plan next automated reverse-engineering round from a battleplan manifest and exit")
     parser.add_argument("--sample-autopilot-execute", action="store_true", help="execute planned actions for --sample-autopilot-round-test")
     parser.add_argument("--android-mumu-test", action="store_true", help="run MuMu ADB/Frida smoke test and exit")
+    parser.add_argument("--list-profiles", action="store_true", help="print tool counts and lists per profile as JSON and exit")
     args = parser.parse_args()
+
+    if args.list_profiles:
+        print(json.dumps(profile_summary(), ensure_ascii=False, indent=2))
+        raise SystemExit(0)
 
     if args.self_test:
         raise SystemExit(_self_test(args.self_test))

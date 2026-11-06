@@ -60,7 +60,7 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
 def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
     """列出 exports\\windows\\ghidra 下已导出的 Ghidra summary JSON。"""
     GHIDRA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    items = []
+    items: list[Any] = []
     for path in sorted(GHIDRA_EXPORTS_DIR.glob("*-ghidra-summary.json"), key=lambda item: item.stat().st_mtime, reverse=True):
         items.append(
             {
