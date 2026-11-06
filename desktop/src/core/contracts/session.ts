@@ -1,4 +1,5 @@
 import type { Deliverables, GraphStep } from "./graph";
+import type { HarnessChatMessage } from "./chat";
 
 export interface SessionItem {
   id: string;
@@ -6,6 +7,8 @@ export interface SessionItem {
   target: string;
   time: string;
   status: "idle" | "running" | "completed" | "failed";
+  isArchived?: boolean;
   steps?: GraphStep[];
   deliverables?: Deliverables | null;
+  messages?: HarnessChatMessage[];
 }

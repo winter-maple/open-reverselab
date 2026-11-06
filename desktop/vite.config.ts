@@ -20,6 +20,7 @@ export default defineConfig(() => ({
             { name: "vendor-langsmith", test: /[\\/]node_modules[\\/](?:langsmith|js-tiktoken|mustache|uuid|p-queue|p-retry)[\\/]/, priority: 22 },
             { name: "vendor-langchain-core", test: /[\\/]node_modules[\\/]@langchain[\\/]core[\\/]/, priority: 20 },
             { name: "vendor-langgraph", test: /[\\/]node_modules[\\/]@langchain[\\/]langgraph/, priority: 10 },
+            { name: "vendor-markdown", test: /[\\/]node_modules[\\/](?:react-markdown|remark-|micromark|mdast-|unist-|vfile|hast-|devlop|property-information|comma-separated-tokens|space-separated-tokens)[\\/]/, priority: 18 },
             { name: "vendor-icons", test: /[\\/]node_modules[\\/]lucide-react[\\/]/, priority: 15 },
           ],
         },

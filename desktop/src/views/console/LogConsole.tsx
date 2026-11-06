@@ -75,8 +75,8 @@ export function LogConsole({ logs, onClear }: LogConsoleProps) {
 
   return (
     <div className="w-full h-full flex flex-col bg-[#09090b] text-zinc-200 select-none overflow-hidden font-mono text-xs">
-      <div className="h-10 px-4 border-b border-zinc-900 bg-[#0d0d10] flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-1">
+      <div className="h-10 px-3 sm:px-4 border-b border-zinc-900 bg-[#0d0d10] flex items-center justify-between gap-2 shrink-0 min-w-0">
+        <div className="flex items-center gap-1 overflow-x-auto shrink-0">
           {(["all", "tool", "evidence", "error", "info"] as const).map((lvl) => (
             <button
               key={lvl}
@@ -132,7 +132,7 @@ export function LogConsole({ logs, onClear }: LogConsoleProps) {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-1">
+      <div className="flex-1 overflow-y-auto p-4 pb-48 space-y-1">
         {filteredLogs.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-zinc-600 gap-2">
             <Terminal className="w-6 h-6 text-zinc-700" />

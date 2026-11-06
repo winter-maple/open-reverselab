@@ -1,5 +1,15 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
-import { GraphStep, LogEntry, DiagnosticItem, SessionItem, Deliverables, HarnessView, HarnessMode } from "../../core";
+import {
+  GraphStep,
+  LogEntry,
+  DiagnosticItem,
+  SessionItem,
+  Deliverables,
+  HarnessView,
+  HarnessMode,
+  HarnessChatMessage,
+  ChatToolCall,
+} from "../../core";
 import { logger, diagnosticService } from "../../services";
 import { createHarnessEngine } from "../../engine/harnessGraph";
 
@@ -9,6 +19,7 @@ interface HarnessContextType {
   currentSession?: SessionItem;
   viewMode: HarnessView;
   steps: GraphStep[];
+  messages: HarnessChatMessage[];
   logs: LogEntry[];
   diagnostics: DiagnosticItem[];
   selectedStep: GraphStep | null;
@@ -19,8 +30,11 @@ interface HarnessContextType {
   stopHarness: () => void;
   runDiagnostics: () => Promise<void>;
   clearLogs: () => void;
+  clearMessages: () => void;
   newSession: () => void;
   selectSession: (id: string) => void;
+  archiveSession: (id: string) => void;
+  deleteSession: (id: string) => void;
   selectStep: (step: GraphStep | null) => void;
   setViewMode: (view: HarnessView) => void;
   setToolMonitorOpen: (open: boolean) => void;
@@ -39,6 +53,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   const [activeSessionId, setActiveSessionId] = useState("");
   const [viewMode, setViewMode] = useState<HarnessView>("canvas");
   const [steps, setSteps] = useState<GraphStep[]>([]);
+  const [messages, setMessages] = useState<HarnessChatMessage[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>(diagnosticService.getCached());
   const [selectedStep, setSelectedStep] = useState<GraphStep | null>(null);
@@ -67,16 +82,43 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     abortRef.current = controller;
 
     let sessionId = activeSessionId;
-    if (!sessionId || !sessions.some((s) => s.id === sessionId)) {
+    const existingSession = sessions.find((s) => s.id === activeSessionId);
+    const priorMessages = existingSession?.messages ?? [];
+    const historyPayload = priorMessages
+      .filter((m) => m.content.trim().length > 0)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    const userMsg: HarnessChatMessage = {
+      id: `msg-u-${Date.now()}`,
+      role: "user",
+      content: prompt,
+      target: target || undefined,
+      timestamp: Date.now(),
+    };
+    const assistantId = `msg-a-${Date.now() + 1}`;
+    let assistantMsg: HarnessChatMessage = {
+      id: assistantId,
+      role: "assistant",
+      content: "",
+      target: target || undefined,
+      timestamp: Date.now(),
+      toolCalls: [],
+      isStreaming: true,
+    };
+    let sessionMessages: HarnessChatMessage[] = [...priorMessages, userMsg, assistantMsg];
+
+    if (!sessionId || !existingSession) {
       sessionId = `sess-${Date.now()}`;
       const created: SessionItem = {
         id: sessionId,
-        title: prompt.slice(0, 16) || "新建逆向会话",
+        title: prompt.slice(0, 18) || "新建逆向会话",
         target,
         time: "Just now",
         status: "running",
+        isArchived: false,
         steps: [],
         deliverables: null,
+        messages: sessionMessages,
       };
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(sessionId);
@@ -85,14 +127,28 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       setSessions((prev) =>
         prev.map((s) =>
           s.id === sessionId
-            ? { ...s, target, title: prompt.slice(0, 16) || s.title, status: "running", steps: [], deliverables: null }
+            ? {
+                ...s,
+                target: target || s.target,
+                title: prompt.slice(0, 18) || s.title,
+                status: "running",
+                isArchived: false,
+                steps: [],
+                deliverables: null,
+                messages: sessionMessages,
+              }
             : s
         )
       );
     }
 
+    if (mode === "interactive") {
+      setViewMode("chat");
+    }
+
     setIsRunning(true);
     setSteps([]);
+    setMessages(sessionMessages);
     setSelectedStep(null);
     setDeliverables(null);
 
@@ -102,10 +158,26 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     let sessionDeliverables: Deliverables | null = null;
     let runFailed = false;
 
+    const syncAssistant = (patch: Partial<HarnessChatMessage>) => {
+      assistantMsg = { ...assistantMsg, ...patch };
+      sessionMessages = sessionMessages.map((m) => (m.id === assistantId ? assistantMsg : m));
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, messages: sessionMessages } : s))
+      );
+      if (activeSessionRef.current === sessionId) {
+        setMessages(sessionMessages);
+      }
+    };
+
     const onSessionEvent = (event: {
-      type: "NODE_EVENT" | "LOOT_REVEAL";
+      type: "NODE_EVENT" | "LOOT_REVEAL" | "LLM_DELTA" | "TARGET_DISCOVERED";
       step?: GraphStep;
       deliverables?: Deliverables;
+      delta?: string;
+      reasoningDelta?: string;
+      model?: string;
+      discoveredSamples?: string[];
+      resolvedTarget?: string;
     }) => {
       if (event.type === "NODE_EVENT" && event.step) {
         const step = event.step;
@@ -122,17 +194,68 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         if (activeSessionRef.current === sessionId) {
           setSteps(sessionSteps);
         }
+
+        const toolCall: ChatToolCall = {
+          id: step.id,
+          tool: step.agentId,
+          title: step.title,
+          status: step.status,
+          detail: step.detail,
+          output: step.evidence,
+          kbRef: step.kbRef,
+        };
+        const prevCalls = assistantMsg.toolCalls ?? [];
+        const cIdx = prevCalls.findIndex((c) => c.id === step.id);
+        const nextCalls =
+          cIdx >= 0
+            ? prevCalls.map((c, i) => (i === cIdx ? toolCall : c))
+            : [...prevCalls, toolCall];
+        syncAssistant({ toolCalls: nextCalls });
+
         if (step.status === "running") {
           logger.tool(step.agentId, `${step.title}: ${step.detail}`, undefined, { kbRef: step.kbRef });
         } else if (step.status === "done" && step.evidence) {
           logger.evidence(step.agentId, step.title, step.evidence);
         }
+      } else if (event.type === "TARGET_DISCOVERED") {
+        if (event.resolvedTarget) {
+          setSessions((prev) =>
+            prev.map((s) => (s.id === sessionId ? { ...s, target: event.resolvedTarget! } : s))
+          );
+        }
+        syncAssistant({
+          target: event.resolvedTarget || assistantMsg.target,
+          discoveredSamples: event.discoveredSamples,
+        });
+      } else if (event.type === "LLM_DELTA") {
+        syncAssistant({
+          model: event.model || assistantMsg.model,
+          content: assistantMsg.content + (event.delta ?? ""),
+          reasoning: (assistantMsg.reasoning ?? "") + (event.reasoningDelta ?? ""),
+        });
       } else if (event.type === "LOOT_REVEAL" && event.deliverables) {
         sessionDeliverables = event.deliverables;
+        const fallbackContent =
+          assistantMsg.content.trim() ||
+          [
+            event.deliverables.summary,
+            event.deliverables.script ? `\n\`\`\`python\n${event.deliverables.script}\n\`\`\`` : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+        syncAssistant({
+          content: fallbackContent,
+          deliverables: event.deliverables,
+        });
         setSessions((prev) =>
           prev.map((s) => (s.id === sessionId ? { ...s, deliverables: sessionDeliverables } : s))
         );
-        if (activeSessionRef.current === sessionId) {
+        const hasLoot = Boolean(
+          event.deliverables.script || event.deliverables.key || event.deliverables.flag
+        );
+        const allFailed =
+          sessionSteps.length > 0 && sessionSteps.every((s) => s.status === "failed");
+        if (activeSessionRef.current === sessionId && mode === "wish" && (hasLoot || !allFailed)) {
           setDeliverables(event.deliverables);
         }
         logger.info("main", "Mission complete. Deliverables card generated.", event.deliverables);
@@ -146,6 +269,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
           target,
           wish: prompt,
           mode,
+          history: historyPayload,
           board: "",
           triageInfo: {},
           steps: [],
@@ -162,9 +286,16 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       runFailed = true;
+      if (!assistantMsg.content.trim()) {
+        syncAssistant({
+          content: controller.signal.aborted
+            ? "分析已由用户中止。"
+            : `分析执行异常: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
       logger.error("main", "Harness execution failed", err);
-      console.error("Harness error:", err);
     } finally {
+      syncAssistant({ isStreaming: false });
       runningRef.current = false;
       abortRef.current = null;
       setIsRunning(false);
@@ -191,6 +322,16 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     logger.clear();
     setLogs([]);
   };
+  const clearMessages = () => {
+    if (!activeSessionId) {
+      setMessages([]);
+      return;
+    }
+    setMessages([]);
+    setSessions((prev) =>
+      prev.map((s) => (s.id === activeSessionId ? { ...s, messages: [] } : s))
+    );
+  };
 
   const newSession = () => {
     const newId = `sess-${Date.now()}`;
@@ -200,13 +341,16 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       target: "",
       time: "Just now",
       status: "idle",
+      isArchived: false,
       steps: [],
       deliverables: null,
+      messages: [],
     };
     setSessions((prev) => [item, ...prev]);
     setActiveSessionId(newId);
     activeSessionRef.current = newId;
     setSteps([]);
+    setMessages([]);
     setSelectedStep(null);
     setDeliverables(null);
     logger.info("main", `Created new session ${newId}`);
@@ -217,9 +361,34 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     activeSessionRef.current = id;
     const targetSession = sessions.find((s) => s.id === id);
     setSteps(targetSession?.steps ?? []);
+    setMessages(targetSession?.messages ?? []);
     setSelectedStep(null);
     setDeliverables(targetSession?.deliverables ?? null);
   };
+
+  const archiveSession = (id: string) => {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, isArchived: !s.isArchived } : s))
+    );
+  };
+
+  const deleteSession = (id: string) => {
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== id);
+      if (activeSessionRef.current === id) {
+        const next = remaining.find((s) => !s.isArchived) || remaining[0];
+        const nextId = next?.id ?? "";
+        setActiveSessionId(nextId);
+        activeSessionRef.current = nextId;
+        setSteps(next?.steps ?? []);
+        setMessages(next?.messages ?? []);
+        setSelectedStep(null);
+        setDeliverables(next?.deliverables ?? null);
+      }
+      return remaining;
+    });
+  };
+
   return (
     <HarnessContext.Provider
       value={{
@@ -228,6 +397,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         currentSession,
         viewMode,
         steps,
+        messages,
         logs,
         diagnostics,
         selectedStep,
@@ -238,8 +408,11 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         stopHarness,
         runDiagnostics,
         clearLogs,
+        clearMessages,
         newSession,
         selectSession,
+        archiveSession,
+        deleteSession,
         selectStep: setSelectedStep,
         setViewMode,
         setToolMonitorOpen: setIsToolMonitorOpen,

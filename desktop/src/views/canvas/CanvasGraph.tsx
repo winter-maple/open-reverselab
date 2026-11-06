@@ -160,12 +160,18 @@ function FlowInner({ steps, selectedStep, onSelectStep }: CanvasGraphProps) {
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        minZoom={0.3}
-        maxZoom={1.5}
+        minZoom={0.2}
+        maxZoom={2.0}
+        panOnDrag={true}
+        selectionOnDrag={false}
+        panOnScroll={false}
+        zoomOnScroll={true}
+        nodesDraggable={true}
+        elementsSelectable={true}
         proOptions={{ hideAttribution: true }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#1c1c20" />
-        <Controls className="!m-4 !border-zinc-800 !bg-[#121215]" />
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1.25} color="#3f3f46" />
+        <Controls showInteractive={false} className="!m-4 !mb-44 !border-zinc-800 !bg-[#121215]" />
       </ReactFlow>
     </div>
   );

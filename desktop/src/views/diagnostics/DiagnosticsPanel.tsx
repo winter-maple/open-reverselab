@@ -66,8 +66,8 @@ export function DiagnosticsPanel(_props: DiagnosticsPanelProps) {
   );
 
   return (
-    <div className="w-full h-full bg-[#09090b] text-zinc-100 flex flex-col font-sans select-none overflow-y-auto p-6 space-y-6">
-      <div className="flex items-center justify-between pb-4 border-b border-zinc-900">
+    <div className="w-full h-full bg-[#09090b] text-zinc-100 flex flex-col font-sans select-none overflow-y-auto p-4 sm:p-6 pb-48 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-zinc-900">
         <div>
           <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-zinc-300" />

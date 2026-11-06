@@ -8,6 +8,7 @@ export interface HarnessState {
   target: string;
   wish: string;
   mode?: string;
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
   board: string;
   triageInfo: Record<string, unknown>;
   steps: GraphStep[];
@@ -21,11 +22,15 @@ export interface HarnessState {
 }
 
 export type EventCallback = (event: {
-  type: "NODE_EVENT" | "LOOT_REVEAL";
+  type: "NODE_EVENT" | "LOOT_REVEAL" | "LLM_DELTA" | "TARGET_DISCOVERED";
   step?: GraphStep;
   deliverables?: Deliverables;
+  delta?: string;
+  reasoningDelta?: string;
+  model?: string;
+  discoveredSamples?: string[];
+  resolvedTarget?: string;
 }) => void;
-
 
 /** Narrow readers for MCP payloads: the shapes come from Python, so every
  *  field is checked before use rather than cast. */
@@ -125,7 +130,8 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
     if (signal?.aborted) {
       throw new Error("Execution aborted by user");
     }
-    const { board, kind } = classifyTarget(state.target);
+    let effectiveTarget = state.target.trim();
+    let { board, kind } = classifyTarget(effectiveTarget);
     const step = startStep(
       "main",
       "目标初筛与特征检测",
@@ -161,15 +167,52 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
         detail = `HTTP 探测失败: ${String(err)}`;
       }
     } else if (kind === "file") {
+      let discoveredSamples: string[] = [];
+      const normTarget = effectiveTarget.replace(/\\/g, "/").replace(/\/+$/, "");
+      const looksLikeSamplesDir = normTarget === "samples" || normTarget.startsWith("samples/");
+
+      const tryDiscoverInSamples = async (): Promise<string | null> => {
+        const subdir = normTarget === "samples" ? "" : normTarget.replace(/^samples\//i, "");
+        const listing = obj(await mcpService.callTool("list_samples", { limit: 30, subdir }, 30));
+        const items = arr(listing.samples).map(obj);
+        const relPaths = items
+          .map((it) => str(it.relative_path).replace(/\\/g, "/"))
+          .filter((rel) => rel && !rel.toLowerCase().endsWith("readme.md") && !rel.endsWith(".gitkeep"))
+          .map((rel) => `samples/${rel}`);
+        if (relPaths.length === 0) return null;
+        discoveredSamples = relPaths;
+        const binaryRe = /\.(exe|dll|sys|apk|dex|so|elf|asar|bin|dmp)$/i;
+        return relPaths.find((p) => binaryRe.test(p)) || relPaths[0];
+      };
+
       try {
-        const hash = obj(
-          await mcpService.callTool("hash_file", { path: state.target }, 30)
-        );
+        let hash: Record<string, unknown>;
+        try {
+          hash = obj(await mcpService.callTool("hash_file", { path: effectiveTarget }, 30));
+        } catch (firstErr) {
+          if (looksLikeSamplesDir || String(firstErr).toLowerCase().includes("not a file")) {
+            const candidate = await tryDiscoverInSamples();
+            if (!candidate) throw firstErr;
+            effectiveTarget = candidate;
+            const reclassified = classifyTarget(effectiveTarget);
+            board = reclassified.board;
+            kind = reclassified.kind;
+            onEvent?.({
+              type: "TARGET_DISCOVERED",
+              discoveredSamples,
+              resolvedTarget: effectiveTarget,
+            });
+            hash = obj(await mcpService.callTool("hash_file", { path: effectiveTarget }, 30));
+          } else {
+            throw firstErr;
+          }
+        }
+
         let fileType = "";
         let compiler = "";
         try {
           const binInfo = obj(
-            await mcpService.callTool("rizin_bin_info", { path: state.target }, 30)
+            await mcpService.callTool("rizin_bin_info", { path: effectiveTarget }, 30)
           );
           const stdoutObj = obj(binInfo.stdout);
           const innerInfo = obj(stdoutObj.info);
@@ -178,7 +221,7 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
         } catch {
           try {
             const die = obj(
-              await mcpService.callTool("die_scan", { path: state.target }, 30)
+              await mcpService.callTool("die_scan", { path: effectiveTarget }, 30)
             );
             fileType = str(die.file_type);
             compiler = str(die.compiler);
@@ -189,6 +232,8 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
         triage = {
           kind,
           board,
+          resolved_target: effectiveTarget,
+          discovered_samples: discoveredSamples.length > 0 ? discoveredSamples : undefined,
           name: str(hash.name),
           size: num(hash.size) || null,
           md5: str(hash.md5),
@@ -199,7 +244,8 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
         };
         const kb = num(hash.size) ? `${(num(hash.size) / 1024).toFixed(1)} KB` : "size ?";
         const typeInfo = [fileType, compiler].filter(Boolean).join(" · ");
-        detail = `${str(hash.name) || state.target} · ${kb}${typeInfo ? ` · ${typeInfo}` : ""} · sha256 ${str(hash.sha256).slice(0, 16)}…`;
+        const dirTag = discoveredSamples.length > 0 ? ` [目录自动发现 ${discoveredSamples.length} 样本]` : "";
+        detail = `${str(hash.name) || effectiveTarget}${dirTag} · ${kb}${typeInfo ? ` · ${typeInfo}` : ""} · sha256 ${str(hash.sha256).slice(0, 16)}…`;
       } catch (err) {
         status = "failed";
         detail = `文件指纹失败（路径需相对仓库根）: ${String(err)}`;
@@ -211,7 +257,7 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
 
     const doneStep: GraphStep = { ...step, status, detail, evidence: triage };
     emit(doneStep);
-    return { board, triageInfo: triage, steps: [...state.steps, doneStep] };
+    return { target: effectiveTarget, board, triageInfo: triage, steps: [...state.steps, doneStep] };
   };
 
   // ── Node 2: KB routing — real kb_router query ──
@@ -525,15 +571,20 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
 
     if (llmService.canInvoke()) {
       try {
-        const res = await llmService.complete(
+        const priorHistory = (state.history ?? []).slice(-6).map((m) => ({
+          role: m.role,
+          content: m.content.slice(0, 1500),
+        }));
+        const res = await llmService.streamComplete(
           [
             {
               role: "system",
               content:
-                "你是二进制逆向工程与安全分析专家。基于给定的真实证据写一份精简结论与可运行 Python 复现脚本。" +
-                "只允许引用证据中出现的事实，禁止编造地址、密钥或 flag。" +
-                "必须返回 JSON：{\"summary\":\"...\",\"script\":\"...\",\"key\":\"...\"}，不要输出其他解释。",
+                "你是二进制逆向工程与安全分析专家。基于给定的真实证据输出结构化 Markdown 研判结论，并在需要时附带一段完整可运行的 ```python 复现/提取脚本。" +
+                "严格引用证据中真实出现的哈希、节区、导入表、字符串或技术路径，禁止编造地址、密钥或 flag。" +
+                "若从证据中确认了密钥，单独用一行 `KEY: <value>` 标出。",
             },
+            ...priorHistory,
             {
               role: "user",
               content: [
@@ -547,15 +598,39 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
               ].join("\n"),
             },
           ],
-          { maxTokens: 1500, temperature: 0.2 }
+          {
+            maxTokens: 1800,
+            temperature: 0.2,
+            signal,
+            onToken: (delta) => onEvent?.({ type: "LLM_DELTA", delta, model: llmService.getModel() }),
+            onReasoning: (reasoningDelta) =>
+              onEvent?.({ type: "LLM_DELTA", reasoningDelta, model: llmService.getModel() }),
+          }
         );
-        const clean = res.content.replace(/^```json\s*/i, "").replace(/\s*```$/i, "").trim();
-        const parsed = JSON.parse(clean);
-        if (parsed.summary) summary = String(parsed.summary);
-        if (parsed.script) script = String(parsed.script);
-        if (parsed.key) key = String(parsed.key);
-        llmUsed = true;
+        const rawText = res.content.trim();
+        if (rawText.startsWith("{") && rawText.endsWith("}")) {
+          try {
+            const parsed = JSON.parse(rawText);
+            if (parsed.summary) summary = String(parsed.summary);
+            if (parsed.script) script = String(parsed.script);
+            if (parsed.key) key = String(parsed.key);
+          } catch {
+            summary = rawText;
+          }
+        } else if (rawText) {
+          const pyMatch = /```python\r?\n([\s\S]*?)```/i.exec(rawText);
+          if (pyMatch?.[1]) {
+            script = pyMatch[1].trim();
+          }
+          const keyMatch = /^KEY:\s*(.+)$/im.exec(rawText);
+          if (keyMatch?.[1]) {
+            key = keyMatch[1].trim();
+          }
+          summary = rawText.replace(/```python[\s\S]*?```/gi, "").trim() || rawText;
+        }
+        llmUsed = Boolean(rawText);
       } catch (err) {
+        if (signal?.aborted) throw err;
         logger.warn("harness", `LLM 合成失败，使用证据摘要: ${String(err)}`);
       }
     }
@@ -609,6 +684,7 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
       target: { value: (x, y) => y ?? x, default: () => "" },
       wish: { value: (x, y) => y ?? x, default: () => "" },
       mode: { value: (x, y) => y ?? x, default: () => "wish" },
+      history: { value: (x, y) => y ?? x, default: () => [] },
       board: { value: (x, y) => y ?? x, default: () => "" },
       triageInfo: { value: (x, y) => y ?? x, default: () => ({}) },
       steps: { value: (x, y) => y ?? x, default: () => [] },

@@ -149,6 +149,7 @@ export class LlmService {
       model?: string;
       temperature?: number;
       maxTokens?: number;
+      signal?: AbortSignal;
     }
   ): Promise<CompletionResult> {
     const start = performance.now();
@@ -170,6 +171,7 @@ export class LlmService {
         temperature: options?.temperature ?? 0.3,
         max_tokens: options?.maxTokens ?? 2048,
       }),
+      signal: options?.signal,
     });
     const durationMs = Math.round(performance.now() - start);
 
@@ -193,6 +195,105 @@ export class LlmService {
           }
         : undefined,
       durationMs,
+      model,
+    };
+  }
+
+  public async streamComplete(
+    messages: ChatMessage[],
+    options?: {
+      model?: string;
+      temperature?: number;
+      maxTokens?: number;
+      signal?: AbortSignal;
+      onToken?: (delta: string) => void;
+      onReasoning?: (delta: string) => void;
+    }
+  ): Promise<CompletionResult> {
+    const start = performance.now();
+    const model = options?.model || this.defaultModel;
+    const url = this.resolveUrl("/chat/completions");
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (this.apiKey.trim()) {
+      headers.Authorization = `Bearer ${this.apiKey.trim()}`;
+    }
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        messages,
+        stream: true,
+        temperature: options?.temperature ?? 0.3,
+        max_tokens: options?.maxTokens ?? 2048,
+      }),
+      signal: options?.signal,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`LLM Error ${res.status}: ${errText}`);
+    }
+
+    const contentType = res.headers.get("content-type") || "";
+    if (!res.body || (!contentType.includes("text/event-stream") && contentType.includes("application/json"))) {
+      const data = await res.json();
+      const message = data?.choices?.[0]?.message || {};
+      const content = typeof message.content === "string" ? message.content : "";
+      const reasoning = typeof message.reasoning_content === "string" ? message.reasoning_content : undefined;
+      if (reasoning) options?.onReasoning?.(reasoning);
+      if (content) options?.onToken?.(content);
+      return {
+        content,
+        reasoning,
+        durationMs: Math.round(performance.now() - start),
+        model,
+      };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let content = "";
+    let reasoning = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(payload);
+          const delta = parsed?.choices?.[0]?.delta;
+          if (!delta) continue;
+          if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+            reasoning += delta.reasoning_content;
+            options?.onReasoning?.(delta.reasoning_content);
+          }
+          if (typeof delta.content === "string" && delta.content) {
+            content += delta.content;
+            options?.onToken?.(delta.content);
+          }
+        } catch {
+          // Ignore malformed partial SSE frames
+        }
+      }
+    }
+
+    return {
+      content,
+      reasoning: reasoning || undefined,
+      durationMs: Math.round(performance.now() - start),
       model,
     };
   }
