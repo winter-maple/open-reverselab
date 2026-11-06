@@ -4,6 +4,15 @@ All notable changes to the open-reverseLab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added & Synced — 上游合规门禁同步与 Desktop 交互工作台移植
+
+- `chore(sync)`：同步上游安全披露策略 `SECURITY.md`、免责声明增补条款（检测工程 / 隔离许可研究 / 最小负载 DoS 韧性测试 / `GPL-3.0-only` / 滥用举报）、移除停用的 Discord 社区入口，并在 `public_release_check.py` 豁免 GitHub Web 端合并提交（`noreply` committer）的外部 PR 作者邮箱拦截（#22）
+- `feat(desktop)`：将上游 Desktop 四项核心交互特性无损移植至本地 MCP 直连架构，并消除窄视口横向溢出：
+  - 应用内 KB 正文阅读器（`KbNavigator.tsx` + `MarkdownViewer.tsx`）：Master-Detail 双栏布局，Tauri 下经 `mcpService.callTool("kb_read_file")` 实时读取正文，解析 YAML frontmatter 头卡、GFM 表格与一键复制代码块
+  - 流式多轮对话视图（`AgentChatView.tsx` + `llmService.streamComplete`）：支持 OpenAI 兼容 SSE 流式 Token / Reasoning 增量输出、可折叠工具调用胶囊（`ToolCallPill`，支持一键跳回对应 KB 文档）与多轮历史上下文传递
+  - 目录级目标样本发现（`harnessGraph.ts`）：当 `target` 指向 `samples/` 目录时自动经 `list_samples` 发现并优选主二进制样本进入初筛链路
+  - 会话归档/删除与零位移拖拽（`Sidebar.tsx` / `PromptConsole.tsx` / `CanvasGraph.tsx`）：侧边栏新增活跃/归档分组与会话归档/恢复/删除；`PromptConsole` 接入 Tauri 原生文件拖拽与零布局抖动遮罩，浮动停靠底部并统一各滚动面板底部留白；小屏（390px）自动折叠为图标侧栏，消除横向溢出与胶囊竖排折行
+
 ### Added & Fixed — MCP 加固、Profile 切分与 Desktop Harness 升级
 
 - `feat(mcp)`：新增 `--list-profiles` 与 `scripts/misc/switch_mcp_profile.py`，支持按任务面切换 `core`（35）/ `ctf`（44）/ `android`（66）/ `pe`（75）/ `all`（115）工具集，最高裁剪 69.6% 上下文开销
