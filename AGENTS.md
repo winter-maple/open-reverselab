@@ -282,6 +282,18 @@ Python 脚本应具备：
 
 ## 工具使用偏好
 
+### 终端与 Shell 分工（硬要求）
+
+按操作对象选 shell，不按偏好选；一次调用只用一个 shell，禁止跨 shell 嵌套拼命令。
+
+- **pwsh7**（`pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass`）：Windows 系统状态——服务、进程、端口、注册表、计划任务、事件日志、包/可选特性、证书、ACL、管理员操作。开头设 `$ErrorActionPreference='Stop'`、`[Console]::OutputEncoding=[Text.UTF8Encoding]::new()`；结构化输出用 `ConvertTo-Json -Compress -Depth 5`。
+- **Git Bash**（默认 shell）：仓库脚本、pytest/venv、npm/bun、构建、grep/sed/awk/jq、日志分析、批量文本处理、Git 操作。
+- **WSL2**：ELF/AFL/gdb/eBPF、Linux-only 二进制和内核语义测试；`/mnt/e` 走 9p 很慢，尽量在 WSL 文件系统内跑。
+- **Windows PowerShell 5.1**（`powershell.exe`）：只在 AD/RSAT、Exchange、厂商 snap-in 等 5.1 专属模块时使用。
+- 路径统一写 `C:/...`（pwsh 与 Git Bash 都认）；pwsh7 未安装时，Windows 侧退回 5.1，其余分工不变。
+
+判断规则：对象是 Windows 系统状态 → pwsh7；文本/代码/仓库 → bash；Linux 内核/工具 → WSL2；只有老模块 → 5.1。
+
 ### MCP 服务器分工（硬要求）
 
 本机同时挂载 `rea`（通用分析引擎）与 `reverse_lab_tools`（仓库自建实验台）。两者在
