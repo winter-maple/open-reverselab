@@ -41,6 +41,12 @@ export class LlmService {
     return this.apiKey;
   }
 
+  public canInvoke(): boolean {
+    if (this.apiKey.trim()) return true;
+    const b = this.baseUrl.toLowerCase();
+    return b.includes("127.0.0.1") || b.includes("localhost");
+  }
+
   public setApiKey(key: string): void {
     this.apiKey = key;
     localStorage.setItem("reverselab_api_key", key);
@@ -64,29 +70,59 @@ export class LlmService {
     localStorage.setItem("reverselab_base_url", url);
   }
 
-  private resolveUrl(path: string): string {
+  private resolveUrl(path: string, baseUrlOverride?: string): string {
+    const rawBase = (baseUrlOverride ?? this.baseUrl).trim().replace(/\/+$/, "");
     // In dev mode, route through Vite proxy to bypass browser CORS preflight
     if (
       import.meta.env.DEV &&
-      (this.baseUrl.includes("tokenrhythm.studio") || this.baseUrl.startsWith("/api/llm"))
+      (rawBase.includes("tokenrhythm.studio") || rawBase.startsWith("/api/llm"))
     ) {
       return `/api/llm/v1${path}`;
     }
-    return `${this.baseUrl}${path}`;
+    return `${rawBase}${path}`;
   }
 
-  public async checkHealth(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  public async fetchModels(overrides?: { baseUrl?: string; apiKey?: string }): Promise<string[]> {
+    try {
+      const url = this.resolveUrl("/models", overrides?.baseUrl);
+      const key = (overrides?.apiKey ?? this.apiKey).trim();
+      const headers: Record<string, string> = {};
+      if (key) {
+        headers.Authorization = `Bearer ${key}`;
+      }
+      const res = await fetch(url, { method: "GET", headers });
+      if (!res.ok) return [];
+      const data = await res.json();
+      const list = Array.isArray(data?.data) ? data.data : [];
+      return list
+        .map((m: { id?: unknown }) => (typeof m?.id === "string" ? m.id : ""))
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  public async checkHealth(overrides?: {
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+  }): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
     const start = performance.now();
     try {
-      const url = this.resolveUrl("/chat/completions");
+      const url = this.resolveUrl("/chat/completions", overrides?.baseUrl);
+      const key = (overrides?.apiKey ?? this.apiKey).trim();
+      const model = (overrides?.model ?? this.defaultModel).trim() || this.defaultModel;
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (key) {
+        headers.Authorization = `Bearer ${key}`;
+      }
       const res = await fetch(url, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`,
-        },
+        headers,
         body: JSON.stringify({
-          model: this.defaultModel,
+          model,
           messages: [{ role: "user", content: "ping" }],
           max_tokens: 5,
         }),
@@ -98,11 +134,11 @@ export class LlmService {
         return { ok: false, latencyMs, error: `HTTP ${res.status}: ${text}` };
       }
       return { ok: true, latencyMs };
-    } catch (err: any) {
+    } catch (err: unknown) {
       return {
         ok: false,
         latencyMs: Math.round(performance.now() - start),
-        error: err.message || String(err),
+        error: err instanceof Error ? err.message : String(err),
       };
     }
   }
@@ -118,13 +154,16 @@ export class LlmService {
     const start = performance.now();
     const model = options?.model || this.defaultModel;
     const url = this.resolveUrl("/chat/completions");
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (this.apiKey.trim()) {
+      headers.Authorization = `Bearer ${this.apiKey.trim()}`;
+    }
 
     const res = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
+      headers,
       body: JSON.stringify({
         model,
         messages,
@@ -132,7 +171,6 @@ export class LlmService {
         max_tokens: options?.maxTokens ?? 2048,
       }),
     });
-
     const durationMs = Math.round(performance.now() - start);
 
     if (!res.ok) {

@@ -29,6 +29,7 @@ function AppContent() {
     isRunning,
     isToolMonitorOpen,
     executeHarness,
+    stopHarness,
     clearLogs,
     newSession,
     selectSession,
@@ -84,7 +85,8 @@ function AppContent() {
             {viewMode === "kb" && (
               <KbNavigator
                 onSelectTechnique={(ref) => {
-                  executeHarness(currentSession?.target || "target.bin", `深入参考 ${ref} 并执行针对性逆向`, "wish");
+                  if (isRunning) return;
+                  executeHarness(currentSession?.target || "README.md", `深入参考 ${ref} 并执行针对性逆向`, "wish");
                   setViewMode("canvas");
                 }}
               />
@@ -96,6 +98,7 @@ function AppContent() {
             isRunning={isRunning}
             defaultTarget={currentSession?.target}
             onExecute={executeHarness}
+            onStop={stopHarness}
           />
         </div>
 

@@ -7,6 +7,7 @@ export type { GraphStep };
 export interface HarnessState {
   target: string;
   wish: string;
+  mode?: string;
   board: string;
   triageInfo: Record<string, unknown>;
   steps: GraphStep[];
@@ -58,7 +59,11 @@ function stepId(prefix: string): string {
  * extensions decide the board; everything else stays "general".
  */
 function classifyTarget(target: string): { board: string; kind: "url" | "file" | "unknown" } {
-  const lower = target.toLowerCase();
+  const trimmed = target.trim();
+  if (!trimmed) {
+    return { board: "general", kind: "unknown" };
+  }
+  const lower = trimmed.toLowerCase();
   if (lower.startsWith("http://") || lower.startsWith("https://")) {
     return { board: "ctf-website", kind: "url" };
   }
@@ -71,7 +76,7 @@ function classifyTarget(target: string): { board: string; kind: "url" | "file" |
   if (lower.endsWith(".so") || lower.endsWith(".elf")) {
     return { board: "general", kind: "file" };
   }
-  return { board: "general", kind: "unknown" };
+  return { board: "general", kind: "file" };
 }
 
 /** Pull flag-shaped strings out of arbitrary evidence JSON. */
@@ -89,7 +94,7 @@ function harvestFlags(value: unknown, acc: Set<string>): void {
   }
 }
 
-export function createHarnessEngine(onEvent?: EventCallback) {
+export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSignal) {
   const emit = (step: GraphStep) => {
     onEvent?.({ type: "NODE_EVENT", step });
   };
@@ -117,6 +122,9 @@ export function createHarnessEngine(onEvent?: EventCallback) {
 
   // ── Node 1: Triage — real fingerprint / probe through MCP ──
   const triageNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
+    if (signal?.aborted) {
+      throw new Error("Execution aborted by user");
+    }
     const { board, kind } = classifyTarget(state.target);
     const step = startStep(
       "main",
@@ -157,6 +165,27 @@ export function createHarnessEngine(onEvent?: EventCallback) {
         const hash = obj(
           await mcpService.callTool("hash_file", { path: state.target }, 30)
         );
+        let fileType = "";
+        let compiler = "";
+        try {
+          const binInfo = obj(
+            await mcpService.callTool("rizin_bin_info", { path: state.target }, 30)
+          );
+          const stdoutObj = obj(binInfo.stdout);
+          const innerInfo = obj(stdoutObj.info);
+          fileType = [str(innerInfo.bintype), str(innerInfo.class)].filter(Boolean).join("/");
+          compiler = str(innerInfo.compiler);
+        } catch {
+          try {
+            const die = obj(
+              await mcpService.callTool("die_scan", { path: state.target }, 30)
+            );
+            fileType = str(die.file_type);
+            compiler = str(die.compiler);
+          } catch {
+            // Optional tools may not be installed; ignore
+          }
+        }
         triage = {
           kind,
           board,
@@ -165,9 +194,12 @@ export function createHarnessEngine(onEvent?: EventCallback) {
           md5: str(hash.md5),
           sha1: str(hash.sha1),
           sha256: str(hash.sha256),
+          file_type: fileType || undefined,
+          compiler: compiler || undefined,
         };
         const kb = num(hash.size) ? `${(num(hash.size) / 1024).toFixed(1)} KB` : "size ?";
-        detail = `${str(hash.name) || state.target} · ${kb} · sha256 ${str(hash.sha256).slice(0, 16)}…`;
+        const typeInfo = [fileType, compiler].filter(Boolean).join(" · ");
+        detail = `${str(hash.name) || state.target} · ${kb}${typeInfo ? ` · ${typeInfo}` : ""} · sha256 ${str(hash.sha256).slice(0, 16)}…`;
       } catch (err) {
         status = "failed";
         detail = `文件指纹失败（路径需相对仓库根）: ${String(err)}`;
@@ -184,6 +216,9 @@ export function createHarnessEngine(onEvent?: EventCallback) {
 
   // ── Node 2: KB routing — real kb_router query ──
   const kbRoutingNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
+    if (signal?.aborted) {
+      throw new Error("Execution aborted by user");
+    }
     const parentId = state.steps[state.steps.length - 1]?.id || null;
     const kbRef =
       state.board === "windows"
@@ -281,14 +316,25 @@ export function createHarnessEngine(onEvent?: EventCallback) {
 
   // ── Node 3: Deep analysis + evidence closure ──
   const subAgentNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
+    if (signal?.aborted) {
+      throw new Error("Execution aborted by user");
+    }
     const parentId = state.steps[state.steps.length - 1]?.id || null;
     const { kind } = classifyTarget(state.target);
 
-    // Sub-agent A: real binary triage for PE samples.
+    // Sub-agent A: target-aware static triage (PE / APK / ASAR / Go).
+    const lowerTarget = state.target.toLowerCase();
+    const isAsar = lowerTarget.endsWith(".asar");
+    const isApkOrDex = lowerTarget.endsWith(".apk") || lowerTarget.endsWith(".dex");
+    const staticTitle = isAsar
+      ? "静态子Agent: Electron ASAR 审计"
+      : isApkOrDex
+        ? "静态子Agent: Android 样本特征与字符串扫描"
+        : "静态子Agent: 样本深度初筛";
     const staticStep = startStep(
       "sub-static",
-      "静态子Agent: 样本深度初筛",
-      kind === "file" ? "调用 triage_pe（hash/DiE/rz-bin）..." : "目标不是本地文件，跳过二进制初筛",
+      staticTitle,
+      kind === "file" ? `分析本地样本: ${state.target}` : "目标不是本地文件，跳过二进制初筛",
       "kb/pe-reverse/techniques/03-static-analysis/01-struct-reconstruction.md",
       parentId
     );
@@ -299,35 +345,66 @@ export function createHarnessEngine(onEvent?: EventCallback) {
 
     if (kind === "file" && mcpService.isAvailable) {
       try {
-        // triage_pe nests its findings: hashes.*, rizin_info.stdout.info,
-        // sections/imports/strings .stdout.<collection>. Read through that shape.
-        const triage = obj(
-          await mcpService.callTool("triage_pe", { path: state.target }, 180)
-        );
-        const hashes = obj(triage.hashes);
-        const info = obj(obj(obj(triage.rizin_info).stdout).info);
-        const sections = arr(obj(obj(triage.sections).stdout).sections);
-        const imports = arr(obj(obj(triage.imports).stdout).imports);
-        const strings = arr(obj(obj(triage.strings).stdout).strings);
-        const fileType = [str(info.bintype), str(info.class)].filter(Boolean).join("/");
-        const arch = [str(info.arch), str(info.bits)].filter(Boolean).join(" ");
+        if (isAsar) {
+          const elec = obj(await mcpService.callTool("analyze_electron_app", { path: state.target }, 120));
+          binaryEvidence = elec;
+          staticDetail = `Electron=${String(elec.is_electron)} · IPC=${arr(elec.ipc_channels).length} · files=${num(elec.file_count)}`;
+        } else if (isApkOrDex) {
+          const die = obj(await mcpService.callTool("die_scan", { path: state.target }, 60));
+          const strs = obj(await mcpService.callTool("rizin_strings", { path: state.target, limit: 200 }, 60));
+          const strOut = obj(strs.stdout);
+          binaryEvidence = {
+            die_scan: die.stdout,
+            string_count: num(strOut.strings_total) || arr(strOut.strings).length,
+            strings_sample: arr(strOut.strings).slice(0, 30),
+          };
+          staticDetail = `APK/DEX 扫描完成 · strings=${binaryEvidence.string_count}`;
+        } else {
+          const triage = obj(
+            await mcpService.callTool("triage_pe", { path: state.target }, 180)
+          );
+          const hashes = obj(triage.hashes);
+          const info = obj(obj(obj(triage.rizin_info).stdout).info);
+          const sections = arr(obj(obj(triage.sections).stdout).sections);
+          const imports = arr(obj(obj(triage.imports).stdout).imports);
+          const strings = arr(obj(obj(triage.strings).stdout).strings);
+          const fileType = [str(info.bintype), str(info.class)].filter(Boolean).join("/");
+          const arch = [str(info.arch), str(info.bits)].filter(Boolean).join(" ");
 
-        binaryEvidence = {
-          name: str(hashes.name),
-          size: num(hashes.size),
-          file_type: fileType,
-          arch,
-          entry: str(info.entry),
-          subsystem: str(info.subsys),
-          compiler: str(info.compiler),
-          section_count: sections.length,
-          import_count: num(obj(obj(triage.imports).stdout).imports_total) || imports.length,
-          string_count: num(obj(obj(triage.strings).stdout).strings_total) || strings.length,
-        };
-        staticDetail = `${fileType || "?"} · ${arch || "?"} · sections=${sections.length} imports=${imports.length} strings=${num(obj(obj(triage.strings).stdout).strings_total) || strings.length}`;
+          binaryEvidence = {
+            name: str(hashes.name),
+            size: num(hashes.size),
+            file_type: fileType,
+            arch,
+            entry: str(info.entry),
+            subsystem: str(info.subsys),
+            compiler: str(info.compiler),
+            section_count: sections.length,
+            import_count: num(obj(obj(triage.imports).stdout).imports_total) || imports.length,
+            string_count: num(obj(obj(triage.strings).stdout).strings_total) || strings.length,
+          };
+          staticDetail = `${fileType || "?"} · ${arch || "?"} · sections=${sections.length} imports=${imports.length} strings=${num(obj(obj(triage.strings).stdout).strings_total) || strings.length}`;
+
+          if (str(info.compiler).toLowerCase().includes("go") || state.wish.toLowerCase().includes("go")) {
+            try {
+              const goRes = obj(await mcpService.callTool("inspect_go_binary", { path: state.target, max_user_funcs: 50 }, 60));
+              if (goRes.is_go) {
+                binaryEvidence.go_info = {
+                  go_version: str(goRes.go_version),
+                  module_path: str(goRes.module_path),
+                  user_function_count: num(goRes.user_function_count),
+                  user_functions: arr(goRes.user_functions).slice(0, 30),
+                };
+                staticDetail += ` · Go(${str(goRes.go_version)}) funcs=${num(goRes.user_function_count)}`;
+              }
+            } catch {
+              // Optional Go enrichment
+            }
+          }
+        }
       } catch (err) {
         staticStatus = "failed";
-        staticDetail = `triage_pe 失败: ${String(err)}`;
+        staticDetail = `静态深度初筛失败: ${String(err)}`;
       }
     } else if (kind === "url") {
       staticStatus = "done";
@@ -344,7 +421,6 @@ export function createHarnessEngine(onEvent?: EventCallback) {
       evidence: binaryEvidence,
     };
     emit(doneStatic);
-
     // Sub-agent B: read the top KB match to ground the LLM summary.
     const dynamicStep = startStep(
       "sub-dynamic",
@@ -366,10 +442,12 @@ export function createHarnessEngine(onEvent?: EventCallback) {
         | undefined;
       if (topMatch?.files?.[0]) {
         try {
+          const rawPath = topMatch.files[0];
+          const strippedPath = rawPath.replace(/^.*?\bkb\/[^/]+\/techniques\//, "");
           const doc = obj(
             await mcpService.callTool(
               "kb_read_file",
-              { technique_path: topMatch.files[0], board: state.board === "general" ? "" : state.board },
+              { technique_path: strippedPath, board: state.board === "general" ? "" : state.board },
               60
             )
           );
@@ -398,6 +476,43 @@ export function createHarnessEngine(onEvent?: EventCallback) {
     };
     emit(doneDynamic);
 
+    // ── Optional Interactive / Autonomous Tool Step (sub-ai) ──
+    const extraSteps: GraphStep[] = [];
+    if (mcpService.isAvailable && kind === "file") {
+      const hexMatch = state.wish.match(/(?:pattern|search|搜索)\s*[:：]?\s*([0-9a-fA-F?]{2}(?:\s+[0-9a-fA-F?]{2})+)/i);
+      if (hexMatch) {
+        const aiStep = startStep(
+          "sub-ai",
+          "自主工具调度: 特征字节码搜索",
+          `search_pattern(${hexMatch[1]})`,
+          undefined,
+          parentId
+        );
+        try {
+          const patRes = obj(
+            await mcpService.callTool("search_pattern", { path: state.target, pattern: hexMatch[1], max_matches: 20 }, 60)
+          );
+          binaryEvidence.pattern_matches = patRes.matches;
+          const doneAi: GraphStep = {
+            ...aiStep,
+            status: "done",
+            detail: `命中 ${num(patRes.matches_returned)} 处偏移`,
+            evidence: patRes,
+          };
+          emit(doneAi);
+          extraSteps.push(doneAi);
+        } catch (err) {
+          const failedAi: GraphStep = {
+            ...aiStep,
+            status: "failed",
+            detail: `search_pattern 失败: ${String(err)}`,
+          };
+          emit(failedAi);
+          extraSteps.push(failedAi);
+        }
+      }
+    }
+
     // ── Evidence closure: flags come from evidence; the LLM only synthesizes ──
     const flags = new Set<string>();
     harvestFlags(binaryEvidence, flags);
@@ -408,7 +523,7 @@ export function createHarnessEngine(onEvent?: EventCallback) {
     let key = "";
     let llmUsed = false;
 
-    if (llmService.getApiKey()) {
+    if (llmService.canInvoke()) {
       try {
         const res = await llmService.complete(
           [
@@ -483,7 +598,7 @@ export function createHarnessEngine(onEvent?: EventCallback) {
     onEvent?.({ type: "LOOT_REVEAL", deliverables });
 
     return {
-      steps: [...state.steps, doneStatic, doneDynamic, joinStep],
+      steps: [...state.steps, doneStatic, doneDynamic, ...extraSteps, joinStep],
       deliverables,
       isCompleted: true,
     };
@@ -493,6 +608,7 @@ export function createHarnessEngine(onEvent?: EventCallback) {
     channels: {
       target: { value: (x, y) => y ?? x, default: () => "" },
       wish: { value: (x, y) => y ?? x, default: () => "" },
+      mode: { value: (x, y) => y ?? x, default: () => "wish" },
       board: { value: (x, y) => y ?? x, default: () => "" },
       triageInfo: { value: (x, y) => y ?? x, default: () => ({}) },
       steps: { value: (x, y) => y ?? x, default: () => [] },

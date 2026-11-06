@@ -18,7 +18,9 @@ use tauri::State;
 
 /// Shared backend state. `client` is `None` until `mcp_connect` succeeds.
 struct McpState {
+    connect_lock: Mutex<()>,
     client: Mutex<Option<mcp::McpClient>>,
+    shared: Mutex<Option<Arc<Mutex<mcp::Shared>>>>,
     repo_root: Mutex<Option<PathBuf>>,
     last_error: Mutex<String>,
 }
@@ -26,7 +28,9 @@ struct McpState {
 impl McpState {
     fn new() -> Self {
         McpState {
+            connect_lock: Mutex::new(()),
             client: Mutex::new(None),
+            shared: Mutex::new(None),
             repo_root: Mutex::new(None),
             last_error: Mutex::new(String::new()),
         }
@@ -42,12 +46,12 @@ fn status_payload(state: &McpState) -> Value {
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
 
-    let guard = state.client.lock();
-    match guard.as_ref() {
-        Some(client) => {
-            let status = client.status();
+    let shared = state.shared.lock().clone();
+    match shared {
+        Some(s) => {
+            let status = s.lock().snapshot();
             json!({
-                "connected": true,
+                "connected": status.phase == mcp::Phase::Ready,
                 "phase": status.phase,
                 "tool_count": status.tool_count,
                 "server_name": status.server_name,
@@ -90,28 +94,19 @@ async fn mcp_connect(state: State<'_, Arc<McpState>>) -> Result<Value, String> {
     let st = state.inner().clone();
 
     // Fast path: already connected and healthy.
-    if st.client.lock().as_ref().map(|c| c.status().phase) == Some(mcp::Phase::Ready) {
+    let is_ready = st
+        .shared
+        .lock()
+        .as_ref()
+        .map(|s| s.lock().snapshot().phase == mcp::Phase::Ready)
+        .unwrap_or(false);
+    if is_ready {
         return Ok(status_payload(&st));
     }
 
     tauri::async_runtime::spawn_blocking(move || {
-        let root = mcp::discover_repo_root()?;
-        *st.repo_root.lock() = Some(root.clone());
-
-        // Drop any stale client before reconnecting.
-        *st.client.lock() = None;
-
-        match mcp::McpClient::connect(&root) {
-            Ok(client) => {
-                *st.client.lock() = Some(client);
-                st.last_error.lock().clear();
-                Ok(status_payload(&st))
-            }
-            Err(e) => {
-                *st.last_error.lock() = e.clone();
-                Err(e)
-            }
-        }
+        ensure_connected(&st)?;
+        Ok(status_payload(&st))
     })
     .await
     .map_err(|e| format!("mcp_connect task failed: {e}"))?
@@ -119,9 +114,15 @@ async fn mcp_connect(state: State<'_, Arc<McpState>>) -> Result<Value, String> {
 
 /// Drop the MCP session (kills the child process).
 #[tauri::command]
-fn mcp_disconnect(state: State<'_, Arc<McpState>>) -> Value {
-    *state.client.lock() = None;
-    status_payload(&state)
+async fn mcp_disconnect(state: State<'_, Arc<McpState>>) -> Result<Value, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        *st.client.lock() = None;
+        *st.shared.lock() = None;
+        Ok(status_payload(&st))
+    })
+    .await
+    .map_err(|e| format!("mcp_disconnect task failed: {e}"))?
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,14 +195,23 @@ async fn mcp_tool_names(state: State<'_, Arc<McpState>>) -> Result<Vec<String>, 
 
 /// Connect if there is no ready session. Runs inside the blocking pool.
 fn ensure_connected(st: &Arc<McpState>) -> Result<(), String> {
-    if st.client.lock().as_ref().map(|c| c.status().phase) == Some(mcp::Phase::Ready) {
+    let _conn_guard = st.connect_lock.lock();
+    let is_ready = st
+        .shared
+        .lock()
+        .as_ref()
+        .map(|s| s.lock().snapshot().phase == mcp::Phase::Ready)
+        .unwrap_or(false);
+    if is_ready {
         return Ok(());
     }
     let root = mcp::discover_repo_root()?;
     *st.repo_root.lock() = Some(root.clone());
     *st.client.lock() = None;
+    *st.shared.lock() = None;
     match mcp::McpClient::connect(&root) {
         Ok(client) => {
+            *st.shared.lock() = Some(client.shared_handle());
             *st.client.lock() = Some(client);
             st.last_error.lock().clear();
             Ok(())

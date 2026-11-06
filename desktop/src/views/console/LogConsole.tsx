@@ -53,7 +53,7 @@ export function LogConsole({ logs, onClear }: LogConsoleProps) {
           }${l.payload ? `\nPayload: ${JSON.stringify(l.payload, null, 2)}` : ""}`
       )
       .join("\n\n");
-    navigator.clipboard.writeText(text);
+    navigator.clipboard.writeText(text).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

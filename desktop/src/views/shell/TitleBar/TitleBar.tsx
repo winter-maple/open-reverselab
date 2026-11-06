@@ -1,9 +1,9 @@
 import { Minus, Square, X } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export function TitleBar({ title }: { title?: string }) {
   const handleMinimize = async () => {
     try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
       await getCurrentWindow().minimize();
     } catch (e) {
       console.warn("Window minimize error:", e);
@@ -12,7 +12,6 @@ export function TitleBar({ title }: { title?: string }) {
 
   const handleMaximize = async () => {
     try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
       await getCurrentWindow().toggleMaximize();
     } catch (e) {
       console.warn("Window maximize error:", e);
@@ -21,17 +20,31 @@ export function TitleBar({ title }: { title?: string }) {
 
   const handleClose = async () => {
     try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
       await getCurrentWindow().close();
     } catch (e) {
       console.warn("Window close error:", e);
     }
   };
 
+  const handleDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    try {
+      const win = getCurrentWindow();
+      if (e.detail === 2) {
+        void win.toggleMaximize();
+      } else {
+        void win.startDragging();
+      }
+    } catch (err) {
+      console.warn("Window drag error:", err);
+    }
+  };
   return (
     <div
       data-tauri-drag-region
-      className="h-10 w-full bg-[#09090b] border-b border-zinc-900 flex items-center justify-between px-3 select-none shrink-0 z-50 text-zinc-400"
+      onMouseDown={handleDragMouseDown}
+      className="h-10 w-full bg-[#09090b] border-b border-zinc-900 flex items-center justify-between px-3 select-none shrink-0 z-50 text-zinc-400 cursor-default"
     >
       <div className="flex items-center gap-3 pointer-events-none">
         <div className="flex items-center gap-2">

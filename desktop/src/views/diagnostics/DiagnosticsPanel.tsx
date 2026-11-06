@@ -1,20 +1,20 @@
 import { useState } from "react";
 import { DiagnosticItem } from "../../core";
-import { diagnosticService } from "../../services";
+import { useHarness } from "../../state";
 import { CheckCircle2, AlertTriangle, XCircle, RefreshCw, Cpu, Database, FileSearch, ShieldCheck } from "lucide-react";
 
 interface DiagnosticsPanelProps {
   currentTarget?: string;
 }
 
-export function DiagnosticsPanel({ currentTarget }: DiagnosticsPanelProps) {
-  const [items, setItems] = useState<DiagnosticItem[]>(diagnosticService.getCached());
+export function DiagnosticsPanel(_props: DiagnosticsPanelProps) {
+  const { diagnostics: items, runDiagnostics } = useHarness();
   const [isScanning, setIsScanning] = useState(false);
 
   const handleRunDiagnostics = async () => {
     setIsScanning(true);
     try {
-      setItems(await diagnosticService.runFullDiagnostics(currentTarget));
+      await runDiagnostics();
     } finally {
       setIsScanning(false);
     }

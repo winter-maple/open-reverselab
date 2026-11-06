@@ -13,7 +13,7 @@ export function LootCard({ deliverables, onClose }: LootCardProps) {
 
   const handleCopy = () => {
     if (deliverables.script) {
-      navigator.clipboard.writeText(deliverables.script);
+      navigator.clipboard.writeText(deliverables.script).catch(() => {});
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
@@ -27,7 +27,7 @@ export function LootCard({ deliverables, onClose }: LootCardProps) {
       a.href = url;
       a.download = "solve_decrypt.py";
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
   };
 

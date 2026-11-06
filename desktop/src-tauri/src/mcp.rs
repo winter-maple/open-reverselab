@@ -47,7 +47,7 @@ pub struct Status {
     pub error: String,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     phase: Phase,
     tool_count: usize,
     server_name: String,
@@ -60,7 +60,7 @@ struct Shared {
 }
 
 impl Shared {
-    fn snapshot(&self) -> Status {
+    pub(crate) fn snapshot(&self) -> Status {
         Status {
             phase: self.phase.clone(),
             tool_count: self.tool_count,
@@ -214,6 +214,7 @@ impl McpClient {
                 }
                 // Pipe closed: mark any in-flight state as failed.
                 let mut guard = shared.lock();
+                guard.pending.clear();
                 if guard.phase != Phase::Failed {
                     guard.phase = Phase::Failed;
                     guard.error = "MCP server closed its stdout".to_string();
@@ -275,7 +276,11 @@ impl McpClient {
         let id = self.next_request_id();
         let rx = self.register(id);
         let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        self.write_message(&msg)?;
+        if let Err(e) = self.write_message(&msg) {
+            self.shared.lock().pending.remove(&id);
+            self.mark_failed(format!("write_message failed: {e}"));
+            return Err(e);
+        }
 
         match rx.recv_timeout(timeout) {
             Ok(msg) => {
@@ -359,11 +364,6 @@ impl McpClient {
         guard.error = error;
     }
 
-    /// Full status snapshot (never blocks on the server).
-    pub fn status(&self) -> Status {
-        self.shared.lock().snapshot()
-    }
-
     /// Call an MCP tool and return its parsed JSON payload.
     ///
     /// The server returns `content: [{type: "text", text: "<json>"}]`; the text
@@ -392,7 +392,10 @@ impl McpClient {
                 // setting isError, so a failed tool would otherwise look like success
                 // and the UI would render empty fields as if they were real data.
                 if let Some(err) = parsed.get("error").and_then(Value::as_str) {
-                    if parsed.as_object().map(|o| o.len() == 1).unwrap_or(false) {
+                    let is_error_envelope = !err.is_empty()
+                        && (parsed.get("error_detail").is_some()
+                            || parsed.as_object().map(|o| o.len() == 1).unwrap_or(false));
+                    if is_error_envelope {
                         return Err(format!("tool '{name}' failed: {err}"));
                     }
                 }
@@ -430,6 +433,10 @@ impl McpClient {
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    pub fn shared_handle(&self) -> Arc<Mutex<Shared>> {
+        self.shared.clone()
     }
 }
 
@@ -535,22 +542,39 @@ mod tests {
     #[test]
     fn tool_error_payload_is_detected() {
         // The server wraps failures as {"error": "..."} with isError unset.
+        let is_error = |v: &Value| {
+            if let Some(err) = v.get("error").and_then(Value::as_str) {
+                !err.is_empty()
+                    && (v.get("error_detail").is_some()
+                        || v.as_object().map(|o| o.len() == 1).unwrap_or(false))
+            } else {
+                false
+            }
+        };
+
         let payload: Value = serde_json::from_str(r#"{"error": "cannot read file"}"#).unwrap();
-        let is_bare_error = payload
-            .get("error")
-            .and_then(Value::as_str)
-            .is_some()
-            && payload.as_object().map(|o| o.len() == 1).unwrap_or(false);
-        assert!(is_bare_error, "bare error payload must be treated as failure");
+        assert!(is_error(&payload), "bare error payload must be treated as failure");
+
+        let detailed: Value = serde_json::from_str(
+            r#"{"error": "cannot read file", "error_detail": {"category": "not_found"}}"#
+        ).unwrap();
+        assert!(is_error(&detailed), "error with error_detail must be treated as failure");
 
         // A successful payload that happens to carry extra keys is not an error.
         let ok: Value = serde_json::from_str(r#"{"error": "", "name": "x.exe"}"#).unwrap();
-        let ok_is_bare = ok
-            .get("error")
-            .and_then(Value::as_str)
-            .is_some()
-            && ok.as_object().map(|o| o.len() == 1).unwrap_or(false);
-        assert!(!ok_is_bare, "payload with extra keys must not be flagged");
+        assert!(!is_error(&ok), "payload with extra keys must not be flagged");
+    }
+
+    #[test]
+    fn clearing_pending_drops_senders_and_wakes_receiver() {
+        let (tx, rx) = mpsc::channel::<Value>();
+        let mut pending = HashMap::new();
+        pending.insert(1, tx);
+        pending.clear();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(50)),
+            Err(RecvTimeoutError::Disconnected)
+        ));
     }
 
     #[test]
@@ -576,7 +600,7 @@ mod live_tests {
         let root = discover_repo_root().expect("repo root");
         let mut client = McpClient::connect(&root).expect("connect");
 
-        let status = client.status();
+        let status = client.shared_handle().lock().snapshot();
         assert_eq!(status.phase, Phase::Ready, "phase: {:?}", status.phase);
         assert!(status.tool_count >= 100, "tools: {}", status.tool_count);
 

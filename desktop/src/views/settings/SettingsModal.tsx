@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { X, Check, Key, Sliders, ShieldCheck, AlertCircle, Loader2, Globe } from "lucide-react";
+import { useEffect, useState } from "react";
+import { X, Check, Key, Sliders, ShieldCheck, AlertCircle, Loader2, Globe, RefreshCw } from "lucide-react";
 import { llmService } from "../../services";
 import { useI18n } from "../../core";
 
@@ -9,41 +9,75 @@ interface SettingsModalProps {
   onSaved?: () => void;
 }
 
+const DEFAULT_MODELS = [
+  "qwen3.8-flash",
+  "qwen3.8-27b",
+  "qwen3.8-max",
+  "deepseek-v4-flash-0731",
+  "glm-5.3-flash",
+  "mimo-v2.6-flash",
+];
+
 export function SettingsModal({ isOpen, onClose, onSaved }: SettingsModalProps) {
   const { t, locale, setLocale } = useI18n();
+  const [baseUrl, setBaseUrl] = useState(llmService.getBaseUrl());
   const [apiKey, setApiKey] = useState(llmService.getApiKey());
   const [model, setModel] = useState(llmService.getModel());
+  const [modelList, setModelList] = useState<string[]>(DEFAULT_MODELS);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; latencyMs?: number; error?: string } | null>(null);
+
+  const refreshModels = async (targetUrl: string, targetKey: string, currentModel: string) => {
+    setLoadingModels(true);
+    const remote = await llmService.fetchModels({
+      baseUrl: targetUrl.trim(),
+      apiKey: targetKey,
+    });
+    setLoadingModels(false);
+    if (remote.length > 0) {
+      const merged = Array.from(new Set([...remote, ...DEFAULT_MODELS]));
+      setModelList(merged);
+      if (!merged.includes(currentModel)) {
+        setModel(remote[0]);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      const savedUrl = llmService.getBaseUrl();
+      const savedKey = llmService.getApiKey();
+      const savedModel = llmService.getModel();
+      setBaseUrl(savedUrl);
+      setApiKey(savedKey);
+      setModel(savedModel);
+      setTestResult(null);
+      void refreshModels(savedUrl, savedKey, savedModel);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
-    llmService.setApiKey(apiKey);
-    llmService.setModel(model);
-    const res = await llmService.checkHealth();
+    const res = await llmService.checkHealth({
+      baseUrl: baseUrl.trim(),
+      apiKey,
+      model,
+    });
     setTesting(false);
     setTestResult(res);
   };
 
   const handleSave = () => {
+    llmService.setBaseUrl(baseUrl.trim());
     llmService.setApiKey(apiKey);
     llmService.setModel(model);
     onSaved?.();
     onClose();
   };
-
-  const modelOptions = [
-    { id: "qwen3.8-flash", name: "qwen3.8-flash" },
-    { id: "qwen3.8-27b", name: "qwen3.8-27b" },
-    { id: "qwen3.8-max", name: "qwen3.8-max" },
-    { id: "deepseek-v4-flash-0731", name: "deepseek-v4-flash-0731" },
-    { id: "glm-5.3-flash", name: "glm-5.3-flash" },
-    { id: "mimo-v2.6-flash", name: "mimo-v2.6-flash" },
-  ];
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="w-full max-w-md bg-[#121215] border border-zinc-800 rounded-2xl shadow-2xl p-5 flex flex-col gap-4 select-none font-sans text-zinc-100">
@@ -91,20 +125,45 @@ export function SettingsModal({ isOpen, onClose, onSaved }: SettingsModalProps) 
             </div>
           </div>
 
-          {/* Model Selection */}
+          {/* Base URL */}
           <div className="space-y-1">
-            <label className="text-[11px] font-mono text-zinc-400">{t.settings.model}</label>
-            <select
+            <label className="text-[11px] font-mono text-zinc-400">{t.settings.baseUrl}</label>
+            <input
+              type="text"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://tokenrhythm.studio/v1"
+              className="w-full px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-200 font-mono text-xs focus:outline-none focus:border-zinc-700"
+            />
+          </div>
+
+          {/* Model Selection (supports live /v1/models + custom input) */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-mono text-zinc-400">{t.settings.model}</label>
+              <button
+                type="button"
+                onClick={() => void refreshModels(baseUrl, apiKey, model)}
+                disabled={loadingModels}
+                className="flex items-center gap-1 text-[10px] font-mono text-zinc-500 hover:text-zinc-300 transition cursor-pointer"
+              >
+                <RefreshCw className={`w-2.5 h-2.5 ${loadingModels ? "animate-spin" : ""}`} />
+                <span>/v1/models</span>
+              </button>
+            </div>
+            <input
+              type="text"
+              list="reverselab-models-datalist"
               value={model}
               onChange={(e) => setModel(e.target.value)}
+              placeholder="qwen3.8-flash"
               className="w-full px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-200 font-mono text-xs focus:outline-none focus:border-zinc-700"
-            >
-              {modelOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.name}
-                </option>
+            />
+            <datalist id="reverselab-models-datalist">
+              {modelList.map((m) => (
+                <option key={m} value={m} />
               ))}
-            </select>
+            </datalist>
           </div>
 
           {/* API Key */}
