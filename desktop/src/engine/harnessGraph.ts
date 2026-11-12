@@ -1,6 +1,16 @@
 import { StateGraph, END, START, MemorySaver } from "@langchain/langgraph";
-import { Deliverables, GraphStep } from "../core";
-import { llmService, mcpService, logger } from "../services";
+import {
+  Deliverables,
+  DeliverablesArtifacts,
+  DeliverablesExecution,
+  DiscoveredSample,
+  GraphStep,
+  HarnessPlan,
+  StageDiagnostic,
+  TriageResult,
+} from "../core";
+import { llmService, mcpService, nativeBridge, logger } from "../services";
+import { buildPlan } from "./planner";
 
 export type { GraphStep };
 
@@ -12,6 +22,7 @@ export interface HarnessState {
   board: string;
   triageInfo: Record<string, unknown>;
   steps: GraphStep[];
+  plan?: HarnessPlan;
   deliverables: {
     script?: string;
     key?: string;
@@ -22,7 +33,7 @@ export interface HarnessState {
 }
 
 export type EventCallback = (event: {
-  type: "NODE_EVENT" | "LOOT_REVEAL" | "LLM_DELTA" | "TARGET_DISCOVERED";
+  type: "NODE_EVENT" | "LOOT_REVEAL" | "LLM_DELTA" | "TARGET_DISCOVERED" | "STAGE_DIAGNOSTIC";
   step?: GraphStep;
   deliverables?: Deliverables;
   delta?: string;
@@ -30,6 +41,7 @@ export type EventCallback = (event: {
   model?: string;
   discoveredSamples?: string[];
   resolvedTarget?: string;
+  diagnostic?: StageDiagnostic;
 }) => void;
 
 /** Narrow readers for MCP payloads: the shapes come from Python, so every
@@ -104,6 +116,32 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
     onEvent?.({ type: "NODE_EVENT", step });
   };
 
+  const emitDiagnostic = (
+    stageId: string,
+    stageName: string,
+    status: StageDiagnostic["status"],
+    startedAt: number,
+    summary: string,
+    metrics: StageDiagnostic["metrics"],
+    evidence?: Record<string, unknown>,
+    error?: string
+  ) => {
+    onEvent?.({
+      type: "STAGE_DIAGNOSTIC",
+      diagnostic: {
+        stageId,
+        stageName,
+        status,
+        durationMs: Date.now() - startedAt,
+        timestamp: Date.now(),
+        summary,
+        metrics,
+        evidence,
+        error,
+      },
+    });
+  };
+
   const startStep = (
     agentId: string,
     title: string,
@@ -130,8 +168,43 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
     if (signal?.aborted) {
       throw new Error("Execution aborted by user");
     }
+    const startedAt = Date.now();
     let effectiveTarget = state.target.trim();
     let { board, kind } = classifyTarget(effectiveTarget);
+    let discoveredCount = 0;
+    let containerSamples: DiscoveredSample[] = [];
+    let nativeTriage: TriageResult | null = null;
+
+    // Container discovery: a directory either ends with a separator or has no
+    // extension. The native triage engine inventories supported samples and
+    // resolves the primary binary; MCP then analyzes that resolved path.
+    const tail = effectiveTarget.split(/[\\/]/).pop() || "";
+    const looksLikeDirectory =
+      !/^https?:\/\//i.test(effectiveTarget) &&
+      (effectiveTarget.endsWith("/") ||
+        effectiveTarget.endsWith("\\") ||
+        !tail.includes("."));
+    if (looksLikeDirectory && nativeBridge.isAvailable) {
+      const discovered = await nativeBridge.triage(effectiveTarget);
+      if (!discovered.error && discovered.isContainerDirectory) {
+        nativeTriage = discovered;
+        containerSamples = discovered.discoveredSamples ?? [];
+        discoveredCount = containerSamples.length;
+        const resolved = discovered.resolvedBinary || discovered.resolvedBinaryPath;
+        if (resolved) {
+          effectiveTarget = resolved;
+          const reclassified = classifyTarget(effectiveTarget);
+          board = discovered.board || reclassified.board;
+          kind = reclassified.kind;
+          onEvent?.({
+            type: "TARGET_DISCOVERED",
+            discoveredSamples: containerSamples.map((s) => s.name),
+            resolvedTarget: effectiveTarget,
+          });
+        }
+      }
+    }
+
     const step = startStep(
       "main",
       "目标初筛与特征检测",
@@ -140,7 +213,13 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
       state.steps.length > 0 ? state.steps[state.steps.length - 1].id : null
     );
 
-    let triage: Record<string, unknown> = { kind, board };
+    let triage: Record<string, unknown> = {
+      kind,
+      board,
+      container_directory: nativeTriage?.containerDirectory,
+      resolved_binary: effectiveTarget !== state.target.trim() ? effectiveTarget : undefined,
+      discovered_samples: containerSamples.length > 0 ? containerSamples : undefined,
+    };
     let status: GraphStep["status"] = "done";
     let detail = `类型识别: ${kind} · 归属板块: ${board}`;
 
@@ -167,7 +246,7 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
         detail = `HTTP 探测失败: ${String(err)}`;
       }
     } else if (kind === "file") {
-      let discoveredSamples: string[] = [];
+      let discoveredSamples: string[] = containerSamples.map((s) => s.name);
       const normTarget = effectiveTarget.replace(/\\/g, "/").replace(/\/+$/, "");
       const looksLikeSamplesDir = normTarget === "samples" || normTarget.startsWith("samples/");
 
@@ -181,6 +260,7 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
           .map((rel) => `samples/${rel}`);
         if (relPaths.length === 0) return null;
         discoveredSamples = relPaths;
+        discoveredCount = relPaths.length;
         const binaryRe = /\.(exe|dll|sys|apk|dex|so|elf|asar|bin|dmp)$/i;
         return relPaths.find((p) => binaryRe.test(p)) || relPaths[0];
       };
@@ -233,6 +313,9 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
           kind,
           board,
           resolved_target: effectiveTarget,
+          container_directory: nativeTriage?.containerDirectory,
+          resolved_binary: nativeTriage ? effectiveTarget : undefined,
+          container_samples: containerSamples.length > 0 ? containerSamples : undefined,
           discovered_samples: discoveredSamples.length > 0 ? discoveredSamples : undefined,
           name: str(hash.name),
           size: num(hash.size) || null,
@@ -257,6 +340,26 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
 
     const doneStep: GraphStep = { ...step, status, detail, evidence: triage };
     emit(doneStep);
+    emitDiagnostic(
+      "target-discovery",
+      "目标发现与初筛",
+      status === "failed" ? "fail" : "pass",
+      startedAt,
+      detail,
+      [
+        { label: "Board", value: board, status: "pass" },
+        { label: "Kind", value: kind, status: "pass" },
+        { label: "Resolved Target", value: effectiveTarget, status: "pass" },
+        {
+          label: "Discovered Samples",
+          value: discoveredCount,
+          unit: "files",
+          status: discoveredCount > 0 ? "pass" : "info",
+        },
+      ],
+      { target: effectiveTarget, container: nativeTriage?.containerDirectory, triage },
+      status === "failed" ? detail : undefined
+    );
     return { target: effectiveTarget, board, triageInfo: triage, steps: [...state.steps, doneStep] };
   };
 
@@ -265,6 +368,7 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
     if (signal?.aborted) {
       throw new Error("Execution aborted by user");
     }
+    const startedAt = Date.now();
     const parentId = state.steps[state.steps.length - 1]?.id || null;
     const kbRef =
       state.board === "windows"
@@ -357,16 +461,106 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
       },
     };
     emit(doneStep);
+    emitDiagnostic(
+      "kb-routing",
+      "知识库攻击网路由",
+      status === "failed" ? "fail" : "pass",
+      startedAt,
+      detail,
+      [
+        { label: "Board", value: state.board, status: "pass" },
+        { label: "Query", value: query, status: "info" },
+        { label: "Matches", value: matches.length, unit: "docs", status: matches.length > 0 ? "pass" : "warn" },
+      ],
+      { query, match_count: matches.length, error: error || undefined },
+      error || undefined
+    );
     return { steps: [...state.steps, doneStep] };
   };
 
-  // ── Node 3: Deep analysis + evidence closure ──
+  // ── Node 3: AI plan — validated against the tools this harness exposes ──
+  const plannerNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
+    if (signal?.aborted) {
+      throw new Error("Execution aborted by user");
+    }
+    const startedAt = Date.now();
+    const parentId = state.steps[state.steps.length - 1]?.id || null;
+    const step = startStep(
+      "planner",
+      "AI 任务规划",
+      "根据初筛证据与知识库命中生成执行计划...",
+      undefined,
+      parentId
+    );
+
+    try {
+      const plan = await buildPlan({
+        target: state.target,
+        wish: state.wish,
+        board: state.board,
+        triage: state.triageInfo,
+        signal,
+      });
+      const doneStep: GraphStep = {
+        ...step,
+        status: "done",
+        detail: `${plan.summary} · ${plan.steps.length} 步 · ${plan.source === "llm" ? "LLM 规划" : "领域回退"}`,
+        evidence: {
+          source: plan.source,
+          summary: plan.summary,
+          steps: plan.steps,
+          script_lines: plan.script ? plan.script.split("\n").length : 0,
+        },
+      };
+      emit(doneStep);
+      emitDiagnostic(
+        "planner",
+        "AI 任务规划",
+        plan.source === "llm" ? "pass" : "warn",
+        startedAt,
+        `${plan.steps.length} 步计划（${plan.source === "llm" ? "LLM" : "领域回退"}）`,
+        [
+          { label: "Source", value: plan.source, status: plan.source === "llm" ? "pass" : "warn" },
+          { label: "Planned Steps", value: plan.steps.length, unit: "steps", status: "pass" },
+          {
+            label: "Verification Script",
+            value: plan.script ? `${plan.script.split("\n").length} lines` : "none",
+            status: plan.script ? "pass" : "info",
+          },
+        ],
+        { summary: plan.summary, steps: plan.steps, source: plan.source }
+      );
+      return { plan, steps: [...state.steps, doneStep] };
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      const failedStep: GraphStep = {
+        ...step,
+        status: "failed",
+        detail: `规划失败: ${String(err)}`,
+      };
+      emit(failedStep);
+      emitDiagnostic(
+        "planner",
+        "AI 任务规划",
+        "fail",
+        startedAt,
+        `规划失败: ${String(err)}`,
+        [{ label: "Status", value: "Failed", status: "fail" }],
+        undefined,
+        String(err)
+      );
+      return { steps: [...state.steps, failedStep] };
+    }
+  };
+
+  // ── Node 4: Deep analysis + evidence closure ──
   const subAgentNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
     if (signal?.aborted) {
       throw new Error("Execution aborted by user");
     }
     const parentId = state.steps[state.steps.length - 1]?.id || null;
     const { kind } = classifyTarget(state.target);
+    const staticStartedAt = Date.now();
 
     // Sub-agent A: target-aware static triage (PE / APK / ASAR / Go).
     const lowerTarget = state.target.toLowerCase();
@@ -467,6 +661,20 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
       evidence: binaryEvidence,
     };
     emit(doneStatic);
+    emitDiagnostic(
+      "static-triage",
+      "静态深度初筛",
+      staticStatus === "failed" ? "fail" : "pass",
+      staticStartedAt,
+      staticDetail,
+      [
+        { label: "Target Kind", value: kind, status: "pass" },
+        { label: "Static Status", value: staticStatus, status: staticStatus === "failed" ? "fail" : "pass" },
+        { label: "Evidence Fields", value: Object.keys(binaryEvidence).length, unit: "keys", status: "pass" },
+      ],
+      binaryEvidence,
+      staticStatus === "failed" ? staticDetail : undefined
+    );
     // Sub-agent B: read the top KB match to ground the LLM summary.
     const dynamicStep = startStep(
       "sub-dynamic",
@@ -568,6 +776,7 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
     let script = "";
     let key = "";
     let llmUsed = false;
+    const llmStartedAt = Date.now();
 
     if (llmService.canInvoke()) {
       try {
@@ -645,6 +854,160 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
       summary = parts.join("\n");
     }
 
+    emitDiagnostic(
+      "llm-stream",
+      "LLM 证据综合",
+      llmUsed ? "pass" : "warn",
+      llmStartedAt,
+      llmUsed
+        ? `模型 ${llmService.getModel()} 已生成研判结论（${summary.length} 字符）`
+        : "LLM 不可用或调用失败，已回退到证据摘要",
+      [
+        { label: "Model", value: llmService.getModel(), status: "info" },
+        { label: "LLM Used", value: llmUsed ? "yes" : "no", status: llmUsed ? "pass" : "warn" },
+        { label: "Summary Length", value: summary.length, unit: "chars", status: "pass" },
+        { label: "Script", value: script ? "present" : "none", status: script ? "pass" : "info" },
+      ],
+      { llm_synthesized: llmUsed, script_lines: script ? script.split("\n").length : 0 }
+    );
+
+    // ── Execute the verification script when one was produced ──
+    const executable = (script || state.plan?.script || "").trim();
+    let executionOutput: DeliverablesExecution | undefined;
+    let execStep: GraphStep | null = null;
+    if (executable) {
+      if (nativeBridge.isAvailable) {
+        const execStartedAt = Date.now();
+        const execNode = startStep(
+          "sub-exec",
+          "复现脚本执行",
+          `执行 ${executable.split("\n").length} 行 Python 验证脚本...`,
+          undefined,
+          parentId
+        );
+        const execRes = await nativeBridge.execPython(executable, 120);
+        executionOutput = {
+          success: execRes.success,
+          stdout: execRes.stdout,
+          stderr: execRes.stderr,
+          exitCode: execRes.exitCode ?? null,
+          executionTimeMs: execRes.executionTimeMs,
+          timedOut: execRes.timedOut,
+        };
+        execStep = {
+          ...execNode,
+          status: execRes.success ? "done" : "failed",
+          detail: execRes.success
+            ? `退出码 0 · ${execRes.executionTimeMs ?? 0}ms · stdout ${execRes.stdout.length} 字符`
+            : `执行失败${execRes.timedOut ? "（超时）" : ""}: ${
+                execRes.stderr.slice(0, 200) || "无 stderr"
+              }`,
+          evidence: {
+            exit_code: execRes.exitCode ?? null,
+            execution_time_ms: execRes.executionTimeMs,
+            timed_out: Boolean(execRes.timedOut),
+            stdout: execRes.stdout.slice(0, 4000),
+            stderr: execRes.stderr.slice(0, 4000),
+          },
+        };
+        emit(execStep);
+        emitDiagnostic(
+          "script-execution",
+          "复现脚本执行",
+          execRes.success ? "pass" : "fail",
+          execStartedAt,
+          execStep.detail,
+          [
+            {
+              label: "Exit Code",
+              value: execRes.exitCode ?? -1,
+              status: execRes.success ? "pass" : "fail",
+            },
+            {
+              label: "Duration",
+              value: execRes.executionTimeMs ?? 0,
+              unit: "ms",
+              status: "pass",
+            },
+            { label: "Stdout", value: execRes.stdout.length, unit: "chars", status: "info" },
+            {
+              label: "Stderr",
+              value: execRes.stderr.length,
+              unit: "chars",
+              status: execRes.stderr ? "warn" : "pass",
+            },
+          ],
+          { exit_code: execRes.exitCode, timed_out: execRes.timedOut },
+          execRes.success ? undefined : execRes.stderr.slice(0, 500)
+        );
+      } else {
+        emitDiagnostic(
+          "script-execution",
+          "复现脚本执行",
+          "skipped",
+          Date.now(),
+          "脚本已生成，但当前环境没有 Tauri 宿主，未执行",
+          [{ label: "Status", value: "Skipped", status: "info" }]
+        );
+      }
+    }
+
+    const deliverables: Deliverables = {
+      script: script || state.plan?.script || undefined,
+      key: key || undefined,
+      // Only ever a string that actually appeared in collected evidence.
+      flag: realFlags[0],
+      summary,
+      executionOutput,
+    };
+
+    let savedArtifacts: DeliverablesArtifacts | undefined;
+    if (nativeBridge.isAvailable && (summary || deliverables.script)) {
+      const saveStartedAt = Date.now();
+      savedArtifacts = await nativeBridge.saveReport({
+        target: state.target,
+        summary,
+        script: deliverables.script,
+        key: deliverables.key,
+        flag: deliverables.flag,
+        executionOutput,
+      });
+      deliverables.savedArtifacts = savedArtifacts;
+      emitDiagnostic(
+        "forensics-deliverables",
+        "取证与交付物",
+        savedArtifacts.status === "saved" ? "pass" : "warn",
+        saveStartedAt,
+        savedArtifacts.status === "saved"
+          ? `已保存 ${savedArtifacts.report_path}${
+              savedArtifacts.script_path ? ` 与 ${savedArtifacts.script_path}` : ""
+            }`
+          : `交付物未落盘: ${savedArtifacts.status ?? "unknown"}`,
+        [
+          {
+            label: "Report",
+            value: savedArtifacts.report_path ?? "none",
+            status: savedArtifacts.report_path ? "pass" : "warn",
+          },
+          {
+            label: "Script",
+            value: savedArtifacts.script_path ?? "none",
+            status: savedArtifacts.script_path ? "pass" : "info",
+          },
+        ],
+        { report_path: savedArtifacts.report_path, script_path: savedArtifacts.script_path }
+      );
+    } else {
+      emitDiagnostic(
+        "forensics-deliverables",
+        "取证与交付物",
+        "skipped",
+        Date.now(),
+        "当前环境无法落盘交付物",
+        [{ label: "Status", value: "Skipped", status: "info" }]
+      );
+    }
+
     const joinStep: GraphStep = {
       id: stepId("join"),
       parentId: staticStep.id,
@@ -657,23 +1020,25 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
         llm_synthesized: llmUsed,
         flags_from_evidence: realFlags,
         key,
+        script_executed: executionOutput ? executionOutput.success : false,
+        report_path: savedArtifacts?.report_path,
+        script_path: savedArtifacts?.script_path,
       },
       timestamp: Date.now(),
     };
     emit(joinStep);
 
-    const deliverables: Deliverables = {
-      script: script || undefined,
-      key: key || undefined,
-      // Only ever a string that actually appeared in collected evidence.
-      flag: realFlags[0],
-      summary,
-    };
-
     onEvent?.({ type: "LOOT_REVEAL", deliverables });
 
     return {
-      steps: [...state.steps, doneStatic, doneDynamic, ...extraSteps, joinStep],
+      steps: [
+        ...state.steps,
+        doneStatic,
+        doneDynamic,
+        ...extraSteps,
+        ...(execStep ? [execStep] : []),
+        joinStep,
+      ],
       deliverables,
       isCompleted: true,
     };
@@ -688,16 +1053,19 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
       board: { value: (x, y) => y ?? x, default: () => "" },
       triageInfo: { value: (x, y) => y ?? x, default: () => ({}) },
       steps: { value: (x, y) => y ?? x, default: () => [] },
+      plan: { value: (x, y) => y ?? x, default: () => undefined },
       deliverables: { value: (x, y) => y ?? x, default: () => ({}) },
       isCompleted: { value: (x, y) => y ?? x, default: () => false },
     },
   })
     .addNode("triage", triageNode)
     .addNode("kbRouting", kbRoutingNode)
+    .addNode("planner", plannerNode)
     .addNode("subAgent", subAgentNode)
     .addEdge(START, "triage")
     .addEdge("triage", "kbRouting")
-    .addEdge("kbRouting", "subAgent")
+    .addEdge("kbRouting", "planner")
+    .addEdge("planner", "subAgent")
     .addEdge("subAgent", END);
 
   return graph.compile({ checkpointer: new MemorySaver() });

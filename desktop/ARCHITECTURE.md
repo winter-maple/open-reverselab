@@ -37,14 +37,17 @@ graph TD
 
     subgraph Engine ["核心引擎层 (Core Engine)"]
         LG[LangGraph.js StateGraph 状态机]
-        Triage[Triage 目标初筛]
+        Triage[Triage 目标初筛 / 容器发现]
         KBRouting[KB 攻击网拓扑路由]
+        Planner[AI 任务规划 / 领域回退]
         SubAgents[并行子 Agent 分支]
-        Loot[战利品结算]
+        Loot[战利品结算 / 脚本执行]
     end
 
     subgraph Host ["基础设施与工具链 (Infrastructure / Host)"]
         TAURI[Tauri v2 / mcp.rs JSON-RPC stdio]
+        NATIVE[native.rs 原生执行桥]
+        PY[Python: triage_target.py / 验证脚本]
         MCP[reverse_lab_tools MCP（115 工具）]
         TOOLS[Ghidra / Frida / x64dbg / Python]
         KB[kb/ 204 篇攻击网与技术规范]
@@ -52,18 +55,22 @@ graph TD
 
     PC -->|executeHarness| CTX
     CTX -->|invoke| LG
-    LG --> Triage --> KBRouting --> SubAgents --> Loot
+    LG --> Triage --> KBRouting --> Planner --> SubAgents --> Loot
     SubAgents -->|invoke mcp_call_tool| TAURI
     Triage -->|hash_file / http_probe| TAURI
+    Triage -->|triage_target| NATIVE
     KBRouting -->|kb_router / kb_read_file| TAURI
+    SubAgents -->|run_python_code / save_analysis_report| NATIVE
+    NATIVE --> PY
     TAURI -->|stdin/stdout| MCP
     MCP --> TOOLS
     MCP --> KB
-    LG -->|Node Event| CTX
+    LG -->|Node Event / StageDiagnostic| CTX
     LG -->|Structured Log| LOG
     DIAG -->|python_re_tool_status / toolbox_list| TAURI
     DIAG -->|Health Check| MCP
     CTX -->|Steps / State| CG
+    CTX -->|Pipeline Diagnostics| DP
     LOG -->|Live Stream| LC
     DIAG -->|Status| DP
 ```
@@ -73,8 +80,8 @@ graph TD
 ## 3. 四层解耦契约
 
 ### 3.1 领域契约层 (`src/core/contracts/`)
-* 按领域拆分为 `graph.ts`、`logs.ts`、`diagnostics.ts`、`session.ts`、`view.ts`，由 `src/core/index.ts` 统一导出。
-* 存放不可变接口定义：`GraphStep`、`LogEntry`、`DiagnosticItem`、`SessionItem`、`Deliverables`。
+* 按领域拆分为 `graph.ts`、`logs.ts`、`diagnostics.ts`、`session.ts`、`view.ts`、`pipeline.ts`，由 `src/core/index.ts` 统一导出。
+* 存放不可变接口定义：`GraphStep`、`LogEntry`、`DiagnosticItem`、`SessionItem`、`Deliverables`、`StageDiagnostic`、`HarnessPlan`、`TriageResult`。
 * **绝对规则**：禁止引入任何 UI 库（React, Lucide, Tailwind）或外部框架。
 
 ### 3.2 业务服务层 (`src/services/`)
@@ -84,11 +91,18 @@ graph TD
   * 工具调用强制记录 `command` 与 `durationMs`。
 * **`diagnosticService.ts`**：
   * 纯业务探针，负责检测 Python、Ghidra、Frida、x64dbg、DiE 及 reverse_lab_tools MCP 服务的连通性。
+* **`nativeBridge.ts`**：
+  * 封装 `native.rs` 的四个宿主命令：`triage_target`、`run_python_code`、`read_kb_doc`、`save_analysis_report`。
+  * 纯浏览器模式下明确返回不可用错误，不伪造结果。
 
 ### 3.3 核心引擎层 (`src/engine/`)
 * **`harnessGraph.ts`**：
   * 基于 `@langchain/langgraph` 的无头状态机。
   * 通过纯函数形式的 `EventCallback` 发送节点跃迁事件，彻底与 React 渲染解耦。
+  * 每个阶段发出 `StageDiagnostic`（耗时、指标、证据、失败原因），由诊断面板消费。
+* **`planner.ts`**：
+  * LLM 规划器：要求模型输出严格 JSON 计划，按板块白名单校验工具名；失败时回退到确定性的领域计划。
+  * 计划中的 Python 验证脚本由 `run_python_code` 真实执行，执行结果进入交付物。
 
 ### 3.4 状态与视图层 (`src/state/` & `src/views/`)
 * **`state/harness/HarnessContext.tsx`**：
@@ -106,7 +120,7 @@ graph TD
 Harness 提供一体化双模式无缝切换：
 1. **许愿闭环模式 (Wish Mode)**：
    * 面向端到端目标全自主达成。
-   * 自动规划：初筛 -> 攻击网查表 -> 并行工具调度 -> 战利品脚本生成。
+   * 自动规划：初筛（含容器目录发现）-> 攻击网查表 -> AI 任务规划 -> 并行工具调度 -> 战利品脚本生成与真实执行。
 2. **交互诊断模式 (Interactive Mode)**：
    * 面向专家级逐步研判。
    * 支持指令逐步下发、实时日志审查与中间断点干预。

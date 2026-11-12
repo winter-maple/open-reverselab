@@ -6,6 +6,7 @@
 //! UI thread never stalls on the server's I/O.
 
 mod mcp;
+mod native;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -236,6 +237,10 @@ pub fn run() {
             mcp_call_tool,
             mcp_file_fingerprint,
             mcp_tool_names,
+            native::run_python_code,
+            native::triage_target,
+            native::read_kb_doc,
+            native::save_analysis_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

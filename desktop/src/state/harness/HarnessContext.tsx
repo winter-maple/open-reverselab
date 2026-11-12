@@ -9,6 +9,7 @@ import {
   HarnessMode,
   HarnessChatMessage,
   ChatToolCall,
+  StageDiagnostic,
 } from "../../core";
 import { logger, diagnosticService } from "../../services";
 import { createHarnessEngine } from "../../engine/harnessGraph";
@@ -151,6 +152,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     setMessages(sessionMessages);
     setSelectedStep(null);
     setDeliverables(null);
+    setDiagnostics((prev) => prev.filter((i) => i.category !== "pipeline"));
 
     logger.info("main", `Starting ${mode.toUpperCase()} session on ${target}: ${prompt}`);
 
@@ -170,7 +172,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     };
 
     const onSessionEvent = (event: {
-      type: "NODE_EVENT" | "LOOT_REVEAL" | "LLM_DELTA" | "TARGET_DISCOVERED";
+      type: "NODE_EVENT" | "LOOT_REVEAL" | "LLM_DELTA" | "TARGET_DISCOVERED" | "STAGE_DIAGNOSTIC";
       step?: GraphStep;
       deliverables?: Deliverables;
       delta?: string;
@@ -178,6 +180,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       model?: string;
       discoveredSamples?: string[];
       resolvedTarget?: string;
+      diagnostic?: StageDiagnostic;
     }) => {
       if (event.type === "NODE_EVENT" && event.step) {
         const step = event.step;
@@ -227,6 +230,24 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
           target: event.resolvedTarget || assistantMsg.target,
           discoveredSamples: event.discoveredSamples,
         });
+      } else if (event.type === "STAGE_DIAGNOSTIC" && event.diagnostic) {
+        const diag = event.diagnostic;
+        const item: DiagnosticItem = {
+          id: `pipeline-${diag.stageId}`,
+          category: "pipeline",
+          name: diag.stageName,
+          status:
+            diag.status === "pass"
+              ? "pass"
+              : diag.status === "warn"
+                ? "warn"
+                : diag.status === "fail"
+                  ? "fail"
+                  : "checking",
+          detail: diag.summary,
+        };
+        setDiagnostics((prev) => [item, ...prev.filter((i) => i.id !== item.id)]);
+        logger.info("pipeline", `${diag.stageName}: ${diag.status} · ${diag.summary}`, diag.evidence);
       } else if (event.type === "LLM_DELTA") {
         syncAssistant({
           model: event.model || assistantMsg.model,
@@ -315,7 +336,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
 
   const runDiagnostics = async () => {
     const results = await diagnosticService.runFullDiagnostics(currentSession?.target);
-    setDiagnostics(results);
+    setDiagnostics((prev) => [...results, ...prev.filter((i) => i.category === "pipeline")]);
   };
 
   const clearLogs = () => {

@@ -4,6 +4,16 @@ All notable changes to the open-reverseLab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added — Desktop P1 移植：AI 规划、原生执行与流水线诊断
+
+- `feat(desktop)`：按本地 LangGraph + MCP 架构移植上游 P1 能力（`4db1515` / `ea9eaba` / `5378991`）：
+  - `engine/planner.ts`：AI 任务规划节点 —— LLM 输出严格 JSON 计划，按板块白名单校验工具；不可用或 JSON 非法时回退到确定性领域计划；计划进入画布与证据
+  - `src-tauri/src/native.rs`：新增 `run_python_code`、`triage_target`、`read_kb_doc`、`save_analysis_report`；Python 子进程带超时与进程树清理，KB 读取限定 `kb/`，报告/脚本只写 `reports/` 与 `exports/`
+  - `scripts/misc/triage_target.py`：真实 PE/APK/ELF/URL/容器目录初筛；目录自动盘点样本并解析主二进制；目标不存在时返回 `error`，不再虚构架构、能力或哈希
+  - `harnessGraph.ts`：接入容器目录发现、规划节点、验证脚本真实执行与报告落盘；每个阶段发出 `StageDiagnostic`
+  - `DiagnosticsPanel.tsx`：新增“流水线阶段”分组，展示每阶段耗时、指标与失败原因
+- `test`：新增 `tests/test_triage_target.py`（3 项）与 `native.rs` 4 项单测（路径边界、超时钳制、Python 真实执行）
+
 ### Added & Synced — 上游合规门禁同步与 Desktop 交互工作台移植
 
 - `chore(sync)`：同步上游安全披露策略 `SECURITY.md`、免责声明增补条款（检测工程 / 隔离许可研究 / 最小负载 DoS 韧性测试 / `GPL-3.0-only` / 滥用举报）、移除停用的 Discord 社区入口，并在 `public_release_check.py` 豁免 GitHub Web 端合并提交（`noreply` committer）的外部 PR 作者邮箱拦截（#22）

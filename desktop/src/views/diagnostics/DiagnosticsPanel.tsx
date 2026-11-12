@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { DiagnosticItem } from "../../core";
 import { useHarness } from "../../state";
-import { CheckCircle2, AlertTriangle, XCircle, RefreshCw, Cpu, Database, FileSearch, ShieldCheck } from "lucide-react";
+import { CheckCircle2, AlertTriangle, XCircle, RefreshCw, Cpu, Database, FileSearch, ShieldCheck, Workflow } from "lucide-react";
 
 interface DiagnosticsPanelProps {
   currentTarget?: string;
@@ -37,6 +37,7 @@ export function DiagnosticsPanel(_props: DiagnosticsPanelProps) {
   const mcpItems = items.filter((i) => i.category === "mcp");
   const sampleItems = items.filter((i) => i.category === "sample");
   const systemItems = items.filter((i) => i.category === "system");
+  const pipelineItems = items.filter((i) => i.category === "pipeline");
 
   const summary = {
     pass: items.filter((i) => i.status === "pass").length,
@@ -100,6 +101,18 @@ export function DiagnosticsPanel(_props: DiagnosticsPanelProps) {
         </div>
         <div className="space-y-1.5">{sampleItems.map((item) => renderRow(item))}</div>
       </div>
+
+      {pipelineItems.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 text-xs font-mono text-zinc-400 uppercase tracking-wider">
+            <Workflow className="w-3.5 h-3.5" />
+            <span>流水线阶段</span>
+          </div>
+          <div className="grid grid-cols-1 gap-2">
+            {pipelineItems.map((item) => renderRow(item))}
+          </div>
+        </div>
+      )}
 
       <div className="space-y-2">
         <div className="flex items-center gap-2 text-xs font-mono text-zinc-400 uppercase tracking-wider">
