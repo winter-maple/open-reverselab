@@ -478,7 +478,7 @@
       "args": [],
       "safe_probe": {
         "type": "file",
-        "path": "tools\\windows\\PE-bear_0.7.1_qt6.8_x64_win_vs22\\PE-bear.exe"
+        "path": "tools\\windows\\PE-bear\\PE-bear.exe"
       },
       "ai_callable": false,
       "notes": "GUI. Do not launch in automatic checks."
@@ -503,7 +503,7 @@
     {
       "id": "windows.hxd",
       "board": "windows",
-      "name": "HxD installer",
+      "name": "HxD",
       "platforms": [
         "windows"
       ],
@@ -512,10 +512,10 @@
       "args": [],
       "safe_probe": {
         "type": "file",
-        "path": "tools\\windows\\HxDSetup\\HxDSetup.exe"
+        "path": "tools\\windows\\HxD\\HxD.exe"
       },
       "ai_callable": false,
-      "notes": "Installer/GUI; automatic AI checks only verify file exists."
+      "notes": "GUI hex editor; automatic AI checks only verify file exists."
     },
     {
       "id": "windows.cutter",
