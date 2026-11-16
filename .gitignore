@@ -8,6 +8,7 @@
 .reverselab-local/
 dist/
 tmp/
+.tmp/
 
 # Python / Node caches
 __pycache__/
