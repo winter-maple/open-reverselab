@@ -1,25 +1,29 @@
 # ReverseLab AI Usage Guide
 
-## 0. 环境快照协议（每次会话开始先执行）
+## 0. 环境快照与 MCP Profile（每次会话开始先执行）
 
-按 [AGENTS.md「环境快照协议」](AGENTS.md) 路由：检查
-`~/.open-reverselab/env/env.md`（Windows: `%USERPROFILE%\.open-reverselab\env\env.md`）。
-存在且 `protocol_version` 匹配、`probe_time` 距今 ≤ 7 天 → 读取全文后继续；
-不存在 / 过期 / 版本不符 → 按 AGENTS.md 探测流程用你的工具探测本机环境并生成
-env.md 后再继续。env.md 是本机级快照、跨项目共享，只写本机路径，禁止写入或提交到仓库。
+1. **本机环境快照**：运行 `python scripts/misc/env_snapshot.py`，随后直接 Read 输出的 `~/.open-reverselab/env/env.md`（若距今 ≤ 7 天且 `protocol_version: 1` 匹配会自动秒级跳过重探；禁止将 `env.md` 提交进仓库）。
+2. **按需裁剪 MCP 工具集（推荐）**：默认 `all` 加载全部 115 个工具；单领域任务可运行：
+   ```bash
+   python scripts/misc/switch_mcp_profile.py --profile <core|ctf|android|pe|general|all>
+   ```
+   配置写入本地 gitignore 的 `.reverselab-local/mcp-profile`，不污染 `.mcp.json`，重启 MCP 会话即生效。
 
 这是给 AI/Agent 的全局操作入口。任何任务先判断所属板块，再沿 board、case、tools、kb、reports 的链路推进；不要只在当前目录里孤立工作。
 
-## 1. 任务路由
+## 1. 任务路由与目录/KB 板块命名对照
 
-| 任务类型 | 主入口 | 工具入口 | 知识/模板 |
-|---|---|---|---|
-| Web / Website CTF / CVE 链 | `boards/ctf-website/README.md` | `tools/ctf-website/` | `kb/ctf-website/README.md` |
-| Android / APK / DEX / Frida | `boards/android/README.md` | `tools/android/` | `templates/notes/android-apk-analysis.md` |
-| Windows / PE / crackme / malware triage | `boards/windows/README.md` | `tools/windows/`, `tools/common/` | `templates/notes/windows-pe-analysis.md` |
-| General / crypto / protocol / firmware / IoT / radio / AI | `boards/general/README.md` | `tools/general/` | `kb/general/README.md` |
-| MCP / skills / lab health / automation | `boards/misc/README.md` | `tools/skills/README.md` | `reports/misc/`, `scripts/misc/` |
-| 跨板块综合案件 | `cases/README.md` | 链接各板块 tools/scripts | `templates/cases/` |
+> 注意：工作区目录（`boards/`、`samples/`、`exports/`、`notes/`、`reports/`）使用 `android` / `windows`，而知识库 `kb/` 按攻击面拆分为 `apk-reverse` / `pe-reverse` / `windows`（系统配置与组件滥用）。`kb_router` 在 CLI 与 MCP 双端均支持别名自动映射。
+
+| 任务类型 | 工作区板块目录 | 知识库 (`kb/`) 板块 | 主入口 | 工具入口 |
+|---|---|---|---|---|
+| Web / Website CTF / CVE 链 | `ctf-website` | `kb/ctf-website/` | `boards/ctf-website/README.md` | `tools/ctf-website/` |
+| Android / APK / DEX / Frida | `android` | `kb/apk-reverse/` | `boards/android/README.md` | `tools/android/` |
+| Windows PE / 二进制 / 恶意样本 | `windows` | `kb/pe-reverse/` | `boards/windows/README.md` | `tools/windows/`, `tools/common/` |
+| Windows 配置注入 / 持久化 / 组件 | `windows` | `kb/windows/` | `boards/windows/README.md` | `tools/windows/` |
+| General / 密码 / 协议 / 固件 / 作弊 | `general` | `kb/general/` | `boards/general/README.md` | `tools/general/` |
+| MCP / skills / 健康体检 / 自动化 | `misc` | — | `boards/misc/README.md` | `tools/skills/README.md` |
+| 跨板块综合案件 | `cases/<case>` | 按子目标组合 | `cases/README.md` | 链接各板块 tools/scripts |
 
 ## 2. AI 默认工作流
 

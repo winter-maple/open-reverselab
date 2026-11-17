@@ -204,8 +204,9 @@ scripts/*/_local/
 site/public/llms.txt
 site/public/llms-full.txt
 
-# Machine-level env snapshot (AI-generated per AGENTS.md protocol; lives in user home, never commit)
+# Machine-level env snapshot & local MCP profile state (never commit)
 .open-reverselab/
+.reverselab-local/
 
 # Nested standalone project (has its own git repo; not part of open-reverseLab)
 open-city-ai/

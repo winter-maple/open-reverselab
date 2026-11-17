@@ -113,6 +113,84 @@ function harvestFlags(value: unknown, acc: Set<string>): void {
   }
 }
 
+const INTERACTIVE_ALLOWED_TOOLS = new Set<string>([
+  "hash_file",
+  "list_samples",
+  "rizin_bin_info",
+  "rizin_sections",
+  "rizin_imports",
+  "rizin_strings",
+  "die_scan",
+  "triage_pe",
+  "search_pattern",
+  "inspect_go_binary",
+  "analyze_electron_app",
+  "ghidra_headless_analyze",
+  "make_x64dbg_breakpoint_script",
+  "kb_router",
+  "kb_read_file",
+  "http_probe",
+]);
+
+function normalizeToolCallArgs(
+  tool: string,
+  inputArgs: Record<string, unknown>,
+  target: string,
+  kind: "url" | "file" | "unknown",
+  wish: string
+): Record<string, unknown> | null {
+  const rawArgs: Record<string, unknown> = { ...inputArgs };
+  if (tool === "kb_router" && !rawArgs.query) return null;
+  if (tool === "kb_read_file" && !rawArgs.technique_path) return null;
+  if (kind === "file" && target) {
+    if (
+      [
+        "hash_file",
+        "rizin_strings",
+        "rizin_imports",
+        "rizin_sections",
+        "rizin_bin_info",
+        "die_scan",
+        "triage_pe",
+        "search_pattern",
+        "inspect_go_binary",
+        "analyze_electron_app",
+      ].includes(tool) &&
+      !rawArgs.path
+    ) {
+      rawArgs.path = rawArgs.sample_path ?? rawArgs.file_path ?? target;
+      delete rawArgs.sample_path;
+      delete rawArgs.file_path;
+    } else if (
+      ["ghidra_headless_analyze", "make_x64dbg_breakpoint_script"].includes(tool) &&
+      !rawArgs.sample_path
+    ) {
+      rawArgs.sample_path = rawArgs.path ?? rawArgs.file_path ?? target;
+      delete rawArgs.path;
+      delete rawArgs.file_path;
+    }
+  } else if (kind === "url" && tool === "http_probe" && !rawArgs.url) {
+    rawArgs.url = target;
+  }
+  if (tool === "search_pattern" && !rawArgs.pattern) {
+    const hexMatch = wish.match(
+      /(?:pattern|search|搜索)\s*[:：]?\s*([0-9a-fA-F?]{2}(?:\s+[0-9a-fA-F?]{2})+)/i
+    );
+    if (!hexMatch) return null;
+    rawArgs.pattern = hexMatch[1];
+  }
+  if (
+    (tool === "android_package_info" || tool === "android_crypto_unpack_recipe") &&
+    !rawArgs.package_name
+  ) {
+    return null;
+  }
+  if (tool === "run_sqlmap_request" && !rawArgs.request_path) {
+    return null;
+  }
+  return rawArgs;
+}
+
 export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSignal) {
   const emit = (step: GraphStep) => {
     onEvent?.({ type: "NODE_EVENT", step });
@@ -1097,9 +1175,9 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
     if (signal?.aborted) {
       throw new Error("Execution aborted by user");
     }
-    const executable = (script || state.plan?.script || "").trim();
+    let executable = (script || state.plan?.script || "").trim();
     let executionOutput: DeliverablesExecution | undefined;
-    let execStep: GraphStep | null = null;
+    const execSteps: GraphStep[] = [];
     if (executable) {
       if (nativeBridge.isAvailable) {
         const execStartedAt = Date.now();
@@ -1122,7 +1200,7 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
           executionTimeMs: execRes.executionTimeMs,
           timedOut: execRes.timedOut,
         };
-        execStep = {
+        const execStep: GraphStep = {
           ...execNode,
           status: execRes.success ? "done" : "failed",
           detail: execRes.success
@@ -1139,34 +1217,119 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
           },
         };
         emit(execStep);
+        execSteps.push(execStep);
+
+        // One-shot script self-repair when execution failed with a Python runtime/syntax error.
+        if (!execRes.success && !execRes.timedOut && llmService.canInvoke() && !signal?.aborted) {
+          try {
+            const repairCompletion = await llmService.complete(
+              [
+                {
+                  role: "system",
+                  content:
+                    "你是 Python 逆向验证脚本修复助手。给定执行报错的 Python 脚本、stderr 与真实初筛证据，" +
+                    "修复语法、编码、路径、导入或解算错误。只输出完整可运行的 ```python 代码块，不要附加解释，禁止编造地址、密钥或 flag。",
+                },
+                {
+                  role: "user",
+                  content: [
+                    `目标: ${state.target}`,
+                    `初筛证据摘要: ${JSON.stringify(state.triageInfo).slice(0, 1500)}`,
+                    `原脚本:\n\`\`\`python\n${executable}\n\`\`\``,
+                    `stderr:\n${execRes.stderr.slice(0, 2000)}`,
+                    execRes.stdout ? `stdout:\n${execRes.stdout.slice(0, 800)}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n"),
+                },
+              ],
+              { maxTokens: 1500, temperature: 0.1, signal }
+            );
+            const pyFixMatch = /```python\r?\n([\s\S]*?)```/i.exec(repairCompletion.content);
+            const repairedCode = (pyFixMatch?.[1] ?? repairCompletion.content)
+              .replace(/^```\w*\r?\n?|```$/g, "")
+              .trim();
+            if (repairedCode && repairedCode !== executable && !signal?.aborted) {
+              const retryNode = startStep(
+                "sub-exec",
+                "复现脚本自修复重试",
+                `根据 stderr 修复后重试（${repairedCode.split("\n").length} 行）...`,
+                undefined,
+                execStep.id
+              );
+              const retryRes = await nativeBridge.execPython(repairedCode, 120);
+              if (retryRes.stdout) {
+                harvestFlags(retryRes.stdout, flags);
+              }
+              executable = repairedCode;
+              script = repairedCode;
+              executionOutput = {
+                success: retryRes.success,
+                stdout: retryRes.stdout,
+                stderr: retryRes.stderr,
+                exitCode: retryRes.exitCode ?? null,
+                executionTimeMs: retryRes.executionTimeMs,
+                timedOut: retryRes.timedOut,
+              };
+              const retryStep: GraphStep = {
+                ...retryNode,
+                status: retryRes.success ? "done" : "failed",
+                detail: retryRes.success
+                  ? `自修复通过 · ${retryRes.executionTimeMs ?? 0}ms · stdout ${retryRes.stdout.length} 字符`
+                  : `自修复后仍失败: ${retryRes.stderr.slice(0, 200) || "无 stderr"}`,
+                evidence: {
+                  repaired: true,
+                  exit_code: retryRes.exitCode ?? null,
+                  execution_time_ms: retryRes.executionTimeMs,
+                  timed_out: Boolean(retryRes.timedOut),
+                  stdout: retryRes.stdout.slice(0, 4000),
+                  stderr: retryRes.stderr.slice(0, 4000),
+                },
+              };
+              emit(retryStep);
+              execSteps.push(retryStep);
+            }
+          } catch (repairErr) {
+            if (signal?.aborted) throw repairErr;
+            logger.warn("harness", `复现脚本自修复跳过: ${String(repairErr)}`);
+          }
+        }
+
+        const finalExecStep = execSteps[execSteps.length - 1];
+        const finalStdout = executionOutput.stdout ?? "";
+        const finalStderr = executionOutput.stderr ?? "";
         emitDiagnostic(
           "script-execution",
           "复现脚本执行",
-          execRes.success ? "pass" : "fail",
+          executionOutput.success ? "pass" : "fail",
           execStartedAt,
-          execStep.detail,
+          finalExecStep.detail,
           [
             {
               label: "Exit Code",
-              value: execRes.exitCode ?? -1,
-              status: execRes.success ? "pass" : "fail",
+              value: executionOutput.exitCode ?? -1,
+              status: executionOutput.success ? "pass" : "fail",
             },
             {
               label: "Duration",
-              value: execRes.executionTimeMs ?? 0,
+              value: executionOutput.executionTimeMs ?? 0,
               unit: "ms",
               status: "pass",
             },
-            { label: "Stdout", value: execRes.stdout.length, unit: "chars", status: "info" },
+            { label: "Stdout", value: finalStdout.length, unit: "chars", status: "info" },
             {
               label: "Stderr",
-              value: execRes.stderr.length,
+              value: finalStderr.length,
               unit: "chars",
-              status: execRes.stderr ? "warn" : "pass",
+              status: finalStderr ? "warn" : "pass",
             },
           ],
-          { exit_code: execRes.exitCode, timed_out: execRes.timedOut },
-          execRes.success ? undefined : execRes.stderr.slice(0, 500)
+          {
+            exit_code: executionOutput.exitCode,
+            timed_out: executionOutput.timedOut,
+            self_repaired: execSteps.length > 1,
+          },
+          executionOutput.success ? undefined : finalStderr.slice(0, 500)
         );
       } else {
         emitDiagnostic(
@@ -1268,10 +1431,234 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
         doneStatic,
         doneDynamic,
         ...extraSteps,
-        ...(execStep ? [execStep] : []),
+        ...execSteps,
         joinStep,
       ],
       deliverables,
+      isCompleted: true,
+    };
+  };
+
+  // ── Node 5: Lightweight Interactive Mode (fast multi-turn + on-demand MCP tools, no report spam) ──
+  const interactiveNode = async (state: HarnessState): Promise<Partial<HarnessState>> => {
+    if (signal?.aborted) {
+      throw new Error("Execution aborted by user");
+    }
+    const startedAt = Date.now();
+    const parentId = state.steps[state.steps.length - 1]?.id || null;
+    const { kind } = classifyTarget(state.target);
+    const interactiveSteps: GraphStep[] = [];
+    const toolOutputs: Array<{ tool: string; args: Record<string, unknown>; result: Record<string, unknown> }> = [];
+
+    if (!llmService.canInvoke()) {
+      const fallbackMsg = [
+        state.target ? `当前目标: \`${state.target}\` (${state.board || "general"})` : "当前未指定样本目标。",
+        Object.keys(state.triageInfo ?? {}).length > 0
+          ? `初筛摘要: \`${JSON.stringify(state.triageInfo).slice(0, 500)}\``
+          : "",
+        state.kbFile ? `参考知识库: \`${state.kbFile}\`` : "",
+        "当前未配置可用的 LLM API Key（或本地模型端点），仅完成快速初筛与知识库定位。",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      onEvent?.({ type: "LLM_DELTA", delta: fallbackMsg, model: llmService.getModel() });
+      emitDiagnostic(
+        "interactive-turn",
+        "交互对话轮次",
+        "warn",
+        startedAt,
+        "LLM 未配置，已返回初筛与知识库摘要",
+        [{ label: "LLM", value: "offline", status: "warn" }]
+      );
+      return { steps: [...state.steps, ...interactiveSteps], isCompleted: true };
+    }
+
+    const priorHistory = (state.history ?? []).slice(-10).map((m) => ({
+      role: m.role,
+      content: m.content.slice(0, 2000),
+    }));
+
+    const contextBlock = [
+      state.target ? `当前目标: ${state.target} (board=${state.board || "general"}, kind=${kind})` : "当前未绑定具体目标文件/URL。",
+      Object.keys(state.triageInfo ?? {}).length > 0
+        ? `缓存初筛证据: ${JSON.stringify(state.triageInfo)}`
+        : "",
+      state.kbExcerpt ? `知识库节选(${state.kbFile}):\n${state.kbExcerpt.slice(0, 3000)}` : "",
+      `MCP 工具桥可用: ${mcpService.isAvailable ? "是" : "否"}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const systemPrompt =
+      "你是 Open-ReverseLab 交互式逆向工程助手（Interactive 模式）。\n" +
+      "回答必须简洁、准确，严格基于真实证据与知识库方法论，禁止编造地址、密钥或 flag。\n" +
+      (mcpService.isAvailable
+        ? "若现有初筛证据与对话上下文已足够回答用户问题，直接输出 Markdown 回复。\n" +
+          "仅当必须补充采集具体证据时，不要输出任何正文，只输出一段 `<tool_calls>[{\"tool\":\"工具名\",\"args\":{...},\"title\":\"简短说明\"}]</tool_calls>`（最多 3 个工具）。\n" +
+          "可调用工具与参数签名：\n" +
+          "- hash_file({path}), list_samples({subdir?, limit?}), rizin_bin_info({path}), rizin_sections({path}), rizin_imports({path, limit?}), rizin_strings({path, limit?})\n" +
+          "- die_scan({path}), triage_pe({path}), search_pattern({path, pattern, max_matches?}), inspect_go_binary({path}), analyze_electron_app({path})\n" +
+          "- ghidra_headless_analyze({sample_path}), make_x64dbg_breakpoint_script({sample_path, rvas})\n" +
+          "- kb_router({query, board?}), kb_read_file({technique_path, board?, offset?, max_chars?}), http_probe({url})"
+        : "当前 MCP 桥不可用，请直接基于现有上下文输出 Markdown 回复。");
+
+    const modeState: { mode: "unknown" | "tool" | "answer" } = { mode: "unknown" };
+    let headBuf = "";
+    const TOOL_TAG = "<tool_calls>";
+
+    const firstTurn = await llmService.streamComplete(
+      [
+        { role: "system", content: systemPrompt },
+        ...priorHistory,
+        {
+          role: "user",
+          content: `${contextBlock}\n\n用户问题: ${state.wish}`,
+        },
+      ],
+      {
+        maxTokens: 1800,
+        temperature: 0.2,
+        signal,
+        onToken: (delta) => {
+          if (modeState.mode === "answer") {
+            onEvent?.({ type: "LLM_DELTA", delta, model: llmService.getModel() });
+            return;
+          }
+          if (modeState.mode === "tool") {
+            return;
+          }
+          headBuf += delta;
+          const trimmed = headBuf.trimStart();
+          if (!trimmed) return;
+          if (TOOL_TAG.startsWith(trimmed) && trimmed.length < TOOL_TAG.length) {
+            return;
+          }
+          if (trimmed.startsWith(TOOL_TAG)) {
+            modeState.mode = "tool";
+            return;
+          }
+          modeState.mode = "answer";
+          onEvent?.({ type: "LLM_DELTA", delta: headBuf, model: llmService.getModel() });
+          headBuf = "";
+        },
+        onReasoning: (reasoningDelta) =>
+          onEvent?.({ type: "LLM_DELTA", reasoningDelta, model: llmService.getModel() }),
+      }
+    );
+
+    const rawFirst = firstTurn.content.trim();
+    const tagMatch = /<tool_calls>\s*([\s\S]*?)\s*<\/tool_calls>/i.exec(rawFirst);
+
+    if (tagMatch && mcpService.isAvailable) {
+      let requestedCalls: Array<{ tool?: unknown; args?: unknown; title?: unknown }> = [];
+      try {
+        const parsed = JSON.parse(tagMatch[1]);
+        if (Array.isArray(parsed)) {
+          requestedCalls = parsed.slice(0, 3);
+        }
+      } catch {
+        requestedCalls = [];
+      }
+
+      let lastParent = parentId;
+      for (const req of requestedCalls) {
+        if (signal?.aborted) {
+          throw new Error("Execution aborted by user");
+        }
+        const toolName = str(req?.tool).trim();
+        if (!INTERACTIVE_ALLOWED_TOOLS.has(toolName)) continue;
+        const normArgs = normalizeToolCallArgs(
+          toolName,
+          obj(req?.args),
+          state.target,
+          kind,
+          state.wish
+        );
+        if (!normArgs) continue;
+        const callTitle = str(req?.title).trim() || toolName;
+        const toolStep = startStep(
+          "sub-ai",
+          `按需工具调用: ${callTitle}`,
+          `${toolName}(${JSON.stringify(normArgs).slice(0, 120)})`,
+          undefined,
+          lastParent
+        );
+        try {
+          const timeoutSecs = toolName === "ghidra_headless_analyze" ? 300 : 90;
+          const resObj = obj(await mcpService.callTool(toolName, normArgs, timeoutSecs));
+          toolOutputs.push({ tool: toolName, args: normArgs, result: resObj });
+          const doneTool: GraphStep = {
+            ...toolStep,
+            status: "done",
+            detail: `${toolName} 完成`,
+            evidence: resObj,
+          };
+          emit(doneTool);
+          interactiveSteps.push(doneTool);
+          lastParent = doneTool.id;
+        } catch (err) {
+          const errMsg = String(err).slice(0, 200);
+          toolOutputs.push({ tool: toolName, args: normArgs, result: { error: errMsg } });
+          const failedTool: GraphStep = {
+            ...toolStep,
+            status: "failed",
+            detail: `${toolName} 失败: ${errMsg}`,
+          };
+          emit(failedTool);
+          interactiveSteps.push(failedTool);
+          lastParent = failedTool.id;
+        }
+      }
+
+      await llmService.streamComplete(
+        [
+          {
+            role: "system",
+            content:
+              "你是 Open-ReverseLab 交互式逆向工程助手。基于刚才实时执行的 MCP 工具输出与上下文，直接用结构化 Markdown 回答用户问题，禁止编造地址、密钥或 flag。",
+          },
+          ...priorHistory,
+          {
+            role: "user",
+            content: [
+              contextBlock,
+              `按需工具执行结果:\n${JSON.stringify(toolOutputs).slice(0, 12000)}`,
+              `用户问题: ${state.wish}`,
+            ].join("\n\n"),
+          },
+        ],
+        {
+          maxTokens: 1800,
+          temperature: 0.2,
+          signal,
+          onToken: (delta) => onEvent?.({ type: "LLM_DELTA", delta, model: llmService.getModel() }),
+          onReasoning: (reasoningDelta) =>
+            onEvent?.({ type: "LLM_DELTA", reasoningDelta, model: llmService.getModel() }),
+        }
+      );
+    } else if (modeState.mode !== "answer" && rawFirst) {
+      // Flush short buffered content that never crossed the prefix threshold.
+      const cleaned = rawFirst.replace(/<\/?tool_calls>/gi, "").trim();
+      if (cleaned) {
+        onEvent?.({ type: "LLM_DELTA", delta: cleaned, model: llmService.getModel() });
+      }
+    }
+
+    emitDiagnostic(
+      "interactive-turn",
+      "交互对话轮次",
+      "pass",
+      startedAt,
+      `已完成交互回复（按需调用 ${toolOutputs.length} 个工具）`,
+      [
+        { label: "Mode", value: "interactive", status: "pass" },
+        { label: "On-Demand Tools", value: toolOutputs.length, unit: "calls", status: "info" },
+      ],
+      { tools_called: toolOutputs.map((t) => t.tool) }
+    );
+
+    return {
+      steps: [...state.steps, ...interactiveSteps],
       isCompleted: true,
     };
   };
@@ -1296,11 +1683,23 @@ export function createHarnessEngine(onEvent?: EventCallback, signal?: AbortSigna
     .addNode("kbRouting", kbRoutingNode)
     .addNode("planner", plannerNode)
     .addNode("subAgent", subAgentNode)
-    .addEdge(START, "triage")
+    .addNode("interactive", interactiveNode)
+    .addConditionalEdges(START, (state: HarnessState) => {
+      if (state.mode === "interactive") {
+        const hasCachedTriage = Object.keys(state.triageInfo ?? {}).length > 0;
+        if (!state.target.trim() || hasCachedTriage) {
+          return "interactive";
+        }
+      }
+      return "triage";
+    })
     .addEdge("triage", "kbRouting")
-    .addEdge("kbRouting", "planner")
+    .addConditionalEdges("kbRouting", (state: HarnessState) =>
+      state.mode === "interactive" ? "interactive" : "planner"
+    )
     .addEdge("planner", "subAgent")
-    .addEdge("subAgent", END);
+    .addEdge("subAgent", END)
+    .addEdge("interactive", END);
 
   return graph.compile({ checkpointer: new MemorySaver() });
 }

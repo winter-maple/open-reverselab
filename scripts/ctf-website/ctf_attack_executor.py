@@ -162,6 +162,24 @@ def target_url(manifest: dict[str, Any]) -> str:
     return str((manifest.get("target") or {}).get("url") or "").strip()
 
 
+def is_same_origin(base_url: str, candidate_url: str) -> bool:
+    if not base_url:
+        return True
+    base_split = urllib.parse.urlsplit(base_url)
+    cand_split = urllib.parse.urlsplit(candidate_url)
+    if cand_split.scheme and cand_split.scheme.lower() not in {"http", "https"}:
+        return False
+    if not cand_split.netloc:
+        return True
+    return cand_split.netloc.lower() == base_split.netloc.lower()
+
+
+def same_origin_links(manifest: dict[str, Any]) -> list[str]:
+    base = target_url(manifest)
+    raw_links = list(((manifest.get("parsed") or {}).get("links")) or [])
+    return [str(u) for u in raw_links if u and is_same_origin(base, str(u))]
+
+
 def add_evidence(manifest: dict[str, Any], item: dict[str, Any]) -> None:
     manifest.setdefault("evidence", []).append({"time_ms": utc_ms(), "source": "ctf_attack_executor", **item})
 
@@ -256,7 +274,7 @@ def probe_cors(manifest: dict[str, Any], manifest_path: Path, *, origin: str) ->
 
 
 def probe_sqli(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> dict[str, Any]:
-    candidates = list(((manifest.get("parsed") or {}).get("links")) or [])
+    candidates = same_origin_links(manifest)
     base = target_url(manifest)
     if base:
         candidates.insert(0, base)
@@ -297,7 +315,7 @@ def probe_sqli(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> 
 
 def probe_ssrf(manifest: dict[str, Any], manifest_path: Path, *, targets: list[str], limit: int) -> dict[str, Any]:
     candidates = []
-    for url in ((manifest.get("parsed") or {}).get("links")) or []:
+    for url in same_origin_links(manifest):
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True))
         for key in query:
             if key.lower() in SSRF_PARAM_NAMES:
@@ -324,7 +342,7 @@ def probe_open_redirect(manifest: dict[str, Any], manifest_path: Path, *, redire
         f"\\\\{redirect_host}",
     ]
     candidates = []
-    for url in ((manifest.get("parsed") or {}).get("links")) or []:
+    for url in same_origin_links(manifest):
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True))
         for key in query:
             if key.lower() in {"redirect", "redirect_uri", "return", "return_to", "next", "goto", "url", "service", "continue"}:
@@ -355,7 +373,7 @@ def probe_open_redirect(manifest: dict[str, Any], manifest_path: Path, *, redire
 
 def probe_lfi(manifest: dict[str, Any], manifest_path: Path, *, payloads: list[str], limit: int) -> dict[str, Any]:
     candidates = []
-    for url in ((manifest.get("parsed") or {}).get("links")) or []:
+    for url in same_origin_links(manifest):
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True))
         for key in query:
             if key.lower() in FILE_PARAM_NAMES:
@@ -386,7 +404,7 @@ def probe_xss_reflection(manifest: dict[str, Any], manifest_path: Path, *, limit
     payload = "reverselab-xss-probe"
     reflected: list[dict[str, Any]] = []
     tested = 0
-    for url in ((manifest.get("parsed") or {}).get("links")) or []:
+    for url in same_origin_links(manifest):
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True))
         for key in query:
             if tested >= limit:

@@ -50,12 +50,13 @@ ${kb}
 
 phase('证据写回')
 const summary = await agent(
-  `合并 CVE/cloud/DoS/database 结果到 ${manifest}，写 ${reportRoot}/${caseName}/attack-cve-cloud-dos.md。
+  `整理 CVE/cloud/DoS/database 结果并写独立报告 ${reportRoot}/${caseName}/attack-cve-cloud-dos.md。
+注意：不要直接修改 ${manifest}（避免并行 worker 写冲突；由上层 ctf-attack-router 统一合并写回 manifest）。
 
 CVE/cloud/DoS/database result:
 ${result}
 
-只输出 JSON: {"status":"CONTINUE|DONE|EXHAUSTED","report":"<path>","next_round_focus":[]}`,
+只输出 JSON: {"status":"CONTINUE|DONE|EXHAUSTED","report":"<path>","evidence_added":[],"dead_ends_added":[],"next_round_focus":[]}`,
   { label: 'cve-cloud-dos-writeback', phase: '证据写回' },
 )
 

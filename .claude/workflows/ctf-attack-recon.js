@@ -53,12 +53,13 @@ ${kb}
 
 phase('证据写回')
 const summary = await agent(
-  `把 recon 结果合并到 ${manifest}，并写 ${reportRoot}/${caseName}/attack-recon.md。
+  `整理 recon 结果并写独立报告 ${reportRoot}/${caseName}/attack-recon.md。
+注意：不要直接修改 ${manifest}（避免并行 worker 写冲突；由上层 ctf-attack-router 统一合并写回 manifest）。
 
 Recon result:
 ${result}
 
-只输出 JSON: {"status":"CONTINUE|DONE|EXHAUSTED","report":"<path>","next_round_focus":[]}`,
+只输出 JSON: {"status":"CONTINUE|DONE|EXHAUSTED","report":"<path>","evidence_added":[],"dead_ends_added":[],"next_round_focus":[]}`,
   { label: 'recon-writeback', phase: '证据写回' },
 )
 

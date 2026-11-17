@@ -11,4 +11,8 @@ export interface SessionItem {
   steps?: GraphStep[];
   deliverables?: Deliverables | null;
   messages?: HarnessChatMessage[];
+  board?: string;
+  triageInfo?: Record<string, unknown>;
+  kbFile?: string;
+  kbExcerpt?: string;
 }

@@ -41,12 +41,42 @@ def existing_fingerprint_path(manifest: dict, manifest_path: Path | None = None)
     return ""
 
 
+def _completed_history(manifest: dict) -> tuple[set[str], set[str], bool]:
+    """Return (completed_actions, completed_commands, has_executed_rounds) from prior rounds and dead_ends."""
+    completed_actions: set[str] = set()
+    completed_commands: set[str] = set()
+    rounds = list(((manifest.get("autopilot") or {}).get("rounds")) or [])
+    has_executed_rounds = False
+    for round_rec in rounds:
+        if round_rec.get("execute"):
+            has_executed_rounds = True
+        for item in round_rec.get("actions") or []:
+            exec_info = item.get("execution") or {}
+            if exec_info.get("status") in {"executed", "ok", "skipped"}:
+                action_name = str(item.get("action") or "").strip()
+                cmd_text = str(item.get("command") or "").strip()
+                if action_name:
+                    completed_actions.add(action_name)
+                if cmd_text:
+                    completed_commands.add(cmd_text)
+    for dead in manifest.get("dead_ends") or []:
+        if isinstance(dead, dict):
+            action_name = str(dead.get("action") or "").strip()
+            cmd_text = str(dead.get("command") or "").strip()
+            if action_name:
+                completed_actions.add(action_name)
+            if cmd_text:
+                completed_commands.add(cmd_text)
+    return completed_actions, completed_commands, has_executed_rounds
+
+
 def plan(manifest: dict, manifest_path: Path | None = None) -> dict:
     parsed = manifest.get("parsed", {})
     baseline = manifest.get("baseline", {})
     target = manifest.get("target", {})
     paths = manifest.get("paths", {})
     actions: list[dict] = []
+    completed_actions, completed_commands, has_executed_rounds = _completed_history(manifest)
 
     if not baseline:
         actions.append({
@@ -133,16 +163,25 @@ def plan(manifest: dict, manifest_path: Path | None = None) -> dict:
         actions.append({
             "priority": "P0",
             "action": "Rebuild CVE correlation graph and multi-CVE chain plan",
-            "command": f"python scripts/ctf-website/cve_graph.py --input-dir {cve_reports}; python scripts/ctf-website/cve_chain_planner.py --input-dir {cve_reports}",
+            "command": f"python scripts/ctf-website/cve_graph.py --from-dir {cve_reports}; python scripts/ctf-website/cve_chain_planner.py --from-dir {cve_reports}",
             "why": "CVE enrichment artifacts are already present; prioritize exploit-chain validation over more broad recon.",
         })
 
-    actions.append({
-        "priority": "P2",
-        "action": "Update evidence and dead-end log",
-        "command": f"Edit {paths.get('case', '<case>')}/ai_manifest.json and case notes after each decisive test.",
-        "why": "Keeps the AI state machine aligned with runtime evidence.",
-    })
+    if completed_actions or completed_commands:
+        actions = [
+            item
+            for item in actions
+            if str(item.get("action") or "").strip() not in completed_actions
+            and str(item.get("command") or "").strip() not in completed_commands
+        ]
+
+    if not has_executed_rounds or actions:
+        actions.append({
+            "priority": "P2",
+            "action": "Update evidence and dead-end log",
+            "command": f"Edit {paths.get('case', '<case>')}/ai_manifest.json and case notes after each decisive test.",
+            "why": "Keeps the AI state machine aligned with runtime evidence.",
+        })
 
     priority_order = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
     actions = sorted(

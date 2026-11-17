@@ -83,12 +83,12 @@ const checkpoint = await agent(
 如果 \`${manifest}\` 不存在：
 
 \`\`\`bash
-python3 scripts/ctf-website/ctf_intake.py "${caseName}" --url "${target}" --root . --case-dir "${caseDir}" --case-name "${caseName}"
+python scripts/ctf-website/ctf_intake.py "${caseName}" --url "${target}" --root . --case-dir "${caseDir}" --case-name "${caseName}" || python3 scripts/ctf-website/ctf_intake.py "${caseName}" --url "${target}" --root . --case-dir "${caseDir}" --case-name "${caseName}"
 \`\`\`
 
 该命令确保 manifest 固定为 \`${manifest}\`。如果旧 case 已存在且路径不同，以现有 manifest 为准，并在本轮报告中说明。
 
-如果 manifest 已存在，先读取它的 \`autopilot.last_round_id\`、\`next_actions\`、\`evidence\`、\`dead_ends\`，不要从头开始。
+如果 manifest 已存在，先读取它的 \`loop_status\`、\`autopilot.last_round_id\`、\`next_actions\`、\`evidence\`、\`dead_ends\`，不要从头开始。
 
 ## 输出
 
@@ -98,12 +98,52 @@ python3 scripts/ctf-website/ctf_intake.py "${caseName}" --url "${target}" --root
   "manifest": "<实际 manifest 路径>",
   "case": "<case>",
   "checkpoint_loaded": true,
+  "loop_status": "<CONTINUE|DONE|EXHAUSTED 如果已有>",
   "last_round_id": "<如果有>",
   "known_next_actions": [],
   "known_dead_ends": []
 }`,
   { label: 'checkpoint', phase: '阶段一：读取 checkpoint' },
 )
+
+function parseCheckpointJson(raw) {
+  if (raw && typeof raw === 'object') return raw
+  const text = String(raw || '').trim()
+  const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
+  const braceMatch = /\{[\s\S]*\}/.exec(text)
+  for (const candidate of [stripped, braceMatch ? braceMatch[0] : '']) {
+    if (!candidate) continue
+    try {
+      return JSON.parse(candidate)
+    } catch {
+      // ignore
+    }
+  }
+  return {}
+}
+
+const checkpointMeta = parseCheckpointJson(checkpoint)
+const priorLoopStatus = String(checkpointMeta?.loop_status || '').trim().toUpperCase()
+const effectiveManifest = String(checkpointMeta?.manifest || manifest).trim() || manifest
+if (priorLoopStatus === 'DONE' || (priorLoopStatus === 'EXHAUSTED' && stopOnExhausted)) {
+  const shortCircuitFinal = [
+    `STATUS: ${priorLoopStatus}`,
+    `MANIFEST: ${effectiveManifest}`,
+    `CASE: ${caseName}`,
+    `ROUND_REPORT: (short-circuited)`,
+    `REASON: manifest loop_status is already ${priorLoopStatus}`,
+    `NEXT: `,
+  ].join('\n')
+  return {
+    target,
+    caseName,
+    manifest: effectiveManifest,
+    checkpoint,
+    autopilot: null,
+    attackRound: null,
+    final: shortCircuitFinal,
+  }
+}
 
 phase('阶段二：单轮自动推进')
 
@@ -113,7 +153,7 @@ const autopilot = await agent(
 ## 优先命令
 
 \`\`\`bash
-python3 scripts/ctf-website/ctf_autopilot.py ${manifest} --max-actions ${maxActions} ${execute ? '--execute' : ''}
+python scripts/ctf-website/ctf_autopilot.py "${effectiveManifest}" --max-actions ${maxActions} ${execute ? '--execute' : ''} || python3 scripts/ctf-website/ctf_autopilot.py "${effectiveManifest}" --max-actions ${maxActions} ${execute ? '--execute' : ''}
 \`\`\`
 
 如果 manifest 路径与 checkpoint 输出不同，改用 checkpoint 中的实际路径。
@@ -143,7 +183,7 @@ phase('阶段三：Agent 攻击网推进')
 const attackRound = await workflow('ctf-attack-router', {
   target,
   caseName,
-  manifest,
+  manifest: effectiveManifest,
   signals: [autopilot],
   focus: [checkpoint, autopilot],
   maxWorkflows,
@@ -182,7 +222,7 @@ ${attackRound}
 3. 在 case 或 reports 目录写一份本轮摘要，例如 \`${reportRoot}/<case>/loop-round-<timestamp>.md\`。
 4. 写回后运行程序化状态判定：
    \`\`\`bash
-   python3 scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write
+   python scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write || python3 scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write
    \`\`\`
 5. 输出状态：
    - DONE：已拿到 flag / 已生成完整复现报告。
@@ -206,7 +246,7 @@ NEXT: <one-line next focus or empty>`,
 return {
   target,
   caseName,
-  manifest,
+  manifest: effectiveManifest,
   checkpoint,
   autopilot,
   attackRound,

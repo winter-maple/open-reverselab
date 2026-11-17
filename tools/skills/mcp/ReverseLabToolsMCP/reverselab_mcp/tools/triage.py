@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import copy
 import hashlib
 import json
 from pathlib import Path
+import threading
 from typing import Any
 
 from ..config import DIEC_EXE, EXPORTS_DIR, RZ_BIN_EXE
@@ -13,55 +15,114 @@ from ..utils import json_or_text, limited_list, sanitize_line
 from ..registry import _tool
 from ..schemas import ExternalToolResult, HashFileResult, RizinBinInfoResult, RizinImportsResult, RizinSectionsResult, RizinStringsResult, TriagePeResult
 
+_TRIAGE_CACHE_LOCK = threading.Lock()
+_TRIAGE_CACHE: dict[tuple[Any, ...], Any] = {}
+_TRIAGE_CACHE_MAX = 128
+
+
+def _file_sig(path: Path) -> tuple[str, int, int] | None:
+    try:
+        resolved = path.resolve()
+        st = resolved.stat()
+        return (str(resolved), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _cached_probe(key: tuple[Any, ...], compute):
+    with _TRIAGE_CACHE_LOCK:
+        if key in _TRIAGE_CACHE:
+            return copy.deepcopy(_TRIAGE_CACHE[key])
+    val = compute()
+    with _TRIAGE_CACHE_LOCK:
+        if len(_TRIAGE_CACHE) >= _TRIAGE_CACHE_MAX:
+            _TRIAGE_CACHE.pop(next(iter(_TRIAGE_CACHE)), None)
+        _TRIAGE_CACHE[key] = copy.deepcopy(val)
+    return val
+
 
 def hashes(path: Path) -> Any:
-    md5 = hashlib.md5()
-    sha1 = hashlib.sha1()
-    sha256 = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            md5.update(chunk)
-            sha1.update(chunk)
-            sha256.update(chunk)
-    stat = path.stat()
-    return {
-        "path": str(path),
-        "name": path.name,
-        "size": stat.st_size,
-        "md5": md5.hexdigest().upper(),
-        "sha1": sha1.hexdigest().upper(),
-        "sha256": sha256.hexdigest().upper(),
-    }
+    sig = _file_sig(path)
+
+    def _compute() -> dict[str, Any]:
+        md5 = hashlib.md5()
+        sha1 = hashlib.sha1()
+        sha256 = hashlib.sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                md5.update(chunk)
+                sha1.update(chunk)
+                sha256.update(chunk)
+        stat = path.stat()
+        return {
+            "path": str(path),
+            "name": path.name,
+            "size": stat.st_size,
+            "md5": md5.hexdigest().upper(),
+            "sha1": sha1.hexdigest().upper(),
+            "sha256": sha256.hexdigest().upper(),
+        }
+
+    if sig is None:
+        return _compute()
+    res = _cached_probe(("hashes", *sig), _compute)
+    res["path"] = str(path)
+    res["name"] = path.name
+    return res
 
 
 def rz_bin_json(path: Path, option: str, timeout: int = 60) -> Any:
     check_tool(RZ_BIN_EXE, RZ_BIN_EXE.name)
-    code, stdout, stderr = run([str(RZ_BIN_EXE), "-j", option, str(path)], timeout=timeout)
-    return {
-        "tool": "rz-bin",
-        "option": option,
-        "returncode": code,
-        "stdout": json_or_text(stdout),
-        "stderr": stderr,
-    }
+    sig = _file_sig(path)
+
+    def _compute() -> dict[str, Any]:
+        code, stdout, stderr = run([str(RZ_BIN_EXE), "-j", option, str(path)], timeout=timeout)
+        return {
+            "tool": "rz-bin",
+            "option": option,
+            "returncode": code,
+            "stdout": json_or_text(stdout),
+            "stderr": stderr,
+        }
+
+    if sig is None:
+        return _compute()
+    return _cached_probe(("rz_bin", option, *sig), _compute)
 
 
 def die_json(path: Path, args: list[str], timeout: int = 60) -> Any:
     check_tool(DIEC_EXE, DIEC_EXE.name)
-    code, stdout, stderr = run([str(DIEC_EXE), *args, str(path)], timeout=timeout)
-    return {
-        "tool": "diec",
-        "args": args,
-        "returncode": code,
-        "stdout": json_or_text(stdout),
-        "stderr": stderr,
-    }
+    sig = _file_sig(path)
+
+    def _compute() -> dict[str, Any]:
+        code, stdout, stderr = run([str(DIEC_EXE), *args, str(path)], timeout=timeout)
+        return {
+            "tool": "diec",
+            "args": list(args),
+            "returncode": code,
+            "stdout": json_or_text(stdout),
+            "stderr": stderr,
+        }
+
+    if sig is None:
+        return _compute()
+    return _cached_probe(("diec", tuple(args), *sig), _compute)
 
 
 def rz_strings_text(path: Path, limit: int, timeout: int = 60) -> Any:
     check_tool(RZ_BIN_EXE, RZ_BIN_EXE.name)
-    code, stdout, stderr = run([str(RZ_BIN_EXE), "-zz", str(path)], timeout=timeout)
-    lines = [sanitize_line(line) for line in stdout.splitlines() if line.strip()]
+    sig = _file_sig(path)
+
+    def _compute_all_lines() -> tuple[int, list[str], str]:
+        code, stdout, stderr = run([str(RZ_BIN_EXE), "-zz", str(path)], timeout=timeout)
+        lines = [sanitize_line(line) for line in stdout.splitlines() if line.strip()]
+        return code, lines, stderr
+
+    code, lines, stderr = (
+        _compute_all_lines()
+        if sig is None
+        else _cached_probe(("rz_strings", *sig), _compute_all_lines)
+    )
     return {
         "tool": "rz-bin",
         "option": "-zz",

@@ -108,10 +108,37 @@ ${targets.map((target, index) => `${index + 1}. ${target}`).join('\n') || '(empt
 
 phase('阶段二：批量并行 round')
 
-const enabledTargets = targets.map(target => ({
-  target,
-  caseName: `${casePrefix}-${slugify(target)}`,
-}))
+function parsePlannedTargets(rawPlan, defaultTargets) {
+  const fallbackList = defaultTargets.map(target => ({
+    target,
+    caseName: `${casePrefix}-${slugify(target)}`,
+  }))
+  const text = typeof rawPlan === 'string' ? rawPlan.trim() : JSON.stringify(rawPlan || '')
+  const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
+  const candidates = [stripped]
+  const braceMatch = /\{[\s\S]*\}/.exec(text)
+  if (braceMatch) candidates.push(braceMatch[0])
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (Array.isArray(parsed?.targets) && parsed.targets.length > 0) {
+        const valid = parsed.targets
+          .filter(item => item && item.enabled !== false && String(item.target || '').trim())
+          .map(item => ({
+            target: String(item.target).trim(),
+            caseName: slugify(item.caseName || `${casePrefix}-${slugify(item.target)}`),
+          }))
+        if (valid.length > 0) return valid
+        return []
+      }
+    } catch {
+      // fall back to deterministic list when LLM response is not strict JSON
+    }
+  }
+  return fallbackList
+}
+
+const enabledTargets = parsePlannedTargets(targetPlan, targets)
 
 const batches = []
 const effectiveBatchSize = batchSize || enabledTargets.length

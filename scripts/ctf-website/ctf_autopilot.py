@@ -242,6 +242,9 @@ def run_attack_executor(
     probes: list[str],
     timeout: int,
 ) -> dict[str, Any]:
+    # Flush in-memory baseline/evidence updates before spawning subprocess so reloading
+    # manifest_path afterwards does not clobber earlier actions in the same round.
+    save_manifest(manifest_path, manifest)
     cmd = [
         sys.executable,
         str(ROOT / "scripts" / "ctf-website" / "ctf_attack_executor.py"),
@@ -534,6 +537,14 @@ def run_loop(
         )
         rounds.append(result)
         index += 1
+        try:
+            latest = load_manifest(manifest_path)
+            loop_state = str((latest.get("loop_status") or {}).get("status") or "").upper()
+            if loop_state in {"DONE", "EXHAUSTED"}:
+                stop_reason = loop_state.lower()
+                break
+        except Exception:
+            pass
         if max_rounds > 0 and index >= max_rounds:
             break
         time.sleep(max(0, interval_seconds))
