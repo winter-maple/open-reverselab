@@ -7,9 +7,7 @@ whose `public-release-check` was green:
   - the site build (Deploy to GitHub Pages / Cloudflare Pages) catches
     Vue template errors in Markdown, e.g. a bare `<id>` in prose;
   - the documented-count gate catches a KB edit that leaves README, site
-    config, FAQ or board READMEs quoting stale numbers;
-  - desktop-check catches TypeScript errors in `desktop/`, which no other
-    gate looks at.
+    config, FAQ or board READMEs quoting stale numbers.
 
 This script runs them all before a push so neither is discovered after the
 fact. It is a convenience wrapper, not a replacement for CI — CI still runs
@@ -86,21 +84,9 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
         ("llms generation", [py, "scripts/misc/generate_llms_txt.py"], ROOT, 300),
         ("seo audit", [py, "scripts/misc/seo_audit.py"], ROOT, 300),
         ("doc counts", [py, "scripts/misc/check_doc_counts.py"], ROOT, 300),
-        (
-            "desktop catalog",
-            [py, "scripts/misc/gen_desktop_kb_catalog.py", "--check"],
-            ROOT,
-            300,
-        ),
         ("ruff", [py, "-m", "ruff", "check", "."], ROOT, 300),
         ("pytest", [py, "-m", "pytest", "-q"], ROOT, 900),
     ]
-    desktop = ROOT / "desktop"
-    if (desktop / "node_modules").is_dir():
-        checks.extend([
-            ("desktop types", ["pnpm", "exec", "tsc", "--noEmit"], desktop, 300),
-            ("desktop build", ["pnpm", "exec", "vite", "build"], desktop, 600),
-        ])
     if not skip_site:
         checks.append(
             (
@@ -153,15 +139,6 @@ def main() -> int:
             print("[FAIL] --strict enabled: site/node_modules is required.", file=sys.stderr)
             return 1
         args.skip_site = True
-    if not (ROOT / "desktop" / "node_modules").is_dir():
-        print(
-            f"[WARN] {ROOT / 'desktop' / 'node_modules'} missing — desktop checks skipped. "
-            "Run `pnpm install` in desktop/ to enable them (CI enforces desktop types and build).",
-            file=sys.stderr,
-        )
-        if args.strict:
-            print("[FAIL] --strict enabled: desktop/node_modules is required.", file=sys.stderr)
-            return 1
 
     checks = build_checks(args.skip_site)
     results: list[dict] = []

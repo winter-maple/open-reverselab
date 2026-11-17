@@ -2,8 +2,8 @@
 """Single source of truth for the numbers quoted across the docs.
 
 The KB article count and the MCP tool count are stated in a dozen files
-(README, USAGE, PRODUCT, site config, FAQ, board READMEs, social preview,
-desktop architecture doc). They drifted independently: the same repo claimed
+(README, USAGE, PRODUCT, site config, FAQ, board READMEs, social preview).
+They drifted independently: the same repo claimed
 178+, 180+, 183, 191 and 204 articles at various points, and 110 vs 115 tools.
 
 This script derives the real numbers from the tree and fails on any document
@@ -117,7 +117,6 @@ def check_global_article_counts(counts: dict, failures: list[str]) -> None:
     _claim(failures, "USAGE.md", r"`kb/` \| (\d+) 篇可执行知识库", articles, "articles")
     _claim(failures, "PRODUCT.md", r"(\d+) 篇可执行知识库文章", articles, "articles")
     _claim(failures, "PRODUCT.md", r"(\d+) 篇文章的可发现性", articles, "articles")
-    _claim(failures, "desktop/ARCHITECTURE.md", r"(\d+) 篇攻击网", articles, "articles")
 
 
 def check_tool_counts(counts: dict, failures: list[str]) -> None:
@@ -141,7 +140,6 @@ def check_tool_counts(counts: dict, failures: list[str]) -> None:
         mcp_tools,
         "mcp tools",
     )
-    _claim(failures, "desktop/ARCHITECTURE.md", r"reverse_lab_tools MCP（(\d+) 工具）", mcp_tools, "mcp tools")
     _claim(failures, "docs/mcp-metadata-layer.md", r"的 (\d+) 个工具原本只广告", mcp_tools, "mcp tools")
 
 

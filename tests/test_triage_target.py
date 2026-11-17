@@ -1,4 +1,4 @@
-"""Tests for the live triage engine used by the desktop harness."""
+"""Tests for the live triage engine (scripts/misc/triage_target.py)."""
 
 from __future__ import annotations
 

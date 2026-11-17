@@ -17,7 +17,7 @@
 
 ---
 
-## 1. 三种用法，选一个
+## 1. 两种用法，选一个
 
 ### 用法 A：AI Agent 工作区（主用法，推荐）
 
@@ -62,17 +62,6 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP \
   python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py \
   --sample-full-workup-test "samples/xxx.exe"
 ```
-
-### 用法 C：桌面 App（可视化）
-
-```bash
-cd desktop
-pnpm dev:desktop      # 需 VS2022 BuildTools + Rust 1.80+
-# 或纯前端调试（无 MCP 桥，会明确提示）
-pnpm dev
-```
-
-输入目标 → 5 节点流水线（初筛 → 攻击网路由 → 静态初筛 → 知识库加载 → 证据闭环）→ 每步显示真实数据。
 
 ---
 
@@ -223,12 +212,10 @@ python scripts/ctf-website/kb_router.py --json "<信号>"             # 机器�
 
 ```bash
 python scripts/misc/generate_llms_txt.py            # 重生成 site/public/llms*.txt
-python scripts/misc/gen_desktop_kb_catalog.py       # 重生成桌面 KB 目录
 python scripts/misc/gen_vitepress_sidebar.py        # 重生成站点侧栏
 
 # 检查是否过期（CI 用 --check）
 python scripts/misc/generate_llms_txt.py --check
-python scripts/misc/gen_desktop_kb_catalog.py --check
 ```
 
 ### 质量门禁（提交前）
@@ -321,8 +308,6 @@ Playwright         判断是否新增       kb/ 技术文档      git commit
 |---|---|---|
 | MCP 工具不可用 | `.mcp.json` / Python / uv 问题 | `python scripts/misc/mcp_smoke_check.py --write-report` 看详情；重开 Agent |
 | `python3` 找不到 | Windows 上是 Store stub | 用 `python`（脚本已做 `python \|\| python3` 兼容） |
-| 桌面 App 显示"检查代理和防火墙" | 直接跑 exe 但没起 vite dev server | `cd desktop && pnpm dev` 先起前端，或 `pnpm dev:desktop` |
-| 桌面 App 无 MCP 数据 | 纯浏览器模式无 Tauri 桥 | 用 `pnpm dev:desktop`（需 Rust + VS2022 BuildTools） |
 | kb_router 输出乱码 | 管道下编码 | 脚本已强制 UTF-8；用 `--json` 最稳 |
 | 生成物过期告警 | 改了 `kb/` 没重生成 | 跑对应生成器（见 §4） |
 | 提交被 pre-commit 拦下 | 暂存文件含机器路径/凭据 | 按报错修文件；确认无误才用 `--no-verify` |
@@ -338,5 +323,4 @@ Playwright         判断是否新增       kb/ 技术文档      git commit
 - [PUBLICATION.md](PUBLICATION.md) — 公开/私有边界规则
 - [kb/README.md](kb/README.md) — 知识库总览
 - [boards/README.md](boards/README.md) — 板块选择
-- [desktop/README.md](desktop/README.md) — 桌面 App
 - [templates/prompts/](templates/prompts/) — AI 安装提示词
