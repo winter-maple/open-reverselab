@@ -77,8 +77,23 @@ TOP_MAX = 50
 MIN_REVERSE_SUBSTRING_LEN = 5
 
 _WORD_RE = re.compile(r"[a-z0-9_]+")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 _QUERY_TOKEN_RE = re.compile(r"[a-z0-9_.\-:\u4e00-\u9fff]+")
 _KB_INDEX_CACHE: dict[str, tuple[int, int, list]] = {}
+
+BOARD_ALIASES: dict[str, str] = {
+    "ctf-website": "ctf-website",
+    "web": "ctf-website",
+    "ctf": "ctf-website",
+    "apk-reverse": "apk-reverse",
+    "android": "apk-reverse",
+    "apk": "apk-reverse",
+    "pe-reverse": "pe-reverse",
+    "pe": "pe-reverse",
+    "general": "general",
+    "windows": "windows",
+}
 EXIT_OK = 0
 EXIT_NO_MATCH = 1
 EXIT_USAGE = 2
@@ -177,28 +192,50 @@ def load_index(board: str = DEFAULT_BOARD):
     _KB_INDEX_CACHE[path] = (st.st_mtime_ns, st.st_size, entries)
     return entries
 
-def _signal_matches(query_lower: str, sig_lower: str) -> bool:
-    """信号与查询的匹配规则（CLI 与 MCP 必须一致）。
 
-    正向：signal 出现在 query 里 —— 长信号被短查询命中是合理的
-    （查 "jwt alg none" 命中 signal "alg:none"）。
-    反向：query 出现在 signal 里 —— 只在 query 够长时成立，且要求落在
-    词边界上。否则 "rag" 会命中 "page cache poisoning" 的 "rag" 子串。
+def _has_cjk(text: str) -> bool:
+    return bool(_CJK_RE.search(text))
+
+
+def _is_valid_query(query_lower: str) -> bool:
+    return len(query_lower) >= MIN_QUERY_LEN or (len(query_lower) == 1 and _has_cjk(query_lower))
+
+
+def _cjk_subtokens(text: str) -> list[str]:
+    out: list[str] = []
+    for run in _CJK_RUN_RE.findall(text):
+        if len(run) >= 4:
+            for i in range(0, len(run) - 1, 2):
+                out.append(run[i : i + 2])
+            if len(run) % 2 == 1:
+                out.append(run[-2:])
+        elif len(run) == 3:
+            out.extend([run[:2], run[1:]])
+    return list(dict.fromkeys(out))
+
+
+def _signal_matches(query_lower: str, sig_lower: str) -> bool:
+    """信号与查询的双向匹配规则。
+
+    正向：signal 出现在 query 里（例如 query="jwt alg:none" 含 signal="alg:none"）。
+    反向：query 出现在 signal 里 —— ASCII 短查询要求落在词边界上（否则 "rag" 会命中
+    "page cache poisoning" 的子串）；中文词天然紧凑（1-4 字已是完整术语，如"壳"/"加密"/"反调试"），
+    包含即视为命中。
     """
-    if not sig_lower:
+    if not sig_lower or not query_lower:
         return False
     if sig_lower in query_lower:
         return True
     if query_lower not in sig_lower:
         return False
-    if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN:
+    if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN or _has_cjk(query_lower):
         return True
     # 短查询：要求它是 signal 里的完整词，不是词的一部分
     return query_lower in _WORD_RE.findall(sig_lower)
 
 
 def _score_entry(query_lower: str, entry: dict) -> int:
-    """按 id / signals / files 打分，多词查询未直接命中整串时回退到分词交集打分。"""
+    """按 id / signals / files 打分，多词查询或复合中文词未直接命中整串时回退到分词打分。"""
     score = 0
     entry_id = entry.get("id", "")
     if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
@@ -212,8 +249,12 @@ def _score_entry(query_lower: str, entry: dict) -> int:
         if isinstance(rel, str) and rel and query_lower in rel.lower():
             score += SCORE_FILE
 
-    if score == 0 and " " in query_lower:
-        tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if len(t) >= MIN_QUERY_LEN]
+    if score == 0:
+        tokens: list[str] = []
+        if " " in query_lower:
+            tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if _is_valid_query(t)]
+        elif _has_cjk(query_lower) and len(query_lower) >= 3:
+            tokens = _cjk_subtokens(query_lower)
         if len(tokens) >= 2:
             for tok in dict.fromkeys(tokens):
                 if isinstance(entry_id, str) and entry_id:
@@ -225,7 +266,7 @@ def _score_entry(query_lower: str, entry: dict) -> int:
                     for sig in (entry.get("signals") or [])
                 ):
                     score += SCORE_TOKEN_SIGNAL
-                if len(tok) >= MIN_REVERSE_SUBSTRING_LEN and any(
+                if (len(tok) >= MIN_REVERSE_SUBSTRING_LEN or _has_cjk(tok)) and any(
                     isinstance(rel, str) and rel and tok in rel.lower()
                     for rel in (entry.get("files") or [])
                 ):
@@ -241,7 +282,7 @@ def search_scored(query: str, entries, board: str = DEFAULT_BOARD):
     if not isinstance(query, str):
         return []
     query_lower = query.strip().lower()
-    if len(query_lower) < MIN_QUERY_LEN:
+    if not _is_valid_query(query_lower):
         return []
     results = []
     for entry in entries:
@@ -369,8 +410,19 @@ def _print_json(query, boards, results, unavailable, top):
 
 
 def _parse_boards(spec: str):
-    boards = [b.strip() for b in spec.split(",") if b.strip()]
-    unknown = [b for b in boards if b not in BOARDS]
+    raw_items = [b.strip() for b in spec.split(",") if b.strip()]
+    boards: list[str] = []
+    unknown: list[str] = []
+    for item in raw_items:
+        if item in BOARDS:
+            resolved = item
+        elif item.lower() in BOARD_ALIASES and BOARD_ALIASES[item.lower()] in BOARDS:
+            resolved = BOARD_ALIASES[item.lower()]
+        else:
+            unknown.append(item)
+            continue
+        if resolved not in boards:
+            boards.append(resolved)
     if unknown:
         raise ValueError(
             f"unknown board(s): {', '.join(unknown)}; expected one of {', '.join(BOARDS)}"
@@ -446,9 +498,9 @@ def main(argv=None) -> int:
         _emit('usage: python scripts/ctf-website/kb_router.py [--board BOARD] "<signal>"')
         _emit(f"提示：先用 --list 查看可用板块（{', '.join(BOARDS)}）。")
         return EXIT_USAGE
-    if len(query) < MIN_QUERY_LEN:
+    if not _is_valid_query(query.lower()):
         _emit(f"error: 信号过短（{query!r}）。")
-        _emit(f"少于 {MIN_QUERY_LEN} 个字符会被当作子串通配命中全库，请给出更有区分度的信号。")
+        _emit(f"少于 {MIN_QUERY_LEN} 个 ASCII 字符会被当作子串通配命中全库，请给出更有区分度的信号。")
         return EXIT_USAGE
     # 下限报错而不是静默钳到 1：否则 --top 0 与 --top -5 输出完全相同且都成功，
     # 非法输入无法被发现。上限 TOP_MAX 是显示上限，按 help 文档静默截断。

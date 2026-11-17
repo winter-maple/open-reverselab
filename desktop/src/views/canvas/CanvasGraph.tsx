@@ -22,49 +22,72 @@ const nodeTypes = {
   harnessNode: HarnessNode,
 };
 
+const X_GAP = 300;
+const Y_GAP = 135;
+
+const AGENT_SLOTS: Record<string, number> = {
+  main: 0,
+  planner: 0,
+  "sub-static": -1,
+  "sub-dynamic": 0,
+  "sub-ai": 1,
+  "sub-exec": 2,
+  "sub-ida": -1,
+  "sub-frida": 1,
+};
+
+function computeStepPositions(steps: GraphStep[]): Record<string, { x: number; y: number }> {
+  const stepPositions: Record<string, { x: number; y: number }> = {};
+  const occupied = new Set<string>();
+  let maxX = 80;
+
+  for (let index = 0; index < steps.length; index++) {
+    const step = steps[index];
+    const parentPos = step.parentId ? stepPositions[step.parentId] : undefined;
+    const isConvergence = step.id.startsWith("join-") || (step.agentId === "main" && index > 0 && parentPos && parentPos.x >= maxX);
+
+    let x = 80;
+    if (index === 0 && !parentPos) {
+      x = 80;
+    } else if (isConvergence) {
+      x = maxX + X_GAP;
+    } else if (parentPos) {
+      x = parentPos.x + X_GAP;
+    } else {
+      x = maxX + X_GAP;
+    }
+
+    const baseSlot = AGENT_SLOTS[step.agentId] ?? 1;
+    let slot = baseSlot;
+    while (occupied.has(`${x}:${slot}`)) {
+      slot += slot >= 0 ? 1 : -1;
+    }
+    occupied.add(`${x}:${slot}`);
+
+    const y = 200 + slot * Y_GAP;
+    stepPositions[step.id] = { x, y };
+    if (x > maxX) maxX = x;
+  }
+
+  return stepPositions;
+}
+
 function FlowInner({ steps, selectedStep, onSelectStep }: CanvasGraphProps) {
   const { setCenter, fitView } = useReactFlow();
+
+  const stepPositions = useMemo(() => computeStepPositions(steps), [steps]);
 
   const { nodes, edges } = useMemo(() => {
     const nodeList: Node[] = [];
     const edgeList: Edge[] = [];
 
-    const X_GAP = 300;
-    const Y_GAP = 120;
-
-    const agentSlots: Record<string, number> = {
-      main: 0,
-      "sub-static": -1,
-      "sub-dynamic": 1,
-      "sub-ida": -1,
-      "sub-frida": 1,
-      "sub-ai": 2,
-    };
-
-    let mainIndex = 0;
-    const stepPositions: Record<string, { x: number; y: number }> = {};
-
     steps.forEach((step) => {
-      let x = 80;
-      let y = 180;
-
-      if (step.agentId === "main") {
-        x = 80 + mainIndex * X_GAP;
-        y = 180;
-        mainIndex++;
-      } else {
-        const parentPos = step.parentId && stepPositions[step.parentId] ? stepPositions[step.parentId] : { x: 80 + (mainIndex - 1) * X_GAP, y: 180 };
-        const slotOffset = agentSlots[step.agentId] ?? 1;
-        x = parentPos.x + X_GAP;
-        y = 180 + slotOffset * Y_GAP;
-      }
-
-      stepPositions[step.id] = { x, y };
+      const pos = stepPositions[step.id] ?? { x: 80, y: 200 };
 
       nodeList.push({
         id: step.id,
         type: "harnessNode",
-        position: { x, y },
+        position: pos,
         data: {
           step,
           isSelected: selectedStep?.id === step.id,
@@ -87,7 +110,7 @@ function FlowInner({ steps, selectedStep, onSelectStep }: CanvasGraphProps) {
     });
 
     return { nodes: nodeList, edges: edgeList };
-  }, [steps, selectedStep, onSelectStep]);
+  }, [steps, stepPositions, selectedStep, onSelectStep]);
 
   const runningStep = useMemo(() => {
     return steps.find((s) => s.status === "running") || steps[steps.length - 1];
@@ -97,38 +120,6 @@ function FlowInner({ steps, selectedStep, onSelectStep }: CanvasGraphProps) {
 
   useEffect(() => {
     if (steps.length === 0 || !runningStep) return;
-
-    const X_GAP = 300;
-    const Y_GAP = 120;
-    const agentSlots: Record<string, number> = {
-      main: 0,
-      "sub-static": -1,
-      "sub-dynamic": 1,
-      "sub-ida": -1,
-      "sub-frida": 1,
-      "sub-ai": 2,
-    };
-    let mainIndex = 0;
-    const stepPositions: Record<string, { x: number; y: number }> = {};
-
-    for (const step of steps) {
-      let x = 80;
-      let y = 180;
-      if (step.agentId === "main") {
-        x = 80 + mainIndex * X_GAP;
-        y = 180;
-        mainIndex++;
-      } else {
-        const parentPos =
-          step.parentId && stepPositions[step.parentId]
-            ? stepPositions[step.parentId]
-            : { x: 80 + (mainIndex - 1) * X_GAP, y: 180 };
-        const slotOffset = agentSlots[step.agentId] ?? 1;
-        x = parentPos.x + X_GAP;
-        y = 180 + slotOffset * Y_GAP;
-      }
-      stepPositions[step.id] = { x, y };
-    }
 
     const pos = stepPositions[runningStep.id];
     if (pos) {

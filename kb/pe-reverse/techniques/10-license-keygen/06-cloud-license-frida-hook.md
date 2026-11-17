@@ -198,7 +198,7 @@ Remove-Item "$env:APPDATA\TargetApp\state.dat"
 |---|---|
 | 确认网络校验行为 | `http_probe`、`procmon_start_capture` |
 | 定位查询函数/状态写入者 | `ghidra_summary_function_detail`、`rizin_strings` |
-| 证据落盘 | `workspace_read_text`、`workspace_write_text`、`analysis_note` |
+| 证据落盘 | `workspace_read_text`、`workspace_write_text`、`triage_to_notes` |
 
 ## 下一跳
 

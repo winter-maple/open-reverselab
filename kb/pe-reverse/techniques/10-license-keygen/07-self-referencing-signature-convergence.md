@@ -190,7 +190,7 @@ def backfill(key: str, x_slice: str, pos: int, width: int) -> str:
 |---|---|
 | 定位 GEN/比较点 | `ghidra_summary_function_detail`、`ghidra_summary_functions` |
 | 反编译 pos 计算 | `ghidra_headless_analyze` |
-| 脚本与证据落盘 | `workspace_write_text`、`analysis_note` |
+| 脚本与证据落盘 | `workspace_write_text`、`triage_to_notes` |
 
 ## 下一跳
 

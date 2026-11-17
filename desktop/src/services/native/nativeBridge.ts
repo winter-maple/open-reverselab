@@ -15,6 +15,20 @@ export interface SaveReportInput {
   executionOutput?: unknown;
 }
 
+export interface StageSampleInput {
+  sourcePath?: string;
+  fileName?: string;
+  bytesBase64?: string;
+}
+
+export interface StageSampleOutput {
+  staged?: boolean;
+  target_path?: string;
+  size?: number;
+  is_directory?: boolean;
+  error?: string;
+}
+
 /**
  * Host-side operations that cannot go through MCP.
  *
@@ -130,6 +144,29 @@ export class NativeBridge {
     } catch (err) {
       logger.warn("native", `save_analysis_report failed: ${String(err)}`);
       return { status: `error: ${String(err)}` };
+    }
+  }
+
+  /** Stage an external file (drag-drop or file input) into `samples/_incoming/`. */
+  public async stageSample(input: StageSampleInput): Promise<StageSampleOutput> {
+    if (!this.isAvailable) {
+      return { error: "Tauri 宿主不可用，无法暂存外部样本到 samples/_incoming/" };
+    }
+    try {
+      const res = await invoke<StageSampleOutput>("stage_external_sample", {
+        payload: {
+          sourcePath: input.sourcePath,
+          fileName: input.fileName,
+          bytesBase64: input.bytesBase64,
+        },
+      });
+      if (res.staged && res.target_path) {
+        logger.info("triage", `外部样本已安全暂存至 ${res.target_path}`);
+      }
+      return res;
+    } catch (err) {
+      logger.warn("native", `stage_external_sample failed: ${String(err)}`);
+      return { error: String(err) };
     }
   }
 }

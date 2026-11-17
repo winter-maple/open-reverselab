@@ -1,15 +1,39 @@
 import type { HarnessPlan, PlanStep } from "../core";
 import { llmService, logger } from "../services";
 
-/** Tools the planner is allowed to name. Anything else is dropped. */
+/** Tools the planner is allowed to name, with concise parameter signatures for the LLM. */
+const TOOL_SIGNATURES: Record<string, string> = {
+  hash_file: "hash_file({path: string})",
+  triage_pe: "triage_pe({path: string})",
+  die_scan: "die_scan({path: string})",
+  rizin_bin_info: "rizin_bin_info({path: string})",
+  rizin_strings: "rizin_strings({path: string, limit?: number})",
+  rizin_imports: "rizin_imports({path: string, limit?: number})",
+  rizin_sections: "rizin_sections({path: string})",
+  search_pattern: "search_pattern({path: string, pattern: string})",
+  ghidra_headless_analyze: "ghidra_headless_analyze({sample_path: string})",
+  make_x64dbg_breakpoint_script: "make_x64dbg_breakpoint_script({sample_path: string, presets_csv?: string})",
+  inspect_go_binary: "inspect_go_binary({path: string})",
+  analyze_electron_app: "analyze_electron_app({path: string})",
+  android_package_info: "android_package_info({package_name: string})",
+  android_crypto_unpack_recipe: "android_crypto_unpack_recipe({package_name: string})",
+  http_probe: "http_probe({url: string, method?: string, timeout?: number})",
+  ctf_save_request: "ctf_save_request({case_name: string, raw_request: string})",
+  run_sqlmap_request: "run_sqlmap_request({request_path: string, extra_args?: string})",
+  kb_router: "kb_router({query: string, board?: string})",
+  kb_read_file: "kb_read_file({technique_path: string, board?: string})",
+};
+
 const TOOLS_BY_BOARD: Record<string, string[]> = {
   "pe-reverse": [
     "hash_file",
     "triage_pe",
     "rizin_strings",
+    "rizin_imports",
     "search_pattern",
     "ghidra_headless_analyze",
     "make_x64dbg_breakpoint_script",
+    "inspect_go_binary",
     "kb_router",
     "kb_read_file",
   ],
@@ -26,10 +50,19 @@ const TOOLS_BY_BOARD: Record<string, string[]> = {
     "http_probe",
     "kb_router",
     "kb_read_file",
-    "run_sqlmap_request",
     "ctf_save_request",
+    "run_sqlmap_request",
   ],
-  general: ["hash_file", "rizin_bin_info", "rizin_strings", "kb_router", "kb_read_file"],
+  general: [
+    "hash_file",
+    "rizin_bin_info",
+    "rizin_strings",
+    "search_pattern",
+    "inspect_go_binary",
+    "analyze_electron_app",
+    "kb_router",
+    "kb_read_file",
+  ],
 };
 
 function allowedTools(board: string): string[] {
@@ -58,14 +91,9 @@ export function createFallbackPlan(
 
   if (isUrl || board === "ctf-website") {
     steps.push(
-      step("plan-1", "HTTP 指纹与响应头探测", "http_probe", "确认服务端、状态码与重定向链"),
-      step("plan-2", "攻击网路由", "kb_router", "按探测信号匹配 Web 攻击路径")
+      step("plan-1", "HTTP 指纹与响应头探测", "http_probe", "确认服务端、状态码与重定向链", { url: target }),
+      step("plan-2", "攻击网路由", "kb_router", "按探测信号匹配 Web 攻击路径", { query: wish || "recon", board: "ctf-website" })
     );
-    if (/(sql|注入|injection)/i.test(wish)) {
-      steps.push(
-        step("plan-3", "SQL 注入验证", "run_sqlmap_request", "用户需求指向注入面，用真实请求验证")
-      );
-    }
   } else if (board === "apk-reverse") {
     steps.push(
       step("plan-1", "样本指纹", "hash_file", "建立样本身份"),
@@ -176,7 +204,9 @@ export async function buildPlan(input: BuildPlanInput): Promise<HarnessPlan> {
     return fallback();
   }
 
-  const allowed = allowedTools(board).join(", ");
+  const allowed = allowedTools(board)
+    .map((name) => TOOL_SIGNATURES[name] ?? name)
+    .join("; ");
   const compactTriage = {
     board,
     target,
@@ -186,6 +216,8 @@ export async function buildPlan(input: BuildPlanInput): Promise<HarnessPlan> {
     sections: triage.section_count,
     imports: triage.import_count,
     strings: triage.string_count,
+    httpStatus: triage.status,
+    server: triage.server,
     discoveredSamples: triage.discovered_samples,
   };
 
@@ -197,8 +229,8 @@ export async function buildPlan(input: BuildPlanInput): Promise<HarnessPlan> {
           content:
             "你是逆向工程任务规划器。只输出一个 JSON 对象，不要输出 Markdown 说明。\n" +
             "结构: {\"summary\": string, \"steps\": [{\"title\": string, \"tool\": string, \"args\"?: object, \"rationale\"?: string}], \"script\"?: string}。\n" +
-            `可用工具: ${allowed}。\n` +
-            "规则: 3-6 步；只规划真实可执行的工具调用；不得编造哈希、地址、密钥或 flag；" +
+            `可用工具与参数签名: ${allowed}。\n` +
+            "规则: 3-6 步；args 字段名必须严格匹配工具参数签名；只规划真实可执行的工具调用；不得编造哈希、地址、密钥或 flag；" +
             "script 仅在需要离线验证时给出完整可运行的 Python（约 30-60 行）。",
         },
         {
@@ -212,7 +244,7 @@ export async function buildPlan(input: BuildPlanInput): Promise<HarnessPlan> {
           ].join("\n"),
         },
       ],
-      { maxTokens: 900, temperature: 0.2, signal }
+      { maxTokens: 1800, temperature: 0.2, signal }
     );
 
     const plan = parsePlanJson(res.content, board);

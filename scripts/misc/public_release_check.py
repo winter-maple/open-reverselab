@@ -128,6 +128,9 @@ def private_case_name_failures(files: list[Path]) -> list[str]:
             if not isinstance(link, str) or not link.startswith("cases/"):
                 continue
             child = link.rstrip("/").rsplit("/", 1)[-1]
+            # Structural skeleton directories (_incoming, _archive, _templates) are public conventions, not case names.
+            if child.startswith("_"):
+                continue
             tokens.add(child)
             stripped = _CASE_DATE_PREFIX.sub("", child)
             if stripped != child and "-" in stripped:

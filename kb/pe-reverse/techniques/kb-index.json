@@ -29,85 +29,318 @@
         "rel32",
         "module base"
       ],
-      "files": ["01-triage/01-aob-signature-scan.md"],
+      "files": [
+        "01-triage/01-aob-signature-scan.md"
+      ],
       "priority": 10
     },
     {
       "id": "pe-structure",
-      "signals": ["dos header", "nt header", "section", "节区", "import", "export", "iat", "eat", "image_dos_header", "image_nt_headers", "e_lfanew", "section table", "import directory", "export directory", "PE signature", "节区遍历", "PE header", "NT headers", "import table", "export table"],
-      "files": ["02-pe-structure/01-pe-header-parsing.md"],
+      "signals": [
+        "dos header",
+        "nt header",
+        "section",
+        "节区",
+        "import",
+        "export",
+        "iat",
+        "eat",
+        "image_dos_header",
+        "image_nt_headers",
+        "e_lfanew",
+        "section table",
+        "import directory",
+        "export directory",
+        "PE signature",
+        "节区遍历",
+        "PE header",
+        "NT headers",
+        "import table",
+        "export table",
+        "导入表"
+      ],
+      "files": [
+        "02-pe-structure/01-pe-header-parsing.md"
+      ],
       "priority": 9
     },
     {
       "id": "static-analysis",
-      "signals": ["struct reconstruction", "field offset", "pointer chain", "vtable", "sizeof deduction", "结构体重建", "偏移推断", "Frida dump", "reverse engineering", "offset", "ReClass", "Frida", "Ghidra", "memory layout", "field inference"],
-      "files": ["03-static-analysis/01-struct-reconstruction.md"],
+      "signals": [
+        "struct reconstruction",
+        "field offset",
+        "pointer chain",
+        "vtable",
+        "sizeof deduction",
+        "结构体重建",
+        "偏移推断",
+        "Frida dump",
+        "reverse engineering",
+        "offset",
+        "ReClass",
+        "Frida",
+        "Ghidra",
+        "memory layout",
+        "field inference"
+      ],
+      "files": [
+        "03-static-analysis/01-struct-reconstruction.md"
+      ],
       "priority": 10
     },
     {
       "id": "02-disasm-jit-asm",
-      "signals": ["Zydis", "Xbyak", "JIT assembly", "instruction decoding", "trampoline generation", "机器码生成", "Hook boundary", "disassembly", "machine code", "trampoline", "instruction", "CodeGenerator"],
-      "files": ["03-static-analysis/02-disasm-jit-asm.md"],
+      "signals": [
+        "Zydis",
+        "Xbyak",
+        "JIT assembly",
+        "instruction decoding",
+        "trampoline generation",
+        "机器码生成",
+        "Hook boundary",
+        "disassembly",
+        "machine code",
+        "trampoline",
+        "instruction",
+        "CodeGenerator",
+        "反汇编"
+      ],
+      "files": [
+        "03-static-analysis/02-disasm-jit-asm.md"
+      ],
       "priority": 10
     },
     {
       "id": "03-x64dbg-breakpoints",
-      "signals": ["software breakpoint", "hardware breakpoint", "conditional breakpoint", "API hooking", "trace logging", "断点策略", "日志断点", "x64dbg", "breakpoint", "INT3", "logging", "debugger", "anti-debug", "Scylla"],
-      "files": ["03-static-analysis/03-x64dbg-breakpoints.md"],
+      "signals": [
+        "software breakpoint",
+        "hardware breakpoint",
+        "conditional breakpoint",
+        "API hooking",
+        "trace logging",
+        "断点策略",
+        "日志断点",
+        "x64dbg",
+        "breakpoint",
+        "INT3",
+        "logging",
+        "debugger",
+        "anti-debug",
+        "Scylla",
+        "调试器"
+      ],
+      "files": [
+        "03-static-analysis/03-x64dbg-breakpoints.md"
+      ],
       "priority": 10
     },
     {
       "id": "04-reclass-reconstruction",
-      "signals": ["ReClass", "hex dump", "field type inference", "pointer chain", "Cheat Engine", "结构体重建", "实时分析", "类型推断", "structure reconstruction", "field type", "memory analysis", "runtime analysis", "struct export", "game hacking"],
-      "files": ["03-static-analysis/04-reclass-reconstruction.md"],
+      "signals": [
+        "ReClass",
+        "hex dump",
+        "field type inference",
+        "pointer chain",
+        "Cheat Engine",
+        "结构体重建",
+        "实时分析",
+        "类型推断",
+        "structure reconstruction",
+        "field type",
+        "memory analysis",
+        "runtime analysis",
+        "struct export",
+        "game hacking"
+      ],
+      "files": [
+        "03-static-analysis/04-reclass-reconstruction.md"
+      ],
       "priority": 10
     },
     {
       "id": "dynamic-analysis",
-      "signals": ["CreateRemoteThread", "LoadLibrary", "VirtualAllocEx", "WriteProcessMemory", "DllMain", "DLL 注入", "远程线程", "进程枚举", "DLL injection", "process injection", "remote thread", "eject", "snapshot"],
-      "files": ["04-dynamic-analysis/01-dll-injection.md"],
+      "signals": [
+        "CreateRemoteThread",
+        "LoadLibrary",
+        "VirtualAllocEx",
+        "WriteProcessMemory",
+        "DllMain",
+        "DLL 注入",
+        "远程线程",
+        "进程枚举",
+        "DLL injection",
+        "process injection",
+        "remote thread",
+        "eject",
+        "snapshot",
+        "反调试",
+        "注入"
+      ],
+      "files": [
+        "04-dynamic-analysis/01-dll-injection.md"
+      ],
       "priority": 10
     },
     {
       "id": "02-trampoline-detour",
-      "signals": ["trampoline", "detour", "JMP hook", "register context", "gateway", "函数劫持", "inline hook", "VirtualAlloc", "function hijack", "rel32"],
-      "files": ["04-dynamic-analysis/02-trampoline-detour.md"],
+      "signals": [
+        "trampoline",
+        "detour",
+        "JMP hook",
+        "register context",
+        "gateway",
+        "函数劫持",
+        "inline hook",
+        "VirtualAlloc",
+        "function hijack",
+        "rel32",
+        "跳板"
+      ],
+      "files": [
+        "04-dynamic-analysis/02-trampoline-detour.md"
+      ],
       "priority": 10
     },
     {
       "id": "03-external-memory-rw",
-      "signals": ["ReadProcessMemory", "WriteProcessMemory", "pointer chain", "OpenProcess", "external trainer", "内存读写", "external memory", "trainer", "VirtualAlloc", "cross-process", "memory RW"],
-      "files": ["04-dynamic-analysis/03-external-memory-rw.md"],
+      "signals": [
+        "ReadProcessMemory",
+        "WriteProcessMemory",
+        "pointer chain",
+        "OpenProcess",
+        "external trainer",
+        "内存读写",
+        "external memory",
+        "trainer",
+        "VirtualAlloc",
+        "cross-process",
+        "memory RW",
+        "指针链",
+        "跨进程"
+      ],
+      "files": [
+        "04-dynamic-analysis/03-external-memory-rw.md"
+      ],
       "priority": 10
     },
     {
       "id": "04-naked-function-hook",
-      "signals": ["naked function", "inline assembly", "pushad/popad", "gateway", "hotkey toggle", "内联汇编", "寄存器保存", "最小开销", "__declspec(naked)", "detour", "pushad", "popad", "MASM", "hotkey"],
-      "files": ["04-dynamic-analysis/04-naked-function-hook.md"],
+      "signals": [
+        "naked function",
+        "inline assembly",
+        "pushad/popad",
+        "gateway",
+        "hotkey toggle",
+        "内联汇编",
+        "寄存器保存",
+        "最小开销",
+        "__declspec(naked)",
+        "detour",
+        "pushad",
+        "popad",
+        "MASM",
+        "hotkey"
+      ],
+      "files": [
+        "04-dynamic-analysis/04-naked-function-hook.md"
+      ],
       "priority": 10
     },
     {
       "id": "05-anti-debug-bypass",
-      "signals": ["PEB.BeingDebugged", "NtGlobalFlag", "NtQueryInformationProcess", "Frida bypass", "NOP patch", "VMProtect", "VMProtectIsDebuggerPresent", "ScyllaHide", "anti-debug", "IsDebuggerPresent", "Frida", "bypass", "hardware breakpoint", "rdtsc", "debugger detection"],
-      "files": ["04-dynamic-analysis/05-anti-debug-bypass.md"],
+      "signals": [
+        "PEB.BeingDebugged",
+        "NtGlobalFlag",
+        "NtQueryInformationProcess",
+        "Frida bypass",
+        "NOP patch",
+        "VMProtect",
+        "VMProtectIsDebuggerPresent",
+        "ScyllaHide",
+        "anti-debug",
+        "IsDebuggerPresent",
+        "Frida",
+        "bypass",
+        "hardware breakpoint",
+        "rdtsc",
+        "debugger detection",
+        "反调试",
+        "绕过",
+        "PEB"
+      ],
+      "files": [
+        "04-dynamic-analysis/05-anti-debug-bypass.md"
+      ],
       "priority": 10
     },
     {
       "id": "06-manual-map-injection",
-      "signals": ["manual map", "PE loader", "relocation", "IAT filling", "shellcode", "手动映射", "无痕注入", "DLL injection", "DllMain", "VirtualAllocEx", "stealth injection", "module hiding"],
-      "files": ["04-dynamic-analysis/06-manual-map-injection.md"],
+      "signals": [
+        "manual map",
+        "PE loader",
+        "relocation",
+        "IAT filling",
+        "shellcode",
+        "手动映射",
+        "无痕注入",
+        "DLL injection",
+        "DllMain",
+        "VirtualAllocEx",
+        "stealth injection",
+        "module hiding",
+        "重定位"
+      ],
+      "files": [
+        "04-dynamic-analysis/06-manual-map-injection.md"
+      ],
       "priority": 10
     },
     {
       "id": "07-direct-syscall",
-      "signals": ["syscall", "ntdll hook", "syscall number", "Hell's Gate", "user-mode bypass", "系统调用", "绕过 Hook", "ntdll", "direct syscall", "Halos Gate", "user-mode hook", "bypass", "EDR evasion", "stub"],
-      "files": ["04-dynamic-analysis/07-direct-syscall.md"],
+      "signals": [
+        "syscall",
+        "ntdll hook",
+        "syscall number",
+        "Hell's Gate",
+        "user-mode bypass",
+        "系统调用",
+        "绕过 Hook",
+        "ntdll",
+        "direct syscall",
+        "Halos Gate",
+        "user-mode hook",
+        "bypass",
+        "EDR evasion",
+        "stub"
+      ],
+      "files": [
+        "04-dynamic-analysis/07-direct-syscall.md"
+      ],
       "priority": 10
     },
     {
       "id": "08-procmon-patterns",
-      "signals": ["Procmon", "filter rules", "file monitoring", "registry monitoring", "network capture", "行为监控", "过滤规则", "process monitor", "filter", "WriteFile", "RegSetValue", "TCP Connect", "behavior monitoring", "CSV export", "timeline"],
-      "files": ["04-dynamic-analysis/08-procmon-patterns.md"],
+      "signals": [
+        "Procmon",
+        "filter rules",
+        "file monitoring",
+        "registry monitoring",
+        "network capture",
+        "行为监控",
+        "过滤规则",
+        "process monitor",
+        "filter",
+        "WriteFile",
+        "RegSetValue",
+        "TCP Connect",
+        "behavior monitoring",
+        "CSV export",
+        "timeline",
+        "时间线"
+      ],
+      "files": [
+        "04-dynamic-analysis/08-procmon-patterns.md"
+      ],
       "priority": 10
     },
     {
@@ -150,9 +383,20 @@
         "VTIL",
         "angr",
         "symbolic execution",
-        "LLVM"
+        "LLVM",
+        "壳",
+        "加壳",
+        "加密",
+        "壳行为",
+        "虚拟化",
+        "trace",
+        "DSE"
       ],
-      "files": ["05-crypto-unpack/01-pe-unpack-dump.md", "05-crypto-unpack/02-vmp-virtualization-analysis.md", "05-crypto-unpack/03-vmp-devirtualization-toolchain.md"],
+      "files": [
+        "05-crypto-unpack/01-pe-unpack-dump.md",
+        "05-crypto-unpack/02-vmp-virtualization-analysis.md",
+        "05-crypto-unpack/03-vmp-devirtualization-toolchain.md"
+      ],
       "priority": 9
     },
     {
@@ -184,19 +428,69 @@
         "xref",
         "malware analysis"
       ],
-      "files": ["06-ioc-extraction/01-ioc-extraction.md"],
+      "files": [
+        "06-ioc-extraction/01-ioc-extraction.md"
+      ],
       "priority": 8
     },
     {
       "id": "yara-sigma",
-      "signals": ["yara", "sigma", "rule", "detection", "signature", "match", "condition", "pattern", "hex", "YARA rule", "PE signature", "string matching", "AOB pattern", "import table", "特征提取", "样本分类", "变种检测", "rule writing", "malware detection", "PE analysis", "false positive", "variant detection"],
-      "files": ["07-yara-sigma/01-yara-rule-writing.md"],
+      "signals": [
+        "yara",
+        "sigma",
+        "rule",
+        "detection",
+        "signature",
+        "match",
+        "condition",
+        "pattern",
+        "hex",
+        "YARA rule",
+        "PE signature",
+        "string matching",
+        "AOB pattern",
+        "import table",
+        "特征提取",
+        "样本分类",
+        "变种检测",
+        "rule writing",
+        "malware detection",
+        "PE analysis",
+        "false positive",
+        "variant detection"
+      ],
+      "files": [
+        "07-yara-sigma/01-yara-rule-writing.md"
+      ],
       "priority": 7
     },
     {
       "id": "patch",
-      "signals": ["patch", "nop", "jmp", "virtualprotect", "byte patch", "modify", "hxd", "memory patch", "code patch", "NOP patch", "JMP modification", "immediate value", "Xbyak", "代码修改", "函数劫持", "字节替换", "byte modification", "PE patch", "function hijack", "memcpy"],
-      "files": ["08-patch/01-code-patching.md"],
+      "signals": [
+        "patch",
+        "nop",
+        "jmp",
+        "virtualprotect",
+        "byte patch",
+        "modify",
+        "hxd",
+        "memory patch",
+        "code patch",
+        "NOP patch",
+        "JMP modification",
+        "immediate value",
+        "Xbyak",
+        "代码修改",
+        "函数劫持",
+        "字节替换",
+        "byte modification",
+        "PE patch",
+        "function hijack",
+        "memcpy"
+      ],
+      "files": [
+        "08-patch/01-code-patching.md"
+      ],
       "priority": 8
     },
     {
@@ -238,67 +532,266 @@
         "syscall",
         "UUID"
       ],
-      "files": ["09-av-evasion/01-ai-powered-evasion.md"],
+      "files": [
+        "09-av-evasion/01-ai-powered-evasion.md"
+      ],
       "priority": 10
     },
     {
       "id": "license-keygen",
-      "signals": ["license key", "serial", "activation", "keygen", "Ed25519", "RSA 签名", "PGP 签名", "云端授权", "试用重置", "注册表授权", "MachineGuid", "license mechanism", "serial validation", "pubkey swap", "cloud licensing", "PGP clearsign", "trial reset", "local validation", "signature chain"],
-      "files": ["10-license-keygen/01-license-mechanism-classification.md"],
+      "signals": [
+        "license key",
+        "serial",
+        "activation",
+        "keygen",
+        "Ed25519",
+        "RSA 签名",
+        "PGP 签名",
+        "云端授权",
+        "试用重置",
+        "注册表授权",
+        "MachineGuid",
+        "license mechanism",
+        "serial validation",
+        "pubkey swap",
+        "cloud licensing",
+        "PGP clearsign",
+        "trial reset",
+        "local validation",
+        "signature chain",
+        "激活码",
+        "注册码",
+        "注册机"
+      ],
+      "files": [
+        "10-license-keygen/01-license-mechanism-classification.md"
+      ],
       "priority": 9
     },
     {
       "id": "02-validation-function-location",
-      "signals": ["校验函数定位", "CheckKey", "注册码校验函数", "GetDlgItemText", "GetWindowText", "Invalid key", "Thank you", "xref 反查", "调用栈回溯", "激活按钮回调", "memcmp 校验", "validation function", "xref", "call stack", "export", "license", "registration", "breakpoint"],
-      "files": ["10-license-keygen/02-validation-function-location.md"],
+      "signals": [
+        "校验函数定位",
+        "CheckKey",
+        "注册码校验函数",
+        "GetDlgItemText",
+        "GetWindowText",
+        "Invalid key",
+        "Thank you",
+        "xref 反查",
+        "调用栈回溯",
+        "激活按钮回调",
+        "memcmp 校验",
+        "validation function",
+        "xref",
+        "call stack",
+        "export",
+        "license",
+        "registration",
+        "breakpoint"
+      ],
+      "files": [
+        "10-license-keygen/02-validation-function-location.md"
+      ],
       "priority": 9
     },
     {
       "id": "03-key-algorithm-recovery",
-      "signals": ["CRC 校验", "异或常量", "循环移位", "字符集映射", "哈希拼接", "keygen", "注册码生成", "混淆解密", "parseVal", "5-bit", "key algorithm", "CRC-32", "bit-field", "rotation", "hash chain", "alphabet mapping", "obfuscation", "truncated checksum"],
-      "files": ["10-license-keygen/03-key-algorithm-recovery.md"],
+      "signals": [
+        "CRC 校验",
+        "异或常量",
+        "循环移位",
+        "字符集映射",
+        "哈希拼接",
+        "keygen",
+        "注册码生成",
+        "混淆解密",
+        "parseVal",
+        "5-bit",
+        "key algorithm",
+        "CRC-32",
+        "bit-field",
+        "rotation",
+        "hash chain",
+        "alphabet mapping",
+        "obfuscation",
+        "truncated checksum",
+        "位域",
+        "校验串"
+      ],
+      "files": [
+        "10-license-keygen/03-key-algorithm-recovery.md"
+      ],
       "priority": 9
     },
     {
       "id": "04-signature-chain-pubkey-swap",
-      "signals": ["Ed25519", "RSA 签名", "PGP 清文签名", "内嵌公钥", "公钥替换", "SHA-256 白名单", "BouncyCastle", "bcpg", "验签绕过", "自签名 license", "signature chain", "PGP clearsign", "public key extraction", "keypair", "pubkey swap", "SHA-256 whitelist", "tamper check"],
-      "files": ["10-license-keygen/04-signature-chain-pubkey-swap.md"],
+      "signals": [
+        "Ed25519",
+        "RSA 签名",
+        "PGP 清文签名",
+        "内嵌公钥",
+        "公钥替换",
+        "SHA-256 白名单",
+        "BouncyCastle",
+        "bcpg",
+        "验签绕过",
+        "自签名 license",
+        "signature chain",
+        "PGP clearsign",
+        "public key extraction",
+        "keypair",
+        "pubkey swap",
+        "SHA-256 whitelist",
+        "tamper check",
+        "密钥对"
+      ],
+      "files": [
+        "10-license-keygen/04-signature-chain-pubkey-swap.md"
+      ],
       "priority": 9
     },
     {
       "id": "05-keygen-frida-verification-loop",
-      "signals": ["Frida 验证", "进程内替换", "内存标志位", "MachineGuid", "硬件指纹", "配置写入激活", "Preferences.json", "注册状态位", "替换验证", "重启保持", "frida", "in-process swap", "validation function", "memory flag", "hardware fingerprint", "config activation", "restart persistence", "acceptance", "Interceptor"],
-      "files": ["10-license-keygen/05-keygen-frida-verification-loop.md"],
+      "signals": [
+        "Frida 验证",
+        "进程内替换",
+        "内存标志位",
+        "MachineGuid",
+        "硬件指纹",
+        "配置写入激活",
+        "Preferences.json",
+        "注册状态位",
+        "替换验证",
+        "重启保持",
+        "frida",
+        "in-process swap",
+        "validation function",
+        "memory flag",
+        "hardware fingerprint",
+        "config activation",
+        "restart persistence",
+        "acceptance",
+        "Interceptor"
+      ],
+      "files": [
+        "10-license-keygen/05-keygen-frida-verification-loop.md"
+      ],
       "priority": 9
     },
     {
       "id": "06-cloud-license-frida-hook",
-      "signals": ["云端授权", "在线激活", "LicensingService", "授权证书", "状态文件", "试用重置", "服务端校验", "状态伪造", "hook 查询面", "cloud license", "server-side validation", "activation certificate", "offline activation", "state file", "trial reset", "licensing service", "NSL SDK", "query surface"],
-      "files": ["10-license-keygen/06-cloud-license-frida-hook.md"],
+      "signals": [
+        "云端授权",
+        "在线激活",
+        "LicensingService",
+        "授权证书",
+        "状态文件",
+        "试用重置",
+        "服务端校验",
+        "状态伪造",
+        "hook 查询面",
+        "cloud license",
+        "server-side validation",
+        "activation certificate",
+        "offline activation",
+        "state file",
+        "trial reset",
+        "licensing service",
+        "NSL SDK",
+        "query surface",
+        "NSL",
+        "云校验"
+      ],
+      "files": [
+        "10-license-keygen/06-cloud-license-frida-hook.md"
+      ],
       "priority": 9
     },
     {
       "id": "07-self-referencing-signature-convergence",
-      "signals": ["自引用签名", "签名嵌入", "迭代收敛", "冷启动重算", "占位 key", "抓取回填", "局部不变性", "签名切片", "self-referencing signature", "embedding", "iteration convergence", "placeholder key", "backfill", "cold start", "local invariance", "signature slice", "dual mechanism"],
-      "files": ["10-license-keygen/07-self-referencing-signature-convergence.md"],
+      "signals": [
+        "自引用签名",
+        "签名嵌入",
+        "迭代收敛",
+        "冷启动重算",
+        "占位 key",
+        "抓取回填",
+        "局部不变性",
+        "签名切片",
+        "self-referencing signature",
+        "embedding",
+        "iteration convergence",
+        "placeholder key",
+        "backfill",
+        "cold start",
+        "local invariance",
+        "signature slice",
+        "dual mechanism",
+        "双机制"
+      ],
+      "files": [
+        "10-license-keygen/07-self-referencing-signature-convergence.md"
+      ],
       "priority": 9
     },
     {
       "id": "tls-callback",
-      "signals": ["TLS Directory", "TLS Callback", "AddressOfCallBacks", "EntryPoint 前执行", "反调试早期触发", "PE TLS Directory", "x64dbg", "Ghidra"],
-      "files": ["02-pe-structure/02-tls-callback-analysis.md"],
+      "signals": [
+        "TLS Directory",
+        "TLS Callback",
+        "AddressOfCallBacks",
+        "EntryPoint 前执行",
+        "反调试早期触发",
+        "PE TLS Directory",
+        "x64dbg",
+        "Ghidra"
+      ],
+      "files": [
+        "02-pe-structure/02-tls-callback-analysis.md"
+      ],
       "priority": 7
     },
     {
       "id": "dynamic-api-resolution",
-      "signals": ["GetProcAddress", "LoadLibraryA", "PEB_LDR_DATA", "api hash", "ROR13", "Export Address Table", "import table empty", "dynamic API resolution", "API hashing", "PEB walk", "EAT parser", "Ghidra"],
-      "files": ["03-static-analysis/05-dynamic-api-resolution.md"],
+      "signals": [
+        "GetProcAddress",
+        "LoadLibraryA",
+        "PEB_LDR_DATA",
+        "api hash",
+        "ROR13",
+        "Export Address Table",
+        "import table empty",
+        "dynamic API resolution",
+        "API hashing",
+        "PEB walk",
+        "EAT parser",
+        "Ghidra"
+      ],
+      "files": [
+        "03-static-analysis/05-dynamic-api-resolution.md"
+      ],
       "priority": 7
     },
     {
       "id": "persistence-ioc",
-      "signals": ["RegSetValueEx", "CreateService", "schtasks", "Startup folder", "WMI EventFilter", "Image File Execution Options", "AppInit_DLLs", "persistence", "startup", "Run Key", "service", "scheduled task"],
-      "files": ["06-ioc-extraction/02-persistence-startup-chain.md"],
+      "signals": [
+        "RegSetValueEx",
+        "CreateService",
+        "schtasks",
+        "Startup folder",
+        "WMI EventFilter",
+        "Image File Execution Options",
+        "AppInit_DLLs",
+        "persistence",
+        "startup",
+        "Run Key",
+        "service",
+        "scheduled task"
+      ],
+      "files": [
+        "06-ioc-extraction/02-persistence-startup-chain.md"
+      ],
       "priority": 7
     },
     {
@@ -331,7 +824,9 @@
         "ntdll export",
         "stripped PE"
       ],
-      "files": ["03-static-analysis/06-pdb-symbol-recovery.md"],
+      "files": [
+        "03-static-analysis/06-pdb-symbol-recovery.md"
+      ],
       "priority": 9
     }
   ]

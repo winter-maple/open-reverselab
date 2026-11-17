@@ -57,13 +57,11 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   const [messages, setMessages] = useState<HarnessChatMessage[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>(diagnosticService.getCached());
-  const [selectedStep, setSelectedStep] = useState<GraphStep | null>(null);
+  const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [deliverables, setDeliverables] = useState<Deliverables | null>(null);
-  const [isRunning, setIsRunning] = useState(false);
   const [isToolMonitorOpen, setIsToolMonitorOpen] = useState(false);
 
-  const runningRef = useRef(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const abortMapRef = useRef<Map<string, AbortController>>(new Map());
   const activeSessionRef = useRef(activeSessionId);
   activeSessionRef.current = activeSessionId;
 
@@ -74,16 +72,19 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const currentSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
+  const isRunning = Boolean(currentSession?.status === "running");
+  const selectedStep = steps.find((s) => s.id === selectedStepId) ?? null;
 
   const executeHarness = async (target: string, prompt: string, mode: HarnessMode) => {
-    if (runningRef.current) return;
-    runningRef.current = true;
+    const existingSession = sessions.find((s) => s.id === activeSessionId);
+    const resolvedTarget = (target || existingSession?.target || "").trim();
+    const initialSessionId = existingSession ? activeSessionId : `sess-${Date.now()}`;
+    if (abortMapRef.current.has(initialSessionId)) return;
 
     const controller = new AbortController();
-    abortRef.current = controller;
+    abortMapRef.current.set(initialSessionId, controller);
 
-    let sessionId = activeSessionId;
-    const existingSession = sessions.find((s) => s.id === activeSessionId);
+    const sessionId = initialSessionId;
     const priorMessages = existingSession?.messages ?? [];
     const historyPayload = priorMessages
       .filter((m) => m.content.trim().length > 0)
@@ -93,7 +94,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       id: `msg-u-${Date.now()}`,
       role: "user",
       content: prompt,
-      target: target || undefined,
+      target: resolvedTarget || undefined,
       timestamp: Date.now(),
     };
     const assistantId = `msg-a-${Date.now() + 1}`;
@@ -101,19 +102,18 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       id: assistantId,
       role: "assistant",
       content: "",
-      target: target || undefined,
+      target: resolvedTarget || undefined,
       timestamp: Date.now(),
       toolCalls: [],
       isStreaming: true,
     };
     let sessionMessages: HarnessChatMessage[] = [...priorMessages, userMsg, assistantMsg];
 
-    if (!sessionId || !existingSession) {
-      sessionId = `sess-${Date.now()}`;
+    if (!existingSession) {
       const created: SessionItem = {
         id: sessionId,
         title: prompt.slice(0, 18) || "新建逆向会话",
-        target,
+        target: resolvedTarget,
         time: "Just now",
         status: "running",
         isArchived: false,
@@ -130,7 +130,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
           s.id === sessionId
             ? {
                 ...s,
-                target: target || s.target,
+                target: resolvedTarget || s.target,
                 title: prompt.slice(0, 18) || s.title,
                 status: "running",
                 isArchived: false,
@@ -147,14 +147,13 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       setViewMode("chat");
     }
 
-    setIsRunning(true);
     setSteps([]);
     setMessages(sessionMessages);
-    setSelectedStep(null);
+    setSelectedStepId(null);
     setDeliverables(null);
     setDiagnostics((prev) => prev.filter((i) => i.category !== "pipeline"));
 
-    logger.info("main", `Starting ${mode.toUpperCase()} session on ${target}: ${prompt}`);
+    logger.info("main", `Starting ${mode.toUpperCase()} session on ${resolvedTarget}: ${prompt}`);
 
     let sessionSteps: GraphStep[] = [];
     let sessionDeliverables: Deliverables | null = null;
@@ -232,21 +231,23 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         });
       } else if (event.type === "STAGE_DIAGNOSTIC" && event.diagnostic) {
         const diag = event.diagnostic;
-        const item: DiagnosticItem = {
-          id: `pipeline-${diag.stageId}`,
-          category: "pipeline",
-          name: diag.stageName,
-          status:
-            diag.status === "pass"
-              ? "pass"
-              : diag.status === "warn"
-                ? "warn"
-                : diag.status === "fail"
-                  ? "fail"
-                  : "checking",
-          detail: diag.summary,
-        };
-        setDiagnostics((prev) => [item, ...prev.filter((i) => i.id !== item.id)]);
+        if (activeSessionRef.current === sessionId) {
+          const item: DiagnosticItem = {
+            id: `pipeline-${diag.stageId}`,
+            category: "pipeline",
+            name: diag.stageName,
+            status:
+              diag.status === "pass"
+                ? "pass"
+                : diag.status === "warn"
+                  ? "warn"
+                  : diag.status === "fail"
+                    ? "fail"
+                    : "checking",
+            detail: diag.summary,
+          };
+          setDiagnostics((prev) => [item, ...prev.filter((i) => i.id !== item.id)]);
+        }
         logger.info("pipeline", `${diag.stageName}: ${diag.status} · ${diag.summary}`, diag.evidence);
       } else if (event.type === "LLM_DELTA") {
         syncAssistant({
@@ -274,8 +275,11 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         const hasLoot = Boolean(
           event.deliverables.script || event.deliverables.key || event.deliverables.flag
         );
+        const coreSteps = sessionSteps.filter(
+          (s) => !s.id.startsWith("join-") && s.agentId !== "planner"
+        );
         const allFailed =
-          sessionSteps.length > 0 && sessionSteps.every((s) => s.status === "failed");
+          coreSteps.length > 0 && coreSteps.every((s) => s.status === "failed");
         if (activeSessionRef.current === sessionId && mode === "wish" && (hasLoot || !allFailed)) {
           setDeliverables(event.deliverables);
         }
@@ -287,7 +291,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       const app = createHarnessEngine(onSessionEvent, controller.signal);
       await app.invoke(
         {
-          target,
+          target: resolvedTarget,
           wish: prompt,
           mode,
           history: historyPayload,
@@ -299,10 +303,13 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         },
         {
           recursionLimit: 50,
-          configurable: { thread_id: `harness-${sessionId}-${Date.now()}` },
+          configurable: { thread_id: `harness-${sessionId}` },
         }
       );
-      if (sessionSteps.length > 0 && sessionSteps.every((s) => s.status === "failed")) {
+      const coreSteps = sessionSteps.filter(
+        (s) => !s.id.startsWith("join-") && s.agentId !== "planner"
+      );
+      if (coreSteps.length > 0 && coreSteps.every((s) => s.status === "failed")) {
         runFailed = true;
       }
     } catch (err) {
@@ -317,9 +324,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       logger.error("main", "Harness execution failed", err);
     } finally {
       syncAssistant({ isStreaming: false });
-      runningRef.current = false;
-      abortRef.current = null;
-      setIsRunning(false);
+      abortMapRef.current.delete(sessionId);
       const finalStatus = controller.signal.aborted || runFailed ? "failed" : "completed";
       setSessions((prev) =>
         prev.map((s) => (s.id === sessionId ? { ...s, status: finalStatus } : s))
@@ -328,8 +333,10 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   };
 
   const stopHarness = useCallback(() => {
-    if (abortRef.current) {
-      abortRef.current.abort();
+    const id = activeSessionRef.current;
+    const ctrl = id ? abortMapRef.current.get(id) : undefined;
+    if (ctrl) {
+      ctrl.abort();
       logger.warn("main", "User requested harness stop.");
     }
   }, []);
@@ -372,8 +379,9 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     activeSessionRef.current = newId;
     setSteps([]);
     setMessages([]);
-    setSelectedStep(null);
+    setSelectedStepId(null);
     setDeliverables(null);
+    setDiagnostics((prev) => prev.filter((i) => i.category !== "pipeline"));
     logger.info("main", `Created new session ${newId}`);
   };
 
@@ -383,8 +391,9 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     const targetSession = sessions.find((s) => s.id === id);
     setSteps(targetSession?.steps ?? []);
     setMessages(targetSession?.messages ?? []);
-    setSelectedStep(null);
+    setSelectedStepId(null);
     setDeliverables(targetSession?.deliverables ?? null);
+    setDiagnostics((prev) => prev.filter((i) => i.category !== "pipeline"));
   };
 
   const archiveSession = (id: string) => {
@@ -394,20 +403,24 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteSession = (id: string) => {
-    setSessions((prev) => {
-      const remaining = prev.filter((s) => s.id !== id);
-      if (activeSessionRef.current === id) {
-        const next = remaining.find((s) => !s.isArchived) || remaining[0];
-        const nextId = next?.id ?? "";
-        setActiveSessionId(nextId);
-        activeSessionRef.current = nextId;
-        setSteps(next?.steps ?? []);
-        setMessages(next?.messages ?? []);
-        setSelectedStep(null);
-        setDeliverables(next?.deliverables ?? null);
-      }
-      return remaining;
-    });
+    const ctrl = abortMapRef.current.get(id);
+    if (ctrl) {
+      ctrl.abort();
+      abortMapRef.current.delete(id);
+    }
+    const remaining = sessions.filter((s) => s.id !== id);
+    setSessions(remaining);
+    if (activeSessionRef.current === id) {
+      const next = remaining.find((s) => !s.isArchived) || remaining[0];
+      const nextId = next?.id ?? "";
+      setActiveSessionId(nextId);
+      activeSessionRef.current = nextId;
+      setSteps(next?.steps ?? []);
+      setMessages(next?.messages ?? []);
+      setSelectedStepId(null);
+      setDeliverables(next?.deliverables ?? null);
+      setDiagnostics((prev) => prev.filter((i) => i.category !== "pipeline"));
+    }
   };
 
   return (
@@ -434,7 +447,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
         selectSession,
         archiveSession,
         deleteSession,
-        selectStep: setSelectedStep,
+        selectStep: (step) => setSelectedStepId(step?.id ?? null),
         setViewMode,
         setToolMonitorOpen: setIsToolMonitorOpen,
         dismissLoot: () => setDeliverables(null),
