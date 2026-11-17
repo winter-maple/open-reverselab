@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Sparkles, Terminal, ArrowUp, Square, Paperclip, UploadCloud } from "lucide-react";
 import { HarnessMode, useI18n } from "../../core";
-import { logger, mcpService } from "../../services";
+import { logger, mcpService, nativeBridge } from "../../services";
 
 interface PromptConsoleProps {
   isRunning: boolean;
@@ -43,8 +43,23 @@ export function PromptConsole({
         } else if (event.payload.type === "drop" && event.payload.paths.length > 0) {
           setIsDragging(false);
           const droppedPath = event.payload.paths[0];
-          setTarget(droppedPath);
-          logger.info("triage", `目标文件已拖入: ${droppedPath}`);
+          void (async () => {
+            if (nativeBridge.isAvailable && !/^https?:\/\//i.test(droppedPath)) {
+              const staged = await nativeBridge.stageSample({ sourcePath: droppedPath });
+              if (staged.target_path) {
+                setTarget(staged.target_path);
+                logger.info(
+                  "triage",
+                  staged.staged
+                    ? `外部样本已安全暂存: ${staged.target_path}`
+                    : `目标路径已载入: ${staged.target_path}`
+                );
+                return;
+              }
+            }
+            setTarget(droppedPath);
+            logger.info("triage", `目标文件已拖入: ${droppedPath}`);
+          })();
         } else {
           setIsDragging(false);
         }
@@ -99,10 +114,27 @@ export function PromptConsole({
         fileType = "ELF";
       }
 
-      setTarget(file.name);
+      let effectivePath = file.name;
+      if (nativeBridge.isAvailable) {
+        const bytes = new Uint8Array(buffer);
+        let binary = "";
+        const chunkSize = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunkSize) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+        }
+        const staged = await nativeBridge.stageSample({
+          fileName: file.name,
+          bytesBase64: btoa(binary),
+        });
+        if (staged.target_path) {
+          effectivePath = staged.target_path;
+        }
+      }
+
+      setTarget(effectivePath);
       logger.info(
         "triage",
-        `Sample: ${file.name} (${(file.size / 1024).toFixed(1)} KB) · ${fileType}`,
+        `Sample: ${effectivePath} (${(file.size / 1024).toFixed(1)} KB) · ${fileType}`,
         { sha256, sizeBytes: file.size, fileType }
       );
     } catch (err: unknown) {

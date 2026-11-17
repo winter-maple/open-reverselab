@@ -95,8 +95,12 @@ def triage_pe(file_path: Path) -> dict[str, Any]:
         res["stringsSample"] = extract_strings(file_bytes, min_len=6, limit=15)
         return res
 
+    pe = None
     try:
-        pe = pefile.PE(str(file_path))
+        pe = pefile.PE(str(file_path), fast_load=True)
+        pe.parse_data_directories(
+            directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]]
+        )
         machine = pe.FILE_HEADER.Machine
         is_64 = machine == 0x8664
         res["arch"] = "x86_64" if is_64 else ("i386" if machine == 0x014C else f"0x{machine:04X}")
@@ -218,6 +222,12 @@ def triage_pe(file_path: Path) -> dict[str, Any]:
         res["stringsSample"] = extract_strings(file_bytes, min_len=6, limit=15)
     except Exception as exc:
         res["parseWarning"] = str(exc)
+    finally:
+        if pe is not None:
+            try:
+                pe.close()
+            except Exception:
+                pass
 
     return res
 
@@ -264,13 +274,31 @@ def triage_web(url: str) -> dict[str, Any]:
     return res
 
 
+def _is_apk_archive(file_path: Path) -> bool:
+    if file_path.suffix.lower() in (".apk", ".xapk", ".aab"):
+        return True
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            names = zf.namelist()
+            return "AndroidManifest.xml" in names or any(n.endswith(".dex") for n in names)
+    except Exception:
+        return False
+
+
 def classify_file(file_path: Path) -> dict[str, Any]:
     with file_path.open("rb") as f:
         magic = f.read(4)
     if magic.startswith(b"MZ"):
         return triage_pe(file_path)
     if magic.startswith(b"PK"):
-        return triage_apk(file_path)
+        if _is_apk_archive(file_path):
+            return triage_apk(file_path)
+        return {
+            "board": "general",
+            "fileType": "ZIP Archive",
+            "targetPath": str(file_path),
+            **hash_file(file_path),
+        }
     if magic.startswith(b"\x7fELF"):
         return {
             "board": "general",
@@ -395,7 +423,7 @@ def triage_target(target: str) -> dict[str, Any]:
         res = classify_file(primary_path)
 
     for sample in samples:
-        sample["isPrimary"] = sample["name"] == primary["name"]
+        sample["isPrimary"] = sample["path"] == primary["path"]
     res["isContainerDirectory"] = True
     res["containerDirectory"] = display_path(path)
     res["resolvedBinary"] = display_path(primary_path)

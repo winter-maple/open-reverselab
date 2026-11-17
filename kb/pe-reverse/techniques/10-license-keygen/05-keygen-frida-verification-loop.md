@@ -28,8 +28,8 @@ signals:
   - "替换验证"
   - "重启保持"
 mcp_tools:
-  - android_frida_run_script
-  - android_frida_status
+  - make_pe_crypto_unpack_plan
+  - extract_frida_buffers
   - make_x64dbg_breakpoint_script
   - workspace_write_text
   - triage_to_notes
@@ -212,9 +212,9 @@ cfg.write_text(json.dumps(data, indent=2), encoding="utf-8")  # ② 写回
 
 | 步骤 | 工具 |
 |---|---|
-| 编写/运行 Frida 脚本 | `android_frida_run_script`、`android_frida_status`（Windows 目标用 `tools/frida` 本地运行） |
+| 生成 Frida 探针与提取缓冲区 | `make_pe_crypto_unpack_plan`、`extract_frida_buffers`（配合本地 `frida` CLI 运行） |
 | 生成断点脚本辅助定位 | `make_x64dbg_breakpoint_script` |
-| 证据落盘 | `workspace_write_text`、`analysis_note` |
+| 证据落盘 | `workspace_write_text`、`triage_to_notes` |
 
 ## 下一跳
 

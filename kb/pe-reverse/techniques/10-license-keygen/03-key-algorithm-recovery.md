@@ -276,8 +276,8 @@ if __name__ == "__main__":
 | 反编译校验函数 | `ghidra_summary_function_detail` |
 | 提取常量/字符串（魔数、字符集） | `rizin_strings`、`ghidra_summary_strings` |
 | 从证据自动求解变换 | `solve_crypto_from_evidence`、`make_pe_crypto_unpack_plan` |
-| 生成 Frida 验证脚本 | `android_frida_*`（Windows 场景用 `tools/frida` 手写模板，见 05） |
-| 分析笔记落盘 | `analysis_note`、`workspace_write_text` |
+| 生成 Frida 验证脚本 | `make_pe_crypto_unpack_plan`（Windows 场景配合本地 `frida` 运行，见 05） |
+| 分析笔记落盘 | `triage_to_notes`、`workspace_write_text` |
 
 ## 下一跳
 

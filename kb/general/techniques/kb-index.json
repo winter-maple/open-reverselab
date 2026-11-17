@@ -63,9 +63,16 @@
         "angr",
         "Z3 solver",
         "LFSR",
-        "Feistel network"
+        "Feistel network",
+        "加密",
+        "加密算法",
+        "密码学",
+        "解密"
       ],
-      "files": ["crypto/01-algorithm-identification.md", "crypto/02-custom-obfuscation-reverse.md"],
+      "files": [
+        "crypto/01-algorithm-identification.md",
+        "crypto/02-custom-obfuscation-reverse.md"
+      ],
       "priority": 10
     },
     {
@@ -95,9 +102,13 @@
         "XorShift128+",
         "V8 Math.random",
         "PRNG state recovery",
-        "seed cracking"
+        "seed cracking",
+        "随机数",
+        "伪随机"
       ],
-      "files": ["crypto/03-prng-randomness-cracking.md"],
+      "files": [
+        "crypto/03-prng-randomness-cracking.md"
+      ],
       "priority": 10
     },
     {
@@ -147,45 +158,162 @@
         "wire type",
         "blackboxprotobuf",
         "protoscope",
-        "vtable"
+        "vtable",
+        "协议",
+        "协议格式",
+        "网络协议"
       ],
-      "files": ["protocol/01-unknown-protocol-reverse.md", "protocol/02-protobuf-flatbuffers-reverse.md"],
+      "files": [
+        "protocol/01-unknown-protocol-reverse.md",
+        "protocol/02-protobuf-flatbuffers-reverse.md"
+      ],
       "priority": 9
     },
     {
       "id": "cheating",
-      "signals": ["RPM/WPM", "pointer scanning", "DMA attack", "ObRegisterCallbacks", "data obfuscation", "kernel driver R/W", "SIMD pattern scan", "memory hacking", "ReadProcessMemory", "pointer chain", "kernel driver", "anti-cheat bypass", "PCILeech", "pattern scan", "XOR obfuscation"],
-      "files": ["cheating/01-memory-hacking.md"],
+      "signals": [
+        "RPM/WPM",
+        "pointer scanning",
+        "DMA attack",
+        "ObRegisterCallbacks",
+        "data obfuscation",
+        "kernel driver R/W",
+        "SIMD pattern scan",
+        "memory hacking",
+        "ReadProcessMemory",
+        "pointer chain",
+        "kernel driver",
+        "anti-cheat bypass",
+        "PCILeech",
+        "pattern scan",
+        "XOR obfuscation",
+        "游戏作弊",
+        "外挂",
+        "反作弊"
+      ],
+      "files": [
+        "cheating/01-memory-hacking.md"
+      ],
       "priority": 9
     },
     {
       "id": "02-packet-interception",
-      "signals": ["Winsock hook", "SSL unpinning", "protocol reverse", "checksum bypass", "packet replay", "NFQUEUE", "LD_PRELOAD", "packet interception", "SSL bypass", "protocol reverse engineering", "Man-in-the-Middle", "checksum", "SChannel", "Scapy replay"],
-      "files": ["cheating/02-packet-interception.md"],
+      "signals": [
+        "Winsock hook",
+        "SSL unpinning",
+        "protocol reverse",
+        "checksum bypass",
+        "packet replay",
+        "NFQUEUE",
+        "LD_PRELOAD",
+        "packet interception",
+        "SSL bypass",
+        "protocol reverse engineering",
+        "Man-in-the-Middle",
+        "checksum",
+        "SChannel",
+        "Scapy replay"
+      ],
+      "files": [
+        "cheating/02-packet-interception.md"
+      ],
       "priority": 9
     },
     {
       "id": "03-esp-wallhack-rendering",
-      "signals": ["DirectX hook", "Present hook", "world-to-screen", "shader modification", "overlay rendering", "depth buffer manipulation", "ImGui ESP", "wallhack", "ImGui overlay", "depth buffer", "VMT hook", "IDXGISwapChain", "chams"],
-      "files": ["cheating/03-esp-wallhack-rendering.md"],
+      "signals": [
+        "DirectX hook",
+        "Present hook",
+        "world-to-screen",
+        "shader modification",
+        "overlay rendering",
+        "depth buffer manipulation",
+        "ImGui ESP",
+        "wallhack",
+        "ImGui overlay",
+        "depth buffer",
+        "VMT hook",
+        "IDXGISwapChain",
+        "chams"
+      ],
+      "files": [
+        "cheating/03-esp-wallhack-rendering.md"
+      ],
       "priority": 9
     },
     {
       "id": "04-anti-cheat-bypass",
-      "signals": ["BattlEye", "Vanguard VGK.sys", "ETW patching", "manual mapping", "direct syscall", "handle stripping", "EasyAntiCheat", "Vanguard", "Ricochet", "ObRegisterCallbacks", "kernel driver", "ETW bypass", "manual map inject"],
-      "files": ["cheating/04-anti-cheat-bypass.md"],
+      "signals": [
+        "BattlEye",
+        "Vanguard VGK.sys",
+        "ETW patching",
+        "manual mapping",
+        "direct syscall",
+        "handle stripping",
+        "EasyAntiCheat",
+        "Vanguard",
+        "Ricochet",
+        "ObRegisterCallbacks",
+        "kernel driver",
+        "ETW bypass",
+        "manual map inject",
+        "EAC",
+        "反作弊",
+        "反作弊绕过"
+      ],
+      "files": [
+        "cheating/04-anti-cheat-bypass.md"
+      ],
       "priority": 9
     },
     {
       "id": "05-speedhack-time-manipulation",
-      "signals": ["GetTickCount hook", "QueryPerformanceCounter", "RDTSC hook", "Time.timeScale", "server-side validation", "clock interpolation", "tick manipulation", "speedhack", "time manipulation", "deltaTime", "RDTSC", "tick rollback"],
-      "files": ["cheating/05-speedhack-time-manipulation.md"],
+      "signals": [
+        "GetTickCount hook",
+        "QueryPerformanceCounter",
+        "RDTSC hook",
+        "Time.timeScale",
+        "server-side validation",
+        "clock interpolation",
+        "tick manipulation",
+        "speedhack",
+        "time manipulation",
+        "deltaTime",
+        "RDTSC",
+        "tick rollback"
+      ],
+      "files": [
+        "cheating/05-speedhack-time-manipulation.md"
+      ],
       "priority": 9
     },
     {
       "id": "06-anti-cheat-detection-mechanisms",
-      "signals": ["检测机制", "detection mechanism", "anti-cheat detection", "integrity check", "memory scan", "ObRegisterCallbacks", "行为检测", "server-side detection", "HVCI", "secure boot", "DMA detection", "anti-cheat", "BattlEye", "Vanguard", "Ricochet", "server-side ML"],
-      "files": ["cheating/06-anti-cheat-detection-mechanisms.md"],
+      "signals": [
+        "检测机制",
+        "detection mechanism",
+        "anti-cheat detection",
+        "integrity check",
+        "memory scan",
+        "ObRegisterCallbacks",
+        "行为检测",
+        "server-side detection",
+        "HVCI",
+        "secure boot",
+        "DMA detection",
+        "anti-cheat",
+        "BattlEye",
+        "Vanguard",
+        "Ricochet",
+        "server-side ML",
+        "ETW",
+        "VBS",
+        "反作弊",
+        "反作弊检测"
+      ],
+      "files": [
+        "cheating/06-anti-cheat-detection-mechanisms.md"
+      ],
       "priority": 9
     },
     {
@@ -238,7 +366,10 @@
         "file type detection",
         "packer classification"
       ],
-      "files": ["methodology/01-reverse-checklist-first-30-min.md", "methodology/02-toolchain-decision-tree.md"],
+      "files": [
+        "methodology/01-reverse-checklist-first-30-min.md",
+        "methodology/02-toolchain-decision-tree.md"
+      ],
       "priority": 8
     },
     {
@@ -278,9 +409,13 @@
         "dtc dtb",
         "secure boot bypass",
         "encrypted firmware",
-        "IoT rootfs"
+        "IoT rootfs",
+        "固件逆向",
+        "trx"
       ],
-      "files": ["firmware/01-firmware-extraction-analysis.md"],
+      "files": [
+        "firmware/01-firmware-extraction-analysis.md"
+      ],
       "priority": 9
     },
     {
@@ -315,9 +450,13 @@
         "NAND chip-off",
         "voltage glitching",
         "secure boot bypass",
-        "logic analyzer decode"
+        "logic analyzer decode",
+        "硬件",
+        "硬件安全"
       ],
-      "files": ["hardware/01-debug-port-and-flash-access.md"],
+      "files": [
+        "hardware/01-debug-port-and-flash-access.md"
+      ],
       "priority": 8
     },
     {
@@ -354,9 +493,13 @@
         "Proxmark3",
         "GNU Radio flowgraph",
         "IQ recording",
-        "signal identification"
+        "signal identification",
+        "无线电",
+        "射频"
       ],
-      "files": ["radio/01-wireless-protocol-capture-decode.md"],
+      "files": [
+        "radio/01-wireless-protocol-capture-decode.md"
+      ],
       "priority": 8
     },
     {
@@ -395,61 +538,223 @@
         "data exfiltration via markdown",
         "guardrail bypass"
       ],
-      "files": ["ai-security/01-llm-attack-surface.md"],
+      "files": [
+        "ai-security/01-llm-attack-surface.md"
+      ],
       "priority": 8
     },
     {
       "id": "kernel-page-cache",
-      "signals": ["page cache poisoning", "splice zero-copy", "in-place decrypt", "kernel privilege escalation", "CVE-2026-31431", "CVE-2026-43284", "CVE-2026-43500", "CVE-2026-46300", "page cache", "splice", "Copy Fail", "Dirty Frag", "Fragnesia", "Linux kernel", "privilege escalation", "AF_ALG", "ESP-in-TCP"],
-      "files": ["kernel/01-page-cache-write-family.md"],
+      "signals": [
+        "page cache poisoning",
+        "splice zero-copy",
+        "in-place decrypt",
+        "kernel privilege escalation",
+        "CVE-2026-31431",
+        "CVE-2026-43284",
+        "CVE-2026-43500",
+        "CVE-2026-46300",
+        "page cache",
+        "splice",
+        "Copy Fail",
+        "Dirty Frag",
+        "Fragnesia",
+        "Linux kernel",
+        "privilege escalation",
+        "AF_ALG",
+        "ESP-in-TCP"
+      ],
+      "files": [
+        "kernel/01-page-cache-write-family.md"
+      ],
       "priority": 9
     },
     {
       "id": "kernel-slab",
-      "signals": ["slab cross-cache", "KFENCE", "skb_small_head_cache", "SLUB corruption", "BPF_PROG_TEST_RUN", "kfence_ksize", "kmem_cache_free mismatch", "slab allocator", "CVE-2026-31429", "SLUB", "kernel memory corruption", "cross-cache free"],
-      "files": ["kernel/02-slab-cross-cache.md"],
+      "signals": [
+        "slab cross-cache",
+        "KFENCE",
+        "skb_small_head_cache",
+        "SLUB corruption",
+        "BPF_PROG_TEST_RUN",
+        "kfence_ksize",
+        "kmem_cache_free mismatch",
+        "slab allocator",
+        "CVE-2026-31429",
+        "SLUB",
+        "kernel memory corruption",
+        "cross-cache free"
+      ],
+      "files": [
+        "kernel/02-slab-cross-cache.md"
+      ],
       "priority": 9
     },
     {
       "id": "kernel-fd-theft",
-      "signals": ["fd theft", "ptrace bypass", "pidfd_getfd", "mm-NULL window", "dumpable check", "SUID", "file descriptor stealing", "CVE-2026-46333", "mm-NULL", "file descriptor theft", "ptrace", "do_exit race", "privilege escalation", "ssh-keysign"],
-      "files": ["kernel/03-mm-null-ptrace-bypass.md"],
+      "signals": [
+        "fd theft",
+        "ptrace bypass",
+        "pidfd_getfd",
+        "mm-NULL window",
+        "dumpable check",
+        "SUID",
+        "file descriptor stealing",
+        "CVE-2026-46333",
+        "mm-NULL",
+        "file descriptor theft",
+        "ptrace",
+        "do_exit race",
+        "privilege escalation",
+        "ssh-keysign"
+      ],
+      "files": [
+        "kernel/03-mm-null-ptrace-bypass.md"
+      ],
       "priority": 9
     },
     {
       "id": "kernel-nss",
-      "signals": ["cifs.spnego", "request-key", "NSS module injection", "vet_description missing", "namespace abuse", "cifs.upcall", "QVD-2026-29453", "request_key", "user namespace", "privilege escalation", "sudoers injection", "CIFSwitch"],
-      "files": ["kernel/04-cifswitch-nss-privesc.md"],
+      "signals": [
+        "cifs.spnego",
+        "request-key",
+        "NSS module injection",
+        "vet_description missing",
+        "namespace abuse",
+        "cifs.upcall",
+        "QVD-2026-29453",
+        "request_key",
+        "user namespace",
+        "privilege escalation",
+        "sudoers injection",
+        "CIFSwitch"
+      ],
+      "files": [
+        "kernel/04-cifswitch-nss-privesc.md"
+      ],
       "priority": 9
     },
     {
       "id": "kernel-pin-theft",
-      "signals": ["RDS zerocopy", "io_uring", "page cache poisoning", "double-free", "FOLL_PIN", "dangling pointer", "privilege escalation", "QVD-2026-27616", "page cache", "kernel LPE", "IORING_OP_READ_FIXED", "struct page"],
-      "files": ["kernel/05-pintheft-io-uring-page-cache.md"],
+      "signals": [
+        "RDS zerocopy",
+        "io_uring",
+        "page cache poisoning",
+        "double-free",
+        "FOLL_PIN",
+        "dangling pointer",
+        "privilege escalation",
+        "QVD-2026-27616",
+        "page cache",
+        "kernel LPE",
+        "IORING_OP_READ_FIXED",
+        "struct page"
+      ],
+      "files": [
+        "kernel/05-pintheft-io-uring-page-cache.md"
+      ],
       "priority": 9
     },
     {
       "id": "go-binary",
-      "signals": ["go", "golang", "gopclntab", "pclntab", "buildinfo", "go-buildinfo", "modinfo", "go binary", "go dependencies", "go version", "symbol recovery", "module dependencies", "reverse engineering"],
-      "files": ["languages/01-go-binary-triage.md"],
+      "signals": [
+        "go",
+        "golang",
+        "gopclntab",
+        "pclntab",
+        "buildinfo",
+        "go-buildinfo",
+        "modinfo",
+        "go binary",
+        "go dependencies",
+        "go version",
+        "symbol recovery",
+        "module dependencies",
+        "reverse engineering"
+      ],
+      "files": [
+        "languages/01-go-binary-triage.md"
+      ],
       "priority": 10
     },
     {
       "id": "electron-app",
-      "signals": ["electron", "asar", "app.asar", "ipcMain", "ipcRenderer", "contextBridge", "nodeIntegration", "contextIsolation", "preload", "electron audit", "electron reverse", "reverse engineering", "Chromium"],
-      "files": ["applications/01-electron-asar-ipc.md"],
+      "signals": [
+        "electron",
+        "asar",
+        "app.asar",
+        "ipcMain",
+        "ipcRenderer",
+        "contextBridge",
+        "nodeIntegration",
+        "contextIsolation",
+        "preload",
+        "electron audit",
+        "electron reverse",
+        "reverse engineering",
+        "Chromium"
+      ],
+      "files": [
+        "applications/01-electron-asar-ipc.md"
+      ],
       "priority": 10
     },
     {
       "id": "rust-binary",
-      "signals": ["rust", "cargo", "cargo-auditable", "rustc", "dep-v0", "rust binary", "rust demangle", "rustfilt", "panic string", "rust symbol", "crates.io", "rust dependencies", "rustc version", ".dep-v0", "stripped rust binary", "tokio", "serde", "rustfilt demangle", "panic location", "crate dependency"],
-      "files": ["languages/02-rust-binary-triage.md"],
+      "signals": [
+        "rust",
+        "cargo",
+        "cargo-auditable",
+        "rustc",
+        "dep-v0",
+        "rust binary",
+        "rust demangle",
+        "rustfilt",
+        "panic string",
+        "rust symbol",
+        "crates.io",
+        "rust dependencies",
+        "rustc version",
+        ".dep-v0",
+        "stripped rust binary",
+        "tokio",
+        "serde",
+        "rustfilt demangle",
+        "panic location",
+        "crate dependency"
+      ],
+      "files": [
+        "languages/02-rust-binary-triage.md"
+      ],
       "priority": 8
     },
     {
       "id": "mqtt",
-      "signals": ["mqtt", "mqtts", "mosquitto", "emqx", "hivemq", "broker", "publish subscribe", "topic wildcard", "retained message", "will message", "qos", "mqtt packet", "connect", "connack", "subscribe", "publish", "mosquitto_sub", "anonymous mqtt", "mqtt broker", "MQTT broker enumeration"],
-      "files": ["protocol/03-mqtt-analysis.md"],
+      "signals": [
+        "mqtt",
+        "mqtts",
+        "mosquitto",
+        "emqx",
+        "hivemq",
+        "broker",
+        "publish subscribe",
+        "topic wildcard",
+        "retained message",
+        "will message",
+        "qos",
+        "mqtt packet",
+        "connect",
+        "connack",
+        "subscribe",
+        "publish",
+        "mosquitto_sub",
+        "anonymous mqtt",
+        "mqtt broker",
+        "MQTT broker enumeration"
+      ],
+      "files": [
+        "protocol/03-mqtt-analysis.md"
+      ],
       "priority": 8
     }
   ]

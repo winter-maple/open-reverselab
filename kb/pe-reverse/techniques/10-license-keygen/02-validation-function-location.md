@@ -210,7 +210,7 @@ sys.stdin.read()
 | xrefs 反查 | `ghidra_summary_call_focus`、`ghidra_summary_function_detail` |
 | 反编译候选函数 | `ghidra_headless_analyze`、`ghidra_summary_functions` |
 | 生成 x64dbg 断点脚本 | `make_x64dbg_breakpoint_script` |
-| 记录证据 | `analysis_note`、`workspace_write_text` |
+| 记录证据 | `triage_to_notes`、`workspace_write_text` |
 
 ## 下一跳
 

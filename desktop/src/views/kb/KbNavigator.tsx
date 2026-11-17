@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, FileCode, Search, ExternalLink, ChevronRight } from "lucide-react";
 import { useI18n, KB_CATALOG, KbCatalogEntry } from "../../core";
-import { mcpService } from "../../services";
+import { mcpService, nativeBridge } from "../../services";
 import { MarkdownViewer } from "./MarkdownViewer";
 
 interface KbNavigatorProps {
@@ -70,7 +70,23 @@ export function KbNavigator({ initialDocPath, onSelectTechnique }: KbNavigatorPr
     );
     if (found) {
       setSelectedEntry(found);
+      return;
     }
+    // Support deep-linking to attack-network.md, README.md, and articles outside top-24 catalog.
+    const parts = norm.replace(/^\/+/, "").split("/");
+    const boardCandidate = parts[0] === "kb" && parts[1] ? parts[1] : "general";
+    const fileName = parts[parts.length - 1] || norm;
+    setSelectedEntry({
+      id: norm,
+      board: boardCandidate,
+      category: parts[2] || "overview",
+      title: fileName.replace(/\.md$/i, ""),
+      titleEn: fileName.replace(/\.md$/i, ""),
+      summary: "",
+      docPath: norm.startsWith("kb/") ? norm : `kb/${boardCandidate}/techniques/${norm}`,
+      signals: [],
+      priority: 0,
+    });
   }, [initialDocPath, allEntries]);
 
   useEffect(() => {
@@ -80,17 +96,28 @@ export function KbNavigator({ initialDocPath, onSelectTechnique }: KbNavigatorPr
     }
     let cancelled = false;
     const loadDoc = async () => {
-      if (!mcpService.isAvailable) {
-        setDocContent(buildFallbackMarkdown(selectedEntry));
-        return;
-      }
+      const fullKbPath = selectedEntry.docPath.startsWith("kb/")
+        ? selectedEntry.docPath
+        : `kb/${selectedEntry.board}/techniques/${selectedEntry.docPath}`;
       setLoadingDoc(true);
       try {
+        if (nativeBridge.isAvailable) {
+          const nativeContent = await nativeBridge.readKb(fullKbPath);
+          if (!cancelled && nativeContent && nativeContent.trim()) {
+            setDocContent(nativeContent);
+            return;
+          }
+        }
+        if (!mcpService.isAvailable) {
+          if (!cancelled) setDocContent(buildFallbackMarkdown(selectedEntry));
+          return;
+        }
         const res = await mcpService.callTool<{ content?: string; error?: string }>(
           "kb_read_file",
           {
             technique_path: selectedEntry.docPath,
             board: selectedEntry.board,
+            max_chars: 65536,
           },
           30
         );

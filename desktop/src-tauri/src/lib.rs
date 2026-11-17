@@ -20,7 +20,7 @@ use tauri::State;
 /// Shared backend state. `client` is `None` until `mcp_connect` succeeds.
 struct McpState {
     connect_lock: Mutex<()>,
-    client: Mutex<Option<mcp::McpClient>>,
+    client: Mutex<Option<Arc<mcp::McpClient>>>,
     shared: Mutex<Option<Arc<Mutex<mcp::Shared>>>>,
     repo_root: Mutex<Option<PathBuf>>,
     last_error: Mutex<String>,
@@ -113,12 +113,15 @@ async fn mcp_connect(state: State<'_, Arc<McpState>>) -> Result<Value, String> {
     .map_err(|e| format!("mcp_connect task failed: {e}"))?
 }
 
-/// Drop the MCP session (kills the child process).
+/// Drop the MCP session (kills the child process immediately even if a tool call is blocked).
 #[tauri::command]
 async fn mcp_disconnect(state: State<'_, Arc<McpState>>) -> Result<Value, String> {
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        *st.client.lock() = None;
+        let _conn_guard = st.connect_lock.lock();
+        if let Some(client) = st.client.lock().take() {
+            client.shutdown();
+        }
         *st.shared.lock() = None;
         Ok(status_payload(&st))
     })
@@ -136,7 +139,8 @@ struct ToolCallArgs {
 }
 
 /// Invoke an MCP tool. Connects on demand so callers never have to sequence
-/// `mcp_connect` first.
+/// `mcp_connect` first, and releases `st.client` lock immediately so concurrent
+/// calls multiplex over JSON-RPC IDs without head-of-line blocking.
 #[tauri::command]
 async fn mcp_call_tool(
     state: State<'_, Arc<McpState>>,
@@ -154,8 +158,7 @@ async fn mcp_call_tool(
     tauri::async_runtime::spawn_blocking(move || {
         ensure_connected(&st)?;
         let timeout = Duration::from_secs(call.timeout_secs.unwrap_or(120));
-        let mut guard = st.client.lock();
-        let client = guard.as_mut().ok_or("MCP client unavailable")?;
+        let client = st.client.lock().clone().ok_or("MCP client unavailable")?;
         client.call_tool(&call.name, call.arguments.unwrap_or_else(|| json!({})), timeout)
     })
     .await
@@ -172,8 +175,7 @@ async fn mcp_file_fingerprint(
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_connected(&st)?;
-        let mut guard = st.client.lock();
-        let client = guard.as_mut().ok_or("MCP client unavailable")?;
+        let client = st.client.lock().clone().ok_or("MCP client unavailable")?;
         client.file_fingerprint(&path)
     })
     .await
@@ -186,8 +188,7 @@ async fn mcp_tool_names(state: State<'_, Arc<McpState>>) -> Result<Vec<String>, 
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_connected(&st)?;
-        let mut guard = st.client.lock();
-        let client = guard.as_mut().ok_or("MCP client unavailable")?;
+        let client = st.client.lock().clone().ok_or("MCP client unavailable")?;
         client.tool_names()
     })
     .await
@@ -208,10 +209,13 @@ fn ensure_connected(st: &Arc<McpState>) -> Result<(), String> {
     }
     let root = mcp::discover_repo_root()?;
     *st.repo_root.lock() = Some(root.clone());
-    *st.client.lock() = None;
+    if let Some(old) = st.client.lock().take() {
+        old.shutdown();
+    }
     *st.shared.lock() = None;
     match mcp::McpClient::connect(&root) {
         Ok(client) => {
+            let client = Arc::new(client);
             *st.shared.lock() = Some(client.shared_handle());
             *st.client.lock() = Some(client);
             st.last_error.lock().clear();
@@ -241,6 +245,7 @@ pub fn run() {
             native::triage_target,
             native::read_kb_doc,
             native::save_analysis_report,
+            native::stage_external_sample,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

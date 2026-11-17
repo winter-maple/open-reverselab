@@ -14,7 +14,7 @@
 //!   from `initialize`); nothing is hardcoded beyond the JSON-RPC shape itself.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -25,6 +25,8 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
+
+const MAX_STDOUT_LINE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Where a client is in its lifecycle. Surfaced verbatim to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -76,13 +78,13 @@ impl Shared {
 }
 
 #[cfg(windows)]
-struct JobObject {
+pub(crate) struct JobObject {
     handle: windows_sys::Win32::Foundation::HANDLE,
 }
 
 #[cfg(windows)]
 impl JobObject {
-    fn new() -> Option<Self> {
+    pub(crate) fn new() -> Option<Self> {
         use windows_sys::Win32::System::JobObjects::*;
         unsafe {
             let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
@@ -105,12 +107,10 @@ impl JobObject {
         }
     }
 
-    fn assign_child(&self, child: &Child) {
+    pub(crate) fn assign_child(&self, child: &Child) -> bool {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
-        unsafe {
-            AssignProcessToJobObject(self.handle, child.as_raw_handle() as _);
-        }
+        unsafe { AssignProcessToJobObject(self.handle, child.as_raw_handle() as _) != 0 }
     }
 }
 
@@ -130,13 +130,17 @@ unsafe impl Send for JobObject {}
 #[cfg(windows)]
 unsafe impl Sync for JobObject {}
 /// A live MCP stdio session.
+///
+/// `stdin` has its own fine-grained mutex so concurrent `call_tool` requests
+/// never hold a lock across `rx.recv_timeout(...)`, allowing parallel read-only
+/// queries and instant `shutdown()` cancellation on disconnect.
 pub struct McpClient {
-    child: Child,
-    stdin: ChildStdin,
+    child: Mutex<Child>,
+    stdin: Mutex<ChildStdin>,
     shared: Arc<Mutex<Shared>>,
     next_id: AtomicI64,
     #[cfg(windows)]
-    _job: Option<JobObject>,
+    job: Mutex<Option<JobObject>>,
 }
 
 impl McpClient {
@@ -158,18 +162,35 @@ impl McpClient {
             ));
         }
 
-        let mut child = Command::new("uv")
-            .arg("run")
+        #[cfg(windows)]
+        let job = JobObject::new();
+
+        let mut cmd = Command::new("uv");
+        cmd.arg("run")
             .arg("--project")
             .arg(repo_root.join("tools").join("skills").join("mcp").join("ReverseLabToolsMCP"))
             .arg("python")
             .arg(&server_entry)
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
             .current_dir(repo_root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to spawn uv/MCP server: {e}"))?;
+
+        #[cfg(windows)]
+        if let Some(job_obj) = &job {
+            let _ = job_obj.assign_child(&child);
+        }
 
         let stdin = child.stdin.take().ok_or("child stdin unavailable")?;
         let stdout = child.stdout.take().ok_or("child stdout unavailable")?;
@@ -187,17 +208,43 @@ impl McpClient {
         }));
 
         // Reader thread: route responses by id into per-request channels.
+        // Uses byte-framed read_until(b'\n') + lossy UTF-8 so a stray CP936/GBK
+        // byte on Windows never kills the session.
         {
             let shared = Arc::clone(&shared);
             thread::spawn(move || {
-                let reader = BufReader::new(stdout);
-                for line in reader.lines() {
-                    let Ok(line) = line else { break };
+                let mut reader = BufReader::new(stdout);
+                let mut buf: Vec<u8> = Vec::with_capacity(4096);
+                loop {
+                    buf.clear();
+                    let read_res = (&mut reader)
+                        .take((MAX_STDOUT_LINE_BYTES + 1) as u64)
+                        .read_until(b'\n', &mut buf);
+                    let Ok(n) = read_res else { break };
+                    if n == 0 {
+                        break;
+                    }
+                    if buf.len() > MAX_STDOUT_LINE_BYTES && !buf.ends_with(b"\n") {
+                        // Drain oversized line remainder without unbounded allocation.
+                        let mut discard = [0u8; 8192];
+                        while let Ok(k) = reader.read(&mut discard) {
+                            if k == 0 || discard[..k].contains(&b'\n') {
+                                break;
+                            }
+                        }
+                        shared.lock().last_error = "oversized MCP frame dropped".to_string();
+                        continue;
+                    }
+                    let line = String::from_utf8_lossy(&buf);
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;
                     }
                     let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
+                        shared.lock().last_error = format!(
+                            "malformed MCP JSON frame: {}",
+                            trimmed.chars().take(160).collect::<String>()
+                        );
                         continue;
                     };
                     let Some(id) = msg.get("id").and_then(Value::as_i64) else {
@@ -222,32 +269,45 @@ impl McpClient {
             });
         }
 
-        // stderr drain: the Python server logs every request there; a full pipe blocks it.
+        // Raw byte stderr drain: BufReader::lines() aborts on non-UTF-8 (CP936/GBK)
+        // bytes on Windows and drops ChildStderr, causing BrokenPipeError in Python.
         thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for _line in reader.lines() {}
+            let mut err_stream = stderr;
+            let mut sink = [0u8; 8192];
+            while let Ok(n) = err_stream.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
         });
 
-        #[cfg(windows)]
-        let job = {
-            let j = JobObject::new();
-            if let Some(job_obj) = &j {
-                job_obj.assign_child(&child);
-            }
-            j
-        };
-
-        let mut client = McpClient {
-            child,
-            stdin,
+        let client = McpClient {
+            child: Mutex::new(child),
+            stdin: Mutex::new(stdin),
             shared,
             next_id: AtomicI64::new(1),
             #[cfg(windows)]
-            _job: job,
+            job: Mutex::new(job),
         };
 
         client.handshake()?;
         Ok(client)
+    }
+
+    pub fn shutdown(&self) {
+        {
+            let mut guard = self.shared.lock();
+            guard.phase = Phase::Failed;
+            guard.error = "MCP session disconnected".to_string();
+            guard.pending.clear();
+        }
+        #[cfg(windows)]
+        {
+            let _ = self.job.lock().take();
+        }
+        let mut child = self.child.lock();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     fn next_request_id(&self) -> i64 {
@@ -256,12 +316,13 @@ impl McpClient {
         id
     }
 
-    fn write_message(&mut self, msg: &Value) -> Result<(), String> {
+    fn write_message(&self, msg: &Value) -> Result<(), String> {
         let line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
-        self.stdin
+        let mut stdin = self.stdin.lock();
+        stdin
             .write_all(line.as_bytes())
-            .and_then(|_| self.stdin.write_all(b"\n"))
-            .and_then(|_| self.stdin.flush())
+            .and_then(|_| stdin.write_all(b"\n"))
+            .and_then(|_| stdin.flush())
             .map_err(|e| format!("failed writing to MCP stdin: {e}"))
     }
 
@@ -272,7 +333,7 @@ impl McpClient {
         rx
     }
 
-    fn request(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+    fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         let id = self.next_request_id();
         let rx = self.register(id);
         let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
@@ -303,12 +364,12 @@ impl McpClient {
         }
     }
 
-    fn notify(&mut self, method: &str) -> Result<(), String> {
+    fn notify(&self, method: &str) -> Result<(), String> {
         let msg = json!({"jsonrpc": "2.0", "method": method});
         self.write_message(&msg)
     }
 
-    fn handshake(&mut self) -> Result<(), String> {
+    fn handshake(&self) -> Result<(), String> {
         let init = self.request(
             "initialize",
             json!({
@@ -369,7 +430,7 @@ impl McpClient {
     /// The server returns `content: [{type: "text", text: "<json>"}]`; the text
     /// is parsed back into JSON so callers do not double-encode.
     pub fn call_tool(
-        &mut self,
+        &self,
         name: &str,
         arguments: Value,
         timeout: Duration,
@@ -389,12 +450,15 @@ impl McpClient {
             Some(text) => {
                 let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
                 // The server's `_safe_call` wraps failures as {"error": "..."} without
-                // setting isError, so a failed tool would otherwise look like success
-                // and the UI would render empty fields as if they were real data.
+                // setting isError, and tools like `http_probe` return {"url": "...", "error": "..."}
+                // when DNS/connect fails.
                 if let Some(err) = parsed.get("error").and_then(Value::as_str) {
+                    let has_success_indicator = parsed.get("status").and_then(Value::as_i64).is_some()
+                        || parsed.get("returncode").and_then(Value::as_i64) == Some(0);
                     let is_error_envelope = !err.is_empty()
+                        && !has_success_indicator
                         && (parsed.get("error_detail").is_some()
-                            || parsed.as_object().map(|o| o.len() == 1).unwrap_or(false));
+                            || parsed.as_object().map(|o| o.len() <= 3).unwrap_or(false));
                     if is_error_envelope {
                         return Err(format!("tool '{name}' failed: {err}"));
                     }
@@ -407,7 +471,7 @@ impl McpClient {
 
     /// Convenience wrapper used by the diagnostics command: run `hash_file` and
     /// keep only the fields the UI shows.
-    pub fn file_fingerprint(&mut self, path: &str) -> Result<Value, String> {
+    pub fn file_fingerprint(&self, path: &str) -> Result<Value, String> {
         let raw = self.call_tool("hash_file", json!({"path": path}), Duration::from_secs(30))?;
         let mut out = json!({"path": path});
         if let Some(obj) = raw.as_object() {
@@ -422,7 +486,7 @@ impl McpClient {
 
     /// Ask the server for its registered tool names (used to sanity-check the
     /// UI's tool inventory against the live server).
-    pub fn tool_names(&mut self) -> Result<Vec<String>, String> {
+    pub fn tool_names(&self) -> Result<Vec<String>, String> {
         let tools = self.request("tools/list", json!({}), Duration::from_secs(30))?;
         Ok(tools
             .get("tools")
@@ -442,8 +506,7 @@ impl McpClient {
 
 impl Drop for McpClient {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.shutdown();
     }
 }
 
@@ -598,7 +661,7 @@ mod live_tests {
     #[ignore = "spawns the real MCP server via uv; run explicitly"]
     fn mcp_live_connect_and_call() {
         let root = discover_repo_root().expect("repo root");
-        let mut client = McpClient::connect(&root).expect("connect");
+        let client = McpClient::connect(&root).expect("connect");
 
         let status = client.shared_handle().lock().snapshot();
         assert_eq!(status.phase, Phase::Ready, "phase: {:?}", status.phase);

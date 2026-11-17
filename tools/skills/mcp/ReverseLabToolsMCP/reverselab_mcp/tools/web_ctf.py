@@ -140,17 +140,42 @@ MIN_QUERY_LEN = 2
 # MIN_REVERSE_SUBSTRING_LEN 保持一致。
 MIN_REVERSE_SUBSTRING_LEN = 5
 _WORD_RE = re.compile(r"[a-z0-9_]+")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 _QUERY_TOKEN_RE = re.compile(r"[a-z0-9_.\-:\u4e00-\u9fff]+")
 _KB_INDEX_CACHE: dict[str, tuple[int, int, list[dict[str, Any]]]] = {}
+
+
+def _has_cjk(text: str) -> bool:
+    return bool(_CJK_RE.search(text))
+
+
+def _is_valid_query(query_lower: str) -> bool:
+    return len(query_lower) >= MIN_QUERY_LEN or (len(query_lower) == 1 and _has_cjk(query_lower))
+
+
+def _cjk_subtokens(text: str) -> list[str]:
+    out: list[str] = []
+    for run in _CJK_RUN_RE.findall(text):
+        if len(run) >= 4:
+            for i in range(0, len(run) - 1, 2):
+                out.append(run[i : i + 2])
+            if len(run) % 2 == 1:
+                out.append(run[-2:])
+        elif len(run) == 3:
+            out.extend([run[:2], run[1:]])
+    return list(dict.fromkeys(out))
+
+
 def _signal_matches(query_lower: str, sig_lower: str) -> bool:
     """信号与查询的匹配规则，必须与 kb_router._signal_matches 一致。"""
-    if not sig_lower:
+    if not sig_lower or not query_lower:
         return False
     if sig_lower in query_lower:
         return True
     if query_lower not in sig_lower:
         return False
-    if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN:
+    if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN or _has_cjk(query_lower):
         return True
     return query_lower in _WORD_RE.findall(sig_lower)
 
@@ -169,8 +194,12 @@ def _score_kb_entry(query_lower: str, entry: dict[str, Any]) -> int:
         if isinstance(f, str) and f and query_lower in f.lower():
             score += SCORE_FILE
 
-    if score == 0 and " " in query_lower:
-        tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if len(t) >= MIN_QUERY_LEN]
+    if score == 0:
+        tokens: list[str] = []
+        if " " in query_lower:
+            tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if _is_valid_query(t)]
+        elif _has_cjk(query_lower) and len(query_lower) >= 3:
+            tokens = _cjk_subtokens(query_lower)
         if len(tokens) >= 2:
             for tok in dict.fromkeys(tokens):
                 if isinstance(entry_id, str) and entry_id:
@@ -182,7 +211,7 @@ def _score_kb_entry(query_lower: str, entry: dict[str, Any]) -> int:
                     for sig in (entry.get("signals") or [])
                 ):
                     score += SCORE_TOKEN_SIGNAL
-                if len(tok) >= MIN_REVERSE_SUBSTRING_LEN and any(
+                if (len(tok) >= MIN_REVERSE_SUBSTRING_LEN or _has_cjk(tok)) and any(
                     isinstance(f, str) and f and tok in f.lower()
                     for f in (entry.get("files") or [])
                 ):
@@ -220,7 +249,7 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
         return [], err
 
     query_lower = query.strip().lower()
-    if len(query_lower) < MIN_QUERY_LEN:
+    if not _is_valid_query(query_lower):
         return [], ""
 
     results: list[dict[str, Any]] = []
@@ -250,7 +279,7 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
 
 @_tool()
 def kb_router(query: str, board: str = "") -> KbRouterResult:
-    """按攻击信号搜索知识库（支持所有板块），返回匹配的技术文件和路径。board 可选: ctf-website|apk-reverse|pe-reverse，不传则全部搜索。"""
+    """按攻击信号搜索知识库（支持所有板块），返回匹配的技术文件和路径。board 可选: ctf-website|apk-reverse|pe-reverse|general|windows，不传则全部搜索。"""
     resolved = _resolve_board(board)
     boards = [resolved] if resolved else list(KB_ROOTS.keys())
     all_results: list[dict] = []
@@ -280,9 +309,23 @@ def kb_router(query: str, board: str = "") -> KbRouterResult:
     }
 
 
+def _extract_mcp_mapping_tail(content: str, consumed: int) -> str:
+    if consumed >= len(content):
+        return ""
+    m = re.search(r"(?m)^#{2,3}\s+.*MCP\s*工具映射.*$", content)
+    if not m or m.start() < consumed:
+        return ""
+    return content[m.start() : m.start() + 4096].strip()
+
+
 @_tool()
-def kb_read_file(technique_path: str, board: str = "") -> dict[str, Any]:
-    """读取知识库技术文件内容。自动检测板块或通过 board 参数指定。路径格式如 '02-auth/jwt/01-alg-none.md'（ctf-website）或 '04-crypto/01-game-encryption-patterns.md'（apk-reverse）或 '01-triage/01-aob-signature-scan.md'（pe-reverse）。"""
+def kb_read_file(
+    technique_path: str,
+    board: str = "",
+    offset: int = 0,
+    max_chars: int = 16384,
+) -> dict[str, Any]:
+    """读取知识库技术文件内容（支持 offset/max_chars 分段续读，截断时自动附带文末 MCP 工具映射表）。自动检测板块或通过 board 参数指定。"""
     norm = technique_path.replace("\\", "/").strip()
     if norm.startswith("kb/"):
         parts = norm.split("/")
@@ -330,19 +373,33 @@ def kb_read_file(technique_path: str, board: str = "") -> dict[str, Any]:
         return {"error": f"not a file: {resolved}"}
 
     content = resolved.read_text(encoding="utf-8", errors="replace")
-    return {
+    total = len(content)
+    start = max(0, int(offset))
+    limit = max(1, min(int(max_chars), 65536))
+    window = content[start : start + limit]
+    consumed = start + len(window)
+    truncated = consumed < total
+    out: dict[str, Any] = {
         "board": board,
         "path": str(resolved.relative_to(REVERSE_ROOT)),
-        "size": len(content),
+        "size": total,
         "lines": content.count("\n"),
-        "content": content[:16384],
-        "truncated": len(content) > 16384,
+        "offset": start,
+        "returned_chars": len(window),
+        "content": window,
+        "truncated": truncated,
+        "next_offset": consumed if truncated else None,
     }
+    if truncated:
+        mcp_tail = _extract_mcp_mapping_tail(content, consumed)
+        if mcp_tail:
+            out["mcp_mapping_section"] = mcp_tail
+    return out
 
 
 @_tool()
 def kb_catalog(board: str = "") -> dict[str, Any]:
-    """列出知识库所有板块、分类、条目数和文件数。board 可选: ctf-website|apk-reverse|pe-reverse，不传则列出全部板块。"""
+    """列出知识库所有板块、分类、条目数和文件数。board 可选: ctf-website|apk-reverse|pe-reverse|general|windows，不传则列出全部板块。"""
     resolved = _resolve_board(board)
     boards = [resolved] if resolved else list(KB_ROOTS.keys())
     all_catalogs: dict[str, Any] = {}

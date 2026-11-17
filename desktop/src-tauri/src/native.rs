@@ -19,6 +19,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -29,28 +30,61 @@ const MAX_CODE_BYTES: usize = 512 * 1024;
 const MAX_SCRIPT_BYTES: usize = 1024 * 1024;
 const MAX_SUMMARY_BYTES: usize = 256 * 1024;
 const MAX_KB_BYTES: usize = 512 * 1024;
+const MAX_PIPE_CAPTURE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_STAGE_SAMPLE_BYTES: u64 = 256 * 1024 * 1024;
+
+static RESOLVED_PYTHON: OnceLock<String> = OnceLock::new();
 
 fn repo_root() -> Result<PathBuf, String> {
     crate::mcp::discover_repo_root()
 }
 
-fn python_candidates() -> Vec<&'static str> {
-    if let Ok(explicit) = std::env::var("REVERSELAB_PYTHON") {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            // Leaked once per process; the command is long-lived enough that this
-            // is preferable to threading a String through every call.
-            return vec![Box::leak(trimmed.to_string().into_boxed_str())];
+fn data_root() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("REVERSELAB_DATA_ROOT") {
+        let p = PathBuf::from(raw.trim());
+        if p.is_dir() {
+            return Some(p);
         }
     }
     #[cfg(windows)]
     {
-        vec!["python", "py", "python3"]
+        let p = PathBuf::from("E:/lab-data");
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn python_candidates() -> Vec<String> {
+    let mut out = Vec::new();
+    for env_key in ["REVERSELAB_HOST_PYTHON", "REVERSELAB_PYTHON"] {
+        if let Ok(explicit) = std::env::var(env_key) {
+            let trimmed = explicit.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let p313 = PathBuf::from(&local)
+                .join("Programs")
+                .join("Python")
+                .join("Python313")
+                .join("python.exe");
+            if p313.is_file() {
+                out.push(p313.to_string_lossy().to_string());
+            }
+        }
+        out.extend(["python".into(), "py".into(), "python3".into()]);
     }
     #[cfg(not(windows))]
     {
-        vec!["python3", "python"]
+        out.extend(["python3".into(), "python".into()]);
     }
+    out
 }
 
 fn build_python(candidate: &str) -> Command {
@@ -64,8 +98,11 @@ fn build_python(candidate: &str) -> Command {
 }
 
 fn find_python() -> Result<String, String> {
+    if let Some(cached) = RESOLVED_PYTHON.get() {
+        return Ok(cached.clone());
+    }
     for candidate in python_candidates() {
-        let mut probe = build_python(candidate);
+        let mut probe = build_python(&candidate);
         probe
             .arg("--version")
             .stdin(Stdio::null())
@@ -77,15 +114,18 @@ fn find_python() -> Result<String, String> {
             probe.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
         if probe.status().map(|s| s.success()).unwrap_or(false) {
-            return Ok(candidate.to_string());
+            let _ = RESOLVED_PYTHON.set(candidate.clone());
+            return Ok(candidate);
         }
     }
-    Err("Python interpreter not found (set REVERSELAB_PYTHON to override)".to_string())
+    Err("Python interpreter not found (set REVERSELAB_HOST_PYTHON or REVERSELAB_PYTHON to override)".to_string())
 }
 
-fn read_all(mut stream: impl Read) -> Vec<u8> {
+fn read_bounded(mut stream: impl Read, max_bytes: usize) -> Vec<u8> {
     let mut buf = Vec::new();
-    let _ = stream.read_to_end(&mut buf);
+    let _ = (&mut stream).take(max_bytes as u64).read_to_end(&mut buf);
+    // Drain any excess so the child process never blocks on a full OS pipe buffer.
+    let _ = std::io::copy(&mut stream, &mut std::io::sink());
     buf
 }
 
@@ -124,12 +164,20 @@ fn run_command(mut cmd: Command, timeout: Duration) -> Result<RunResult, String>
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
+    #[cfg(windows)]
+    let job = crate::mcp::JobObject::new();
+
     let start = Instant::now();
     let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
+    #[cfg(windows)]
+    if let Some(job_obj) = &job {
+        let _ = job_obj.assign_child(&child);
+    }
+
     let stdout = child.stdout.take().ok_or("stdout pipe unavailable")?;
     let stderr = child.stderr.take().ok_or("stderr pipe unavailable")?;
-    let out_thread = thread::spawn(move || read_all(stdout));
-    let err_thread = thread::spawn(move || read_all(stderr));
+    let out_thread = thread::spawn(move || read_bounded(stdout, MAX_PIPE_CAPTURE_BYTES));
+    let err_thread = thread::spawn(move || read_bounded(stderr, MAX_PIPE_CAPTURE_BYTES));
 
     let mut timed_out = false;
     let status = loop {
@@ -138,13 +186,19 @@ fn run_command(mut cmd: Command, timeout: Duration) -> Result<RunResult, String>
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     kill_tree(&mut child);
+                    #[cfg(windows)]
+                    drop(job);
                     let _ = child.wait();
                     timed_out = true;
                     break None;
                 }
                 thread::sleep(Duration::from_millis(40));
             }
-            Err(e) => return Err(format!("wait failed: {e}")),
+            Err(e) => {
+                kill_tree(&mut child);
+                let _ = child.wait();
+                return Err(format!("wait failed: {e}"));
+            }
         }
     };
 
@@ -163,7 +217,9 @@ fn run_command(mut cmd: Command, timeout: Duration) -> Result<RunResult, String>
 fn run_python(args: &[String], timeout_secs: u64) -> Result<RunResult, String> {
     let python = find_python()?;
     let mut cmd = build_python(&python);
-    cmd.args(args);
+    cmd.args(args)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
     if let Ok(root) = repo_root() {
         cmd.current_dir(&root);
         cmd.env("PYTHONPATH", &root);
@@ -229,7 +285,11 @@ pub async fn triage_target(target: String) -> Result<Value, String> {
                 script.to_string_lossy()
             ));
         }
-        let args = vec![script.to_string_lossy().to_string(), target.clone()];
+        let args = vec![
+            script.to_string_lossy().to_string(),
+            "--".to_string(),
+            target.clone(),
+        ];
         let result = run_python(&args, 120)?;
         if result.timed_out {
             return Err(format!(
@@ -284,7 +344,13 @@ pub async fn read_kb_doc(path: String) -> Result<Value, String> {
             .join("kb")
             .canonicalize()
             .map_err(|e| format!("kb root unavailable: {e}"))?;
-        if !canonical.starts_with(&kb_root) {
+        let data_kb_root = data_root().and_then(|d| d.join("kb").canonicalize().ok());
+        let in_kb = canonical.starts_with(&kb_root)
+            || data_kb_root
+                .as_ref()
+                .map(|dk| canonical.starts_with(dk))
+                .unwrap_or(false);
+        if !in_kb {
             return Err("path escapes the kb directory".to_string());
         }
         let metadata = fs::metadata(&canonical).map_err(|e| e.to_string())?;
@@ -322,7 +388,24 @@ pub struct SaveReportArgs {
 }
 
 fn sanitize_stem(target: &str) -> String {
-    let name = Path::new(target)
+    let trimmed = target.trim();
+    if let Some(rest) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+    {
+        let cleaned: String = rest
+            .trim_end_matches('/')
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+            .collect();
+        let cleaned = cleaned.trim_matches('_');
+        return if cleaned.is_empty() {
+            "web_target".to_string()
+        } else {
+            cleaned.chars().take(80).collect()
+        };
+    }
+    let name = Path::new(trimmed)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("target");
@@ -354,6 +437,173 @@ fn relative_display(root: &Path, path: &Path) -> String {
         .unwrap_or_else(|_| path.to_string_lossy().to_string())
 }
 
+fn fnv1a_hex(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for ch in input.bytes() {
+        if ch.is_ascii_whitespace() || ch == b'=' {
+            continue;
+        }
+        let val = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return Err(format!("invalid base64 byte: 0x{ch:02x}")),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageSampleArgs {
+    #[serde(default)]
+    source_path: Option<String>,
+    #[serde(default)]
+    file_name: Option<String>,
+    #[serde(default)]
+    bytes_base64: Option<String>,
+}
+
+/// Stage an external sample file (dropped from Desktop/Downloads or chosen via
+/// file picker) into `samples/_incoming/` so MCP tools can access it within
+/// `ALLOWED_ROOTS` without exposing arbitrary host directories.
+#[tauri::command]
+pub async fn stage_external_sample(payload: StageSampleArgs) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = repo_root()?;
+        let root_canon = root.canonicalize().unwrap_or_else(|_| root.clone());
+        let incoming_dir = root.join("samples").join("_incoming");
+        fs::create_dir_all(&incoming_dir)
+            .map_err(|e| format!("cannot create samples/_incoming/: {e}"))?;
+
+        if let Some(raw_src) = payload.source_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let src = PathBuf::from(raw_src);
+            let full_src = if src.is_absolute() { src } else { root.join(&src) };
+            let canon_src = full_src
+                .canonicalize()
+                .map_err(|e| format!("source path not found: {e}"))?;
+
+            // Already inside repo_root (e.g. samples/... or subdirs): return repo-relative path directly.
+            if let Ok(rel) = canon_src.strip_prefix(&root_canon) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                return Ok(json!({
+                    "staged": false,
+                    "target_path": rel_str,
+                    "is_directory": canon_src.is_dir(),
+                }));
+            }
+            // Inside externalized DATA_ROOT (e.g. E:/lab-data/samples/...): map back to repo-relative path.
+            if let Some(droot) = data_root().and_then(|d| d.canonicalize().ok()) {
+                if let Ok(rel) = canon_src.strip_prefix(&droot) {
+                    let rel_str = rel.to_string_lossy().replace('\\', "/");
+                    if root.join(rel).exists() {
+                        return Ok(json!({
+                            "staged": false,
+                            "target_path": rel_str,
+                            "is_directory": canon_src.is_dir(),
+                        }));
+                    }
+                }
+            }
+
+            let meta = fs::metadata(&canon_src).map_err(|e| e.to_string())?;
+            if meta.is_dir() {
+                return Err(
+                    "外部目录无法直接跨根挂载，请拖入具体样本文件或将目录放入 samples/ 下".to_string(),
+                );
+            }
+            if !meta.is_file() {
+                return Err("dropped item is not a regular file".to_string());
+            }
+            if meta.len() > MAX_STAGE_SAMPLE_BYTES {
+                return Err(format!(
+                    "sample exceeds staging limit ({} bytes > {} bytes)",
+                    meta.len(),
+                    MAX_STAGE_SAMPLE_BYTES
+                ));
+            }
+            let bytes = fs::read(&canon_src).map_err(|e| format!("cannot read sample: {e}"))?;
+            let digest = &fnv1a_hex(&bytes)[..8];
+            let orig_name = canon_src
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("sample.bin");
+            let ext = Path::new(orig_name)
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|e| {
+                    let clean_ext: String = e.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect();
+                    if clean_ext.is_empty() { String::new() } else { format!(".{clean_ext}") }
+                })
+                .unwrap_or_default();
+            let stem = sanitize_stem(orig_name);
+            let staged_name = format!("{stem}_{digest}{ext}");
+            let dest = incoming_dir.join(&staged_name);
+            if !dest.is_file() {
+                fs::write(&dest, &bytes).map_err(|e| format!("cannot stage sample: {e}"))?;
+            }
+            return Ok(json!({
+                "staged": true,
+                "target_path": format!("samples/_incoming/{staged_name}"),
+                "size": bytes.len(),
+                "is_directory": false,
+            }));
+        }
+
+        if let Some(b64) = payload.bytes_base64.as_deref().filter(|s| !s.is_empty()) {
+            let bytes = decode_base64(b64)?;
+            if bytes.len() as u64 > MAX_STAGE_SAMPLE_BYTES {
+                return Err("uploaded file exceeds staging limit".to_string());
+            }
+            let raw_name = payload.file_name.as_deref().unwrap_or("sample.bin");
+            let digest = &fnv1a_hex(&bytes)[..8];
+            let ext = Path::new(raw_name)
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|e| {
+                    let clean_ext: String = e.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect();
+                    if clean_ext.is_empty() { String::new() } else { format!(".{clean_ext}") }
+                })
+                .unwrap_or_default();
+            let stem = sanitize_stem(raw_name);
+            let staged_name = format!("{stem}_{digest}{ext}");
+            let dest = incoming_dir.join(&staged_name);
+            if !dest.is_file() {
+                fs::write(&dest, &bytes).map_err(|e| format!("cannot stage uploaded sample: {e}"))?;
+            }
+            return Ok(json!({
+                "staged": true,
+                "target_path": format!("samples/_incoming/{staged_name}"),
+                "size": bytes.len(),
+                "is_directory": false,
+            }));
+        }
+
+        Err("either sourcePath or bytesBase64 must be provided".to_string())
+    })
+    .await
+    .map_err(|e| format!("stage_external_sample task failed: {e}"))?
+}
+
 /// Persist the analysis report and verification script. Paths are confined to
 /// the repository's `reports/` and `exports/` directories.
 #[tauri::command]
@@ -381,13 +631,23 @@ pub async fn save_analysis_report(payload: SaveReportArgs) -> Result<Value, Stri
         fs::create_dir_all(&reports_dir).map_err(|e| format!("cannot create reports/: {e}"))?;
         fs::create_dir_all(&exports_dir).map_err(|e| format!("cannot create exports/: {e}"))?;
 
-        let report_path = reports_dir.join(format!("{stem}_analysis.md"));
-        let script_path = exports_dir.join(format!("{stem}_forensics.py"));
-
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        let base_report = reports_dir.join(format!("{stem}_analysis.md"));
+        let report_path = if base_report.exists() {
+            reports_dir.join(format!("{stem}_{stamp}_analysis.md"))
+        } else {
+            base_report
+        };
+        let base_script = exports_dir.join(format!("{stem}_forensics.py"));
+        let script_path = if base_script.exists() {
+            exports_dir.join(format!("{stem}_{stamp}_forensics.py"))
+        } else {
+            base_script
+        };
+
         let mut report = String::new();
         report.push_str(&format!("# Analysis Report: {}\n\n", payload.target));
         report.push_str(&format!("- Generated (unix): {stamp}\n"));
@@ -406,7 +666,8 @@ pub async fn save_analysis_report(payload: SaveReportArgs) -> Result<Value, Stri
                 .push_str(&serde_json::to_string_pretty(exec).unwrap_or_else(|_| "{}".to_string()));
             report.push_str("\n```\n");
         }
-        if let Some(script) = payload.script.as_deref().filter(|v| !v.trim().is_empty()) {
+        let non_empty_script = payload.script.as_deref().filter(|v| !v.trim().is_empty());
+        if let Some(script) = non_empty_script {
             report.push_str("\n\n## Verification Script\n\n```python\n");
             report.push_str(script);
             report.push_str("\n```\n");
@@ -417,7 +678,7 @@ pub async fn save_analysis_report(payload: SaveReportArgs) -> Result<Value, Stri
         Ok(json!({
             "status": "saved",
             "report_path": relative_display(&root, &report_path),
-            "script_path": if payload.script.is_some() {
+            "script_path": if non_empty_script.is_some() {
                 Value::String(relative_display(&root, &script_path))
             } else {
                 Value::Null
@@ -436,7 +697,14 @@ mod tests {
     fn sanitize_stem_keeps_a_safe_basename() {
         assert_eq!(sanitize_stem("samples/demo/FeiQ.exe"), "FeiQ");
         assert_eq!(sanitize_stem("C:/tmp/a b?.dll"), "a_b");
+        assert_eq!(sanitize_stem("http://127.0.0.1:8080/login"), "127.0.0.1_8080_login");
         assert_eq!(sanitize_stem(""), "target");
+    }
+
+    #[test]
+    fn decode_base64_roundtrip() {
+        let decoded = decode_base64("SGVsbG8gUmV2ZXJzZUxhYg==").expect("valid b64");
+        assert_eq!(decoded, b"Hello ReverseLab");
     }
 
     #[test]
