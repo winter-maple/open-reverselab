@@ -72,8 +72,9 @@ def _describe_validation_error(
     # 参数名误用提示
     hints: list[str] = []
     provided = set(raw_arguments)
+    missing_set = set(missing)
     for wrong, right in _PARAM_ALIAS_HINTS:
-        if wrong in provided and wrong in missing:
+        if wrong in provided and right in missing_set:
             hints.append(f"你传的是 {wrong!r}，这个工具要的是 {right!r}")
     if missing and not hints:
         # 没命中已知别名时，给一个「你传了哪些」的对照

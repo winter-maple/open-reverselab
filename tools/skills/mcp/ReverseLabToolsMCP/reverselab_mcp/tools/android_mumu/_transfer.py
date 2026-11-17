@@ -64,9 +64,19 @@ def _remote_dir_exists(path: str, serial: str = "", as_root: bool = True) -> boo
     return code == 0
 
 
+def _validate_package_name(package_name: str) -> str:
+    import re
+
+    pkg = package_name.strip()
+    if not pkg or not re.fullmatch(r"[A-Za-z0-9._]+", pkg) or ".." in pkg:
+        raise ToolError(f"invalid Android package_name: {package_name!r}")
+    return pkg
+
+
 def _package_private_dirs(package_name: str, serial: str = "") -> list[str]:
+    pkg = _validate_package_name(package_name)
     output = _shell_stdout(
-        f"dumpsys package {_sh_quote(package_name)} | grep -E 'dataDir=|credentialProtectedDataDir=|deviceProtectedDataDir='",
+        f"dumpsys package {_sh_quote(pkg)} | grep -E 'dataDir=|credentialProtectedDataDir=|deviceProtectedDataDir='",
         serial=serial,
         timeout=60,
     )
@@ -80,9 +90,9 @@ def _package_private_dirs(package_name: str, serial: str = "") -> list[str]:
         if value and value not in found:
             found.append(value)
     for candidate in [
-        f"/data/user/0/{package_name}",
-        f"/data/user_de/0/{package_name}",
-        f"/data/data/{package_name}",
+        f"/data/user/0/{pkg}",
+        f"/data/user_de/0/{pkg}",
+        f"/data/data/{pkg}",
     ]:
         if candidate not in found and _remote_dir_exists(candidate, serial=serial, as_root=True):
             found.append(candidate)
@@ -92,7 +102,7 @@ def _package_private_dirs(package_name: str, serial: str = "") -> list[str]:
 def _list_remote_tree(path: str, serial: str = "", max_depth: int = 2, max_entries: int = 200) -> list[str]:
     depth = max(1, int(max_depth))
     entries = max(1, int(max_entries))
-    command = f'find "{path}" -maxdepth {depth} \\( -type d -o -type f \\) | head -n {entries}'
+    command = f"find {_sh_quote(path)} -maxdepth {depth} \\( -type d -o -type f \\) | head -n {entries}"
     stdout = _shell_stdout(command, serial=serial, as_root=True, timeout=60)
     return [line.strip() for line in stdout.splitlines() if line.strip()]
 
@@ -133,7 +143,14 @@ def _snapshot_package_subdirs(
     max_depth: int = 2,
     max_entries: int = 200,
 ) -> dict[str, Any]:
-    normalized_subdirs = [item.strip() for item in (subdirs or ["shared_prefs", "databases", "files"]) if item.strip()]
+    normalized_subdirs: list[str] = []
+    for item in subdirs or ["shared_prefs", "databases", "files"]:
+        sub = item.strip().strip("/")
+        if not sub:
+            continue
+        if ".." in sub.split("/") or any(c in sub for c in ("\x00", "\n", "\r")):
+            raise ToolError(f"invalid subdir name: {item!r}")
+        normalized_subdirs.append(sub)
     roots = []
     for root_dir in _package_private_dirs(package_name, serial):
         root_item: dict[str, Any] = {

@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from ..config import REVERSE_ROOT, SCRIPTS_DIR
+from ..config import ALLOWED_ROOTS, REVERSE_ROOT, SCRIPTS_DIR
 from ..errors import ToolError
 from ..paths import ensure_child_path, ensure_under
 from ..registry import _tool
@@ -322,10 +322,7 @@ def kb_read_file(technique_path: str, board: str = "") -> dict[str, Any]:
 
     board = resolved_board
     resolved = (KB_ROOTS[board] / technique_path).resolve()
-    try:
-        ensure_under(resolved, [KB_ROOTS[board]], "technique path")
-    except ValueError as e:
-        return {"error": str(e)}
+    ensure_under(resolved, [KB_ROOTS[board]], "technique path")
 
     if not resolved.exists():
         return {"error": f"file not found: {resolved}"}
@@ -454,7 +451,7 @@ def _resolve_manifest_file(manifest_path: str) -> Path:
     if not resolved.is_absolute():
         resolved = REVERSE_ROOT / resolved
     resolved = resolved.resolve(strict=True)
-    ensure_under(resolved, [REVERSE_ROOT], "manifest path")
+    ensure_under(resolved, ALLOWED_ROOTS, "manifest path")
     if not resolved.is_file():
         raise ValueError(f"not a file: {resolved}")
     if resolved.name != "ai_manifest.json":
@@ -484,8 +481,6 @@ def ctf_autopilot_round(
         str(resolved),
         "--max-actions",
         str(max_actions),
-        "--budget-seconds",
-        "1",
         "--command-timeout",
         str(timeout),
     ]

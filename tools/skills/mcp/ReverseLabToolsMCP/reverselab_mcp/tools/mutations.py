@@ -8,7 +8,7 @@ from typing import Any
 from ..audit import append_audit, audit_log_path, read_audit_tail
 from ..config import GENERATED_ROOTS, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR
 from ..errors import ToolError
-from ..paths import resolve_file, resolve_generated_artifact, resolve_patch_output
+from ..paths import anchor_path, is_junction_path, resolve_file, resolve_generated_artifact, resolve_patch_output
 from ..pe import address_to_offset
 from ..utils import slug
 from .triage import hashes
@@ -413,6 +413,9 @@ dry_run=True（默认）只报告将要删除什么。传 dry_run=False 才真�
 **exports/patches/projects/reports 下的产物会被移除，无法从本工具恢复**。
 只允许删除工具生成目录内的路径，越界拒绝。删除动作写入 audit log。
 若要保留某次分析的产物，先复制到 notes/ 或别处再删。"""
+    raw_candidate = anchor_path(path)
+    if is_junction_path(raw_candidate):
+        raise ToolError(f"refusing to delete junction/symlink mount point directly: {raw_candidate}")
     target = resolve_generated_artifact(path)
     before_hashes = _hash_or_none(target)
     target_type = "directory" if target.is_dir() else "file"

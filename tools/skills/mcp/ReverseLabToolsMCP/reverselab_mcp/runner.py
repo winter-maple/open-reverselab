@@ -12,7 +12,23 @@ if os.name == "nt":
     import ctypes
     from ctypes import wintypes
 
-    _k32 = ctypes.windll.kernel32
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    _k32.CreateJobObjectW.restype = wintypes.HANDLE
+    _k32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    _k32.SetInformationJobObject.restype = wintypes.BOOL
+    _k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    _k32.AssignProcessToJobObject.restype = wintypes.BOOL
+    _k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    _k32.TerminateJobObject.restype = wintypes.BOOL
+    _k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _k32.CloseHandle.restype = wintypes.BOOL
+
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     JobObjectExtendedLimitInformation = 9
 
@@ -68,11 +84,11 @@ if os.name == "nt":
 
     def _assign_to_job(job, proc):
         if job and hasattr(proc, "_handle"):
-            _k32.AssignProcessToJobObject(job, int(proc._handle))
+            _k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(int(proc._handle)))
 
     def _close_job(job):
         if job:
-            _k32.CloseHandle(job)
+            _k32.CloseHandle(wintypes.HANDLE(job))
 else:
     def _create_kill_on_close_job():
         return None
@@ -82,6 +98,23 @@ else:
 
     def _close_job(job):
         pass
+
+
+def _decode_pipe(raw: bytes | None) -> str:
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        if os.name == "nt":
+            import locale
+
+            enc = locale.getpreferredencoding(False) or "mbcs"
+            try:
+                return raw.decode(enc).strip()
+            except UnicodeDecodeError:
+                pass
+        return raw.decode("utf-8", errors="replace").strip()
 
 
 def run(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
@@ -98,9 +131,6 @@ def run(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
-        "text": True,
-        "encoding": "utf-8",
-        "errors": "replace",
         "startupinfo": startupinfo,
         "creationflags": creationflags,
     }
@@ -111,19 +141,27 @@ def run(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
     try:
         proc = subprocess.Popen(args, **popen_kwargs)
         _assign_to_job(job, proc)
-        stdout, stderr = proc.communicate(timeout=timeout)
-        return proc.returncode, (stdout or "").strip(), (stderr or "").strip()
+        stdout_b, stderr_b = proc.communicate(timeout=timeout)
+        return proc.returncode, _decode_pipe(stdout_b), _decode_pipe(stderr_b)
     except subprocess.TimeoutExpired:
         if proc is not None:
             if os.name == "nt":
                 if job:
-                    _k32.TerminateJobObject(job, 1)
+                    _k32.TerminateJobObject(wintypes.HANDLE(job), 1)
                 proc.kill()
             else:
                 try:
                     os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
                 except OSError:
                     proc.kill()
+            try:
+                proc.communicate(timeout=3)
+            except Exception:
+                pass
+        raise
+    except Exception:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
             try:
                 proc.communicate(timeout=3)
             except Exception:

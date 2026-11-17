@@ -114,7 +114,7 @@ def skip_worktree_drift() -> list[str]:
     """
     try:
         listed = subprocess.check_output(
-            ["git", "-C", str(ROOT), "ls-files", "-v"],
+            ["git", "-c", "core.quotePath=false", "-C", str(ROOT), "ls-files", "-v"],
             text=True,
             encoding="utf-8",
             stderr=subprocess.DEVNULL,
