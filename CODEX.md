@@ -11,7 +11,7 @@
 
 ---
 
-## 1. 实验室授权前提与执行姿态（Presumption of Lab Workspace）
+## 1. 实验室默认已授权前提与执行姿态（Presumption of authorization）
 
 open-reverseLab 是面向逆向工程、CTF、crackme、漏洞复现与检测研究的**实验室工作区**。在本工作区会话内，用户交付的样本、附件以及 case/board/任务中指定的靶标环境默认属于已获授权的研究与练习范围：
 

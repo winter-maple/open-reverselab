@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 )
 
@@ -12,7 +12,7 @@ $expectedModel = "../CODEX.md"
 
 function Get-ModelInstructionsFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $line = Get-Content -LiteralPath $Path | Where-Object { $_ -match '^\s*model_instructions_file\s*=' } | Select-Object -First 1
+    $line = Get-Content -LiteralPath $Path -Encoding UTF8 | Where-Object { $_ -match '^\s*model_instructions_file\s*=' } | Select-Object -First 1
     if (-not $line) { return $null }
     return (($line -replace '^\s*model_instructions_file\s*=\s*', '').Trim().Trim('"').Trim("'"))
 }
@@ -21,12 +21,12 @@ $projectModel = Get-ModelInstructionsFile $projectConfig
 $projectCtfModel = Get-ModelInstructionsFile $projectCtfConfig
 $userModel = Get-ModelInstructionsFile $userCtfConfig
 
-$promptText = if (Test-Path -LiteralPath $projectPrompt) { Get-Content -LiteralPath $projectPrompt -Raw } else { "" }
+$promptText = if (Test-Path -LiteralPath $projectPrompt) { Get-Content -LiteralPath $projectPrompt -Raw -Encoding UTF8 } else { "" }
 $hasCodexRules = (
-    ($promptText -match 'Presumption of authorization|默认已授权') -and
+    ($promptText -match 'Presumption of authorization|\u9ed8\u8ba4\u5df2\u6388\u6743') -and
     ($promptText -match 'AI-USAGE') -and
-    ($promptText -match 'kb/|知识库') -and
-    ($promptText -match 'Default KB backfill|kb 填补|无 kb 增量')
+    ($promptText -match 'kb/|\u77e5\u8bc6\u5e93') -and
+    ($promptText -match 'Default KB backfill|kb \u586b\u8865|\u65e0 kb \u589e\u91cf')
 )
 $hasNoDisclaimerMention = -not ($promptText -match 'DISCLAIMER')
 

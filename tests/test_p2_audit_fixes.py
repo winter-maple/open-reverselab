@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
@@ -17,6 +18,7 @@ for entry in (str(MCP_ROOT), str(CTF_SCRIPT_DIR), str(MISC_SCRIPT_DIR)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
+import configure_codex_model_instructions  # noqa: E402
 import ctf_ai_next  # noqa: E402
 import ctf_attack_executor  # noqa: E402
 import ctf_autopilot  # noqa: E402
@@ -349,3 +351,12 @@ if (JSON.stringify(routes) !== '["recon"]') {
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_configure_codex_model_instructions_produces_valid_toml():
+    original = 'model_instructions_file = "ctf_optimized.md"\napproval_policy = "never"\n'
+    updated = configure_codex_model_instructions.upsert_model_instructions(original)
+    assert "ctf_optimized.md" not in updated
+    parsed = tomllib.loads(updated)
+    assert parsed["model_instructions_file"] == "../CODEX.md"
+    assert parsed["approval_policy"] == "never"
