@@ -79,16 +79,29 @@ ${allowedWorkerIds.map(id => `- ${id}`).join('\n')}
 
 phase('并行攻击 worker')
 
-const routeText = String(routePlan).toLowerCase()
-const selected = []
-if (routeText.includes('recon')) selected.push('recon')
-if (routeText.includes('auth')) selected.push('auth')
-if (routeText.includes('injection')) selected.push('injection')
-if (routeText.includes('file_ssrf')) selected.push('file_ssrf')
-if (routeText.includes('client')) selected.push('client')
-if (routeText.includes('api_business')) selected.push('api_business')
-if (routeText.includes('cve_cloud_dos')) selected.push('cve_cloud_dos')
+function parseRouteIds(rawPlan) {
+  if (rawPlan && typeof rawPlan === 'object' && Array.isArray(rawPlan.routes)) {
+    return rawPlan.routes.map(x => String(x).trim().toLowerCase())
+  }
+  const text = String(rawPlan || '').trim()
+  const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
+  const candidates = [stripped]
+  const braceMatch = /\{[\s\S]*\}/.exec(text)
+  if (braceMatch) candidates.push(braceMatch[0])
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (Array.isArray(parsed?.routes)) {
+        return parsed.routes.map(x => String(x).trim().toLowerCase())
+      }
+    } catch {
+      // ignore non-JSON candidates
+    }
+  }
+  return []
+}
 
+const selected = [...new Set(parseRouteIds(routePlan))]
 const filtered = selected.filter(route => allowedWorkerIds.includes(route))
 const fallback = allowedWorkerIds.filter(route => ['recon', 'injection'].includes(route))
 const routeCandidates = filtered.length ? filtered : fallback.length ? fallback : allowedWorkerIds

@@ -47,9 +47,12 @@ CLAUDE_SETTINGS = {
             "LS(*)",
             "WebFetch(*)",
             "WebSearch(*)",
+            "mcp__reverse_lab_tools__*",
         ],
         "deny": [],
-    }
+    },
+    "enableAllProjectMcpServers": True,
+    "enabledMcpjsonServers": ["reverse_lab_tools"],
 }
 
 
@@ -61,8 +64,38 @@ def write_text(path: Path, content: str, overwrite: bool) -> str:
     return "written"
 
 
-def write_json(path: Path, payload: dict, overwrite: bool) -> str:
-    return write_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", overwrite)
+def merge_claude_settings(path: Path, defaults: dict, overwrite: bool) -> str:
+    if not path.exists():
+        return write_text(path, json.dumps(defaults, ensure_ascii=False, indent=2) + "\n", True)
+    if not overwrite:
+        return "exists"
+    try:
+        current = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(current, dict):
+            current = {}
+    except Exception:
+        current = {}
+
+    perms = current.setdefault("permissions", {})
+    if not isinstance(perms, dict):
+        perms = {}
+        current["permissions"] = perms
+    allow = list(perms.get("allow") or [])
+    for rule in defaults["permissions"]["allow"]:
+        if rule not in allow:
+            allow.append(rule)
+    perms["allow"] = allow
+    perms.setdefault("deny", [])
+
+    servers = list(current.get("enabledMcpjsonServers") or [])
+    for srv in defaults.get("enabledMcpjsonServers", []):
+        if srv not in servers:
+            servers.append(srv)
+    current["enabledMcpjsonServers"] = servers
+    current.setdefault("enableAllProjectMcpServers", True)
+
+    path.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return "merged"
 
 
 def ensure_gitignore_entries(overwrite: bool) -> str:
@@ -161,7 +194,7 @@ def main() -> int:
         "codex_model_instructions": configure_result,
         "codex_config_runner": merge_runner_extras(ROOT / ".codex" / "config.toml", args.overwrite),
         "codex_ctf_config_runner": merge_runner_extras(ROOT / ".codex" / "ctf.config.toml", args.overwrite),
-        "claude_settings": write_json(ROOT / ".claude" / "settings.local.json", CLAUDE_SETTINGS, args.overwrite),
+        "claude_settings": merge_claude_settings(ROOT / ".claude" / "settings.local.json", CLAUDE_SETTINGS, args.overwrite),
     }
     if not args.skip_gitignore:
         outputs["gitignore"] = ensure_gitignore_entries(overwrite=True)

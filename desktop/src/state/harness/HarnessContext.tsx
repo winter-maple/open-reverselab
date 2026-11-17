@@ -12,7 +12,7 @@ import {
   StageDiagnostic,
 } from "../../core";
 import { logger, diagnosticService } from "../../services";
-import { createHarnessEngine } from "../../engine/harnessGraph";
+import { createHarnessEngine, type HarnessState } from "../../engine/harnessGraph";
 
 interface HarnessContextType {
   sessions: SessionItem[];
@@ -85,6 +85,16 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     abortMapRef.current.set(initialSessionId, controller);
 
     const sessionId = initialSessionId;
+    const prevTarget = (existingSession?.target || "").trim();
+    const preserveInteractiveContext = Boolean(
+      mode === "interactive" && existingSession && (!resolvedTarget || prevTarget === resolvedTarget)
+    );
+    const initialSteps = preserveInteractiveContext ? (existingSession?.steps ?? []) : [];
+    const initialBoard = preserveInteractiveContext ? (existingSession?.board ?? "") : "";
+    const initialTriageInfo = preserveInteractiveContext ? (existingSession?.triageInfo ?? {}) : {};
+    const initialKbFile = preserveInteractiveContext ? (existingSession?.kbFile ?? "") : "";
+    const initialKbExcerpt = preserveInteractiveContext ? (existingSession?.kbExcerpt ?? "") : "";
+
     const priorMessages = existingSession?.messages ?? [];
     const historyPayload = priorMessages
       .filter((m) => m.content.trim().length > 0)
@@ -131,11 +141,15 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
             ? {
                 ...s,
                 target: resolvedTarget || s.target,
-                title: prompt.slice(0, 18) || s.title,
+                title: s.title === "新建逆向会话" && prompt.trim() ? prompt.slice(0, 18) : s.title,
                 status: "running",
                 isArchived: false,
-                steps: [],
-                deliverables: null,
+                steps: initialSteps,
+                deliverables: mode === "interactive" ? (s.deliverables ?? null) : null,
+                board: initialBoard,
+                triageInfo: initialTriageInfo,
+                kbFile: initialKbFile,
+                kbExcerpt: initialKbExcerpt,
                 messages: sessionMessages,
               }
             : s
@@ -147,15 +161,20 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       setViewMode("chat");
     }
 
-    setSteps([]);
+    setSteps(initialSteps);
     setMessages(sessionMessages);
-    setSelectedStepId(null);
-    setDeliverables(null);
+    if (!preserveInteractiveContext) {
+      setSelectedStepId(null);
+    }
+    if (mode !== "interactive") {
+      setDeliverables(null);
+    }
     setDiagnostics((prev) => prev.filter((i) => i.category !== "pipeline"));
 
     logger.info("main", `Starting ${mode.toUpperCase()} session on ${resolvedTarget}: ${prompt}`);
 
-    let sessionSteps: GraphStep[] = [];
+    let sessionSteps: GraphStep[] = [...initialSteps];
+    let turnSteps: GraphStep[] = [];
     let sessionDeliverables: Deliverables | null = null;
     let runFailed = false;
 
@@ -189,6 +208,13 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
           sessionSteps[idx] = step;
         } else {
           sessionSteps = [...sessionSteps, step];
+        }
+        const tIdx = turnSteps.findIndex((s) => s.id === step.id);
+        if (tIdx >= 0) {
+          turnSteps = [...turnSteps];
+          turnSteps[tIdx] = step;
+        } else {
+          turnSteps = [...turnSteps, step];
         }
         setSessions((prev) =>
           prev.map((s) => (s.id === sessionId ? { ...s, steps: sessionSteps } : s))
@@ -289,24 +315,40 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
 
     try {
       const app = createHarnessEngine(onSessionEvent, controller.signal);
-      await app.invoke(
+      const finalState = (await app.invoke(
         {
           target: resolvedTarget,
           wish: prompt,
           mode,
           history: historyPayload,
-          board: "",
-          triageInfo: {},
-          steps: [],
+          board: initialBoard,
+          triageInfo: initialTriageInfo,
+          kbFile: initialKbFile,
+          kbExcerpt: initialKbExcerpt,
+          steps: initialSteps,
           deliverables: {},
           isCompleted: false,
         },
         {
           recursionLimit: 50,
-          configurable: { thread_id: `harness-${sessionId}` },
+          configurable: { thread_id: `harness-${sessionId}-${Date.now()}` },
         }
+      )) as Partial<HarnessState>;
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                target: finalState.target || s.target,
+                board: finalState.board || s.board,
+                triageInfo: finalState.triageInfo ?? s.triageInfo,
+                kbFile: finalState.kbFile ?? s.kbFile,
+                kbExcerpt: finalState.kbExcerpt ?? s.kbExcerpt,
+              }
+            : s
+        )
       );
-      const coreSteps = sessionSteps.filter(
+      const coreSteps = turnSteps.filter(
         (s) => !s.id.startsWith("join-") && s.agentId !== "planner"
       );
       if (coreSteps.length > 0 && coreSteps.every((s) => s.status === "failed")) {

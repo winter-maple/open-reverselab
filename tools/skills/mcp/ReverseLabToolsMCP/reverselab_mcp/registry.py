@@ -31,11 +31,47 @@ from typing import Any, Callable, NamedTuple
 
 from .artifact_edges import edges_from, edges_to
 from .audit import append_audit
-from .config import SERVER_NAME
+from .config import REVERSE_ROOT, SERVER_NAME
 from .effects import annotations_for
 from .errors import error_response
 from .input_guard import make_structured_error_tool_manager
 from .utils import clip_response
+
+LOCAL_PROFILE_FILE = REVERSE_ROOT / ".reverselab-local" / "mcp-profile"
+
+_ANDROID_PREFIXES = ("android_", "parse_android_")
+_WEB_CTF_PREFIXES = ("ctf_", "run_ctf", "run_sqlmap", "http_probe", "burp_")
+_SHARED_BINARY_CRYPTO_PREFIXES = (
+    "ghidra_",
+    "rizin_",
+    "die_",
+    "search_pattern",
+    "patch_bytes",
+    "patch_pattern",
+    "copy_sample_to_patches",
+    "generate_patch_report",
+    "extract_frida",
+    "postprocess_frida",
+    "solve_crypto",
+    "carve_payloads",
+    "make_crypto",
+    "inspect_go_binary",
+    "analyze_electron_app",
+)
+_PE_ONLY_PREFIXES = (
+    "triage_",
+    "patch_pe",
+    "pe_",
+    "make_x64dbg",
+    "make_procmon",
+    "make_pe",
+    "procmon_",
+    "make_yara",
+    "make_sigma",
+    "sample_",
+    "extract_iocs",
+    "refine_ioc",
+)
 
 
 def _active_profile() -> str:
@@ -47,6 +83,13 @@ def _active_profile() -> str:
             return sys.argv[i + 1].strip().lower()
         if arg.startswith("--profile="):
             return arg.split("=", 1)[1].strip().lower()
+    try:
+        if LOCAL_PROFILE_FILE.is_file():
+            local_prof = LOCAL_PROFILE_FILE.read_text(encoding="utf-8", errors="replace").strip().lower()
+            if local_prof:
+                return local_prof
+    except OSError:
+        pass
     return "all"
 
 
@@ -57,40 +100,13 @@ def _is_tool_in_profile(tool_name: str, profile: str) -> bool:
     if profile in {"", "all", "full"}:
         return True
 
-    is_common = not (
-        tool_name.startswith("android_")
-        or tool_name.startswith("ctf_")
-        or tool_name.startswith("run_ctf")
-        or tool_name.startswith("run_sqlmap")
-        or tool_name.startswith("http_probe")
-        or tool_name.startswith("burp_")
-        or any(
-            tool_name.startswith(p)
-            for p in [
-                "ghidra_",
-                "rizin_",
-                "triage_",
-                "die_",
-                "search_pattern",
-                "patch_bytes",
-                "patch_pattern",
-                "patch_pe",
-                "pe_",
-                "make_x64dbg",
-                "make_procmon",
-                "make_pe",
-                "procmon_",
-                "make_yara",
-                "make_sigma",
-                "sample_",
-                "extract_iocs",
-                "refine_ioc",
-                "extract_frida",
-                "postprocess_frida",
-                "solve_crypto",
-                "carve_payloads",
-                "make_crypto",
-            ]
+    is_common = not any(
+        tool_name.startswith(p)
+        for p in (
+            *_ANDROID_PREFIXES,
+            *_WEB_CTF_PREFIXES,
+            *_SHARED_BINARY_CRYPTO_PREFIXES,
+            *_PE_ONLY_PREFIXES,
         )
     )
 
@@ -98,55 +114,33 @@ def _is_tool_in_profile(tool_name: str, profile: str) -> bool:
         return is_common
 
     if profile in {"android", "apk", "apk-reverse"}:
-        return is_common or tool_name.startswith("android_") or "android" in tool_name
-
-    if profile in {"pe", "pe-reverse", "windows"}:
-        return is_common or any(
-            tool_name.startswith(p)
-            for p in [
-                "ghidra_",
-                "rizin_",
-                "triage_",
-                "die_",
-                "search_pattern",
-                "patch_bytes",
-                "patch_pattern",
-                "patch_pe",
-                "pe_",
-                "make_x64dbg",
-                "make_procmon",
-                "make_pe",
-                "procmon_",
-                "make_yara",
-                "make_sigma",
-                "sample_",
-                "extract_iocs",
-                "refine_ioc",
-                "extract_frida",
-                "postprocess_frida",
-                "solve_crypto",
-                "carve_payloads",
-                "make_crypto",
-            ]
-        )
-
-    if profile in {"ctf", "web", "ctf-website"}:
         return (
             is_common
-            or tool_name.startswith("ctf_")
-            or tool_name.startswith("run_ctf")
-            or tool_name.startswith("run_sqlmap")
-            or tool_name.startswith("http_probe")
-            or tool_name.startswith("burp_")
+            or any(tool_name.startswith(p) for p in _ANDROID_PREFIXES)
+            or any(tool_name.startswith(p) for p in _SHARED_BINARY_CRYPTO_PREFIXES)
         )
+
+    if profile in {"pe", "pe-reverse", "windows"}:
+        return (
+            is_common
+            or any(tool_name.startswith(p) for p in _PE_ONLY_PREFIXES)
+            or any(tool_name.startswith(p) for p in _SHARED_BINARY_CRYPTO_PREFIXES)
+        )
+
+    if profile in {"general"}:
+        return is_common or any(tool_name.startswith(p) for p in _SHARED_BINARY_CRYPTO_PREFIXES)
+
+    if profile in {"ctf", "web", "ctf-website"}:
+        return is_common or any(tool_name.startswith(p) for p in _WEB_CTF_PREFIXES)
 
     return True
 
 
-def tool_meta(name: str) -> dict[str, Any]:
-    """该工具的接线图；没有上下游时返回空 dict（不塞空对象进 meta）。"""
-    upstream = edges_to(name)
-    downstream = edges_from(name)
+def tool_meta(name: str, profile: str | None = None) -> dict[str, Any]:
+    """该工具的接线图；按激活 profile 过滤悬空边，没有上下游时返回空 dict。"""
+    active = _ACTIVE_PROFILE if profile is None else profile
+    upstream = [e for e in edges_to(name) if _is_tool_in_profile(e.from_tool, active)]
+    downstream = [e for e in edges_from(name) if _is_tool_in_profile(e.to_tool, active)]
     edges: dict[str, Any] = {}
     if upstream:
         edges["consumes"] = [
@@ -159,7 +153,6 @@ def tool_meta(name: str) -> dict[str, Any]:
                 "key": e.from_key,
                 "to": e.to_tool,
                 "param": e.to_param,
-                # 有格式约束的产物把标识带上；无约束的省略，省字节
                 **({"format": e.format} if e.format else {}),
             }
             for e in downstream
@@ -230,11 +223,12 @@ def profile_summary() -> dict[str, Any]:
 
     ast_tools = [t for t, _m, _f, _n in registered_tool_defs(PACKAGE_ROOT / "reverselab_mcp" / "tools")]
     all_tools = list(dict.fromkeys([*_ALL_TOOL_NAMES, *ast_tools]))
-    profiles = ("core", "pe", "android", "ctf", "all")
+    profiles = ("core", "pe", "android", "ctf", "general", "all")
+    current = _active_profile()
     total = len(all_tools)
     summary: dict[str, Any] = {
-        "active_profile": _ACTIVE_PROFILE,
-        "active_tool_count": len(_REGISTRATIONS) or len([t for t in all_tools if _is_tool_in_profile(t, _ACTIVE_PROFILE)]),
+        "active_profile": current,
+        "active_tool_count": len([t for t in all_tools if _is_tool_in_profile(t, current)]),
         "total_tool_count": total,
         "profiles": {},
     }

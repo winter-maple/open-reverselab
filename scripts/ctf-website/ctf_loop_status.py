@@ -37,16 +37,25 @@ def round_count(manifest: dict[str, Any]) -> int:
     return len(((manifest.get("autopilot") or {}).get("rounds")) or [])
 
 
+def _is_terminal_entry(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    return str(item.get("status", "")).lower() in TERMINAL_HYPOTHESIS_STATES
+
+
 def paths_exhausted(manifest: dict[str, Any]) -> bool:
     hypotheses = manifest.get("hypotheses") or []
     next_actions = [x for x in (manifest.get("next_actions") or []) if str(x).strip()]
     next_round_focus = [x for x in (manifest.get("next_round_focus") or []) if x]
-    attack_paths = [x for x in (manifest.get("attack_paths") or []) if x]
+    attack_paths = [
+        x for x in (manifest.get("attack_paths") or []) if x and not _is_terminal_entry(x)
+    ]
     if next_actions or next_round_focus or attack_paths:
         return False
-    if not hypotheses:
-        return False
-    return all(str(item.get("status", "")).lower() in TERMINAL_HYPOTHESIS_STATES for item in hypotheses)
+    if hypotheses:
+        return all(_is_terminal_entry(item) for item in hypotheses)
+    autopilot = manifest.get("autopilot") or {}
+    return round_count(manifest) > 0 and str(autopilot.get("status") or "").lower() == "running"
 
 
 def evaluate_manifest(manifest: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:

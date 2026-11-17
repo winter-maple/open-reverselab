@@ -52,12 +52,13 @@ ${kb}
 
 phase('证据写回')
 const summary = await agent(
-  `合并 client 结果到 ${manifest}，写 ${reportRoot}/${caseName}/attack-client.md。
+  `整理 client 结果并写独立报告 ${reportRoot}/${caseName}/attack-client.md。
+注意：不要直接修改 ${manifest}（避免并行 worker 写冲突；由上层 ctf-attack-router 统一合并写回 manifest）。
 
 Client result:
 ${result}
 
-只输出 JSON: {"status":"CONTINUE|DONE|EXHAUSTED","report":"<path>","next_round_focus":[]}`,
+只输出 JSON: {"status":"CONTINUE|DONE|EXHAUSTED","report":"<path>","evidence_added":[],"dead_ends_added":[],"next_round_focus":[]}`,
   { label: 'client-writeback', phase: '证据写回' },
 )
 

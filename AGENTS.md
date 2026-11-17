@@ -10,22 +10,10 @@
 
 默认使用中文，但保留必要英文术语、API 名称、寄存器名、函数名和汇编指令。
 
-本仓库关闭 DietrichGebert/ponytail，不要启用或调用 ponytail 相关技能。
-
-### UI / 视觉任务（硬要求）
-
-任务涉及 UI 设计、视觉打磨、界面重构、样式系统、组件外观（**包括「让这个页面好看一点」这类轻量请求**）
-时，**必须先派 `designer` 子 agent**，不要自己写 CSS。机制提醒：模型角色表只是「角色 → 模型」映射，
-**不会**因为任务是 UI 就自动路由；派不派由父 agent 决定。
-
-- 派活前：准备真实截图（深色 + 浅色 + 390px 移动 + 每个关键页各一张，写入工作区内路径）、给出源码路径并声明「只读」、写清硬约束（单文件/无构建、类名与 `data-*` hook 必须保留、双主题、不引外部依赖）、明确「不要起 dev server、不要碰浏览器工具」。
-- 要求交付物：问题清单（症状 → 选择器 → 建议）；**变体 A** 可原样粘贴的整块 CSS；**变体 B** CSS + markup 差异清单（改哪个函数的哪段模板字符串）；保留类名/hook 清单。只要「建议」而不要完整代码块的回合等于白跑。
-- 父 agent 是**唯一写入者**：以变体 A 为基线集成、从变体 B 挑交互，然后本地起服务截图验证（深/浅/移动）+ 同步交互断言（禁止 `navigator.clipboard.readText()`，会弹权限框卡死调试会话）+ 量化布局断言（`documentElement.scrollWidth` vs `window.innerWidth`），最后跑线上回归。
-
 ### 本机私有工作区（仅作者机器）
 
 作者机器仓库根目录存在 `LOCAL-WORKSPACE.md`（已被 .gitignore 忽略，不随仓库提交）。
-任务涉及本机私有样本 / 本地工具链 / 个人 lab 产物时，先 Read 该文件确认样本位置与工具路径；
+任务涉及本机私有样本、本地工具链、个人 lab 产物或本机专属 Agent 规则时，先 Read 该文件；
 本地已有工具（apktool / jadx / ghidra / x64dbg 等）优先直接使用，不要重复下载。
 非作者机器上该文件不存在，读取失败即跳过，不影响公开构建。
 
@@ -397,11 +385,7 @@ Android ADB、Frida、PE 初筛、Ghidra/rizin、Electron 上能力重叠，按�
 
 ## 输出格式要求
 
-每次分析样本，尽量生成或更新 Markdown 笔记，路径类似：
-
-`notes/<sample_name>_analysis.md`
-
-笔记结构建议：
+每次分析样本，尽量生成或更新 Markdown 笔记，路径遵循 `notes/<board>/<sample_name>_analysis.md`（跨板块或未定板块时可用 `notes/<sample_name>_analysis.md`），笔记结构建议：
 
 ```md
 # Sample Analysis: <name>
@@ -455,58 +439,12 @@ Android ADB、Frida、PE 初筛、Ghidra/rizin、Electron 上能力重叠，按�
 
 ## 环境快照协议（protocol_version: 1）
 
-每次新会话 / 新立项开始时，先按以下路由处理本机环境快照（纯提示词协议，无脚本依赖）：
+每次新会话 / 新立项开始时，优先运行确定性探测脚本检查并刷新本机环境快照（脚本内部在进入标准输出前已完成密钥与代理凭据脱敏，避免手写 10+ 条 shell 探测浪费上下文）：
 
-1. **检查** `~/.open-reverselab/env/env.md`（Windows 为 `%USERPROFILE%\.open-reverselab\env\env.md`；可用环境变量 `REVERSELAB_ENV_DIR` 覆盖目录）。
-2. **读取 front-matter**（文件顶部 YAML）：
-   - `protocol_version == 1` 且 `probe_time` 距今 ≤ 7 天 → 直接读取 env.md 全文，进入任务。
-   - 文件不存在 / 已过期（> 7 天）/ `protocol_version` 不匹配 → 执行下方探测流程，重新生成 env.md 后再读取。
-3. env.md 是本机级快照，**跨项目共享**：只写入上述本机路径，禁止写入仓库内任何位置；内容含本机信息，不得提交到公开仓库。
-4. 同一次会话内后续直接读取，不再重复探测；探测完成后用同样规则更新本机 env.md。
-
-### 探测流程（AI 自行执行，只读、单项失败不中断、总耗时 ≤ 1 分钟）
-
-用可用工具（PowerShell / bash / python 等）逐项收集，写入 env.md：
-
-- **系统**：OS 名称与版本、架构、CPU 型号/核数、内存、磁盘剩余、主机名、区域
-- **开发环境**：python/pip、node/npm、go、rustc/cargo、java、dotnet、PowerShell、git、docker 等（有则版本，无则标注未安装）
-- **逆向工具链**：ghidra、rizin/rz-bin、diec、x64dbg、procmon、pe-bear、frida、jadx、apktool、adb、burp、sqlmap、jwt_tool、gdb、objdump、llvm 等
-- **Python 逆向库**：lief、frida、angr、capstone、keystone、pyelftools、pefile、yara 等
-- **设备**：adb devices（模拟器/真机 serial 与状态）
-- **环境变量（脱敏）**：JAVA_HOME、ANDROID_HOME、ANDROID_SDK_ROOT、PYTHONPATH、GOPATH、CARGO_HOME、LANG/LC_*、HTTP(S)_PROXY
-- **网络**：外网连通性（3 秒超时；失败标记"离线"，不阻塞后续探测）
-- **工作区**：当前项目路径、git 分支与状态
-
-### 环境变量脱敏（强制）
-
-- 变量名匹配 `KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL` → 只写 `已设置(脱敏)`，不记录值。
-- `HTTP(S)_PROXY` → 去除 userinfo，格式 `已设置 (http://***:***@host:port)`。
-- 其余环境变量不记录。
-
-### env.md 模板
-
-```markdown
----
-protocol_version: 1
-probe_time: <ISO8601 时间>
-host: <主机名>
----
-
-# 本机环境快照 (open-reverseLab)
-
-## 系统
-
-## 开发环境
-
-## 逆向工具链
-
-## Python 逆向库
-
-## 设备
-
-## 环境变量（脱敏）
-
-## 网络
-
-## 工作区
+```bash
+python scripts/misc/env_snapshot.py
 ```
+
+1. **机制**：默认检查 `~/.open-reverselab/env/env.md`（Windows 为 `%USERPROFILE%\.open-reverselab\env\env.md`；可用 `REVERSELAB_ENV_DIR` 覆盖）。若 `protocol_version == 1` 且 `probe_time` 距今 ≤ 7 天则直接复用，否则自动并行探测系统、开发与逆向工具链、Python 逆向库、ADB 设备、脱敏环境变量及工作区状态后更新快照。
+2. **读取**：运行完成后 Read 输出的 `env_path` 即可掌握本机可用工具，同一次会话内无需重复探测（强制刷新传 `--force`）。
+3. **隐私边界**：`env.md` 是本机级跨项目快照，禁止写入或提交到公开仓库；变量名匹配 `KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL` 只记录 `已设置(脱敏)`，`HTTP(S)_PROXY` 自动剥离 userinfo。

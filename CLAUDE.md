@@ -1,10 +1,11 @@
 # Reverse Engineering Agent Instructions
 
-参见 [AGENTS.md](AGENTS.md) 获取完整的 Agent 行为约定。
+@AGENTS.md
+@AI-USAGE.md
 
-## 快速链接
+## 快速提示
 
-- 目录结构约定：[README.md](README.md)
-- AI 操作入口：[AI-USAGE.md](AI-USAGE.md)
-- Codex model instructions：[CODEX.md](CODEX.md)
-- 板块路由：[boards/README.md](boards/README.md)
+- **按板块裁剪 MCP 上下文（可选，节省最高 ~70% 工具 Schema Token）**：
+  `python scripts/misc/switch_mcp_profile.py --profile <core|ctf|android|pe|general|all>`
+- **环境快照刷新**：`python scripts/misc/env_snapshot.py`
+- **板块入口**：[boards/README.md](boards/README.md) · **Codex 契约**：[CODEX.md](CODEX.md)

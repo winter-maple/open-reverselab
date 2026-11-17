@@ -15,6 +15,24 @@ export interface CompletionResult {
   model: string;
 }
 
+function readStorage(key: string): string {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(key) || "" : "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage errors in restricted or headless test environments
+  }
+}
+
 export class LlmService {
   private baseUrl: string;
   private apiKey: string;
@@ -24,15 +42,15 @@ export class LlmService {
     // setBaseUrl persists to reverselab_base_url; without reading it back here
     // the setting was written and then silently ignored on every restart.
     this.baseUrl =
-      localStorage.getItem("reverselab_base_url") ||
+      readStorage("reverselab_base_url") ||
       (import.meta.env.VITE_LLM_BASE_URL as string) ||
       "https://tokenrhythm.studio/v1";
     this.apiKey =
-      localStorage.getItem("reverselab_api_key") ||
+      readStorage("reverselab_api_key") ||
       (import.meta.env.VITE_LLM_API_KEY as string) ||
       "";
     this.defaultModel =
-      localStorage.getItem("reverselab_model") ||
+      readStorage("reverselab_model") ||
       (import.meta.env.VITE_LLM_MODEL as string) ||
       "qwen3.8-flash";
   }
@@ -49,7 +67,7 @@ export class LlmService {
 
   public setApiKey(key: string): void {
     this.apiKey = key;
-    localStorage.setItem("reverselab_api_key", key);
+    writeStorage("reverselab_api_key", key);
   }
 
   public getModel(): string {
@@ -58,7 +76,7 @@ export class LlmService {
 
   public setModel(model: string): void {
     this.defaultModel = model;
-    localStorage.setItem("reverselab_model", model);
+    writeStorage("reverselab_model", model);
   }
 
   public getBaseUrl(): string {
@@ -67,7 +85,7 @@ export class LlmService {
 
   public setBaseUrl(url: string): void {
     this.baseUrl = url;
-    localStorage.setItem("reverselab_base_url", url);
+    writeStorage("reverselab_base_url", url);
   }
 
   private resolveUrl(path: string, baseUrlOverride?: string): string {
@@ -90,7 +108,11 @@ export class LlmService {
       if (key) {
         headers.Authorization = `Bearer ${key}`;
       }
-      const res = await fetch(url, { method: "GET", headers });
+      const res = await fetch(url, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(15000),
+      });
       if (!res.ok) return [];
       const data = await res.json();
       const list = Array.isArray(data?.data) ? data.data : [];
@@ -126,6 +148,7 @@ export class LlmService {
           messages: [{ role: "user", content: "ping" }],
           max_tokens: 5,
         }),
+        signal: AbortSignal.timeout(15000),
       });
 
       const latencyMs = Math.round(performance.now() - start);
@@ -260,33 +283,59 @@ export class LlmService {
     let content = "";
     let reasoning = "";
 
+    const processSseLine = (rawLine: string): void => {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") return;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(payload) as Record<string, unknown>;
+      } catch {
+        // Ignore malformed partial SSE frames
+        return;
+      }
+      if (parsed?.error) {
+        const errObj = parsed.error as { message?: unknown } | string;
+        const errMsg =
+          typeof errObj === "string"
+            ? errObj
+            : typeof errObj?.message === "string"
+              ? errObj.message
+              : JSON.stringify(parsed.error);
+        throw new Error(`LLM Stream Error: ${errMsg}`);
+      }
+      const choices = Array.isArray(parsed?.choices) ? parsed.choices : [];
+      const firstChoice = choices[0] as { delta?: { reasoning_content?: unknown; content?: unknown } } | undefined;
+      const delta = firstChoice?.delta;
+      if (!delta) return;
+      if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+        reasoning += delta.reasoning_content;
+        options?.onReasoning?.(delta.reasoning_content);
+      }
+      if (typeof delta.content === "string" && delta.content) {
+        content += delta.content;
+        options?.onToken?.(delta.content);
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const rawLine of buffer.split(/\r?\n/)) {
+            processSseLine(rawLine);
+          }
+        }
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() ?? "";
 
       for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        try {
-          const parsed = JSON.parse(payload);
-          const delta = parsed?.choices?.[0]?.delta;
-          if (!delta) continue;
-          if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
-            reasoning += delta.reasoning_content;
-            options?.onReasoning?.(delta.reasoning_content);
-          }
-          if (typeof delta.content === "string" && delta.content) {
-            content += delta.content;
-            options?.onToken?.(delta.content);
-          }
-        } catch {
-          // Ignore malformed partial SSE frames
-        }
+        processSseLine(rawLine);
       }
     }
 
