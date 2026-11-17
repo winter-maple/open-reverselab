@@ -43,6 +43,22 @@ def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _allowed_manifest_roots() -> list[Path]:
+    import os
+
+    roots = [ROOT.resolve()]
+    raw_data = os.environ.get("REVERSELAB_DATA_ROOT", "").strip()
+    if raw_data:
+        cand = Path(raw_data).expanduser()
+        if cand.exists():
+            roots.append(cand.resolve())
+    elif os.name == "nt":
+        default_data = Path("E:/lab-data")
+        if default_data.exists():
+            roots.append(default_data.resolve())
+    return roots
+
+
 def resolve_manifest_path(raw_path: str) -> Path:
     path = Path(raw_path).expanduser()
     if not path.is_absolute():
@@ -52,11 +68,13 @@ def resolve_manifest_path(raw_path: str) -> Path:
         raise FileNotFoundError(f"manifest not found: {path}")
     if path.name != "ai_manifest.json":
         raise ValueError(f"expected ai_manifest.json, got: {path}")
-    try:
-        path.relative_to(ROOT)
-    except ValueError as exc:
-        raise ValueError(f"manifest is outside workspace root: {path}") from exc
-    return path
+    for allowed_root in _allowed_manifest_roots():
+        try:
+            path.relative_to(allowed_root)
+            return path
+        except ValueError:
+            continue
+    raise ValueError(f"manifest is outside workspace root: {path}")
 
 
 def resolve_workspace_path(raw_path: str, fallback: Path) -> Path:

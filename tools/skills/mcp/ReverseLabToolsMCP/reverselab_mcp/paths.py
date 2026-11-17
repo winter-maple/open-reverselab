@@ -1,9 +1,30 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from .config import ALLOWED_ROOTS, DATA_ROOT, GENERATED_ROOTS, GHIDRA_EXPORTS_DIR, PATCHES_DIR, REVERSE_ROOT
 from .errors import ToolError
+
+
+def anchor_path(raw: str | Path) -> Path:
+    """Expand `~` and anchor relative paths to `REVERSE_ROOT` instead of `os.getcwd()`."""
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        candidate = REVERSE_ROOT / candidate
+    return candidate
+
+
+def is_junction_path(path: Path) -> bool:
+    """Return True if `path` itself is an NTFS junction or directory symlink."""
+    is_junc = getattr(os.path, "isjunction", None)
+    if callable(is_junc):
+        try:
+            if bool(is_junc(str(path))):
+                return True
+        except OSError:
+            pass
+    return path.is_symlink()
 
 
 def is_relative_to(path: Path, root: Path) -> bool:
@@ -44,14 +65,15 @@ def ensure_child_path(root: Path, *parts: str, label: str) -> Path:
     return candidate
 
 
-def _resolve_existing(path: Path, label: str) -> Path:
+def _resolve_existing(path: str | Path, label: str) -> Path:
     """resolve(strict=True) but report a missing path as ToolError.
 
     The raw FileNotFoundError escapes the documented ToolError contract; callers
     that catch ToolError (and tests) would miss it.
     """
+    anchored = anchor_path(path)
     try:
-        return path.expanduser().resolve(strict=True)
+        return anchored.resolve(strict=True)
     except FileNotFoundError as exc:
         raise ToolError(f"{label} does not exist: {path}") from exc
 
@@ -60,7 +82,7 @@ def resolve_file(path: str) -> Path:
     if not path:
         raise ToolError("file path is required")
 
-    resolved = _resolve_existing(Path(path), "file")
+    resolved = _resolve_existing(path, "file")
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")
 
@@ -73,7 +95,7 @@ def resolve_file(path: str) -> Path:
 def resolve_target(path: str) -> Path:
     if not path:
         raise ToolError("target path is required")
-    resolved = _resolve_existing(Path(path), "target")
+    resolved = _resolve_existing(path, "target")
     allowed = any(is_relative_to(resolved, root.resolve()) for root in ALLOWED_ROOTS)
     if not allowed:
         allowed_text = ", ".join(str(root) for root in ALLOWED_ROOTS)
@@ -88,7 +110,7 @@ def check_tool(path: Path, name: str) -> None:
 
 
 def ensure_under(path: Path, roots: list[Path], label: str) -> Path:
-    resolved = path.expanduser().resolve()
+    resolved = anchor_path(path).resolve()
     allowed = any(is_relative_to(resolved, root.resolve()) for root in roots)
     if not allowed:
         allowed_text = ", ".join(str(root) for root in roots)
@@ -99,7 +121,7 @@ def ensure_under(path: Path, roots: list[Path], label: str) -> Path:
 def resolve_patch_output(path: str) -> Path:
     if not path:
         raise ToolError("output path is required")
-    resolved = Path(path).expanduser().resolve()
+    resolved = anchor_path(path).resolve()
     if not is_relative_to(resolved, PATCHES_DIR.resolve()):
         raise ToolError(f"patch output path is outside patches directory: {resolved}")
     return resolved
@@ -108,7 +130,7 @@ def resolve_patch_output(path: str) -> Path:
 def resolve_generated_artifact(path: str) -> Path:
     if not path:
         raise ToolError("artifact path is required")
-    resolved = _resolve_existing(Path(path), "artifact")
+    resolved = _resolve_existing(path, "artifact")
     ensure_under(resolved, GENERATED_ROOTS, "artifact path")
     for root in GENERATED_ROOTS:
         if resolved == root.resolve():
@@ -118,7 +140,7 @@ def resolve_generated_artifact(path: str) -> Path:
 
 def resolve_summary(summary_path: str = "") -> Path:
     if summary_path:
-        resolved = _resolve_existing(Path(summary_path), "summary")
+        resolved = _resolve_existing(summary_path, "summary")
     else:
         candidates = sorted(
             GHIDRA_EXPORTS_DIR.glob("*-ghidra-summary.json"),

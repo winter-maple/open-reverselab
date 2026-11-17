@@ -47,7 +47,8 @@ class AsarArchive:
             if pickle_size != 4:
                 raise ValueError(f"Invalid ASAR pickle size: {pickle_size}")
 
-            if 16 + json_len > self._file_size:
+            header_size = 8 + payload_size
+            if header_size < 16 or header_size > self._file_size or 16 + json_len > header_size:
                 raise ValueError("Corrupt ASAR: header length exceeds file size.")
 
             header_bytes = f.read(json_len)
@@ -55,7 +56,7 @@ class AsarArchive:
                 raise ValueError("Corrupt ASAR: header truncated.")
 
         self.header_json = json.loads(header_bytes.decode("utf-8"))
-        self.header_size = 16 + json_len
+        self.header_size = header_size
         self._data_offset = self.header_size
 
         # Flatten directory tree
@@ -292,11 +293,23 @@ def inspect_electron_app(
             "is_unpaired": len(main_listeners) == 0 or len(renderer_callers) == 0,
         })
 
+    has_electron_pkg = False
+    if isinstance(package_json, dict):
+        deps = package_json.get("dependencies") if isinstance(package_json.get("dependencies"), dict) else {}
+        dev_deps = package_json.get("devDependencies") if isinstance(package_json.get("devDependencies"), dict) else {}
+        has_electron_pkg = (
+            "electron" in deps
+            or "electron" in dev_deps
+            or "build" in package_json
+            or bool(scanner.security_findings)
+            or bool(scanner.context_bridge_apis)
+        )
+
     is_electron = bool(
-        package_json
+        is_asar
+        or has_electron_pkg
         or scanner.ipc_main_channels
         or scanner.ipc_renderer_channels
-        or is_asar
     )
 
     metadata: Dict[str, Any] = {}

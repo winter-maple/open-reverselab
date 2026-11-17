@@ -228,11 +228,8 @@ def profile_summary() -> dict[str, Any]:
     from .config import PACKAGE_ROOT
     from .effects import registered_tool_defs
 
-    all_tools = (
-        list(dict.fromkeys(_ALL_TOOL_NAMES))
-        if len(_ALL_TOOL_NAMES) >= 100
-        else [t for t, _m, _f, _n in registered_tool_defs(PACKAGE_ROOT / "reverselab_mcp" / "tools")]
-    )
+    ast_tools = [t for t, _m, _f, _n in registered_tool_defs(PACKAGE_ROOT / "reverselab_mcp" / "tools")]
+    all_tools = list(dict.fromkeys([*_ALL_TOOL_NAMES, *ast_tools]))
     profiles = ("core", "pe", "android", "ctf", "all")
     total = len(all_tools)
     summary: dict[str, Any] = {

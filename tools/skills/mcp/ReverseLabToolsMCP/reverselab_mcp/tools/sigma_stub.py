@@ -99,7 +99,10 @@ def _hashes_from_sample(sample_path: str) -> dict[str, Any]:
 
 
 def _ioc_items(ioc_data: dict[str, Any], category: str) -> list[dict[str, Any]]:
-    categories = ioc_data.get("categories", {}) if isinstance(ioc_data.get("categories"), dict) else {}
+    raw_cats = ioc_data.get("refined_categories")
+    if not isinstance(raw_cats, dict):
+        raw_cats = ioc_data.get("categories")
+    categories = raw_cats if isinstance(raw_cats, dict) else {}
     items = categories.get(category, [])
     if not isinstance(items, list):
         return []

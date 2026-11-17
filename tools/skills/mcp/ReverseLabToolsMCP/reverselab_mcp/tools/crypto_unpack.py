@@ -211,17 +211,33 @@ def _frida_script(sample_name: str, mode: str, apis: list[str]) -> Path:
 // Attach with: frida -f <sample.exe> -l {path.name} --no-pause
 const apis = {api_json};
 function readUtf16(ptr) {{
-  try {{ return ptr.isNull() ? "" : Memory.readUtf16String(ptr); }} catch (e) {{ return "<utf16?>"; }}
+  try {{
+    if (!ptr || ptr.isNull()) return "";
+    return typeof ptr.readUtf16String === "function" ? (ptr.readUtf16String() || "") : (Memory.readUtf16String(ptr) || "");
+  }} catch (e) {{ return "<utf16?>"; }}
 }}
 function readUtf8(ptr) {{
-  try {{ return ptr.isNull() ? "" : Memory.readUtf8String(ptr); }} catch (e) {{ return "<utf8?>"; }}
+  try {{
+    if (!ptr || ptr.isNull()) return "";
+    return typeof ptr.readUtf8String === "function" ? (ptr.readUtf8String() || "") : (Memory.readUtf8String(ptr) || "");
+  }} catch (e) {{ return "<utf8?>"; }}
+}}
+function findExportCompat(moduleName, exportName) {{
+  if (typeof Process.findModuleByName === "function" && typeof Module.findGlobalExportByName === "function") {{
+    const mod = Process.findModuleByName(moduleName);
+    if (!mod) return null;
+    if (typeof mod.findExportByName === "function") return mod.findExportByName(exportName);
+    const hit = mod.enumerateExports().find((e) => e.name === exportName);
+    return hit ? hit.address : null;
+  }}
+  return Module.findExportByName(moduleName, exportName);
 }}
 function hookAny(api) {{
   const modules = ["kernel32.dll", "kernelbase.dll", "advapi32.dll", "bcrypt.dll", "ncrypt.dll", "ntdll.dll"];
   let addr = null;
   let moduleName = "";
   for (const m of modules) {{
-    addr = Module.findExportByName(m, api);
+    addr = findExportCompat(m, api);
     if (addr) {{ moduleName = m; break; }}
   }}
   if (!addr) return;
@@ -233,7 +249,9 @@ function hookAny(api) {{
       const event = {{event: "api_enter", api, module: moduleName, a0: String(args[0]), a1: String(args[1]), a2: String(args[2]), a3: String(args[3])}};
       if (api.indexOf("LoadLibraryW") >= 0) event.path = readUtf16(args[0]);
       if (api.indexOf("LoadLibraryA") >= 0) event.path = readUtf8(args[0]);
-      if (api.indexOf("GetProcAddress") >= 0) event.proc = readUtf8(args[1]);
+      if (api.indexOf("GetProcAddress") >= 0) {{
+        event.proc = (!args[1] || args[1].isNull()) ? "" : (args[1].compare(ptr(0x10000)) < 0 ? ("#" + args[1].toInt32()) : readUtf8(args[1]));
+      }}
       if (api === "BCryptOpenAlgorithmProvider") event.algorithm = readUtf16(args[1]);
       send(event);
       try {{

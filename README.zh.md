@@ -77,7 +77,7 @@ ReverseLab 是一份「观点鲜明、可直接跑」的逆向工程攻击知识
 
 ```
 kb/                                204 篇文章，5 大板块
-├── ctf-website/techniques/        26 类 118 篇 —— Web 攻击全表面
+├── ctf-website/techniques/        25 类 118 篇 —— Web 攻击全表面
 ├── apk-reverse/techniques/         8 类  24 篇 —— Android 逆向
 ├── pe-reverse/techniques/         10 类  32 篇 —— Windows PE / 二进制
 ├── general/techniques/            11 类  26 篇 —— 密码学 · 协议 · 作弊 · 内核 · 语言 · 固件 · 硬件 · 射频 · AI
@@ -135,7 +135,7 @@ python scripts/misc/ai_toolcheck.py --board misc    # 校验最小化核心
 <details>
 <summary><b>Windows Defender / 安全软件提示</b></summary>
 
-安装 CTF / ExploitDB 相关工具后，Windows 安全中心可能对漏洞样本、payload 文档报毒 —— 例如 `tools/ctf-website/exploitdb`、`kb/ctf-website/techniques/24-database/03-nosql-injection.md`、`docs/llms-full.txt`。这些文件包含安全测试 payload、webshell、shellcode 或 ExploitDB 样本，**属于正常内容**。
+安装 CTF / ExploitDB 相关工具后，Windows 安全中心可能对漏洞样本、payload 文档报毒 —— 例如 `tools/ctf-website/exploitdb`、`kb/ctf-website/techniques/24-database/03-nosql-injection.md`、`site/public/llms-full.txt`。这些文件包含安全测试 payload、webshell、shellcode 或 ExploitDB 样本，**属于正常内容**。
 
 建议**最小范围排除**而不是排除整个仓库：
 

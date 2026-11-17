@@ -229,6 +229,61 @@ def check_board_counts(counts: dict, failures: list[str]) -> None:
                         f"{rel}: {board} 分类数 says {claimed_cat}, actual {expected_cat}"
                     )
 
+    # README.md / README.zh.md 树状速览与 boards/*/README.md 口径校验
+    for board in ("ctf-website", "apk-reverse", "pe-reverse", "general"):
+        expected_art = per_board[board]["articles"]
+        expected_cat = per_board[board]["categories"]
+        _claim(
+            failures,
+            "README.md",
+            rf"{re.escape(board)}/techniques/\s+(\d+) categories",
+            expected_cat,
+            f"{board} categories",
+        )
+        _claim(
+            failures,
+            "README.md",
+            rf"{re.escape(board)}/techniques/\s+\d+ categories,\s+(\d+) articles",
+            expected_art,
+            f"{board} articles",
+        )
+        _claim(
+            failures,
+            "README.zh.md",
+            rf"{re.escape(board)}/techniques/\s+(\d+) 类",
+            expected_cat,
+            f"{board} 分类数",
+        )
+        _claim(
+            failures,
+            "README.zh.md",
+            rf"{re.escape(board)}/techniques/\s+\d+ 类\s+(\d+) 篇",
+            expected_art,
+            f"{board} 篇数",
+        )
+
+    _claim(
+        failures,
+        "boards/android/README.md",
+        r"`kb/apk-reverse/`：(\d+) 篇",
+        per_board["apk-reverse"]["articles"],
+        "apk-reverse articles",
+    )
+    _claim(
+        failures,
+        "boards/android/AI-USAGE.md",
+        r"8 个分类 (\d+) 篇技术文件",
+        per_board["apk-reverse"]["articles"],
+        "apk-reverse articles",
+    )
+    _claim(
+        failures,
+        "boards/windows/README.md",
+        r"`kb/pe-reverse/`\]\([^)]*\)：(\d+) 篇",
+        per_board["pe-reverse"]["articles"],
+        "pe-reverse articles",
+    )
+
 
 def check_social_preview(counts: dict, failures: list[str]) -> None:
     _claim(

@@ -27,7 +27,7 @@ Windows PE 分析有一整套 MCP 自动化工具链，涵盖初筛、Ghidra 静
 
 ## 知识库
 
-- **PE / 二进制样本** → [`kb/pe-reverse/`](../../kb/pe-reverse/README.md)：31 篇可运行技术文件，
+- **PE / 二进制样本** → [`kb/pe-reverse/`](../../kb/pe-reverse/README.md)：32 篇可运行技术文件，
   覆盖 triage、PE 结构、静态分析、动态分析、脱壳/dump（含 VMP 虚拟化分析与去虚拟化工具链）、
   patch、IOC/YARA/Sigma、免杀、license keygen。
 - **非二进制的生态攻击面** → [`kb/windows/`](../../kb/windows/README.md)：应用配置注入、

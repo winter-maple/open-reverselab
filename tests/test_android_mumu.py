@@ -72,7 +72,7 @@ def test_shell_mumu_fallback_escapes_quotes_without_python_312_syntax(monkeypatc
 
     android_mumu._shell('echo "quoted"', as_root=True)
 
-    assert 'su -c "echo \\"quoted\\""' in called["args"]
+    assert "su -c 'echo \"quoted\"'" in called["args"]
 
 
 def test_mumu_fallback_gate_is_disabled_when_cli_is_absent(monkeypatch):
@@ -101,7 +101,7 @@ def test_root_shell_candidates_prefer_known_dialect_then_fall_through():
 
     default_order = android_mumu._root_shell_candidates("id", serial="127.0.0.1:5555")
     assert [name for name, _ in default_order] == list(android_mumu._ROOT_SU_DIALECTS_ORDER)
-    assert default_order[0][1] == 'su -c "id"'
+    assert default_order[0][1] == "su -c 'id'"
 
     android_mumu._ROOT_SU_DIALECTS["127.0.0.1:5555"] = "su_who"
     preferred_order = android_mumu._root_shell_candidates("id", serial="127.0.0.1:5555")
@@ -116,9 +116,9 @@ def test_root_shell_candidates_prefer_known_dialect_then_fall_through():
 def test_root_shell_candidates_escape_embedded_quotes():
     android_mumu._ROOT_SU_DIALECTS.clear()
 
-    candidates = dict(android_mumu._root_shell_candidates("echo 'a b' && echo \"c\"", serial="127.0.0.1:5555"))
+    candidates = dict(android_mumu._root_shell_candidates("echo 'a b' && echo \"c\" && echo $Bar", serial="127.0.0.1:5555"))
 
-    assert candidates["su_c"].endswith('"') and '\\"c\\"' in candidates["su_c"]
+    assert candidates["su_c"].endswith("'") and "'\\''a b'\\''" in candidates["su_c"] and "$Bar" in candidates["su_c"]
     assert "'\\''a b'\\''" in candidates["su_who"]
 
     android_mumu._ROOT_SU_DIALECTS.clear()

@@ -233,7 +233,24 @@ def _messages_from_result(data: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
-def _buffer_bytes(message: dict[str, Any], source: Path) -> bytes | None:
+def _sidecar_dirs(source: Path, data: dict[str, Any] | None = None) -> list[Path]:
+    dirs = [source.parent.resolve()]
+    if isinstance(data, dict):
+        summary = data.get("summary")
+        frida_run = summary.get("frida_run") if isinstance(summary, dict) else None
+        raw_out = str(frida_run.get("output_path", "")).strip() if isinstance(frida_run, dict) else ""
+        if raw_out:
+            try:
+                run_file = ensure_under(Path(raw_out), [EXPORTS_ROOT], "frida output path")
+                run_dir = run_file.parent.resolve()
+                if run_dir not in dirs:
+                    dirs.append(run_dir)
+            except Exception:
+                pass
+    return dirs
+
+
+def _buffer_bytes(message: dict[str, Any], source: Path, data: dict[str, Any] | None = None) -> bytes | None:
     """取一条 frida 消息的完整二进制内容。
 
     `data_file` 是相对结果 JSON 的侧文件（android_frida_run_script 落盘），
@@ -242,10 +259,11 @@ def _buffer_bytes(message: dict[str, Any], source: Path) -> bytes | None:
     """
     data_file = str(message.get("data_file", "")).strip()
     if data_file:
-        candidate = (source.parent / data_file).resolve()
-        # 侧文件名来自我们自己的落盘逻辑，但仍限制在结果 JSON 同目录内。
-        if candidate.is_file() and candidate.parent == source.parent.resolve():
-            return candidate.read_bytes()
+        for base_dir in _sidecar_dirs(source, data):
+            candidate = (base_dir / data_file).resolve()
+            # 侧文件名来自我们自己的落盘逻辑，但仍限制在同目录内。
+            if candidate.is_file() and candidate.parent == base_dir:
+                return candidate.read_bytes()
     data_hex = str(message.get("data_hex", "")).strip()
     if data_hex:
         try:
@@ -276,7 +294,7 @@ def extract_frida_buffers(
         # 两种形态：data_file 指向 android_frida_run_script 落的完整侧文件；
         # data_hex 是旧格式（以及 <=4KiB 的预览）。优先侧文件 —— 预览是截断的，
         # 拿它 carve 会切出半截 PE/DEX 还报成功。
-        blob = _buffer_bytes(message, source)
+        blob = _buffer_bytes(message, source, data)
         if blob is None:
             continue
         payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
@@ -426,7 +444,11 @@ def _hex_from_payload(payload: dict[str, Any], *keys: str) -> str:
     return ""
 
 
-def _crypto_evidence_from_messages(messages: list[dict[str, Any]]) -> dict[str, Any]:
+def _crypto_evidence_from_messages(
+    messages: list[dict[str, Any]],
+    source: Path | None = None,
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     keys: list[dict[str, Any]] = []
     ivs: list[dict[str, Any]] = []
     inputs: list[dict[str, Any]] = []
@@ -444,7 +466,13 @@ def _crypto_evidence_from_messages(messages: list[dict[str, Any]]) -> dict[str, 
             if value and value not in algorithms:
                 algorithms.append(value)
         role = str(payload.get("buffer_role", "")).lower()
-        data_hex = str(message.get("data_hex", "")).strip().lower()
+        data_hex = ""
+        if source is not None:
+            blob = _buffer_bytes(message, source, data)
+            if blob is not None:
+                data_hex = blob.hex()
+        if not data_hex:
+            data_hex = str(message.get("data_hex") or message.get("data_hex_preview") or "").strip().lower()
         item = {
             "message_index": index,
             "event": payload.get("event", ""),
@@ -481,12 +509,17 @@ def _crypto_evidence_from_messages(messages: list[dict[str, Any]]) -> dict[str, 
     }
 
 
+def _clean_comment(text: Any) -> str:
+    return str(text or "").replace("\r", " ").replace("\n", " ").strip()
+
+
 def _python_literal_bytes(items: list[dict[str, Any]], name: str) -> str:
     lines = [f"{name} = ["]
     for item in items:
         value = str(item.get("hex", ""))
         if value:
-            lines.append(f"    bytes.fromhex({value!r}),  # {item.get('event', '')} {item.get('algorithm', '')} {item.get('role', '')}")
+            comment = f"{_clean_comment(item.get('event'))} {_clean_comment(item.get('algorithm'))} {_clean_comment(item.get('role'))}".strip()
+            lines.append(f"    bytes.fromhex({value!r}),  # {comment}")
     lines.append("]")
     return "\n".join(lines)
 
@@ -630,7 +663,7 @@ def solve_crypto_from_evidence(
     """从 Frida key/IV/input/output evidence 自动尝试常见解密/hash/HMAC，落盘命中结果并可继续 carve PE/DEX。"""
     source, data = _load_json(result_json_path)
     messages = _messages_from_result(data)
-    evidence = _crypto_evidence_from_messages(messages)
+    evidence = _crypto_evidence_from_messages(messages, source=source, data=data)
     key_items = _bytes_items(evidence.get("keys", []))
     iv_items = _bytes_items(evidence.get("ivs", []))
     input_items = _bytes_items(evidence.get("inputs", []))
@@ -723,7 +756,7 @@ def postprocess_frida_crypto_result(
     """对 Frida crypto/unpack JSON 一键执行 parse、solve、replay scaffold、buffer extract/carve，并输出总 manifest。"""
     source, data = _load_json(result_json_path)
     messages = _messages_from_result(data)
-    evidence = _crypto_evidence_from_messages(messages)
+    evidence = _crypto_evidence_from_messages(messages, source=source, data=data)
     safe_subdir = slug(output_subdir) if output_subdir.strip() else slug(source.stem)
 
     steps: list[dict[str, Any]] = []
@@ -796,13 +829,14 @@ def postprocess_frida_crypto_result(
 def _replay_script_text(evidence: dict[str, Any], source_path: str, algorithm_hint: str) -> str:
     algorithms = evidence.get("algorithms", [])
     hint = algorithm_hint.strip() or (str(algorithms[0]) if algorithms else "")
-    source_doc = source_path.replace("\\", "\\\\")
+    safe_doc_source = _clean_comment(source_path).replace("\\", "\\\\").replace('"""', r'\"\"\"')
+    safe_doc_hint = _clean_comment(hint).replace("\\", "\\\\").replace('"""', r'\"\"\"')
     return f'''#!/usr/bin/env python3
 """
 ReverseLab crypto replay scaffold.
 
-Source evidence: {source_doc}
-Algorithm hint: {hint}
+Source evidence: {safe_doc_source}
+Algorithm hint: {safe_doc_hint}
 
 This script is intentionally a scaffold: it tries common modes when enough
 key/iv/input/output evidence exists, and prints candidates for the AI/operator
@@ -920,7 +954,7 @@ def make_crypto_replay_scaffold(
     """从 Frida crypto 证据生成可运行的 Python 解密/Hash/HMAC 复现脚本骨架。"""
     source, data = _load_json(result_json_path)
     messages = _messages_from_result(data)
-    evidence = _crypto_evidence_from_messages(messages)
+    evidence = _crypto_evidence_from_messages(messages, source=source, data=data)
     out_dir = SCRIPTS_DIR / "crypto_replay"
     out_dir.mkdir(parents=True, exist_ok=True)
     destination = Path(output_path).expanduser().resolve() if output_path.strip() else out_dir / f"{slug(source.stem)}-crypto-replay-{_stamp()}.py"

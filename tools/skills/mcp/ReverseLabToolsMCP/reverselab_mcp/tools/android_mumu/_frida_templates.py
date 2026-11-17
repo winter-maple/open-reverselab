@@ -37,6 +37,13 @@ def _frida_export_helper_js() -> str:
         "  }\n"
         "  return Module.findExportByName(moduleName, exportName);\n"
         "}\n"
+        "function __rlReadUtf8(ptr, maxLen) {\n"
+        "  if (!ptr || ptr.isNull()) return '';\n"
+        "  if (typeof ptr.readUtf8String === 'function') {\n"
+        "    return maxLen !== undefined ? (ptr.readUtf8String(maxLen) || '') : (ptr.readUtf8String() || '');\n"
+        "  }\n"
+        "  return maxLen !== undefined ? (Memory.readUtf8String(ptr, maxLen) || '') : (Memory.readUtf8String(ptr) || '');\n"
+        "}\n"
     )
 
 
@@ -691,7 +698,7 @@ Process.enumerateModules().forEach(function (module) {
   Interceptor.attach(address, {
     onEnter: function (args) {
       this.requestedPath = '';
-      try { this.requestedPath = args[0].isNull() ? '' : Memory.readUtf8String(args[0]); } catch (e) {}
+      try { this.requestedPath = __rlReadUtf8(args[0]); } catch (e) {}
     },
     onLeave: function (retval) {
       if (!this.requestedPath || (!targetLibrary && !this.requestedPath)) return;
@@ -716,7 +723,7 @@ Process.enumerateModules().forEach(function (module) {
 if (addr) {
   Interceptor.attach(addr, {
     onEnter: function (args) {
-      this.path = args[0].isNull() ? '' : Memory.readUtf8String(args[0]);
+      try { this.path = __rlReadUtf8(args[0]); } catch (e) { this.path = ''; }
     },
     onLeave: function (retval) {
       send({event: 'dlopen', path: this.path, retval: retval.toString()});
@@ -769,7 +776,7 @@ if (addr) {
 function safeCString(address) {
   try {
     if (address.isNull()) return {value: '', truncated: false};
-    var value = Memory.readUtf8String(address, 256);
+    var value = typeof address.readUtf8String === 'function' ? (address.readUtf8String(256) || '') : (Memory.readUtf8String(address, 256) || '');
     return {value: value, truncated: value.length >= 256};
   } catch (e) { return {value: '', truncated: false, error: String(e)}; }
 }
@@ -894,7 +901,8 @@ def android_frida_render_template(template_id: str, substitutions_json: str = ""
         raise ToolError(f"missing placeholders for template {normalized}: {', '.join(missing)}")
     script = str(template["script"])
     for key, value in substitutions.items():
-        script = script.replace("{" + key + "}", value)
+        escaped_js = json.dumps(value)[1:-1]
+        script = script.replace("{" + key + "}", escaped_js)
     return {
         "template_id": normalized,
         "title": template["title"],

@@ -135,7 +135,18 @@ def private_case_name_failures(files: list[Path]) -> list[str]:
     failures: list[str] = []
     for path in files:
         rel = path.relative_to(ROOT)
-        if rel.as_posix() == _CASE_MANIFEST:
+        rel_posix = rel.as_posix()
+        if rel_posix == _CASE_MANIFEST:
+            continue
+        matched_in_path = False
+        for token in sorted(tokens):
+            if token in rel_posix:
+                failures.append(
+                    f"private case name in path: {rel_posix} contains '{token}': "
+                    f"move ignore rules to .git/info/exclude and generalize directory/file names"
+                )
+                matched_in_path = True
+        if matched_in_path:
             continue
         if path.suffix.lower() not in TEXT_EXTS and path.name not in {"LICENSE", ".env.example"}:
             if not sniff_text(path):
@@ -144,7 +155,7 @@ def private_case_name_failures(files: list[Path]) -> list[str]:
         for token in sorted(tokens):
             if token in text:
                 failures.append(
-                    f"private case name: {rel.as_posix()} contains '{token}': "
+                    f"private case name: {rel_posix} contains '{token}': "
                     f"move ignore rules to .git/info/exclude and generalize code defaults"
                 )
     return failures
@@ -226,9 +237,9 @@ def _published_personal_emails() -> list[str]:
 
 def tracked_files(staged: bool = False) -> list[Path]:
     command = (
-        ["git", "-C", str(ROOT), "diff", "--cached", "--name-only", "--diff-filter=ACMR"]
+        ["git", "-c", "core.quotePath=false", "-C", str(ROOT), "diff", "--cached", "--name-only", "--diff-filter=ACMR"]
         if staged
-        else ["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard"]
+        else ["git", "-c", "core.quotePath=false", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard"]
     )
     out = subprocess.check_output(
         command,
@@ -293,8 +304,13 @@ def main() -> int:
                     r"""(?im)^[^#\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*[:=][ \t]*['"]([^'"\n]{8,})['"]""",
                     text,
                 )
+            elif rel.suffix.lower() in {".json", ".jsonc", ".yaml", ".yml"} and "mcps" not in rel_parts:
+                credential = re.search(
+                    r"""(?im)^[^#\n]*['"]?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)['"]?[ \t]*[:=][ \t]*['"](?![$<\{\s]|(?:string|object|boolean|number|integer|redacted|example|replace|your[_-]))([^'"\n]{12,})['"]""",
+                    text,
+                )
             else:
-                # 配置文件（.env/.json/.toml/.yml…）的值通常不带引号，保持原判定
+                # 配置文件（.env/.toml/.ini…）的值通常不带引号，保持原判定
                 credential = re.search(
                     r"(?im)^[^#\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*=[ \t]*[^\s#]+",
                     text,

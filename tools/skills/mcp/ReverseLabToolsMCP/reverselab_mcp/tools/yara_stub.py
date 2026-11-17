@@ -221,7 +221,10 @@ def _collect_ioc_strings(ioc_data: dict[str, Any]) -> list[dict[str, str]]:
         "file_artifacts": "file_artifact",
     }
     candidates: list[dict[str, str]] = []
-    categories = ioc_data.get("categories", {}) if isinstance(ioc_data.get("categories"), dict) else {}
+    raw_cats = ioc_data.get("refined_categories")
+    if not isinstance(raw_cats, dict):
+        raw_cats = ioc_data.get("categories")
+    categories = raw_cats if isinstance(raw_cats, dict) else {}
     for category, source in category_map.items():
         items = categories.get(category, [])
         if not isinstance(items, list):

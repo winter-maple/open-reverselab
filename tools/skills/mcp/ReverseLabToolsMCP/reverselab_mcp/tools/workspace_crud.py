@@ -7,7 +7,7 @@ from typing import Any
 from ..audit import append_audit, audit_log_path
 from ..config import EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, SCRIPTS_DIR
 from ..errors import ToolError
-from ..paths import ensure_under, is_relative_to
+from ..paths import anchor_path, ensure_under, is_junction_path, is_relative_to
 from ..registry import _tool
 
 
@@ -29,13 +29,14 @@ ARTIFACT_ROOTS = [
 
 PROTECTED_SCRIPT_DIRS = [
     SCRIPTS_DIR / d
-    for d in ("misc", "ctf-website", "_shared", "general", "electron", "android", "windows")
+    for d in ("misc", "ctf-website", "_shared", "general", "electron", "android", "windows", "embedded")
 ]
 
 ALLOWED_SCRIPT_OVERRIDE_DIRS = [
     SCRIPTS_DIR / "windows" / "debug",
     SCRIPTS_DIR / "windows" / "procmon",
     SCRIPTS_DIR / "frida",
+    SCRIPTS_DIR / "crypto_replay",
 ]
 
 
@@ -43,6 +44,8 @@ def _check_script_protection(target: Path, action: str) -> None:
     for allowed in ALLOWED_SCRIPT_OVERRIDE_DIRS:
         if is_relative_to(target, allowed.resolve()):
             return
+    if target.parent == SCRIPTS_DIR.resolve():
+        raise ToolError(f"refusing to {action} protected core script path: {target}")
     for protected in PROTECTED_SCRIPT_DIRS:
         if is_relative_to(target, protected.resolve()):
             raise ToolError(f"refusing to {action} protected core script path: {target}")
@@ -50,10 +53,12 @@ TEXT_EXTENSIONS = {
     ".cmd",
     ".csv",
     ".java",
+    ".js",
     ".json",
     ".md",
     ".ps1",
     ".py",
+    ".sh",
     ".txt",
     ".xml",
     ".yaml",
@@ -66,7 +71,7 @@ def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
     if not path:
         raise ToolError("path is required")
     try:
-        resolved = Path(path).expanduser().resolve(strict=must_exist)
+        resolved = anchor_path(path).resolve(strict=must_exist)
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
     ensure_under(resolved, TEXT_ROOTS, "workspace text path")
@@ -82,7 +87,7 @@ def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
     if not path:
         raise ToolError("path is required")
     try:
-        resolved = Path(path).expanduser().resolve(strict=must_exist)
+        resolved = anchor_path(path).resolve(strict=must_exist)
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
     ensure_under(resolved, ARTIFACT_ROOTS, "workspace artifact path")
@@ -180,21 +185,45 @@ def workspace_write_text(
     }
 
 
+def _check_not_same_or_nested(source: Path, destination: Path, action: str) -> None:
+    if source == destination:
+        raise ToolError(f"refusing to {action} artifact onto itself: {source}")
+    if source.is_dir() and is_relative_to(destination, source):
+        raise ToolError(f"refusing to {action} directory into its own subtree: {destination}")
+
+
+def _check_not_junction_mount(raw_path: str, action: str) -> None:
+    raw_candidate = anchor_path(raw_path)
+    if is_junction_path(raw_candidate):
+        raise ToolError(f"refusing to {action} junction/symlink mount point directly: {raw_candidate}")
+
+
 @_tool()
 def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
     """复制 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
     source = _resolve_artifact_target(path, must_exist=True)
     destination = _resolve_artifact_target(destination_path, must_exist=False)
-    if destination.exists() and not overwrite:
-        raise ToolError(f"destination already exists: {destination}")
+    _check_script_protection(destination, "overwrite")
+    _check_not_same_or_nested(source, destination, "copy")
+    if destination.exists():
+        if not overwrite:
+            raise ToolError(f"destination already exists: {destination}")
+        _check_not_junction_mount(destination_path, "overwrite")
     destination.parent.mkdir(parents=True, exist_ok=True)
 
     if source.is_dir():
         if destination.exists() and overwrite:
-            shutil.rmtree(destination)
+            if destination.is_dir():
+                shutil.rmtree(destination)
+            else:
+                destination.unlink()
         shutil.copytree(source, destination)
         kind = "directory"
     else:
+        if destination.exists() and destination.is_dir():
+            if not overwrite:
+                raise ToolError(f"destination already exists and is a directory: {destination}")
+            shutil.rmtree(destination)
         shutil.copy2(source, destination)
         kind = "file"
 
@@ -220,13 +249,16 @@ def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = 
 @_tool()
 def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
     """移动或重命名 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
+    _check_not_junction_mount(path, "move")
     source = _resolve_artifact_target(path, must_exist=True)
     _check_script_protection(source, "move")
     destination = _resolve_artifact_target(destination_path, must_exist=False)
     _check_script_protection(destination, "overwrite")
+    _check_not_same_or_nested(source, destination, "move")
     if destination.exists():
         if not overwrite:
             raise ToolError(f"destination already exists: {destination}")
+        _check_not_junction_mount(destination_path, "overwrite")
         if destination.is_dir():
             shutil.rmtree(destination)
         else:
@@ -262,6 +294,7 @@ dry_run=True（默认）只报告将要删除什么，不动任何文件。传 d
 **手写的 notes/ 与 reports/ 同样在删除范围内，且无法从本工具恢复**。
 这是本仓库唯一能删掉人工产物的工具；删除前确认目标不是唯一的分析记录。
 越界路径拒绝；删除动作写入 audit log。"""
+    _check_not_junction_mount(path, "delete")
     target = _resolve_artifact_target(path, must_exist=True)
     _check_script_protection(target, "delete")
     kind = "directory" if target.is_dir() else "file"

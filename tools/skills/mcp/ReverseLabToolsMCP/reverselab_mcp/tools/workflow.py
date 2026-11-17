@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..config import DEBUG_SCRIPTS_DIR, REPORTS_DIR
-from ..paths import is_relative_to, resolve_file
+from ..paths import anchor_path, ensure_under, is_relative_to, resolve_file
 from ..utils import slug
 from . import (
     analysis_notes,
@@ -337,7 +337,12 @@ def _latest_manifest() -> Path:
 
 
 def _load_manifest(manifest_path: str = "") -> tuple[Path, dict[str, Any]]:
-    path = Path(manifest_path).expanduser().resolve() if manifest_path else _latest_manifest()
+    if manifest_path:
+        path = ensure_under(anchor_path(manifest_path), [REPORTS_DIR], "battleplan manifest")
+        if not path.is_file():
+            raise FileNotFoundError(f"manifest not found: {path}")
+    else:
+        path = _latest_manifest()
     data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     if not isinstance(data, dict):
         raise ValueError(f"manifest root is not an object: {path}")

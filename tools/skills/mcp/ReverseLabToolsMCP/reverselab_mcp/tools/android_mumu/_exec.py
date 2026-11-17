@@ -48,12 +48,11 @@ def _root_shell_candidates(command: str, serial: str = "") -> list[tuple[str, st
     if preferred is not None and preferred in order:
         order.remove(preferred)
         order.insert(0, preferred)
-    escaped = command.replace('"', '\\"')
-    single_quoted = command.replace("'", "'\\''")
+    quoted = _sh_quote(command)
     forms = {
-        "su_c": f'su -c "{escaped}"',
-        "su_who": f"su 0 sh -c '{single_quoted}'",
-        "su_root_c": f'su root -c "{escaped}"',
+        "su_c": f"su -c {quoted}",
+        "su_who": f"su 0 sh -c {quoted}",
+        "su_root_c": f"su root -c {quoted}",
     }
     return [(name, forms[name]) for name in order]
 
@@ -95,8 +94,7 @@ def _shell(command: str, serial: str = "", as_root: bool = False, timeout: int =
     except Exception:
         if not _is_default_mumu_serial(serial):
             raise
-        escaped = command.replace('"', '\\"')
-        wrapped = f'su -c "{escaped}"' if as_root else command
+        wrapped = _su_cmd(command) if as_root else command
         code, stdout, stderr = _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", wrapped], timeout=timeout, check=True)
     return {
         "command": command,
