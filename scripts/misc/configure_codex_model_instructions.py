@@ -24,7 +24,7 @@ CONFIG_FILES = (
 )
 MODEL_INSTRUCTIONS_VALUE = "../CODEX.md"
 MODEL_INSTRUCTIONS_LINE = f'model_instructions_file = "{MODEL_INSTRUCTIONS_VALUE}"\n'
-LINE_RE = re.compile(r"^\s*model_instructions_file\s*=", re.MULTILINE)
+LINE_RE = re.compile(r"^\s*model_instructions_file\s*=[^\r\n]*", re.MULTILINE)
 
 
 def upsert_model_instructions(text: str) -> str:
