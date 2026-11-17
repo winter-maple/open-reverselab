@@ -28,8 +28,7 @@ CLI = ROOT / "scripts" / "ctf-website" / "kb_router.py"
 
 kb_router = load_script_module("scripts/ctf-website/kb_router.py", "kb_router_test")
 
-# GUI workbench 不保证存在：上游已用 desktop/ 取代并删除了 scripts/gui/。
-# 缺失时不能让它把整个测试文件拖成收集失败，只跳过依赖它的两个用例。
+# 旧版 GUI workbench 已移除；保留可选跳过守卫以防本地残留用例收集失败。
 GUI_SERVER_PATH = ROOT / "scripts" / "gui" / "reverselab_gui_server.py"
 gui_server = (
     load_script_module("scripts/gui/reverselab_gui_server.py", "gui_server_test")
@@ -37,7 +36,7 @@ gui_server = (
     else None
 )
 requires_gui = pytest.mark.skipif(
-    gui_server is None, reason="GUI workbench 不存在（上游已用 desktop/ 取代 scripts/gui/）"
+    gui_server is None, reason="GUI workbench 已移除"
 )
 
 

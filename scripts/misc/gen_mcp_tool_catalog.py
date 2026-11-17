@@ -8,7 +8,7 @@ a live `tools/list` round trip on every session.
 The snapshot had no generator and drifted: `mcps/reverse_lab_tools/` was missing
 `android_frida_install_status` and predated the effects/annotations work. This
 script is that generator, with the same `--check` staleness gate the other
-generated artifacts use (llms.txt, desktop KB catalog, vitepress sidebar).
+generated artifacts use (llms.txt, vitepress sidebar).
 
 Servers come from `~/.claude.json` `mcpServers` plus the repo `.mcp.json`.
 Servers that cannot start (missing binary, needs auth) are reported and skipped

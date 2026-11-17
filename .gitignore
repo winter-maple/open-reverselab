@@ -3,8 +3,7 @@
 .env.*
 !.env.example
 
-# Local runtime config. scripts/gui/ was replaced by desktop/ upstream, but old
-# checkouts may still generate this path, so the rule stays.
+# Local runtime config and build outputs.
 .reverselab-local/
 dist/
 tmp/

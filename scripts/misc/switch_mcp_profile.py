@@ -2,7 +2,7 @@
 """Switch or inspect the active tool profile for reverse_lab_tools without dirtying tracked .mcp.json.
 
 By default, writes the active profile into gitignored `.reverselab-local/mcp-profile`,
-which `reverselab_mcp.registry._active_profile()` reads across Claude Code, Codex, and Desktop.
+which `reverselab_mcp.registry._active_profile()` reads across Claude Code and Codex.
 Pass `--write-mcp-json` only if you explicitly want to mutate `.mcp.json` env vars as well.
 
 Usage:
