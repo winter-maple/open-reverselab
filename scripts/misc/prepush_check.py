@@ -84,6 +84,7 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
         ("llms generation", [py, "scripts/misc/generate_llms_txt.py"], ROOT, 300),
         ("seo audit", [py, "scripts/misc/seo_audit.py"], ROOT, 300),
         ("doc counts", [py, "scripts/misc/check_doc_counts.py"], ROOT, 300),
+        ("kb signal sync", [py, "scripts/misc/sync_kb_index_signals.py", "--check"], ROOT, 300),
         ("ruff", [py, "-m", "ruff", "check", "."], ROOT, 300),
         ("pytest", [py, "-m", "pytest", "-q"], ROOT, 900),
     ]
