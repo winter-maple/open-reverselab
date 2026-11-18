@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,7 +100,20 @@ def sync_board(board: str, check: bool = False) -> int:
     return added_total
 
 
+def _configure_stdio() -> None:
+    """Force UTF-8 on pipes so CJK/dash output survives agent and CI capture."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main() -> int:
+    _configure_stdio()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", help="exit 1 if any kb-index.json is missing frontmatter signals")
     args = ap.parse_args()

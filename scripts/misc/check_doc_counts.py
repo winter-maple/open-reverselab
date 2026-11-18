@@ -293,7 +293,24 @@ def check_social_preview(counts: dict, failures: list[str]) -> None:
     )
 
 
+def _configure_stdio() -> None:
+    """Force UTF-8 on pipes.
+
+    Windows 的 PEP 528 只让真实控制台走 UTF-8；重定向/管道会回落 locale
+    (cp936)，中文与 U+2014 破折号在按 UTF-8 解码的消费方（agent、CI）里变乱码。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main() -> int:
+    _configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit machine-readable results")
     args = parser.parse_args()

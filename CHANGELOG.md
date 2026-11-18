@@ -4,6 +4,47 @@ All notable changes to the open-reverseLab project will be documented in this fi
 
 ## [Unreleased]
 
+### Fixed — Codex 配置替换与校验脚本
+
+- `fix(codex)`：`configure_codex_model_instructions.py` 的整行替换正则改为 `^\s*model_instructions_file\s*=[^\r\n]*`，旧值残留不再与新行拼接出非法 TOML；`verify_codex_ctf_profile.ps1` 以 UTF-8 读取 `.codex/*.toml` 与 `CODEX.md`，中文断言改用 `\uXXXX` 正则并在文件头加 BOM，兼容 PowerShell 5.1
+- `test`：`tests/test_p2_audit_fixes.py` 增加 TOML 往返解析断言
+
+### Removed — Desktop 桌面工作台（BREAKING）
+
+- `chore(repo)!`：删除 `desktop/`（Tauri + React/Vite/LangGraph 自建客户端，约 1.85 万行）、`.github/workflows/desktop-check.yml`、`scripts/misc/gen_desktop_kb_catalog.py` 与 `tests/test_gen_desktop_kb_catalog.py`，仓库收敛为纯 Agent-First 架构
+- 清理 `release-check.yml`、`prepush_check.py`、`check_doc_counts.py` 中的桌面目录生成与 TypeScript/构建门禁；`START.md` / `USAGE.md` 收敛为 AI Agent 工作区（Claude Code / Codex + MCP）与 CLI 直调两种用法
+
+### Added & Changed — P2 长跑状态机、Profile 本地化与提示词瘦身
+
+- `feat(workflows)`：`ctf-24h-round` 首轮读取 `loop_status`，DONE/EXHAUSTED 直接短路；`ctf-24h-fleet` 严格解析规划 JSON（非法回退确定性目标表）；`ctf-attack-router` 改 JSON 精确路由（非法回退 `recon`+`injection`）；命令统一 `python || python3` 跨平台回退
+- `fix(ctf)`：`ctf_autopilot` 调子进程前先落盘 manifest（消除同轮 evidence 覆盖），每轮后按 `loop_status` 自动停机；`ctf_ai_next` 按历史执行记录与 `dead_ends` 去重并修正 `--from-dir`；`ctf_loop_status` 终止态攻击路径与空计划可判 EXHAUSTED；`ctf_attack_executor` 的 SQLi/SSRF/跳转/LFI/XSS 探针只使用同源链接，杜绝越界扫第三方站点
+- `feat(mcp)`：`switch_mcp_profile.py` 默认写 gitignored 的 `.reverselab-local/mcp-profile` 实现无脏切换（`--write-mcp-json` 才改 `.mcp.json`）；新增 `general` profile，共享二进制/加解密工具对齐 Android/PE 侧，接线图按激活 profile 过滤（当前工具数：core 30 / ctf 39 / pe 74 / android 90 / general 58 / all 115）
+- `feat(triage)`：`triage.py` 增加以 `(path, mtime_ns, size)` 为键的线程安全探测缓存（hashes / rz-bin / rz-strings / diec），命中后深拷贝返回
+- `feat(env)`：新增 `scripts/misc/env_snapshot.py`：并行只读探测系统、开发/逆向工具链、Python 逆向库、ADB、脱敏环境变量与工作区，写 `~/.open-reverselab/env/env.md`（`protocol_version: 1`，7 天 TTL，支持 `--check` / `--force`）
+- `docs(prompts)`：本机私有规则下沉 gitignored `LOCAL-WORKSPACE.md`；`CLAUDE.md` 改用 `@AGENTS.md` / `@AI-USAGE.md` 确定性加载；`CODEX.md` 去重瘦身为增量覆盖层；`setup_unattended_ctf_runner.py` 改为合并写入并补齐 `mcp__reverse_lab_tools__*`
+- `chore`：`.gitignore` 忽略本机 `.vscode/`；`check_doc_counts.py` 管道输出强制 UTF-8，消除中文/破折号乱码
+- `test`：新增 `tests/test_p2_audit_fixes.py`
+
+### Added — P1 中文 KB 路由、kb_read_file 分页与初筛修正
+
+- `feat(kb)`：`kb_router` CLI 与 MCP 双端支持中文信号 —— 单字 CJK 可查询、CJK 反向包含匹配、≥3 字复合词二元切分回退；`--board` 支持别名（web/ctf→ctf-website、android/apk→apk-reverse、pe→pe-reverse 等）
+- `feat(kb)`：新增 `scripts/misc/sync_kb_index_signals.py`，从技术文档 frontmatter 与内置中文别名同步 `kb-index.json` 的 `signals`（`--check` 已纳入 prepush 与 release-check，管道输出强制 UTF-8），四个板块索引补齐中文信号与新增条目
+- `feat(mcp)`：`kb_read_file` 支持 `offset` / `max_chars`（上限 64K）分段续读，返回 `size/lines/next_offset`，截断时自动附带文末「MCP 工具映射」小节
+- `fix(triage)`：`triage_target.py` PE 解析改 `fast_load` 并只解析导入目录、结束 `close()`；`PK` 签名文件先按 `AndroidManifest.xml`/`.dex` 判 APK，普通 ZIP 归 `general`；容器目录 `isPrimary` 改按路径比较
+- `fix(release)`：`public_release_check` 跳过 `_incoming` / `_archive` / `_templates` 等结构性骨架目录名
+- `test`：新增 `tests/test_p1_audit_fixes.py`
+
+### Fixed & Added — P0 数据安全、Shell 注入与门禁盲区
+
+- `fix(mcp)`：`runner` 的 Windows Job Object 全部 API 显式声明 `argtypes/restype`，修复 64 位 HANDLE 经默认 int32 截断后 Assign/Terminate/Close 失效；子进程输出按 UTF-8 → 本地代码页 → replace 三级回退解码；异常路径统一 kill 回收
+- `fix(mcp)`：`paths` 新增 `anchor_path`（相对路径统一锚定 `REVERSE_ROOT`，不再随启动目录漂移）与 `is_junction_path`；`workspace_crud` / `mutations` 拒绝直接覆盖/删除 junction·symlink 挂载点，copy/move 拒绝自身复制与目录落入自身子树，删除分支补齐文件/目录类型互换处理
+- `fix(mcp)`：`input_guard` 参数别名提示改判 `right in missing`（原 `wrong in missing` 永不命中）；`workflow` battleplan manifest 限定 `reports/`；`registry.profile_summary` 合并 AST 扫描与静态名表
+- `fix(android)`：`android_mumu` 的 `su -c` / `su 0 sh -c` / `su root -c` 统一 POSIX 单引号转义（`'` → `'\''`，覆盖 `$`/反引号）；包名与私有目录子路径增加白名单与 `..`/控制字符校验；Frida 模板占位符按 JSON 转义，`readUtf8String`/`readUtf16String` 与导出查找兼容新旧 Frida API；`GetProcAddress` 序数参数单独记录
+- `fix(crypto)`：`unpack_intake` 侧文件查找扩展到 Frida 运行输出目录（限 `exports/`），crypto 证据优先读完整侧文件而非截断预览；回放脚本字段清洗换行与三引号
+- `fix(web_ctf)`：`ctf_autopilot_round` 移除硬编码 `--budget-seconds 1`（此前每轮被强制 1 秒预算）；manifest 根放宽到 `REVERSELAB_DATA_ROOT`；`kb_read_file` 越界抛结构化 `ToolError`
+- `fix(scripts)`：`public_release_check` 私有 case 名同时扫描文件路径（此前只查正文），git 输出加 `core.quotePath=false` 修复中文文件名漏检，JSON/YAML 凭据正则覆盖引号包裹值并排除占位符；`inspect_electron` 按 `8+payload_size` 校验 ASAR 头并收紧 Electron 判定；`check_doc_counts` 新增 README / 板块 README 计数口径校验
+- `test`：新增 `tests/test_p0_audit_fixes.py`（289 行）
+
 ### Added — Desktop P1 移植：AI 规划、原生执行与流水线诊断
 
 - `feat(desktop)`：按本地 LangGraph + MCP 架构移植上游 P1 能力（`4db1515` / `ea9eaba` / `5378991`）：
@@ -25,7 +66,7 @@ All notable changes to the open-reverseLab project will be documented in this fi
 
 ### Added & Fixed — MCP 加固、Profile 切分与 Desktop Harness 升级
 
-- `feat(mcp)`：新增 `--list-profiles` 与 `scripts/misc/switch_mcp_profile.py`，支持按任务面切换 `core`（35）/ `ctf`（44）/ `android`（66）/ `pe`（75）/ `all`（115）工具集，最高裁剪 69.6% 上下文开销
+- `feat(mcp)`：新增 `--list-profiles` 与 `scripts/misc/switch_mcp_profile.py`，支持按任务面切换 `core`（30）/ `ctf`（39）/ `pe`（74）/ `android`（90）/ `general`（58）/ `all`（115）工具集，最高裁剪 73.9% 上下文开销（数字随 P2 Profile 重组刷新）
 - `fix(mcp)`：集中修复 15 项路径边界、并发与工具链执行隐患（配套 `tests/test_bugfix_regressions.py` 19 项回归单测）：
   - `paths.is_relative_to` 与 `sample_crud` 兼容 NTFS Junction（`REVERSELAB_DATA_ROOT`）及非 Windows 空配置，消除外部数据目录越界误判
   - `workspace_crud` 拒绝删除 `ARTIFACT_ROOTS` 根自身并保护核心脚本目录免受写/删覆盖

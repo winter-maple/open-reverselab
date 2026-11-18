@@ -207,6 +207,9 @@ site/public/llms-full.txt
 .open-reverselab/
 .reverselab-local/
 
+# 本机编辑器配置（跨机器不共享）
+.vscode/
+
 # Nested standalone project (has its own git repo; not part of open-reverseLab)
 open-city-ai/
 
