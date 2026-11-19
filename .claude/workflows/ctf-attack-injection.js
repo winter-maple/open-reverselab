@@ -15,6 +15,7 @@ const manifest = typeof args === 'object' && args?.manifest ? args.manifest : ''
 if (!caseName || !manifest) throw new Error('ctf-attack-injection requires args.caseName and args.manifest')
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
+const focus = typeof args === 'object' && args?.focus ? args.focus : []
 
 phase('KB 路由')
 const kb = await agent(
@@ -35,10 +36,14 @@ Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
 
-1. 每个 hypothesis 都要关联 endpoint/parameter、触发依据、测试动作、预期信号和停止条件；先读取传入的历史 focus/dead ends，避免重做相同测试。
+Focus（历史焦点/路由假设/dead ends；先读再测，不要重复已证伪或已覆盖的测试）:
+${JSON.stringify(focus, null, 2)}
+
+0. 内部循环协议：plan → execute payload/request → observe response/evidence → mutate payload/encoding/context → retry。不要只试一次；未设置 innerIterations 时迭代到证据确认、路径证伪或状态变化。
+1. 每个 hypothesis 都要关联 endpoint/parameter、触发依据、测试动作、预期信号和停止条件；先读取上方历史 focus/dead ends，避免重做相同测试。
 2. 参数/表单/API/GraphQL endpoint 枚举。
 3. SQLi/NoSQLi：error/boolean/time 差异；可疑 request 用 ctf_save_request 保存，SQLi 交给 run_sqlmap_request。
-4. SSTI：{{7*7}}, ${7*7}, <%= 7*7 %>，按模板引擎确认上下文。
+4. SSTI：{{7*7}}, \${7*7}, <%= 7*7 %>，按模板引擎确认上下文。
 5. GraphQL：introspection、field suggestion、batch/alias amplification、SQLi via args。
 6. HPP/CRLF：重复参数、数组参数、header splitting、cache poisoning。
 7. Prototype pollution：__proto__/constructor/prototype 到模板/RCE 或权限绕过。

@@ -88,7 +88,7 @@ python scripts/ctf-website/ctf_intake.py "${caseName}" --url "${target}" --root 
 
 该命令确保 manifest 固定为 \`${manifest}\`。如果旧 case 已存在且路径不同，以现有 manifest 为准，并在本轮报告中说明。
 
-如果 manifest 已存在，先读取它的 \`loop_status\`、\`autopilot.last_round_id\`、\`next_actions\`、\`evidence\`、\`dead_ends\`，不要从头开始。
+如果 manifest 已存在，先读取它的 \`loop_status\`、\`autopilot.last_round_id\`、\`next_actions\`、\`next_round_focus\`、\`evidence\`、\`dead_ends\`，不要从头开始。
 
 ## 输出
 
@@ -101,6 +101,7 @@ python scripts/ctf-website/ctf_intake.py "${caseName}" --url "${target}" --root 
   "loop_status": "<CONTINUE|DONE|EXHAUSTED 如果已有>",
   "last_round_id": "<如果有>",
   "known_next_actions": [],
+  "known_next_round_focus": [],
   "known_dead_ends": []
 }`,
   { label: 'checkpoint', phase: '阶段一：读取 checkpoint' },
@@ -180,24 +181,37 @@ python scripts/ctf-website/ctf_autopilot.py "${effectiveManifest}" --max-actions
 
 phase('阶段三：Agent 攻击网推进')
 
-const attackRound = await workflow('ctf-attack-router', {
-  target,
-  caseName,
-  manifest: effectiveManifest,
-  signals: [autopilot],
-  focus: [checkpoint, autopilot],
-  maxWorkflows,
-  innerIterations,
-  workerIds,
-  caseRoot,
-  reportRoot,
-  testOrigin,
-  redirectProbeHost,
-  ssrfProbeTargets,
-  credentialPairs,
-  forwardedIp,
-  execute,
-})
+let attackRound
+try {
+  attackRound = await workflow('ctf-attack-router', {
+    target,
+    caseName,
+    manifest: effectiveManifest,
+    signals: [autopilot],
+    focus: [checkpoint, autopilot],
+    maxWorkflows,
+    innerIterations,
+    workerIds,
+    caseRoot,
+    reportRoot,
+    testOrigin,
+    redirectProbeHost,
+    ssrfProbeTargets,
+    credentialPairs,
+    forwardedIp,
+    execute,
+  })
+} catch (error) {
+  // 路由失败只降级本轮，不终止无人值守循环；错误由阶段四写入 manifest 并返回 CONTINUE。
+  attackRound = {
+    target,
+    caseName,
+    manifest: effectiveManifest,
+    error: String((error && error.message) || error),
+    routes: [],
+    workerResults: [],
+  }
+}
 
 phase('阶段四：写回与停止判断')
 
@@ -213,24 +227,25 @@ Autopilot:
 ${autopilot}
 
 Attack round:
-${attackRound}
+${JSON.stringify(attackRound, null, 2)}
 
 ## 写回要求
 
 1. 读取实际 \`ai_manifest.json\`。
 2. 合并前规范化并去重 evidence、dead_ends 和 next_round_focus；同一 claim/endpoint/parameter 的既有记录若无新证据，不重复添加或重复安排。
 3. 新发现必须记录稳定 finding_id（由 target、类别、endpoint、parameter、claim 规范化生成），以及 evidence_status（hypothesis/observed/reproduced/confirmed/rejected）、confidence、evidence_refs、reproduction 和 limitations。明确区分直接观察与推断。
-4. 每个 next_round_focus 必须包含 trigger、预期证据、优先级和停止条件；已有 dead_end 只有在输入或上下文发生变化时才能重开，并记录 reopen_reason。
+4. 每个 next_round_focus 必须包含 trigger、预期证据、优先级和停止条件；合并时移除本轮已被覆盖或证伪的旧 focus 条目；已有 dead_end 只有在输入或上下文发生变化时才能重开，并记录 reopen_reason。
 5. 在 case 或 reports 目录写一份本轮摘要，例如 \`${reportRoot}/<case>/loop-round-<timestamp>.md\`。
 6. 写回后运行程序化状态判定：
    \`\`\`bash
    python scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write || python3 scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write
    \`\`\`
-5. 输出状态：
+7. 如果 Attack round 含 \`error\` 字段（路由计划无效或全部 worker 失败），把错误写入 manifest 的 errors[]（不存在则创建）和本轮报告；路由失败不得静默丢弃，也不得据此返回 DONE 或 EXHAUSTED（除非已有证据证明目标不可达）。
+8. 输出状态：
    - DONE：已拿到 flag / 已生成完整复现报告。
    - EXHAUSTED：全路径耗尽、目标长期不可达或关键依赖缺失且无替代路径。
    - CONTINUE：仍有 next_round_focus 或 pending hypotheses。
-6. stopOnExhausted 当前为 ${stopOnExhausted}；如果 false，即使路径暂时耗尽也生成新的 recon/fingerprint/route-discovery 焦点并返回 CONTINUE。
+9. stopOnExhausted 当前为 ${stopOnExhausted}；如果 false，即使路径暂时耗尽也生成新的 recon/fingerprint/route-discovery 焦点并返回 CONTINUE。
 
 ## 最终输出格式
 

@@ -405,6 +405,55 @@ def select_actions(plan_result: dict[str, Any], max_actions: int) -> list[dict[s
     return actions[:max_actions]
 
 
+def _focus_key(entry: Any) -> str:
+    if isinstance(entry, str):
+        return entry.strip().lower()
+    if not isinstance(entry, dict):
+        return ""
+    for key in ("action", "claim", "trigger", "worker"):
+        value = str(entry.get(key) or "").strip()
+        if value:
+            return value.lower()
+    return ""
+
+
+_STRUCTURED_FOCUS_KEYS = (
+    "trigger",
+    "expected_evidence",
+    "stop_condition",
+    "claim",
+    "hypothesis",
+    "reproduction",
+)
+
+
+def _is_structured_focus(entry: Any) -> bool:
+    return isinstance(entry, dict) and any(
+        str(entry.get(key) or "").strip() for key in _STRUCTURED_FOCUS_KEYS
+    )
+
+
+def merge_focus(existing: list[Any], incoming: list[Any]) -> list[Any]:
+    """保留 agent 写入的结构化 focus，planner 条目每轮重建、不跨轮累积。
+
+    ctf-24h-round 阶段四会写入带 trigger/expected_evidence/stop_condition 的
+    结构化条目，这些条目 planner 无法重新生成，必须跨轮保留；而
+    {action, priority, reason} 形状的 planner 条目每轮由 planner 重新推导，
+    合并进来会让陈旧的 focus 永远非空，导致 loop 永不收敛到 EXHAUSTED。
+    """
+    kept = [entry for entry in existing if _is_structured_focus(entry)]
+    merged: list[Any] = []
+    seen: set[str] = set()
+    for entry in kept + list(incoming):
+        key = _focus_key(entry)
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        merged.append(entry)
+    return merged
+
+
 def update_autopilot_state(
     manifest: dict[str, Any],
     *,
@@ -428,7 +477,7 @@ def update_autopilot_state(
         for item in round_record.get("actions", [])
         if item.get("action")
     ]
-    manifest["next_round_focus"] = [
+    planner_focus = [
         {
             "action": item.get("action", ""),
             "priority": item.get("priority", ""),
@@ -437,6 +486,7 @@ def update_autopilot_state(
         for item in round_record.get("actions", [])
         if (item.get("execution") or {}).get("status") in {"agent_required", "planned", "error"}
     ]
+    manifest["next_round_focus"] = merge_focus(manifest.get("next_round_focus") or [], planner_focus)
     manifest["loop_status"] = ctf_loop_status.evaluate_manifest(manifest)
 
 

@@ -113,22 +113,29 @@ if (!parsedRoutePlan) {
   throw new Error('ctf-attack-router received an invalid route plan; refusing to substitute an unrelated default route')
 }
 
+const priorityRank = entry => {
+  const value = Number(entry.priority)
+  return Number.isFinite(value) && value > 0 ? value : Number.POSITIVE_INFINITY
+}
 const routeEntries = parsedRoutePlan.routes
   .map((entry, index) => typeof entry === 'string'
-    ? { worker: entry, priority: index + 1, trigger: '', hypothesis: '', expected_evidence: '', reason: '' }
+    ? { worker: String(entry).trim().toLowerCase(), priority: index + 1, trigger: '', hypothesis: '', expected_evidence: '', reason: '' }
     : entry && typeof entry === 'object'
       ? { ...entry, worker: String(entry.worker || '').trim().toLowerCase() }
       : null)
-  .filter(Boolean)
+  .filter(entry => entry && entry.worker)
+  .sort((a, b) => priorityRank(a) - priorityRank(b))
 const selected = [...new Set(routeEntries.map(entry => entry.worker))]
 const filtered = selected.filter(route => allowedWorkerIds.includes(route))
 const unknownWorkers = selected.filter(route => !allowedWorkerIds.includes(route))
-if (filtered.length === 0) {
+if (filtered.length === 0 && selected.length > 0) {
   throw new Error(`ctf-attack-router selected no allowed workers (unknown: ${unknownWorkers.join(', ') || 'none'})`)
 }
 const routeCandidates = filtered
 const routes = maxWorkflows > 0 ? routeCandidates.slice(0, maxWorkflows) : routeCandidates
-const routeDetails = routeEntries.filter(entry => routes.includes(entry.worker))
+const routeDetails = routes
+  .map(route => routeEntries.find(entry => entry.worker === route))
+  .filter(Boolean)
 const workers = routes.map(route => () => workflow(`ctf-attack-${route}`, {
   target,
   caseName,
@@ -145,7 +152,7 @@ const workers = routes.map(route => () => workflow(`ctf-attack-${route}`, {
   execute,
 }))
 
-const workerResults = await parallel(workers)
+const workerResults = workers.length ? await parallel(workers) : []
 
 phase('路由汇总')
 
@@ -164,10 +171,11 @@ ${JSON.stringify(workerResults, null, 2)}
 ## 写回要求
 
 1. 读取 ${manifest}。
-2. 将每个 worker 的 confirmed evidence 合并到 \`evidence[]\`。
-3. 将失败但有价值的路径合并到 \`dead_ends[]\`。
-4. 将下一轮建议合并到 \`next_round_focus[]\`。
-5. 写 \`${reportRoot}/${caseName}/attack-router-round-<timestamp>.md\`。
+2. 将每个 worker 的 evidence 合并到 \`evidence[]\`；worker 的 findings 条目连同 evidence_status/confidence/source/reproduction/limitations 一并写入，observed/reproduced 级发现不得因不是 confirmed 而丢弃。
+3. 将失败但有价值的路径合并到 \`dead_ends[]\`，保留 reopen_reason 字段。
+4. 将下一轮建议合并到 \`next_round_focus[]\`，每条保留 trigger/expected_evidence/priority/stop_condition。
+5. 如果本轮未执行任何 worker（routes 为空），把 Route plan 的 deferred 条目转成 next_round_focus，并返回 CONTINUE。
+6. 写 \`${reportRoot}/${caseName}/attack-router-round-<timestamp>.md\`。
 
 ## 输出 JSON
 
