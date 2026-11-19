@@ -148,7 +148,7 @@ def test_setup_unattended_ctf_runner_merges_claude_settings(tmp_path):
     existing = {
         "enabledMcpjsonServers": ["custom_server"],
         "permissions": {
-            "allow": ["CustomTool(*)"],
+            "allow": ["CustomTool(*)", "Read(*)", "MultiEdit(*)", "WebSearch(*)"],
             "deny": ["Bash(format *:*)"],
         },
         "customKey": True,
@@ -165,6 +165,11 @@ def test_setup_unattended_ctf_runner_merges_claude_settings(tmp_path):
     assert "CustomTool(*)" in merged["permissions"]["allow"]
     assert "mcp__reverse_lab_tools__*" in merged["permissions"]["allow"]
     assert "Bash(format *:*)" in merged["permissions"]["deny"]
+    # Legacy script-generated rules are pruned; bare-name replacements present.
+    for legacy in ("Read(*)", "MultiEdit(*)", "WebSearch(*)"):
+        assert legacy not in merged["permissions"]["allow"]
+    for rule in ("Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch"):
+        assert rule in merged["permissions"]["allow"]
 
 
 def test_ctf_ai_next_uses_from_dir_and_autopilot_loop_converges_to_exhausted(tmp_path):
@@ -334,15 +339,17 @@ for (const file of fs.readdirSync(dir).filter(f => f.startsWith('ctf-') && f.end
   new vm.Script(`(async () => {\n${src}\n})`, { filename: file });
 }
 
-// Verify parseRouteIds ignores worker names mentioned only in "reason"
+// Verify parseRoutePlan preserves route metadata and ignores worker names only mentioned in other fields.
 const routerSrc = fs.readFileSync(path.join(dir, 'ctf-attack-router.js'), 'utf8');
-const fnMatch = /function parseRouteIds\([\s\S]*?\n\}/.exec(routerSrc);
-if (!fnMatch) throw new Error('parseRouteIds missing');
-const parseRouteIds = vm.runInNewContext(`(${fnMatch[0]})`);
-const routes = parseRouteIds('```json\n{"routes":["recon"],"reason":"skipping cve_cloud_dos and injection"}\n```');
-if (JSON.stringify(routes) !== '["recon"]') {
-  throw new Error('Unexpected routes: ' + JSON.stringify(routes));
+const fnMatch = /function parseRoutePlan\([\s\S]*?\n\}/.exec(routerSrc);
+if (!fnMatch) throw new Error('parseRoutePlan missing');
+const parseRoutePlan = vm.runInNewContext(`(${fnMatch[0]})`);
+const plan = parseRoutePlan('```json\n{"routes":[{"worker":"recon","trigger":"observed endpoint","priority":1}],"deferred":[{"worker":"cve_cloud_dos","reason":"no version evidence"}],"reason":"skipping injection"}\n```');
+if (!plan || plan.routes.length !== 1 || plan.routes[0].worker !== 'recon' || plan.routes[0].trigger !== 'observed endpoint') {
+  throw new Error('Unexpected parsed route plan: ' + JSON.stringify(plan));
 }
+const invalid = parseRoutePlan('not json');
+if (invalid !== null) throw new Error('Invalid route plan should return null');
 """
     proc = subprocess.run(
         ["node", "-e", node_check, str(workflow_dir)],

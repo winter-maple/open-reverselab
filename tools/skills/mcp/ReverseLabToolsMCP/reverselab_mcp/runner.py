@@ -100,9 +100,11 @@ else:
         pass
 
 
-def _decode_pipe(raw: bytes | None) -> str:
+def _decode_pipe(raw: bytes | str | None) -> str:
     if not raw:
         return ""
+    if isinstance(raw, str):
+        return raw.strip()
     try:
         return raw.decode("utf-8").strip()
     except UnicodeDecodeError:

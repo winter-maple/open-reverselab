@@ -62,56 +62,79 @@ ${JSON.stringify(focus, null, 2)}
 
 ${allowedWorkerIds.map(id => `- ${id}`).join('\n')}
 
-## 规则
+## 路由输出契约
 
-1. 先读 \`kb/ctf-website/techniques/attack-network.md\`。
-2. 为每个信号运行 \`python scripts/ctf-website/kb_router.py "<signal>" || python3 scripts/ctf-website/kb_router.py "<signal>"\`（Windows 用 python，Linux/macOS 用 python3）。退出码 1=无命中，2=信号无效，3=索引不可用。
-3. 本轮 worker 数量参数：${maxWorkflows || 'all allowed workers'}；优先能通向 Credential/DB/Admin/RCE/Flag 的路径。
-4. 输出 JSON，routes 数组只使用允许的 worker id：
+对每条路线都说明：触发信号/证据、选择的 worker、预计能验证的假设、预期证据类型，以及不选择相近 worker 的理由。将历史 dead ends 视为已知负面证据；只有新输入、新端点或新上下文能改变结论时才重开。优先覆盖高价值且证据充分的路线，同时为尚未覆盖的主要攻击面说明 deferred_reason。
+
+输出 JSON，严格遵循以下结构：
 
 {
-  "routes": ["recon", "injection"],
-  "reason": "why these workers",
+  "routes": [
+    {
+      "worker": "recon",
+      "trigger": "具体信号或证据引用",
+      "hypothesis": "待验证假设",
+      "expected_evidence": "成功时应观察到什么",
+      "priority": 1,
+      "reason": "为什么本轮值得执行"
+    }
+  ],
+  "deferred": [
+    { "worker": "auth", "reason": "本轮暂缓原因" }
+  ],
   "kb_signals": ["sqli", "jwt"]
-}`,
+}
+
+仅使用允许列表中的 worker id；routes 按 priority 从高到低排列；不要仅因 worker 可用就选择它。每条 route 的 trigger 必须能追溯到输入中的信号或历史证据。`,
   { label: 'attack-router', phase: '攻击信号路由' },
 )
 
 phase('并行攻击 worker')
 
-function parseRouteIds(rawPlan) {
-  if (rawPlan && typeof rawPlan === 'object' && Array.isArray(rawPlan.routes)) {
-    return rawPlan.routes.map(x => String(x).trim().toLowerCase())
-  }
+function parseRoutePlan(rawPlan) {
+  if (rawPlan && typeof rawPlan === 'object') return rawPlan
   const text = String(rawPlan || '').trim()
   const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
-  const candidates = [stripped]
   const braceMatch = /\{[\s\S]*\}/.exec(text)
-  if (braceMatch) candidates.push(braceMatch[0])
-  for (const candidate of candidates) {
+  for (const candidate of [stripped, braceMatch?.[0] || '']) {
+    if (!candidate) continue
     try {
       const parsed = JSON.parse(candidate)
-      if (Array.isArray(parsed?.routes)) {
-        return parsed.routes.map(x => String(x).trim().toLowerCase())
-      }
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.routes)) return parsed
     } catch {
-      // ignore non-JSON candidates
+      // Try the next exact JSON candidate.
     }
   }
-  return []
+  return null
 }
 
-const selected = [...new Set(parseRouteIds(routePlan))]
+const parsedRoutePlan = parseRoutePlan(routePlan)
+if (!parsedRoutePlan) {
+  throw new Error('ctf-attack-router received an invalid route plan; refusing to substitute an unrelated default route')
+}
+
+const routeEntries = parsedRoutePlan.routes
+  .map((entry, index) => typeof entry === 'string'
+    ? { worker: entry, priority: index + 1, trigger: '', hypothesis: '', expected_evidence: '', reason: '' }
+    : entry && typeof entry === 'object'
+      ? { ...entry, worker: String(entry.worker || '').trim().toLowerCase() }
+      : null)
+  .filter(Boolean)
+const selected = [...new Set(routeEntries.map(entry => entry.worker))]
 const filtered = selected.filter(route => allowedWorkerIds.includes(route))
-const fallback = allowedWorkerIds.filter(route => ['recon', 'injection'].includes(route))
-const routeCandidates = filtered.length ? filtered : fallback.length ? fallback : allowedWorkerIds
+const unknownWorkers = selected.filter(route => !allowedWorkerIds.includes(route))
+if (filtered.length === 0) {
+  throw new Error(`ctf-attack-router selected no allowed workers (unknown: ${unknownWorkers.join(', ') || 'none'})`)
+}
+const routeCandidates = filtered
 const routes = maxWorkflows > 0 ? routeCandidates.slice(0, maxWorkflows) : routeCandidates
+const routeDetails = routeEntries.filter(entry => routes.includes(entry.worker))
 const workers = routes.map(route => () => workflow(`ctf-attack-${route}`, {
   target,
   caseName,
   manifest,
   signals,
-  focus,
+  focus: [...focus, { route: routeDetails.find(entry => entry.worker === route) }],
   reportRoot,
   testOrigin,
   redirectProbeHost,
@@ -130,7 +153,10 @@ const summary = await agent(
   `汇总本轮攻击 worker 输出并写回 manifest。
 
 ## Route plan
-${routePlan}
+${JSON.stringify(parsedRoutePlan, null, 2)}
+
+## Executed routes
+${JSON.stringify(routeDetails, null, 2)}
 
 ## Worker results
 ${JSON.stringify(workerResults, null, 2)}
