@@ -34,25 +34,43 @@ args = [
 ]
 """.lstrip()
 
+# Claude Code >= 2.1.328 changed "Tool(*)" semantics: bare tool names allow
+# every path, while "Tool(*)" is limited to the working directory (Read/Glob/
+# Grep already run without asking there, so "Read(*)" and friends are no-ops
+# and trigger startup warnings).  Bare names keep unattended runs prompt-free,
+# including paths outside the repo (e.g. ~/.open-reverselab/env/env.md).
 CLAUDE_SETTINGS = {
     "permissions": {
         "allow": [
             "Bash(*)",
-            "Read(*)",
-            "Write(*)",
-            "Edit(*)",
-            "MultiEdit(*)",
-            "Glob(*)",
-            "Grep(*)",
-            "LS(*)",
-            "WebFetch(*)",
-            "WebSearch(*)",
+            "Read",
+            "Write",
+            "Edit",
+            "Glob",
+            "Grep",
+            "WebFetch",
+            "WebSearch",
             "mcp__reverse_lab_tools__*",
         ],
         "deny": [],
     },
     "enableAllProjectMcpServers": True,
     "enabledMcpjsonServers": ["reverse_lab_tools"],
+}
+
+# Rules emitted by older versions of this script (MultiEdit/LS tools no longer
+# exist).  Pruned on merge so rerunning --overwrite also clears the startup
+# warnings on machines that still carry them.
+LEGACY_ALLOW_RULES = {
+    "Read(*)",
+    "Write(*)",
+    "Edit(*)",
+    "MultiEdit(*)",
+    "Glob(*)",
+    "Grep(*)",
+    "LS(*)",
+    "WebFetch(*)",
+    "WebSearch(*)",
 }
 
 
@@ -80,7 +98,7 @@ def merge_claude_settings(path: Path, defaults: dict, overwrite: bool) -> str:
     if not isinstance(perms, dict):
         perms = {}
         current["permissions"] = perms
-    allow = list(perms.get("allow") or [])
+    allow = [rule for rule in (perms.get("allow") or []) if rule not in LEGACY_ALLOW_RULES]
     for rule in defaults["permissions"]["allow"]:
         if rule not in allow:
             allow.append(rule)
