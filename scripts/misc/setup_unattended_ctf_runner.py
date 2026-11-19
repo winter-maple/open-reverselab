@@ -98,7 +98,11 @@ def merge_claude_settings(path: Path, defaults: dict, overwrite: bool) -> str:
     if not isinstance(perms, dict):
         perms = {}
         current["permissions"] = perms
-    allow = [rule for rule in (perms.get("allow") or []) if rule not in LEGACY_ALLOW_RULES]
+    allow = [
+        rule
+        for rule in (perms.get("allow") or [])
+        if not (isinstance(rule, str) and rule in LEGACY_ALLOW_RULES)
+    ]
     for rule in defaults["permissions"]["allow"]:
         if rule not in allow:
             allow.append(rule)

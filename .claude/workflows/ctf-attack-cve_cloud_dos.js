@@ -15,6 +15,7 @@ const manifest = typeof args === 'object' && args?.manifest ? args.manifest : ''
 if (!caseName || !manifest) throw new Error('ctf-attack-cve_cloud_dos requires args.caseName and args.manifest')
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
+const focus = typeof args === 'object' && args?.focus ? args.focus : []
 
 phase('KB 路由')
 const kb = await agent(
@@ -34,6 +35,9 @@ Manifest: ${manifest}
 Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
+
+Focus（历史焦点/路由假设/dead ends；先读再测，不要重复已证伪或已覆盖的测试）:
+${JSON.stringify(focus, null, 2)}
 
 任务：
 0. 内部循环协议：plan → execute fingerprint/CVE/cloud/DoS/database probe → observe version/status/timing/config evidence → mutate CVE candidate/path/payload → retry。不要只试一次；未设置 innerIterations 时迭代到证据确认、路径证伪或状态变化。
