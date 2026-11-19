@@ -35,17 +35,17 @@ Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
 
-任务：
-0. 内部循环协议：plan → execute payload/request → observe response/evidence → mutate payload/encoding/context → retry。不要只试一次；未设置 innerIterations 时迭代到证据确认、路径证伪或状态变化。
-1. 参数/表单/API/GraphQL endpoint 枚举。
-2. SQLi/NoSQLi：error/boolean/time 差异；可疑 request 用 ctf_save_request 保存，SQLi 交给 run_sqlmap_request。
-3. SSTI：{{7*7}}, ${7*7}, <%= 7*7 %>，按模板引擎确认上下文。
-4. GraphQL：introspection、field suggestion、batch/alias amplification、SQLi via args。
-5. HPP/CRLF：重复参数、数组参数、header splitting、cache poisoning。
-6. Prototype pollution：__proto__/constructor/prototype 到模板/RCE 或权限绕过。
-7. gRPC/protobuf：反射、proto 泄露、字段 fuzz。
+1. 每个 hypothesis 都要关联 endpoint/parameter、触发依据、测试动作、预期信号和停止条件；先读取传入的历史 focus/dead ends，避免重做相同测试。
+2. 参数/表单/API/GraphQL endpoint 枚举。
+3. SQLi/NoSQLi：error/boolean/time 差异；可疑 request 用 ctf_save_request 保存，SQLi 交给 run_sqlmap_request。
+4. SSTI：{{7*7}}, ${7*7}, <%= 7*7 %>，按模板引擎确认上下文。
+5. GraphQL：introspection、field suggestion、batch/alias amplification、SQLi via args。
+6. HPP/CRLF：重复参数、数组参数、header splitting、cache poisoning。
+7. Prototype pollution：__proto__/constructor/prototype 到模板/RCE 或权限绕过。
+8. gRPC/protobuf：反射、proto 泄露、字段 fuzz。
+9. 对每项结果标注 evidence_status（hypothesis/observed/reproduced/confirmed/rejected）、confidence、证据来源和复现步骤。区分直接观察与推断，不把单次异常响应作为 confirmed。
 
-输出 JSON: confirmed/probable/false_positive, saved_requests, evidence_added, dead_ends_added, next_round_focus。`,
+输出 JSON: {"findings":[{"claim":"...","evidence_status":"...","confidence":"high|medium|low","source":"...","reproduction":"...","limitations":"..."}],"confirmed":[],"probable":[],"false_positive":[],"saved_requests":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[]}. 每条 next_round_focus 必须包含 trigger、预期证据和停止条件。`,
   { label: 'injection-run', phase: '注入面验证' },
 )
 
