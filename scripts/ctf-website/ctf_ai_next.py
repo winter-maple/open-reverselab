@@ -61,6 +61,8 @@ def _completed_history(manifest: dict) -> tuple[set[str], set[str], bool]:
                     completed_commands.add(cmd_text)
     for dead in manifest.get("dead_ends") or []:
         if isinstance(dead, dict):
+            if dead.get("reopen_reason"):
+                continue
             action_name = str(dead.get("action") or "").strip()
             cmd_text = str(dead.get("command") or "").strip()
             if action_name:
