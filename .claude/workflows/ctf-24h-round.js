@@ -218,9 +218,11 @@ ${attackRound}
 ## 写回要求
 
 1. 读取实际 \`ai_manifest.json\`。
-2. 如果 attack round 有 \`evidence_added\` / \`dead_ends_added\` / \`next_round_focus\`，合并到 manifest。
-3. 在 case 或 reports 目录写一份本轮摘要，例如 \`${reportRoot}/<case>/loop-round-<timestamp>.md\`。
-4. 写回后运行程序化状态判定：
+2. 合并前规范化并去重 evidence、dead_ends 和 next_round_focus；同一 claim/endpoint/parameter 的既有记录若无新证据，不重复添加或重复安排。
+3. 新发现必须记录稳定 finding_id（由 target、类别、endpoint、parameter、claim 规范化生成），以及 evidence_status（hypothesis/observed/reproduced/confirmed/rejected）、confidence、evidence_refs、reproduction 和 limitations。明确区分直接观察与推断。
+4. 每个 next_round_focus 必须包含 trigger、预期证据、优先级和停止条件；已有 dead_end 只有在输入或上下文发生变化时才能重开，并记录 reopen_reason。
+5. 在 case 或 reports 目录写一份本轮摘要，例如 \`${reportRoot}/<case>/loop-round-<timestamp>.md\`。
+6. 写回后运行程序化状态判定：
    \`\`\`bash
    python scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write || python3 scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write
    \`\`\`
