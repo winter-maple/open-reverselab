@@ -17,6 +17,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Resolve active tool roots: Android SDK / MSYS2 may live outside the default %LOCALAPPDATA%\Android\Sdk and C:\msys64.
+$androidSdkRoot = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT }
+    elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME }
+    else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
+$msysRoot = @('D:\msys64', 'E:\dev-tools\msys64', 'C:\msys64') |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_ 'ucrt64\bin') } |
+    Select-Object -First 1
+if (-not $msysRoot) { $msysRoot = 'C:\msys64' }
+
 $tools = @(
     [pscustomobject]@{
         Id = 'static.ghidra'
@@ -710,6 +719,13 @@ $tools = @(
         Commands = @('tshark')
     }
 )
+
+# Normalize legacy candidate roots to the active machine layout.
+foreach ($tool in $tools) {
+    $tool.Candidates = @($tool.Candidates | ForEach-Object {
+        $_.Replace('C:\msys64', $msysRoot).Replace("$env:LOCALAPPDATA\Android\Sdk", $androidSdkRoot)
+    })
+}
 
 function Get-FileVersion {
     param([string]$Path)
