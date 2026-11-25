@@ -35,43 +35,10 @@ from .config import REVERSE_ROOT, SERVER_NAME
 from .effects import annotations_for
 from .errors import error_response
 from .input_guard import make_structured_error_tool_manager
+from .profiles import is_tool_in_profile
 from .utils import clip_response
 
 LOCAL_PROFILE_FILE = REVERSE_ROOT / ".reverselab-local" / "mcp-profile"
-
-_ANDROID_PREFIXES = ("android_", "parse_android_")
-_WEB_CTF_PREFIXES = ("ctf_", "run_ctf", "run_sqlmap", "http_probe", "burp_")
-_SHARED_BINARY_CRYPTO_PREFIXES = (
-    "ghidra_",
-    "rizin_",
-    "die_",
-    "search_pattern",
-    "patch_bytes",
-    "patch_pattern",
-    "copy_sample_to_patches",
-    "generate_patch_report",
-    "extract_frida",
-    "postprocess_frida",
-    "solve_crypto",
-    "carve_payloads",
-    "make_crypto",
-    "inspect_go_binary",
-    "analyze_electron_app",
-)
-_PE_ONLY_PREFIXES = (
-    "triage_",
-    "patch_pe",
-    "pe_",
-    "make_x64dbg",
-    "make_procmon",
-    "make_pe",
-    "procmon_",
-    "make_yara",
-    "make_sigma",
-    "sample_",
-    "extract_iocs",
-    "refine_ioc",
-)
 
 
 def _active_profile() -> str:
@@ -97,43 +64,7 @@ _ACTIVE_PROFILE = _active_profile()
 
 
 def _is_tool_in_profile(tool_name: str, profile: str) -> bool:
-    if profile in {"", "all", "full"}:
-        return True
-
-    is_common = not any(
-        tool_name.startswith(p)
-        for p in (
-            *_ANDROID_PREFIXES,
-            *_WEB_CTF_PREFIXES,
-            *_SHARED_BINARY_CRYPTO_PREFIXES,
-            *_PE_ONLY_PREFIXES,
-        )
-    )
-
-    if profile in {"minimal", "core"}:
-        return is_common
-
-    if profile in {"android", "apk", "apk-reverse"}:
-        return (
-            is_common
-            or any(tool_name.startswith(p) for p in _ANDROID_PREFIXES)
-            or any(tool_name.startswith(p) for p in _SHARED_BINARY_CRYPTO_PREFIXES)
-        )
-
-    if profile in {"pe", "pe-reverse", "windows"}:
-        return (
-            is_common
-            or any(tool_name.startswith(p) for p in _PE_ONLY_PREFIXES)
-            or any(tool_name.startswith(p) for p in _SHARED_BINARY_CRYPTO_PREFIXES)
-        )
-
-    if profile in {"general"}:
-        return is_common or any(tool_name.startswith(p) for p in _SHARED_BINARY_CRYPTO_PREFIXES)
-
-    if profile in {"ctf", "web", "ctf-website"}:
-        return is_common or any(tool_name.startswith(p) for p in _WEB_CTF_PREFIXES)
-
-    return True
+    return is_tool_in_profile(tool_name, profile)
 
 
 def tool_meta(name: str, profile: str | None = None) -> dict[str, Any]:

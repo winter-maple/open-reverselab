@@ -34,65 +34,53 @@ import argparse
 import errno
 import json
 import os
-import re
 import sys
+from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from reverselab_core.boards import (  # noqa: E402
+    BOARD_ALIASES as _CORE_BOARD_ALIASES,
+    DEFAULT_KB_BOARD as DEFAULT_BOARD,
+    kb_board_dirs,
+)
+from reverselab_core.kb_search import (  # noqa: E402, F401
+    MIN_QUERY_LEN,
+    MIN_REVERSE_SUBSTRING_LEN,
+    SCORE_FILE,
+    SCORE_ID,
+    SCORE_SIGNAL,
+    SCORE_TOKEN_FILE,
+    SCORE_TOKEN_ID,
+    SCORE_TOKEN_SIGNAL,
+    _KB_INDEX_CACHE,
+    cjk_subtokens as _cjk_subtokens,
+    has_cjk as _has_cjk,
+    is_valid_query as _is_valid_query,
+    load_index_cached,
+    score_entry as _score_entry,
+    search_entries,
+    signal_matches as _signal_matches,
+)
 
 KB_ROOT = os.path.join(ROOT, "kb")
-# 板块清单必须与以下两处保持一致（有 parity 测试与 test_all_boards_have_loadable_index 守着）：
-#   - tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp/tools/web_ctf.py 的 KB_ROOTS
-#   - scripts/misc/generate_llms_txt.py 的 BOARDS（文档生成器）
-BOARDS = {
-    "ctf-website": os.path.join(KB_ROOT, "ctf-website", "techniques"),
-    "apk-reverse": os.path.join(KB_ROOT, "apk-reverse", "techniques"),
-    "pe-reverse": os.path.join(KB_ROOT, "pe-reverse", "techniques"),
-    "general": os.path.join(KB_ROOT, "general", "techniques"),
-    "windows": os.path.join(KB_ROOT, "windows", "techniques"),
+BOARDS: dict[str, str] = {
+    board: str(path) for board, path in kb_board_dirs(Path(ROOT)).items()
 }
-DEFAULT_BOARD = "ctf-website"
 
 # 向后兼容：旧调用方（tests/test_kb_router.py、GUI）直接引用这两个常量
 TECHNIQUES_DIR = BOARDS[DEFAULT_BOARD]
 KB_INDEX = os.path.join(TECHNIQUES_DIR, "kb-index.json")
 
-# 打分权重与排序规则必须与 MCP 的 _search_kb 一致：那里是同一套规则的
-# 另一份实现（GUI 已改为委托 MCP）。改任何一处都要同步另一处，
-# tests/test_kb_router.py::test_cli_and_mcp_scoring_stay_in_parity 会拦住漂移。
-SCORE_SIGNAL = 10
-SCORE_ID = 5
-SCORE_FILE = 3
-SCORE_TOKEN_SIGNAL = 3
-SCORE_TOKEN_ID = 2
-SCORE_TOKEN_FILE = 1
-# 低于这个长度视为无效信号：否则 query in signal 恒真，"" 会命中全库
-MIN_QUERY_LEN = 2
 TOP_DEFAULT = 10
 TOP_MAX = 50
 
-# 反向包含（query in signal）只在查询足够长时才成立。否则 "rag" 会命中
-# "page cache poisoning" 里的子串，"ai" 会命中 "domain" —— 短查询在这条
-# 方向上等于通配符。正向包含（signal in query）不受影响。
-MIN_REVERSE_SUBSTRING_LEN = 5
-
-_WORD_RE = re.compile(r"[a-z0-9_]+")
-_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
-_QUERY_TOKEN_RE = re.compile(r"[a-z0-9_.\-:\u4e00-\u9fff]+")
-_KB_INDEX_CACHE: dict[str, tuple[int, int, list]] = {}
-
 BOARD_ALIASES: dict[str, str] = {
-    "ctf-website": "ctf-website",
-    "web": "ctf-website",
-    "ctf": "ctf-website",
-    "apk-reverse": "apk-reverse",
-    "android": "apk-reverse",
-    "apk": "apk-reverse",
-    "pe-reverse": "pe-reverse",
-    "pe": "pe-reverse",
-    "general": "general",
-    "windows": "windows",
+    **{board: board for board in BOARDS},
+    **_CORE_BOARD_ALIASES,
 }
 EXIT_OK = 0
 EXIT_NO_MATCH = 1
@@ -175,131 +163,15 @@ def index_path(board: str = DEFAULT_BOARD) -> str:
 def load_index(board: str = DEFAULT_BOARD):
     """读取指定 board 的索引条目（带 mtime/size 缓存）。"""
     path = index_path(board)
-    if not os.path.exists(path):
-        raise IndexUnavailable(f"kb-index.json not found at {path}")
-    try:
-        st = os.stat(path)
-        cached = _KB_INDEX_CACHE.get(path)
-        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-            return cached[2]
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
-        raise IndexUnavailable(f"cannot read {path}: {exc}") from exc
-    entries = data.get("entries", [])
-    if not isinstance(entries, list):
-        raise IndexUnavailable(f"malformed kb-index.json at {path}: 'entries' is not a list")
-    _KB_INDEX_CACHE[path] = (st.st_mtime_ns, st.st_size, entries)
+    entries, err = load_index_cached(Path(path))
+    if err:
+        raise IndexUnavailable(err)
     return entries
 
 
-def _has_cjk(text: str) -> bool:
-    return bool(_CJK_RE.search(text))
-
-
-def _is_valid_query(query_lower: str) -> bool:
-    return len(query_lower) >= MIN_QUERY_LEN or (len(query_lower) == 1 and _has_cjk(query_lower))
-
-
-def _cjk_subtokens(text: str) -> list[str]:
-    out: list[str] = []
-    for run in _CJK_RUN_RE.findall(text):
-        if len(run) >= 4:
-            for i in range(0, len(run) - 1, 2):
-                out.append(run[i : i + 2])
-            if len(run) % 2 == 1:
-                out.append(run[-2:])
-        elif len(run) == 3:
-            out.extend([run[:2], run[1:]])
-    return list(dict.fromkeys(out))
-
-
-def _signal_matches(query_lower: str, sig_lower: str) -> bool:
-    """信号与查询的双向匹配规则。
-
-    正向：signal 出现在 query 里（例如 query="jwt alg:none" 含 signal="alg:none"）。
-    反向：query 出现在 signal 里 —— ASCII 短查询要求落在词边界上（否则 "rag" 会命中
-    "page cache poisoning" 的子串）；中文词天然紧凑（1-4 字已是完整术语，如"壳"/"加密"/"反调试"），
-    包含即视为命中。
-    """
-    if not sig_lower or not query_lower:
-        return False
-    if sig_lower in query_lower:
-        return True
-    if query_lower not in sig_lower:
-        return False
-    if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN or _has_cjk(query_lower):
-        return True
-    # 短查询：要求它是 signal 里的完整词，不是词的一部分
-    return query_lower in _WORD_RE.findall(sig_lower)
-
-
-def _score_entry(query_lower: str, entry: dict) -> int:
-    """按 id / signals / files 打分，多词查询或复合中文词未直接命中整串时回退到分词打分。"""
-    score = 0
-    entry_id = entry.get("id", "")
-    if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
-        score += SCORE_ID
-    for sig in entry.get("signals") or []:
-        if not isinstance(sig, str) or not sig:
-            continue
-        if _signal_matches(query_lower, sig.lower()):
-            score += SCORE_SIGNAL
-    for rel in entry.get("files") or []:
-        if isinstance(rel, str) and rel and query_lower in rel.lower():
-            score += SCORE_FILE
-
-    if score == 0:
-        tokens: list[str] = []
-        if " " in query_lower:
-            tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if _is_valid_query(t)]
-        elif _has_cjk(query_lower) and len(query_lower) >= 3:
-            tokens = _cjk_subtokens(query_lower)
-        if len(tokens) >= 2:
-            for tok in dict.fromkeys(tokens):
-                if isinstance(entry_id, str) and entry_id:
-                    id_low = entry_id.lower()
-                    if tok in _WORD_RE.findall(id_low) or (len(tok) >= MIN_REVERSE_SUBSTRING_LEN and tok in id_low):
-                        score += SCORE_TOKEN_ID
-                if any(
-                    isinstance(sig, str) and sig and _signal_matches(tok, sig.lower())
-                    for sig in (entry.get("signals") or [])
-                ):
-                    score += SCORE_TOKEN_SIGNAL
-                if (len(tok) >= MIN_REVERSE_SUBSTRING_LEN or _has_cjk(tok)) and any(
-                    isinstance(rel, str) and rel and tok in rel.lower()
-                    for rel in (entry.get("files") or [])
-                ):
-                    score += SCORE_TOKEN_FILE
-    return score
-
 def search_scored(query: str, entries, board: str = DEFAULT_BOARD):
-    """返回 [{"score", "priority", "entry", "board"}]，按 (score, priority) 降序。
-
-    priority 现在真正参与排序：旧版把它打印出来却只用 score 排序，导致展示的
-    priority 看起来像排序键，实际是死字段。
-    """
-    if not isinstance(query, str):
-        return []
-    query_lower = query.strip().lower()
-    if not _is_valid_query(query_lower):
-        return []
-    results = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        score = _score_entry(query_lower, entry)
-        if score > 0:
-            results.append(
-                {
-                    "score": score,
-                    "priority": entry.get("priority", 0) or 0,
-                    "entry": entry,
-                    "board": board,
-                }
-            )
-    results.sort(key=lambda r: (-r["score"], -r["priority"]))
-    return results
+    """返回 [{"score", "priority", "entry", "board"}]，按 (score, priority) 降序。"""
+    return search_entries(query, entries, board)
 
 
 def search(query: str, entries, board: str = DEFAULT_BOARD):

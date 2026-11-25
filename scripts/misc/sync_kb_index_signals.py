@@ -10,7 +10,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BOARDS = ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows")
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.boards import KB_BOARDS  # noqa: E402
+
+BOARDS = KB_BOARDS
 
 # Core Chinese domain aliases so `AGENTS.md` canonical Chinese queries hit across boards.
 EXTRA_BOARD_SIGNALS: dict[tuple[str, str], list[str]] = {

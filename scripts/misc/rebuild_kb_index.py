@@ -16,13 +16,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.boards import KB_BOARDS  # noqa: E402
+
 KB_ROOT = ROOT / "kb"
-BOARDS = ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows")
+BOARDS = KB_BOARDS
 
 SKIP_NAMES = {"readme.md", "attack-network.md"}
 

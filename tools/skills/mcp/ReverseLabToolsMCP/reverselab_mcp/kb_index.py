@@ -1,0 +1,41 @@
+"""KB index/search adapter over `reverselab_core` for `reverselab_mcp`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import config as _config  # noqa: F401 - ensures REVERSE_ROOT is on sys.path
+from .errors import ToolError
+
+from reverselab_core.boards import (  # noqa: E402, F401
+    BOARD_ALIASES,
+    kb_board_dirs as build_kb_roots,
+    resolve_kb_board,
+)
+from reverselab_core.kb_search import (  # noqa: E402, F401
+    MIN_QUERY_LEN,
+    MIN_REVERSE_SUBSTRING_LEN,
+    ROOT_CATEGORY,
+    SCORE_FILE,
+    SCORE_ID,
+    SCORE_SIGNAL,
+    SCORE_TOKEN_FILE,
+    SCORE_TOKEN_ID,
+    SCORE_TOKEN_SIGNAL,
+    cjk_subtokens,
+    extract_mcp_mapping_tail,
+    has_cjk,
+    is_valid_query,
+    load_index_cached as load_kb_entries_cached,
+    score_entry as score_kb_entry,
+    search_board_dir as search_kb_board,
+    signal_matches,
+)
+
+
+def resolve_board(board: str, kb_roots: dict[str, Path]) -> str:
+    """Map a caller-supplied board name onto a KB root, or raise ToolError."""
+    try:
+        return resolve_kb_board(board, kb_roots)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc

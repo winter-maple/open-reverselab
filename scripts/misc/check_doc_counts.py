@@ -26,15 +26,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-BOARDS = ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows")
-BOARD_ALIASES = {
-    "ctf-website": ["ctf-website", "CTF Website"],
-    "apk-reverse": ["apk-reverse", "APK Reverse"],
-    "pe-reverse": ["pe-reverse", "PE Reverse"],
-    "general": ["general", "General"],
-    "windows": ["windows", "Windows"],
-}
+from reverselab_core.boards import KB_BOARD_META, KB_BOARDS  # noqa: E402
+
+BOARDS = KB_BOARDS
+BOARD_ALIASES = {board: [board, KB_BOARD_META[board]["name"]] for board in KB_BOARDS}
 
 # 受管外部工具（ai-tool-registry.json）与 MCP server 注册的工具数分开统计：
 # 站点 FAQ 说的是前者，MCP README 说的是后者，两者不是同一个数字。

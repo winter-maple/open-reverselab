@@ -41,6 +41,16 @@ def _discover_root() -> Path:
 _env_root = os.environ.get("REVERSELAB_ROOT")
 REVERSE_ROOT = Path(_env_root).resolve() if _env_root else _discover_root()
 
+_root_str = str(REVERSE_ROOT)
+if _root_str not in sys.path:
+    sys.path.append(_root_str)
+
+from reverselab_core.toolchain import (  # noqa: E402
+    discover_data_root,
+    discover_host_python,
+    discover_mumu_cli,
+)
+
 
 # ── Linked worktree awareness ──
 # 主检出的 .git 是目录；linked worktree 的 .git 是指向 <主仓库>/.git/worktrees/<name> 的文本文件。
@@ -193,29 +203,29 @@ ANDROID_SDK_PLATFORM_TOOLS = Path(
 )
 ADB_EXE = Path(shutil.which("adb") or ANDROID_SDK_PLATFORM_TOOLS / ("adb.exe" if IS_WINDOWS else "adb"))
 MUMU_DEFAULT_SERIAL = os.environ.get("MUMU_SERIAL", "127.0.0.1:16384")
-MUMU_CLI_EXE = (
-    REVERSE_ROOT.parents[0] / "MuMuPlayer" / "nx_main" / "mumu-cli.exe"
-    if IS_WINDOWS
-    else Path("mumu-cli")
-)
+
+
+def _discover_mumu_cli(reverse_root: Path = REVERSE_ROOT, is_windows: bool = IS_WINDOWS) -> Path:
+    return discover_mumu_cli(reverse_root, is_windows=is_windows, which_fn=shutil.which)
+
+
+MUMU_CLI_EXE = _discover_mumu_cli()
+
 
 # ── Host Python discovery ──
-_host_python_candidates = []
-if os.environ.get("REVERSELAB_HOST_PYTHON"):
-    _host_python_candidates.append(Path(os.environ["REVERSELAB_HOST_PYTHON"]))
-if os.environ.get("LOCALAPPDATA"):
-    _host_python_candidates.append(
-        Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Python" / "Python313" / "python.exe"
-    )
-_host_python_candidates.append(Path(sys.executable))
-HOST_PYTHON_EXE = next(
-    (c for c in _host_python_candidates if c and c.exists()),
-    Path(sys.executable).resolve(),
-)
+def _discover_host_python(is_windows: bool = IS_WINDOWS) -> Path:
+    return discover_host_python(is_windows=is_windows)
+
+
+HOST_PYTHON_EXE = _discover_host_python()
+
 
 # ── Security: allow-listed roots ──
-_raw_data_root = os.environ.get("REVERSELAB_DATA_ROOT", r"E:\lab-data" if IS_WINDOWS else "").strip()
-DATA_ROOT: Path | None = Path(_raw_data_root).expanduser().resolve() if _raw_data_root else None
+def _discover_data_root(reverse_root: Path = REVERSE_ROOT) -> Path | None:
+    return discover_data_root(reverse_root)
+
+
+DATA_ROOT: Path | None = _discover_data_root()
 
 ALLOWED_ROOTS = [REVERSE_ROOT] + ([DATA_ROOT] if DATA_ROOT is not None and DATA_ROOT.exists() else [])
 

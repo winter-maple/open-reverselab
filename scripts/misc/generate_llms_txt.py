@@ -22,27 +22,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.boards import KB_BOARD_META, KB_BOARDS, kb_board_dirs  # noqa: E402
+
 PUBLIC = ROOT / "site" / "public"
 
 # 站点的 canonical 域名与 config.mts 的 sitemap.hostname 保持一致。
 # VitePress 生成的页面 URL 是 `<path>.html` 或 `<path>`（无尾斜杠），
 # 这里必须给 LLM 爬虫可直接 200 的地址，否则 llms.txt 里的链接全是 308/404。
 SITE = "https://reverselab.int0.cc"
-BOARDS = {
-    "ctf-website": ROOT / "kb/ctf-website/techniques",
-    "apk-reverse": ROOT / "kb/apk-reverse/techniques",
-    "pe-reverse": ROOT / "kb/pe-reverse/techniques",
-    "general": ROOT / "kb/general/techniques",
-    "windows": ROOT / "kb/windows/techniques",
-}
-
-BOARD_NAMES = {
-    "ctf-website": "CTF Website — Web 攻击全表面",
-    "apk-reverse": "APK Reverse — Android 逆向工程",
-    "pe-reverse": "PE Reverse — Windows 二进制分析",
-    "general": "General — 跨领域逆向工程",
-    "windows": "Windows — 系统安全专项",
-}
+BOARDS = kb_board_dirs(ROOT)
+BOARD_NAMES = {board: KB_BOARD_META[board]["llms_name"] for board in KB_BOARDS}
 
 
 def _strip_frontmatter(text: str) -> str:

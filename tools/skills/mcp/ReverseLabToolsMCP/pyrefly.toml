@@ -9,4 +9,5 @@ project-excludes = [
 
 search-path = [
   ".",
+  "../../../..",
 ]

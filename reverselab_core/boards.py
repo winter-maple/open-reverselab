@@ -1,0 +1,88 @@
+"""Single source of truth for ReverseLab board names, aliases, and metadata."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+KB_BOARDS: tuple[str, ...] = (
+    "ctf-website",
+    "apk-reverse",
+    "pe-reverse",
+    "general",
+    "windows",
+)
+DEFAULT_KB_BOARD: str = "ctf-website"
+
+WORKSPACE_BOARDS: frozenset[str] = frozenset(
+    {"ctf-website", "android", "windows", "general", "misc"}
+)
+
+BOARD_ALIASES: dict[str, str] = {
+    "android": "apk-reverse",
+    "apk": "apk-reverse",
+    "apk_reverse": "apk-reverse",
+    "pe": "pe-reverse",
+    "pe_reverse": "pe-reverse",
+    "web": "ctf-website",
+    "ctf": "ctf-website",
+    "ctf_website": "ctf-website",
+}
+
+KB_BOARD_META: dict[str, dict[str, str]] = {
+    "ctf-website": {
+        "name": "CTF Website",
+        "zh": "Web 攻击全表面",
+        "llms_name": "CTF Website — Web 攻击全表面",
+        "hue": "278",
+        "blurb": "JWT / SQLi / SSRF / XSS / CORS / OAuth / CVE / 支付攻击，信号到闭环的攻击网。",
+    },
+    "apk-reverse": {
+        "name": "APK Reverse",
+        "zh": "Android 逆向",
+        "llms_name": "APK Reverse — Android 逆向工程",
+        "hue": "190",
+        "blurb": "DEX / Native / IL2CPP / Frida Hook / 脱壳 / 加密破解，从 APK 到内存。",
+    },
+    "pe-reverse": {
+        "name": "PE Reverse",
+        "zh": "Windows 二进制分析",
+        "llms_name": "PE Reverse — Windows 二进制分析",
+        "hue": "65",
+        "blurb": "Ghidra / x64dbg / Triage / IOC / YARA / Patch / 免杀，二进制全流程。",
+    },
+    "general": {
+        "name": "General",
+        "zh": "跨领域",
+        "llms_name": "General — 跨领域逆向工程",
+        "hue": "150",
+        "blurb": "密码学 / 协议逆向 / 内核利用 / 游戏作弊 / 固件 / SDR / AI 安全。",
+    },
+    "windows": {
+        "name": "Windows",
+        "zh": "Windows 专项",
+        "llms_name": "Windows — 系统安全专项",
+        "hue": "280",
+        "blurb": "配置注入 / 权限提升 / 进程注入等 Windows 平台专项。",
+    },
+}
+
+
+def kb_board_dirs(root: Path) -> dict[str, Path]:
+    """Return mapping of canonical KB board name to its `techniques/` directory."""
+    return {board: root / "kb" / board / "techniques" for board in KB_BOARDS}
+
+
+def resolve_kb_board(board: str, known_boards: Iterable[str] = KB_BOARDS) -> str:
+    """Resolve a user-supplied board name or alias against `known_boards`."""
+    if not board:
+        return ""
+    known = tuple(known_boards)
+    key = board.strip().lower()
+    key = BOARD_ALIASES.get(key, key)
+    if key not in known:
+        raise ValueError(
+            f"unknown board: {board!r}; expected one of "
+            f"{', '.join(known)} (aliases accepted: {', '.join(sorted(BOARD_ALIASES))})"
+        )
+    return key

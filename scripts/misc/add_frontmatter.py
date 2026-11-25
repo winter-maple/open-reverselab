@@ -15,16 +15,16 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BOARDS = {
-    "ctf-website": ROOT / "kb/ctf-website/techniques",
-    "apk-reverse": ROOT / "kb/apk-reverse/techniques",
-    "pe-reverse": ROOT / "kb/pe-reverse/techniques",
-    "general": ROOT / "kb/general/techniques",
-    "windows": ROOT / "kb/windows/techniques",
-}
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.boards import kb_board_dirs  # noqa: E402
+
+BOARDS = kb_board_dirs(ROOT)
 
 REQUIRED_FIELDS = [
     "id", "title", "title_en", "summary", "summary_en",

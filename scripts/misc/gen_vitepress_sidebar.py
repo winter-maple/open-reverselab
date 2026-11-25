@@ -14,44 +14,22 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.boards import KB_BOARD_META, KB_BOARDS  # noqa: E402
+
 KB = ROOT / "kb"
 OUT_DIR = ROOT / "site" / ".vitepress"
 
 # Board order + display metadata. Blurbs are short one-liners for the homepage.
 BOARDS: dict[str, dict] = {
-    "ctf-website": {
-        "name": "CTF Website",
-        "zh": "Web 攻击全表面",
-        "hue": "278",
-        "blurb": "JWT / SQLi / SSRF / XSS / CORS / OAuth / CVE / 支付攻击，信号到闭环的攻击网。",
-    },
-    "apk-reverse": {
-        "name": "APK Reverse",
-        "zh": "Android 逆向",
-        "hue": "190",
-        "blurb": "DEX / Native / IL2CPP / Frida Hook / 脱壳 / 加密破解，从 APK 到内存。",
-    },
-    "pe-reverse": {
-        "name": "PE Reverse",
-        "zh": "Windows 二进制分析",
-        "hue": "65",
-        "blurb": "Ghidra / x64dbg / Triage / IOC / YARA / Patch / 免杀，二进制全流程。",
-    },
-    "general": {
-        "name": "General",
-        "zh": "跨领域",
-        "hue": "150",
-        "blurb": "密码学 / 协议逆向 / 内核利用 / 游戏作弊 / 固件 / SDR / AI 安全。",
-    },
-    "windows": {
-        "name": "Windows",
-        "zh": "Windows 专项",
-        "hue": "280",
-        "blurb": "配置注入 / 权限提升 / 进程注入等 Windows 平台专项。",
-    },
+    board: {k: v for k, v in KB_BOARD_META[board].items() if k != "llms_name"}
+    for board in KB_BOARDS
 }
 
 CATEGORY_RE = re.compile(r"^(\d{2})-(.+)$")

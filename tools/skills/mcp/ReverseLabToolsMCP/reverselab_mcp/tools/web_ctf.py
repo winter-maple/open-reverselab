@@ -19,57 +19,42 @@ from typing import Any
 
 from ..config import ALLOWED_ROOTS, REVERSE_ROOT, SCRIPTS_DIR
 from ..errors import ToolError
+from ..kb_index import (  # noqa: F401 - compatibility re-exports for tests
+    BOARD_ALIASES,
+    MIN_QUERY_LEN,
+    MIN_REVERSE_SUBSTRING_LEN,
+    ROOT_CATEGORY,
+    SCORE_FILE,
+    SCORE_ID,
+    SCORE_SIGNAL,
+    SCORE_TOKEN_FILE,
+    SCORE_TOKEN_ID,
+    SCORE_TOKEN_SIGNAL,
+    build_kb_roots,
+    cjk_subtokens as _cjk_subtokens,
+    extract_mcp_mapping_tail as _extract_mcp_mapping_tail,
+    has_cjk as _has_cjk,
+    is_valid_query as _is_valid_query,
+    load_kb_entries_cached as _load_kb_entries_cached,
+    resolve_board,
+    score_kb_entry as _score_kb_entry,
+    search_kb_board,
+    signal_matches as _signal_matches,
+)
 from ..paths import ensure_child_path, ensure_under
 from ..registry import _tool
 from ..schemas import KbRouterResult
 
 # ── KB roots for all boards ──
-# 板块清单必须与 scripts/ctf-website/kb_router.py 的 BOARDS 及
-# scripts/misc/generate_llms_txt.py 的 BOARDS 保持一致（有 parity 测试守着）。
-KB_ROOTS = {
-    "ctf-website": REVERSE_ROOT / "kb" / "ctf-website" / "techniques",
-    "apk-reverse": REVERSE_ROOT / "kb" / "apk-reverse" / "techniques",
-    "pe-reverse": REVERSE_ROOT / "kb" / "pe-reverse" / "techniques",
-    "general": REVERSE_ROOT / "kb" / "general" / "techniques",
-    "windows": REVERSE_ROOT / "kb" / "windows" / "techniques",
-}
+KB_ROOTS = build_kb_roots(REVERSE_ROOT)
 
-KB_INDEX = REVERSE_ROOT / "kb" / "ctf-website" / "techniques" / "kb-index.json"
-TECHNIQUES_DIR = REVERSE_ROOT / "kb" / "ctf-website" / "techniques"
-
-# Two naming schemes coexist in this repo: boards/ and tools/ai-tool-registry.json
-# use `android` / `windows`, while kb/ and every router call use `apk-reverse` /
-# `pe-reverse`. An agent that carries a board name across tools used to get an
-# empty result with no explanation, which reads as "the KB has nothing" rather
-# than "you passed the wrong name".
-BOARD_ALIASES = {
-    "android": "apk-reverse",
-    "apk": "apk-reverse",
-    "apk_reverse": "apk-reverse",
-    "pe": "pe-reverse",
-    "pe_reverse": "pe-reverse",
-    "web": "ctf-website",
-    "ctf": "ctf-website",
-    "ctf_website": "ctf-website",
-}
-
-# Articles that sit directly under techniques/ (the windows board) belong to no
-# category. Deriving one from the path would hand back a filename as a category.
-ROOT_CATEGORY = "(root)"
+KB_INDEX = KB_ROOTS["ctf-website"] / "kb-index.json"
+TECHNIQUES_DIR = KB_ROOTS["ctf-website"]
 
 
 def _resolve_board(board: str) -> str:
     """Map a caller-supplied board name onto a KB root, or raise ToolError."""
-    if not board:
-        return ""
-    key = board.strip().lower()
-    key = BOARD_ALIASES.get(key, key)
-    if key not in KB_ROOTS:
-        raise ToolError(
-            f"unknown board: {board!r}; expected one of "
-            f"{', '.join(KB_ROOTS)} (aliases accepted: {', '.join(sorted(BOARD_ALIASES))})"
-        )
-    return key
+    return resolve_board(board, KB_ROOTS)
 
 KB_ROUTER = SCRIPTS_DIR / "ctf-website" / "kb_router.py"
 CTF_AUTOPILOT = SCRIPTS_DIR / "ctf-website" / "ctf_autopilot.py"
@@ -124,157 +109,10 @@ def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
 
 # ── KB Router (all boards) ──
 
-# 打分权重：与 scripts/ctf-website/kb_router.py 保持一致（有 parity 测试守着）。
-SCORE_SIGNAL = 10
-SCORE_ID = 5
-SCORE_FILE = 3
-SCORE_TOKEN_SIGNAL = 3
-SCORE_TOKEN_ID = 2
-SCORE_TOKEN_FILE = 1
-
-# 低于此长度视为无效信号：否则 query in signal 恒真，"" 会命中全库。
-MIN_QUERY_LEN = 2
-
-# 反向包含（query in signal）只在查询足够长时成立，否则 "rag" 会命中
-# "page cache poisoning" 里的子串。与 scripts/ctf-website/kb_router.py 的
-# MIN_REVERSE_SUBSTRING_LEN 保持一致。
-MIN_REVERSE_SUBSTRING_LEN = 5
-_WORD_RE = re.compile(r"[a-z0-9_]+")
-_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
-_QUERY_TOKEN_RE = re.compile(r"[a-z0-9_.\-:\u4e00-\u9fff]+")
-_KB_INDEX_CACHE: dict[str, tuple[int, int, list[dict[str, Any]]]] = {}
-
-
-def _has_cjk(text: str) -> bool:
-    return bool(_CJK_RE.search(text))
-
-
-def _is_valid_query(query_lower: str) -> bool:
-    return len(query_lower) >= MIN_QUERY_LEN or (len(query_lower) == 1 and _has_cjk(query_lower))
-
-
-def _cjk_subtokens(text: str) -> list[str]:
-    out: list[str] = []
-    for run in _CJK_RUN_RE.findall(text):
-        if len(run) >= 4:
-            for i in range(0, len(run) - 1, 2):
-                out.append(run[i : i + 2])
-            if len(run) % 2 == 1:
-                out.append(run[-2:])
-        elif len(run) == 3:
-            out.extend([run[:2], run[1:]])
-    return list(dict.fromkeys(out))
-
-
-def _signal_matches(query_lower: str, sig_lower: str) -> bool:
-    """信号与查询的匹配规则，必须与 kb_router._signal_matches 一致。"""
-    if not sig_lower or not query_lower:
-        return False
-    if sig_lower in query_lower:
-        return True
-    if query_lower not in sig_lower:
-        return False
-    if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN or _has_cjk(query_lower):
-        return True
-    return query_lower in _WORD_RE.findall(sig_lower)
-
-
-def _score_kb_entry(query_lower: str, entry: dict[str, Any]) -> int:
-    score = 0
-    entry_id = entry.get("id", "")
-    if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
-        score += SCORE_ID
-    for sig in entry.get("signals") or []:
-        if not isinstance(sig, str) or not sig:
-            continue
-        if _signal_matches(query_lower, sig.lower()):
-            score += SCORE_SIGNAL
-    for f in entry.get("files") or []:
-        if isinstance(f, str) and f and query_lower in f.lower():
-            score += SCORE_FILE
-
-    if score == 0:
-        tokens: list[str] = []
-        if " " in query_lower:
-            tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if _is_valid_query(t)]
-        elif _has_cjk(query_lower) and len(query_lower) >= 3:
-            tokens = _cjk_subtokens(query_lower)
-        if len(tokens) >= 2:
-            for tok in dict.fromkeys(tokens):
-                if isinstance(entry_id, str) and entry_id:
-                    id_low = entry_id.lower()
-                    if tok in _WORD_RE.findall(id_low) or (len(tok) >= MIN_REVERSE_SUBSTRING_LEN and tok in id_low):
-                        score += SCORE_TOKEN_ID
-                if any(
-                    isinstance(sig, str) and sig and _signal_matches(tok, sig.lower())
-                    for sig in (entry.get("signals") or [])
-                ):
-                    score += SCORE_TOKEN_SIGNAL
-                if (len(tok) >= MIN_REVERSE_SUBSTRING_LEN or _has_cjk(tok)) and any(
-                    isinstance(f, str) and f and tok in f.lower()
-                    for f in (entry.get("files") or [])
-                ):
-                    score += SCORE_TOKEN_FILE
-    return score
-
-
-def _load_kb_entries_cached(index_path: Path) -> tuple[list[dict[str, Any]], str]:
-    if not index_path.exists():
-        return [], f"kb-index.json not found at {index_path}"
-    try:
-        st = index_path.stat()
-        key = str(index_path)
-        cached = _KB_INDEX_CACHE.get(key)
-        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-            return cached[2], ""
-        with open(index_path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
-        return [], f"cannot read {index_path}: {exc}"
-
-    entries = data.get("entries", [])
-    if not isinstance(entries, list):
-        return [], f"malformed kb-index.json at {index_path}"
-    _KB_INDEX_CACHE[str(index_path)] = (st.st_mtime_ns, st.st_size, entries)
-    return entries, ""
-
 
 def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
     """Search a single KB board's index."""
-    techniques_dir = KB_ROOTS[board]
-    index_path = techniques_dir / "kb-index.json"
-    entries, err = _load_kb_entries_cached(index_path)
-    if err:
-        return [], err
-
-    query_lower = query.strip().lower()
-    if not _is_valid_query(query_lower):
-        return [], ""
-
-    results: list[dict[str, Any]] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        score = _score_kb_entry(query_lower, entry)
-        if score > 0:
-            results.append({
-                "board": board,
-                "id": entry["id"],
-                "priority": entry.get("priority", 0) or 0,
-                "score": score,
-                "status": entry.get("status", ""),
-                "signals": [s for s in (entry.get("signals") or []) if isinstance(s, str)][:8],
-                "files": [
-                    (techniques_dir / f).as_posix()
-                    for f in entry.get("files") or []
-                    if isinstance(f, str)
-                ],
-            })
-
-    # priority 参与排序：旧实现把它带在结果里却只按 score 排，等于展示了一个假排序键。
-    results.sort(key=lambda r: (-r["score"], -r["priority"]))
-    return results, ""
+    return search_kb_board(query, board, KB_ROOTS[board])
 
 
 @_tool()
@@ -307,15 +145,6 @@ def kb_router(query: str, board: str = "") -> KbRouterResult:
         "by_board": by_board,
         "top": all_results[:10],
     }
-
-
-def _extract_mcp_mapping_tail(content: str, consumed: int) -> str:
-    if consumed >= len(content):
-        return ""
-    m = re.search(r"(?m)^#{2,3}\s+.*MCP\s*工具映射.*$", content)
-    if not m or m.start() < consumed:
-        return ""
-    return content[m.start() : m.start() + 4096].strip()
 
 
 @_tool()
