@@ -94,3 +94,31 @@ jobs:
           pip install uv
           uv sync --project tools/skills/mcp/ReverseLabToolsMCP
           uv run --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
+
+  linux-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Public data and syntax checks
+        run: python scripts/misc/public_release_check.py
+      - name: POSIX shell syntax and bootstrap
+        run: |
+          sh -n START_HERE.sh
+          sh -n scripts/misc/bootstrap.sh
+          sh ./scripts/misc/bootstrap.sh
+      - name: Misc toolcheck smoke
+        run: python scripts/misc/ai_toolcheck.py --board misc
+      - name: Python unit tests & Ruff lint
+        run: |
+          python -m pip install pytest pyyaml ruff
+          ruff check .
+          python -m pytest
+      - name: ReverseLabToolsMCP dependency, CLI smoke, and POSIX venv healthcheck
+        run: |
+          pip install uv
+          uv sync --project tools/skills/mcp/ReverseLabToolsMCP
+          uv run --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
+          python scripts/misc/lab_healthcheck.py

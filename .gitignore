@@ -279,3 +279,8 @@ tools/skills/mcp/GhidraMCP/*
 !tools/skills/mcp/GhidraMCP/README.md
 tools/skills/mcp/JSHookLocal/*
 !tools/skills/mcp/JSHookLocal/README.md
+
+# Proxy pool local config and runtime state (copy from *.example.*)
+tools/proxy_pool/proxies.local.txt
+tools/proxy_pool/proxy_sources.json
+tools/proxy_pool/pool_state.json

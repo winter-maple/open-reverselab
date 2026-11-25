@@ -69,3 +69,22 @@ def test_mcp_generated_script_outputs_are_ignored():
     assert all(not is_ignored(path) for path in skeletons), [
         p for p in skeletons if is_ignored(p)
     ]
+
+
+def test_proxy_pool_local_files_ignored_and_examples_visible():
+    ignored = [
+        "tools/proxy_pool/proxies.local.txt",
+        "tools/proxy_pool/proxy_sources.json",
+        "tools/proxy_pool/pool_state.json",
+    ]
+    assert all(is_ignored(path) for path in ignored), [
+        p for p in ignored if not is_ignored(p)
+    ]
+
+    visible = [
+        "tools/proxy_pool/proxies.example.txt",
+        "tools/proxy_pool/proxy_sources.example.json",
+    ]
+    assert all(not is_ignored(path) for path in visible), [
+        p for p in visible if is_ignored(p)
+    ]

@@ -1,4 +1,4 @@
-name: Deploy site to Cloudflare Pages
+name: Deploy site
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - 'site/**'
       - 'kb/**'
       - 'scripts/misc/gen_vitepress_sidebar.py'
+      - 'scripts/misc/generate_llms_txt.py'
       - 'scripts/misc/gen_social_preview.py'
       - '.github/workflows/deploy-site.yml'
   workflow_dispatch:
@@ -16,10 +17,10 @@ permissions:
 
 concurrency:
   group: deploy-site
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+  cloudflare-pages:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -57,3 +58,69 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy .vitepress/dist --project-name=reverselab --branch=main
           workingDirectory: site
+
+  github-pages-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Pages
+        id: pages
+        # fork 上没有 Pages 站点，enablement 还会尝试去"启用 Pages"（多余副作用）；
+        # 跳过它，构建步骤会用下面的 '/open-reverselab/' 回退值，fork 仍能得到构建校验。
+        if: github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true'
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+        continue-on-error: true
+
+      - name: Install dependencies
+        working-directory: site
+        run: npm ci
+
+      - name: Build site
+        working-directory: site
+        env:
+          VITEPRESS_BASE: ${{ steps.pages.outputs.base_path || '/open-reverselab/' }}
+        run: npm run build
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/.vitepress/dist
+
+  github-pages-deploy:
+    # fork 上 deploy-pages 会因为未启用 Pages 而失败（同样是红叉噪声）。
+    # 整 job 跳过比只跳步骤干净：GitHub 会显示为 skipped 而非 failed。
+    if: github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    needs: github-pages-build
+    runs-on: ubuntu-latest
+    name: Deploy
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

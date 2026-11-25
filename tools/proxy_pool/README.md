@@ -7,6 +7,7 @@
 ```powershell
 # 1. 复制并编辑配置文件
 Copy-Item tools/proxy_pool/proxy_sources.example.json tools/proxy_pool/proxy_sources.json
+Copy-Item tools/proxy_pool/proxies.example.txt tools/proxy_pool/proxies.local.txt
 
 # 2. 编辑 sources.json，填入你的代理来源
 #    - manual_list: 手动配置本地代理 (如 Burp/Clash)
@@ -44,7 +45,8 @@ python tools/proxy_pool/test_proxy.py socks5://127.0.0.1:1080
 | `proxy_sources.example.json` | 代理来源配置模板 |
 | `proxy_sources.json` | 实际配置文件 (需从 example 复制) |
 | `pool_state.json` | 代理池运行时状态 (自动生成) |
-| `proxies.local.txt` | 本地代理列表 (一行一个) |
+| `proxies.example.txt` | 本地代理列表模板 |
+| `proxies.local.txt` | 本地代理列表 (需从 example 复制，已忽略) |
 | `test_proxy.py` | 单代理快速测试 |
 | `merge_sources.py` | 合并多个来源配置 |
 

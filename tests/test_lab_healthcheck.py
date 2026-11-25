@@ -118,3 +118,19 @@ def test_mcp_venv_absent_is_not_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(lab_healthcheck, "ROOT", tmp_path)
     monkeypatch.setattr(lab_healthcheck, "MCP_VENV", Path("does-not-exist"))
     assert lab_healthcheck.check_mcp_venv() == []
+
+
+def test_mcp_venv_accepts_posix_site_packages_layout(tmp_path, monkeypatch):
+    """Linux/macOS 的 venv 把包放在 lib/python*/site-packages/ 下，不应被误判缺失。"""
+    venv = tmp_path / "venv"
+    mcp_dir = venv / "lib" / "python3.12" / "site-packages" / "mcp"
+    mcp_dir.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    monkeypatch.setattr(lab_healthcheck, "ROOT", tmp_path)
+    monkeypatch.setattr(lab_healthcheck, "MCP_VENV", Path("venv"))
+
+    assert lab_healthcheck.check_mcp_venv() == []
+
+    mcp_dir.rmdir()
+    failures = lab_healthcheck.check_mcp_venv()
+    assert len(failures) == 1 and "site-packages/mcp" in failures[0]

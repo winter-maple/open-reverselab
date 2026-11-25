@@ -52,7 +52,6 @@ GITIGNORED_SCRATCH_DIRS = {
 # 回退到裸解释器，MCP server 启动即 ModuleNotFoundError，而 `uv sync` 仍报
 # "up to date"（它只校验 site-packages 里的 dist-info）—— 两个入口都不报警。
 MCP_VENV = Path("tools/skills/mcp/ReverseLabToolsMCP/.venv")
-MCP_VENV_REQUIRED = [Path("pyvenv.cfg"), Path("Lib/site-packages/mcp")]
 
 
 def check_mcp_venv() -> list[str]:
@@ -60,7 +59,14 @@ def check_mcp_venv() -> list[str]:
     if not venv.is_dir():
         # 没建 venv 是合法状态：首次运行前 / 用 --project 之外的解释器跑
         return []
-    missing = [str(rel) for rel in MCP_VENV_REQUIRED if not (venv / rel).exists()]
+    missing: list[str] = []
+    if not (venv / "pyvenv.cfg").exists():
+        missing.append("pyvenv.cfg")
+    has_mcp = (venv / "Lib" / "site-packages" / "mcp").exists() or any(
+        venv.glob("lib/python*/site-packages/mcp")
+    )
+    if not has_mcp:
+        missing.append("Lib/site-packages/mcp" if os.name == "nt" else "lib/python*/site-packages/mcp")
     if not missing:
         return []
     return [
