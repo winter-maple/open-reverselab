@@ -191,17 +191,29 @@ except FileNotFoundError:
     X64DBG_ROOT = TOOLS_WINDOWS_DIR / "x64dbg" / "release"
 
 # Android
-ANDROID_SDK_PLATFORM_TOOLS = Path(
-    os.environ.get(
-        "ANDROID_SDK_PLATFORM_TOOLS",
-        os.environ.get(
-            "ANDROID_HOME",
-            r"C:\Program Files (x86)\Android\android-sdk" if IS_WINDOWS else str(Path.home() / "Android" / "Sdk"),
-        )
-        + ("" if os.environ.get("ANDROID_SDK_PLATFORM_TOOLS") else os.sep + "platform-tools"),
-    )
+_ANDROID_PLATFORM_TOOLS_ENV = os.environ.get("ANDROID_SDK_PLATFORM_TOOLS", "").strip()
+_ANDROID_SDK_ENV = (
+    os.environ.get("ANDROID_SDK_ROOT", "").strip()
+    or os.environ.get("ANDROID_HOME", "").strip()
 )
-ADB_EXE = Path(shutil.which("adb") or ANDROID_SDK_PLATFORM_TOOLS / ("adb.exe" if IS_WINDOWS else "adb"))
+if _ANDROID_PLATFORM_TOOLS_ENV:
+    ANDROID_SDK_PLATFORM_TOOLS = Path(_ANDROID_PLATFORM_TOOLS_ENV).expanduser()
+elif (TOOLS_ANDROID_DIR / "platform-tools").is_dir():
+    ANDROID_SDK_PLATFORM_TOOLS = TOOLS_ANDROID_DIR / "platform-tools"
+elif _ANDROID_SDK_ENV:
+    ANDROID_SDK_PLATFORM_TOOLS = Path(_ANDROID_SDK_ENV).expanduser() / "platform-tools"
+else:
+    ANDROID_SDK_PLATFORM_TOOLS = (
+        Path(r"C:\Program Files (x86)\Android\android-sdk")
+        if IS_WINDOWS
+        else Path.home() / "Android" / "Sdk"
+    ) / "platform-tools"
+_ADB_NAME = "adb.exe" if IS_WINDOWS else "adb"
+ADB_EXE = Path(
+    str(TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME)
+    if (TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME).is_file()
+    else (shutil.which("adb") or str(ANDROID_SDK_PLATFORM_TOOLS / _ADB_NAME))
+)
 MUMU_DEFAULT_SERIAL = os.environ.get("MUMU_SERIAL", "127.0.0.1:16384")
 
 

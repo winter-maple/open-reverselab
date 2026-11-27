@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import DEBUG_SCRIPTS_DIR, EXPORTS_ROOT, SCRIPTS_DIR
-from ..paths import ensure_under, resolve_file
+from ..paths import anchor_path, ensure_under, resolve_file
 from ..utils import slug
 from . import ghidra_summary, triage
 from ..registry import _tool
@@ -134,6 +134,17 @@ def _summary_focus(summary_path: str, mode: str, limit: int) -> list[dict[str, A
     return [item for item in result.get("suggested_functions", []) if isinstance(item, dict)]
 
 
+def _parse_image_base(raw_base: Any) -> int | None:
+    if raw_base is None or isinstance(raw_base, bool):
+        return None
+    if isinstance(raw_base, int):
+        return raw_base
+    text = str(raw_base).strip().lower()
+    if not text:
+        return None
+    return int(text, 16)
+
+
 def _x64dbg_script(sample_name: str, mode: str, apis: list[str], focus_functions: list[dict[str, Any]], summary_path: str = "") -> Path:
     DEBUG_SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
     path = DEBUG_SCRIPTS_DIR / f"{slug(sample_name)}-{mode}-crypto-unpack-{_stamp()}.txt"
@@ -155,8 +166,7 @@ def _x64dbg_script(sample_name: str, mode: str, apis: list[str], focus_functions
             try:
                 _p, sdata = ghidra_summary.load_summary(summary_path)
                 raw_base = sdata.get("program", {}).get("image_base")
-                if raw_base is not None:
-                    image_base = int(str(raw_base).strip().lower().replace("0x", ""), 16)
+                image_base = _parse_image_base(raw_base)
             except Exception:
                 image_base = None
 
@@ -165,11 +175,11 @@ def _x64dbg_script(sample_name: str, mode: str, apis: list[str], focus_functions
                 raw_base = item.get("image_base") or (item.get("program", {}).get("image_base") if isinstance(item.get("program"), dict) else None)
                 if raw_base is not None:
                     try:
-                        image_base = int(str(raw_base).strip().lower().replace("0x", ""), 16)
+                        image_base = _parse_image_base(raw_base)
                     except (ValueError, TypeError):
                         pass
 
-            entry = str(item.get("entry", "")).replace("0x", "")
+            entry = str(item.get("entry", "")).strip().lower().removeprefix("0x")
             if len(entry) >= 6:
                 try:
                     value = int(entry, 16)
@@ -333,6 +343,14 @@ function hookAny(api) {{
       }}
       if ((api === "VirtualProtect" || api === "VirtualProtectEx")) {{
         try {{
+          if (api === "VirtualProtectEx") {{
+            const hProc = this.args[0];
+            const isSelf = hProc && (hProc.equals(ptr(-1)) || hProc.toInt32() === -1);
+            if (!isSelf) {{
+              send(Object.assign(leaveEvent, {{remote_process: String(hProc), note: "remote process; skipped local readByteArray"}}));
+              return;
+            }}
+          }}
           const base = api === "VirtualProtectEx" ? this.args[1] : this.args[0];
           const sizeArg = api === "VirtualProtectEx" ? this.args[2] : this.args[1];
           const regionSize = sizeArg.toInt32 ? sizeArg.toInt32() : 0;
@@ -359,7 +377,7 @@ def _plan_path(sample_name: str, mode: str, output_path: str) -> Path:
     base = EXPORTS_ROOT / "unpack"
     base.mkdir(parents=True, exist_ok=True)
     if output_path.strip():
-        path = Path(output_path).expanduser().resolve()
+        path = anchor_path(output_path)
         ensure_under(path, [base], "crypto/unpack plan output")
         path.parent.mkdir(parents=True, exist_ok=True)
         return path

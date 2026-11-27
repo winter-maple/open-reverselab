@@ -1,17 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from ..audit import audit_log_path, read_audit_records
 from ..config import REPORTS_DIR
-from ..paths import is_relative_to
+from ..paths import anchor_path, is_relative_to
 from ..utils import slug
 from ..registry import _tool
 
 
-PATCH_ACTIONS = {"patch_bytes", "patch_pe_bytes", "patch_pattern"}
+PATCH_ACTIONS = {"patch_bytes", "patch_pe_bytes", "patch_pattern", "rizin_write_bytes", "rizin_assemble_patch"}
 
 
 def _matches_filter(record: dict[str, Any], source_contains: str, destination_contains: str) -> bool:
@@ -61,18 +60,24 @@ def generate_patch_report(
         for record in all_audit
         if record.get("patch_bytes_operation_id")
     }
+    delegated_rizin_ids = {
+        record["rizin_write_operation_id"]
+        for record in all_audit
+        if record.get("rizin_write_operation_id")
+    }
     records = [
         record
         for record in all_audit
         if record.get("action") in PATCH_ACTIONS
         and not (record.get("action") == "patch_bytes" and record.get("operation_id") in delegated_patch_ids)
+        and not (record.get("action") == "rizin_write_bytes" and record.get("operation_id") in delegated_rizin_ids)
         and _matches_filter(record, source_contains, destination_contains)
     ]
-    selected = records[-max(0, limit):]
+    selected = records[-limit:] if limit > 0 else []
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     if output_path:
-        out = Path(output_path).expanduser().resolve()
+        out = anchor_path(output_path).resolve()
         if not is_relative_to(out, REPORTS_DIR.resolve()):
             raise ValueError(f"patch report output path must be under reports: {out}")
     else:

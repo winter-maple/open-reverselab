@@ -4,8 +4,31 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
+MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_mcp_state(tmp_path, monkeypatch):
+    """Redirect MCP audit log & evidence ledger to tmp_path and restore registry lists."""
+    if str(MCP_PKG_ROOT) not in sys.path:
+        sys.path.insert(0, str(MCP_PKG_ROOT))
+    from reverselab_mcp import audit, evidence_ledger, registry
+
+    monkeypatch.setattr(audit, "AUDIT_LOG", tmp_path / "mutation_audit.jsonl")
+    monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", tmp_path / "evidence")
+    saved_regs = list(registry._REGISTRATIONS)
+    saved_names = list(registry._ALL_TOOL_NAMES)
+    saved_mcp = registry._mcp_instance
+    try:
+        yield
+    finally:
+        registry._REGISTRATIONS[:] = saved_regs
+        registry._ALL_TOOL_NAMES[:] = saved_names
+        registry._mcp_instance = saved_mcp
 
 
 def load_script_module(rel_path: str, module_name: str):

@@ -4,12 +4,12 @@ import json
 import ipaddress
 import uuid
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..config import IOC_EXPORTS_DIR, SIGMA_EXPORTS_DIR
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, resolve_existing_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .ioc_extract import _extract_import_artifacts
@@ -46,7 +46,7 @@ def _default_output_base(sample_name: str, rule_name: str) -> Path:
 def _resolve_output_base(output_path: str, sample_name: str, rule_name: str) -> Path:
     if not output_path:
         return _default_output_base(sample_name, rule_name)
-    path = Path(output_path).expanduser().resolve()
+    path = anchor_path(output_path).resolve()
     ensure_under(path, [SIGMA_EXPORTS_DIR], "sigma output path")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix:
@@ -55,12 +55,11 @@ def _resolve_output_base(output_path: str, sample_name: str, rule_name: str) -> 
 
 
 def _resolve_ioc_path(ioc_json_path: str) -> Path:
-    resolved = Path(ioc_json_path).expanduser().resolve(strict=True)
+    resolved = resolve_existing_under(ioc_json_path, [IOC_EXPORTS_DIR], "ioc json path")
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")
     if resolved.suffix.lower() != ".json":
         raise ToolError(f"IOC path is not JSON: {resolved}")
-    ensure_under(resolved, [IOC_EXPORTS_DIR], "ioc json path")
     return resolved
 
 
@@ -132,14 +131,27 @@ def _is_local_network_indicator(value: str) -> bool:
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
+_YAML_RESERVED = frozenset({"true", "false", "null", "yes", "no", "on", "off", "~"})
+
+
+def _win_basename(value: str) -> str:
+    return PureWindowsPath(value.replace("/", "\\")).name
+
+
 def _yaml_scalar(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if value is None:
         return "null"
     text = str(value)
-    if text == "" or any(ch in text for ch in "\\:#{}[]&,*>!%@`\"") or text.strip() != text:
-        return "'" + text.replace("'", "''") + "'"
+    if (
+        text == ""
+        or text.strip() != text
+        or text.lower() in _YAML_RESERVED
+        or text[0] in {"'", "-", "?", ":", "@", "`", "|", ">", "!", "%", "&", "*", "{", "}", "[", "]", "#", ","}
+        or any(ch in text for ch in "\\:#{}[]&,*>!%@`\"'\n\r\t\x00")
+    ):
+        return json.dumps(text, ensure_ascii=False)
     return text
 
 
@@ -250,7 +262,7 @@ def _rule_for_file(sample_name: str, ioc_data: dict[str, Any]) -> tuple[dict[str
 
     detection: dict[str, Any] = {}
     path_values = [value for value in deduped if "\\" in value or "/" in value][:6]
-    name_values = [Path(value).name for value in deduped if Path(value).name][:6]
+    name_values = [_win_basename(value) for value in deduped if _win_basename(value)][:6]
     _append_condition_block(detection, "selection_path", "TargetFilename|contains", path_values)
     _append_condition_block(detection, "selection_name", "TargetFilename|endswith", [f"\\{value}" for value in name_values])
     detection["condition"] = "1 of selection_*"
@@ -440,7 +452,7 @@ def _rule_for_process(sample_name: str, ioc_data: dict[str, Any]) -> tuple[dict[
             "ParentImage|endswith": f"\\{sample_name}",
         },
         "selection_child": {
-            "Image|endswith": [f"\\{Path(value).name}" for value in indicators] if len(indicators) > 1 else f"\\{Path(indicators[0]).name}",
+            "Image|endswith": [f"\\{_win_basename(value)}" for value in indicators] if len(indicators) > 1 else f"\\{_win_basename(indicators[0])}",
         },
         "condition": "all of selection_*",
     }

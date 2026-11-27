@@ -24,9 +24,9 @@ EVIDENCE_DIR = REVERSE_ROOT / "exports" / "evidence"
 
 
 def _generate_evidence_id(target: str, operation: str, data: Any) -> str:
-    serialized = json.dumps(data, sort_keys=True, default=str)
+    serialized = json.dumps({"target": target, "data": data}, sort_keys=True, default=str)
     h = hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]
-    sanitized_op = "".join(c if c.isalnum() else "_" for c in operation).strip("_")
+    sanitized_op = "".join(c if c.isalnum() else "_" for c in operation).strip("_")[:48] or "op"
     return f"ev_{sanitized_op}_{h}"
 
 
@@ -58,9 +58,26 @@ def record_evidence(
         "data": data,
     }
 
+    meta_record = {
+        "evidence_id": evidence_id,
+        "created_at": record["created_at"],
+        "target": target,
+        "operation": operation,
+        "facets": facets,
+    }
+
     temp_path = ensure_child_path(EVIDENCE_DIR, f"{safe_id}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}", label="evidence_temp")
-    temp_path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    temp_path.replace(file_path)
+    meta_path = ensure_child_path(EVIDENCE_DIR, f"{safe_id}.meta.json", label="evidence_meta")
+    temp_meta = ensure_child_path(EVIDENCE_DIR, f"{safe_id}.meta.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}", label="evidence_meta_temp")
+    try:
+        temp_path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        temp_path.replace(file_path)
+        temp_meta.write_text(json.dumps(meta_record, ensure_ascii=False, default=str), encoding="utf-8")
+        temp_meta.replace(meta_path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        temp_meta.unlink(missing_ok=True)
+        raise
 
     return evidence_id
 
@@ -89,14 +106,20 @@ def get_evidence(evidence_id: str) -> Optional[Dict[str, Any]]:
 
 
 def list_evidence(limit: int = 30) -> List[Dict[str, Any]]:
-    """Lists recent evidence ledger records."""
+    """Lists recent evidence ledger records without loading oversized data payloads."""
     if not EVIDENCE_DIR.exists():
         return []
     records = []
-    files = sorted(EVIDENCE_DIR.glob("ev_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    files = sorted(
+        (p for p in EVIDENCE_DIR.glob("ev_*.json") if not p.name.endswith(".meta.json")),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
     for p in files[: max(1, limit)]:
+        meta_path = p.with_name(f"{p.stem}.meta.json")
+        read_target = meta_path if meta_path.is_file() else p
         try:
-            raw = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+            raw = json.loads(read_target.read_text(encoding="utf-8", errors="replace"))
             records.append({
                 "evidence_id": raw.get("evidence_id", p.stem),
                 "created_at": raw.get("created_at"),
@@ -134,6 +157,8 @@ def inspect_analysis_view(
 ) -> Dict[str, Any]:
     """Paginates and slices large analysis records without context explosion."""
     evidence_id, payload = _load_source_data(source_ref)
+    if not isinstance(payload, dict):
+        raise ToolError(f"Evidence {evidence_id} payload is not an object (got {type(payload).__name__})")
 
     if offset < 0:
         offset = 0

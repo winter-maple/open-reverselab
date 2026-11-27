@@ -4,8 +4,48 @@ import os
 import signal
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from .config import REVERSE_ROOT
+from .errors import ToolError
+
+# cmd.exe metacharacters that MSVCRT argv quoting does not neutralize when
+# Windows launches a .bat/.cmd script via implicit `cmd.exe /c`.
+CMD_METACHARS = frozenset("&|^<>()%!\n\r\x00")
+
+
+def reject_cmd_metachars(arg_list: list[str]) -> str | None:
+    """Return an error description if any arg contains cmd.exe metacharacters."""
+    for arg in arg_list:
+        bad = sorted({ch for ch in arg if ch in CMD_METACHARS})
+        if bad:
+            rendered = " ".join(repr(ch) for ch in bad)
+            return f"argument {arg!r} contains cmd.exe metacharacter(s) {rendered}"
+    return None
+
+
+def _is_windows_batch(executable: str) -> bool:
+    return os.name == "nt" and executable.strip().lower().endswith((".bat", ".cmd"))
+
+
+def _terminate_proc(proc: subprocess.Popen[Any] | None, job: Any) -> None:
+    if proc is None:
+        return
+    if os.name == "nt":
+        if job:
+            _k32.TerminateJobObject(wintypes.HANDLE(job), 1)
+        if proc.poll() is None:
+            proc.kill()
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except OSError:
+            if proc.poll() is None:
+                proc.kill()
+    try:
+        proc.communicate(timeout=3)
+    except Exception:
+        pass
 
 # Windows Job Object support for killing entire process trees on timeout or exit
 if os.name == "nt":
@@ -119,7 +159,17 @@ def _decode_pipe(raw: bytes | str | None) -> str:
         return raw.decode("utf-8", errors="replace").strip()
 
 
-def run(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
+def run(
+    args: list[str],
+    timeout: int = 60,
+    env: dict[str, str] | None = None,
+    input_text: str | None = None,
+) -> tuple[int, str, str]:
+    if args and _is_windows_batch(args[0]):
+        rejection = reject_cmd_metachars(args[1:])
+        if rejection:
+            raise ToolError(f"refusing to run Windows batch script {args[0]!r}: {rejection}")
+
     startupinfo = None
     creationflags = 0
     if os.name == "nt":
@@ -128,52 +178,42 @@ def run(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
         creationflags = subprocess.CREATE_NO_WINDOW
 
     job = _create_kill_on_close_job()
-    popen_kwargs: dict = {
+    popen_kwargs: dict[str, Any] = {
         "cwd": str(REVERSE_ROOT),
-        "stdin": subprocess.DEVNULL,
+        "stdin": subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "startupinfo": startupinfo,
         "creationflags": creationflags,
     }
+    if env is not None:
+        popen_kwargs["env"] = env
     if os.name != "nt":
         popen_kwargs["start_new_session"] = True
 
-    proc = None
+    proc: subprocess.Popen[bytes] | None = None
     try:
         proc = subprocess.Popen(args, **popen_kwargs)
         _assign_to_job(job, proc)
-        stdout_b, stderr_b = proc.communicate(timeout=timeout)
+        payload_bytes = input_text.encode("utf-8") if input_text is not None else None
+        stdout_b, stderr_b = proc.communicate(input=payload_bytes, timeout=timeout)
         return proc.returncode, _decode_pipe(stdout_b), _decode_pipe(stderr_b)
     except subprocess.TimeoutExpired:
-        if proc is not None:
-            if os.name == "nt":
-                if job:
-                    _k32.TerminateJobObject(wintypes.HANDLE(job), 1)
-                proc.kill()
-            else:
-                try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except OSError:
-                    proc.kill()
-            try:
-                proc.communicate(timeout=3)
-            except Exception:
-                pass
+        _terminate_proc(proc, job)
         raise
-    except Exception:
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-            try:
-                proc.communicate(timeout=3)
-            except Exception:
-                pass
+    except BaseException:
+        _terminate_proc(proc, job)
         raise
     finally:
         _close_job(job)
 
 
 def launch(args: list[str], visible: bool = True, cwd: Path | None = None) -> int:
+    if args and _is_windows_batch(args[0]):
+        rejection = reject_cmd_metachars(args[1:])
+        if rejection:
+            raise ToolError(f"refusing to launch Windows batch script {args[0]!r}: {rejection}")
+
     startupinfo = None
     creationflags = 0
     if os.name == "nt" and not visible:

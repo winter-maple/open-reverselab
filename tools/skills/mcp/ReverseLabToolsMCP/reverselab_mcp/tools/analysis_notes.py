@@ -6,7 +6,7 @@ from typing import Any
 
 from ..config import NOTES_DIR
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .procmon_filters import PRESET_FILTERS
@@ -23,7 +23,7 @@ def _resolve_output_path(output_path: str, sample_name: str, overwrite: bool) ->
     if not output_path:
         path = _default_output_path(sample_name)
     else:
-        path = Path(output_path).expanduser().resolve()
+        path = anchor_path(output_path).resolve()
         ensure_under(path, [NOTES_DIR], "analysis note output")
         path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not overwrite:
@@ -39,12 +39,11 @@ def _fmt_hex(value: Any) -> str:
         return ""
     if text.lower().startswith("0x"):
         return text
-    try:
-        if all(ch in "0123456789abcdefABCDEF" for ch in text):
-            return f"0x{text.upper()}"
+    if text.isdigit():
         return f"0x{int(text):X}"
-    except ValueError:
-        return text
+    if all(ch in "0123456789abcdefABCDEF" for ch in text):
+        return f"0x{text.upper()}"
+    return text
 
 
 def _collect_import_names(items: list[dict[str, Any]]) -> set[str]:
@@ -85,7 +84,7 @@ def _top_strings(summary_strings: list[dict[str, Any]], triage_strings: list[str
         return values
     filtered = []
     for item in triage_strings:
-        text = str(item)[:220].strip()
+        text = item[:220].strip()
         if len(text) < 4:
             continue
         filtered.append(text)
@@ -98,7 +97,7 @@ def _proposed_function_name(function: dict[str, Any]) -> str:
     name = str(function.get("name", "")).strip()
     if name.startswith("entry"):
         return "entry"
-    if name.startswith("__") or name.startswith("thunk_"):
+    if name.startswith(("__", "thunk_")):
         return name
     if name.startswith("FUN_"):
         return f"candidate_{name.lower()}"
@@ -145,13 +144,25 @@ def triage_to_notes(
 
     output = _resolve_output_path(output_path, resolved_sample.name, overwrite)
 
+    def _stdout_dict(step_key: str) -> dict[str, Any]:
+        raw = (triage_result.get(step_key) or {}).get("stdout")
+        return raw if isinstance(raw, dict) else {}
+
     hashes = triage_result.get("hashes", {})
-    rizin_info = ((triage_result.get("rizin_info", {}) or {}).get("stdout", {}) or {}).get("info", {}) or {}
-    die_scan = (triage_result.get("die_scan", {}) or {}).get("stdout", {}) or {}
-    die_entropy = (triage_result.get("die_entropy", {}) or {}).get("stdout", {}) or {}
-    sections = ((triage_result.get("sections", {}) or {}).get("stdout", {}) or {}).get("sections", []) or []
-    triage_imports = ((triage_result.get("imports", {}) or {}).get("stdout", {}) or {}).get("imports", []) or []
-    triage_strings = ((triage_result.get("strings", {}) or {}).get("stdout", {}) or {}).get("strings", []) or []
+    rizin_info = _stdout_dict("rizin_info").get("info")
+    rizin_info = rizin_info if isinstance(rizin_info, dict) else {}
+    die_scan = _stdout_dict("die_scan")
+    die_entropy = _stdout_dict("die_entropy")
+    sections = _stdout_dict("sections").get("sections") or []
+    triage_imports = _stdout_dict("imports").get("imports") or []
+    triage_strings = _stdout_dict("strings").get("strings") or []
+
+    die_detect_name = ""
+    detects = die_scan.get("detects")
+    if isinstance(detects, list) and detects and isinstance(detects[0], dict):
+        values = detects[0].get("values")
+        if isinstance(values, list) and values and isinstance(values[0], dict):
+            die_detect_name = str(values[0].get("name", ""))
 
     functions = summary_data.get("functions", []) if isinstance(summary_data.get("functions"), list) else []
     summary_imports = summary_data.get("imports", []) if isinstance(summary_data.get("imports"), list) else []
@@ -177,7 +188,7 @@ def triage_to_notes(
         f"- SHA256: `{hashes.get('sha256', '')}`",
         f"- File Type: `{rizin_info.get('bintype', '')}` / `{rizin_info.get('class', '')}`",
         f"- Architecture: `{rizin_info.get('arch', '')}` `{rizin_info.get('bits', '')}`",
-        f"- Compiler/Packer: `{rizin_info.get('compiler', '')}` / `{die_scan.get('detects', [{}])[0].get('values', [{}])[0].get('name', '') if isinstance(die_scan.get('detects'), list) and die_scan.get('detects') else ''}`",
+        f"- Compiler/Packer: `{rizin_info.get('compiler', '')}` / `{die_detect_name}`",
         f"- Entry Point: `{_fmt_hex(rizin_info.get('entry', ''))}`",
         f"- Base Address: `{_fmt_hex(rizin_info.get('baddr', '')) or _fmt_hex(program.get('image_base', ''))}`",
         f"- Subsystem: `{rizin_info.get('subsys', '')}`",

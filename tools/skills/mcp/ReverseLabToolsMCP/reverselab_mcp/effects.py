@@ -95,11 +95,18 @@ READS_DEVICE_TO_ARTIFACT: dict[str, bool] = {
     "idempotent": False,
 }
 
-# 改样本副本：patch 系列，原样本不动，只写 patches/。
+# 改样本副本（纯 Python 文件写入）：patch 系列，原样本不动，只写 patches/。
 MUTATES_ARTIFACT_COPY: dict[str, bool] = {
     "writes_filesystem": True,
     "mutates_target": False,  # 原样本不动，只动副本 —— 这是本仓库的核心纪律
-    "launches_process": True,  # 实际都要起 rizin / rz-asm 才能算出补丁字节
+    "idempotent": False,
+}
+
+# 改样本副本 + 起外部引擎（rizin / rz-asm）。
+MUTATES_ARTIFACT_COPY_WITH_PROCESS: dict[str, bool] = {
+    "writes_filesystem": True,
+    "mutates_target": False,
+    "launches_process": True,
     "idempotent": False,
 }
 
@@ -173,7 +180,11 @@ EFFECTS: dict[str, dict[str, bool]] = {
         "idempotent": False,
     },
     "android_force_stop": MUTATES_DEVICE,
-    "android_logcat_dump": WRITES_ARTIFACT_WITH_PROCESS,
+    "android_logcat_dump": {
+        **WRITES_ARTIFACT_WITH_PROCESS,
+        "writes_to_device": True,          # clear_before=True 会执行 logcat -c
+        "destroys_device_state": True,
+    },
     "android_clear_logcat": MUTATES_DEVICE,
     "android_push_file": MUTATES_DEVICE,
     "android_pull_file": READS_DEVICE_TO_ARTIFACT,   # adb pull 设备侧只读
@@ -229,12 +240,16 @@ EFFECTS: dict[str, dict[str, bool]] = {
     },
     "android_http_observation_recipe": {
         **EXECUTES_FOREIGN,
-        "writes_to_device": True,          # launch=True 时启动目标
+        "writes_to_device": True,          # launch=True / ensure_server / clear_logcat
+        "destroys_device_state": True,     # 会清 logcat 缓冲并部署 frida-server
+        "accesses_network": True,          # 首次 ensure_server 可能联网下载
         "writes_filesystem": True,
     },
     "android_crypto_unpack_recipe": {
         **EXECUTES_FOREIGN,
         "writes_to_device": True,
+        "destroys_device_state": True,     # 会清 logcat 缓冲并部署 frida-server
+        "accesses_network": True,          # 首次 ensure_server 可能联网下载
         "writes_filesystem": True,
     },
 
@@ -280,13 +295,13 @@ EFFECTS: dict[str, dict[str, bool]] = {
     },
 
     # ── rizin 写入 ──
-    "rizin_write_bytes": MUTATES_ARTIFACT_COPY,
+    "rizin_write_bytes": MUTATES_ARTIFACT_COPY_WITH_PROCESS,
     "rizin_assemble_bytes": {"launches_process": True, "idempotent": False},  # 起 rz-asm，不落盘
-    "rizin_assemble_patch": MUTATES_ARTIFACT_COPY,
+    "rizin_assemble_patch": MUTATES_ARTIFACT_COPY_WITH_PROCESS,
 
     # ── 产物生成器（全部落盘）──
-    "make_x64dbg_breakpoint_script": WRITES_ARTIFACT,
-    "make_pe_crypto_unpack_plan": WRITES_ARTIFACT,
+    "make_x64dbg_breakpoint_script": WRITES_ARTIFACT_WITH_PROCESS,
+    "make_pe_crypto_unpack_plan": WRITES_ARTIFACT_WITH_PROCESS,
     "carve_payloads_from_dump": {
         "writes_filesystem": True,
         "launches_process": True,   # 可选 run_triage
@@ -309,12 +324,12 @@ EFFECTS: dict[str, dict[str, bool]] = {
         "launches_process": True,
         "idempotent": False,
     },
-    "make_procmon_filters": WRITES_ARTIFACT,
-    "triage_to_notes": WRITES_ARTIFACT,
-    "extract_iocs_from_summary": WRITES_ARTIFACT,
+    "make_procmon_filters": WRITES_ARTIFACT_WITH_PROCESS,
+    "triage_to_notes": WRITES_ARTIFACT_WITH_PROCESS,
+    "extract_iocs_from_summary": WRITES_ARTIFACT_WITH_PROCESS,
     "refine_ioc_sources": WRITES_ARTIFACT,
-    "make_yara_stub": WRITES_ARTIFACT,
-    "make_sigma_stub": WRITES_ARTIFACT,
+    "make_yara_stub": WRITES_ARTIFACT_WITH_PROCESS,
+    "make_sigma_stub": WRITES_ARTIFACT_WITH_PROCESS,
 
     # ── Python 逆向库 ──
     "python_re_tool_status": READS_WITH_IDEMPOTENT_PROCESS,   # 起 python -c 探版本
@@ -344,6 +359,7 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "sample_autopilot_round": {
         "writes_filesystem": True,
         "launches_process": True,
+        "may_discard_data": True,   # execute=True 时会调度 sample_full_workup（overwrite_note）
         "idempotent": False,
     },
 
@@ -404,11 +420,12 @@ def annotation_flags(name: str) -> dict[str, bool]:
       openWorldHint   = launches_process | accesses_network
     """
     effects = EFFECTS[name]
-    if not effects:
+    active_non_idempotent = {k for k, v in effects.items() if v and k != "idempotent"}
+    if not active_non_idempotent:
         return {
             "readOnlyHint": True,
             "destructiveHint": False,
-            "idempotentHint": True,
+            "idempotentHint": effects.get("idempotent", True),
             "openWorldHint": False,
         }
     return {
@@ -418,7 +435,7 @@ def annotation_flags(name: str) -> dict[str, bool]:
             or effects.get("executes_foreign_code")
             or effects.get("destroys_device_state")
         ),
-        "idempotentHint": bool(effects.get("idempotent", True)),
+        "idempotentHint": effects.get("idempotent", True),
         "openWorldHint": bool(
             effects.get("launches_process") or effects.get("accesses_network")
         ),
@@ -445,8 +462,8 @@ def annotations_for(name: str) -> Any:
 
 
 def effect_flags(name: str) -> frozenset[str]:
-    """该工具声明的效应名集合，供测试与自省使用。"""
-    return frozenset(EFFECTS[name])
+    """该工具声明为 True 的活跃效应名集合，供测试与自省使用。"""
+    return frozenset(k for k, v in EFFECTS[name].items() if v)
 
 
 def tool_name_from_ast(node: Any) -> str:

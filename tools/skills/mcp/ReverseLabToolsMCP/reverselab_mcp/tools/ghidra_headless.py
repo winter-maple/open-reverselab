@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
 from typing import Any
 
 from ..config import GHIDRA_EXPORTS_DIR, GHIDRA_HEADLESS_BAT, GHIDRA_PROJECTS_DIR, GHIDRA_SCRIPT_DIR
-from ..paths import check_tool, resolve_file
-from ..runner import run
+from ..errors import ToolError
+from ..paths import check_tool, ensure_child_path, resolve_file
+from ..runner import reject_cmd_metachars, run
 from ..utils import read_text, slug
 from ..registry import _tool
 
@@ -30,10 +33,21 @@ def ghidra_headless_analyze(
 
     sample_slug = slug(target.stem)
     project = slug(project_name) if project_name else f"mcp_{sample_slug}"
+    if GHIDRA_HEADLESS_BAT.suffix.lower() in {".bat", ".cmd"}:
+        rejection = reject_cmd_metachars([str(target), project])
+        if rejection:
+            raise ToolError(
+                f"refusing to invoke {GHIDRA_HEADLESS_BAT.name} with unsafe path/project: {rejection}"
+            )
     GHIDRA_PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     GHIDRA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    output_json = GHIDRA_EXPORTS_DIR / f"{sample_slug}-ghidra-summary.json"
+    output_json = ensure_child_path(GHIDRA_EXPORTS_DIR, f"{sample_slug}-ghidra-summary.json", label="ghidra summary")
+    tmp_output_json = ensure_child_path(
+        GHIDRA_EXPORTS_DIR,
+        f".{sample_slug}-ghidra-summary.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}.json",
+        label="ghidra summary temp",
+    )
     headless_log = GHIDRA_EXPORTS_DIR / f"{sample_slug}-headless.log"
     script_log = GHIDRA_EXPORTS_DIR / f"{sample_slug}-script.log"
 
@@ -58,21 +72,34 @@ def ghidra_headless_analyze(
         [
             "-postScript",
             "ReverseLabExportSummary.java",
-            str(output_json),
+            str(tmp_output_json),
             str(max(0, function_limit)),
             str(max(0, string_limit)),
             str(max(0, import_limit)),
         ]
     )
 
-    code, stdout, stderr = run(args, timeout=max(1, process_timeout_seconds))
-
-    summary = None
-    if output_json.exists():
-        summary = json.loads(output_json.read_text(encoding="utf-8", errors="replace"))
+    try:
+        code, stdout, stderr = run(args, timeout=max(1, process_timeout_seconds))
+    except BaseException:
+        tmp_output_json.unlink(missing_ok=True)
+        raise
 
     headless_log_text = read_text(headless_log)
     script_log_text = read_text(script_log)
+
+    summary = None
+    if tmp_output_json.exists():
+        raw_text = tmp_output_json.read_text(encoding="utf-8", errors="replace")
+        try:
+            summary = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            tmp_output_json.unlink(missing_ok=True)
+            raise ToolError(
+                f"ghidra headless failed to produce valid JSON summary (returncode={code}): {exc}; "
+                f"script_log_tail={script_log_text[-800:] or headless_log_text[-800:]}"
+            ) from exc
+        tmp_output_json.replace(output_json)
 
     return {
         "tool": "ghidra_analyzeHeadless",

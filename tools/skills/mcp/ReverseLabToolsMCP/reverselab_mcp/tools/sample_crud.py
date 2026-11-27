@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import os
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
 from ..audit import append_audit, audit_log_path
 from ..config import ALLOWED_ROOTS, DATA_ROOT, SAMPLES_DIR, SAMPLE_QUARANTINE_DIR
 from ..errors import ToolError
-from ..paths import ensure_under, is_relative_to
+from ..paths import ensure_under, is_relative_to, resolve_existing_under
 from ..utils import slug
 from .triage import hashes
 from ..registry import _tool
@@ -17,20 +19,18 @@ from ..schemas import ListSamplesResult
 def _resolve_any_file(path: str) -> Path:
     if not path:
         raise ToolError("file path is required")
-    resolved = Path(path).expanduser().resolve(strict=True)
+    resolved = resolve_existing_under(path, ALLOWED_ROOTS, "source file")
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")
-    ensure_under(resolved, ALLOWED_ROOTS, "source file")
     return resolved
 
 
 def _resolve_sample_path(path: str) -> Path:
     if not path:
         raise ToolError("sample path is required")
-    resolved = Path(path).expanduser().resolve(strict=True)
+    resolved = resolve_existing_under(path, [SAMPLES_DIR], "sample path")
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")
-    ensure_under(resolved, [SAMPLES_DIR], "sample path")
     return resolved
 
 
@@ -44,16 +44,31 @@ def _sample_destination(name: str, subdir: str = "") -> Path:
 
 def _copy_or_move(source: Path, destination: Path, overwrite: bool, move: bool) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
+    backup: Path | None = None
     if destination.exists():
         if not overwrite:
             raise ToolError(f"destination already exists: {destination}")
         if destination.is_dir():
             raise ToolError(f"destination must be a file path: {destination}")
-        destination.unlink()
-    if move:
-        shutil.move(str(source), str(destination))
+        backup = destination.parent / f".{destination.name}.bak.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+        destination.rename(backup)
+    try:
+        if move:
+            shutil.move(str(source), str(destination))
+        else:
+            shutil.copy2(source, destination)
+    except BaseException:
+        if backup is not None and backup.exists():
+            try:
+                if destination.exists():
+                    destination.unlink()
+                backup.rename(destination)
+            except OSError:
+                pass
+        raise
     else:
-        shutil.copy2(source, destination)
+        if backup is not None and backup.exists():
+            backup.unlink(missing_ok=True)
 
 
 @_tool()
@@ -117,16 +132,30 @@ def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     base = SAMPLES_DIR
     if subdir.strip():
         base = SAMPLES_DIR.joinpath(*[slug(part) for part in subdir.replace("\\", "/").split("/") if part.strip()])
-    base.mkdir(parents=True, exist_ok=True)
     ensure_under(base, [SAMPLES_DIR], "samples subdir")
+    if not base.exists():
+        return {
+            "root": str(base),
+            "samples": [],
+            "samples_returned": 0,
+        }
+
+    def _safe_mtime(item: Path) -> float:
+        try:
+            return item.stat().st_mtime
+        except OSError:
+            return 0.0
 
     items = []
-    for path in sorted(base.rglob("*"), key=lambda item: item.stat().st_mtime if item.exists() else 0, reverse=True):
+    for path in sorted(base.rglob("*"), key=_safe_mtime, reverse=True):
         if len(items) >= max(0, limit):
             break
         if path.is_dir() or ".git" in path.parts:
             continue
-        stat = path.stat()
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
         rel_path = _relative_to_samples(path)
         items.append(
             {

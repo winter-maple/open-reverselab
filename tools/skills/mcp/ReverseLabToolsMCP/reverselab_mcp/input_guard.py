@@ -23,6 +23,7 @@ agent 得自己从 Pydantic 的报错格式里读出「参数名错了、应该�
 
 from __future__ import annotations
 
+import re
 from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:  # mcp 只在 uv 项目环境里；测试走系统 Python，不能顶层 import
@@ -62,7 +63,7 @@ def _describe_validation_error(
         if index + 1 >= len(lines):
             break
         detail = lines[index + 1]
-        if not line or line.startswith(("Error", "1 validation", "2 validation", "For further")):
+        if not line or line.startswith(("Error", "For further")) or re.match(r"^\d+\s+validation errors?\b", line):
             continue
         if "Field required" in detail or "type=missing" in detail:
             missing.append(line)
@@ -178,7 +179,7 @@ def _is_validation_failure(exc: BaseException) -> bool:
     所以要看消息特征，不能只看类型。
     """
     message = str(exc)
-    if "validation error for" not in message:
+    if not re.search(r"\bvalidation errors? for\b", message):
         return False
     return any(
         marker in message

@@ -30,6 +30,7 @@ from reverselab_mcp import config, paths, registry, runner  # noqa: E402
 from reverselab_mcp.errors import ToolError  # noqa: E402
 from reverselab_mcp.tools import crypto_unpack, patch_reports, rea_bridge, sample_crud, web_ctf, workspace_crud  # noqa: E402
 from reverselab_mcp.tools.android_mumu import _exec, _frida_runtime, _transfer  # noqa: E402
+from conftest import patch_android_everywhere  # noqa: E402
 
 # ── 1. Junction / DATA_ROOT resolution ──
 
@@ -89,8 +90,9 @@ def test_workspace_allows_debug_scripts_override():
 
 # ── 3. Frida binary buffer destination in child script ──
 
-def test_frida_run_script_defines_destination(monkeypatch):
+def test_frida_run_script_defines_destination(tmp_path, monkeypatch):
     captured_source = {}
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", tmp_path)
 
     def fake_host_frida_json(source: str):
         captured_source["source"] = source
@@ -151,10 +153,12 @@ def test_transfer_chunk_size():
 # ── 6. Subprocess timeout deadlock guard in runner.py ──
 
 def test_runner_deadlock_guard():
-    # Verify communicate(timeout=3) is in runner.py
+    # Verify communicate(timeout=3) is in runner._terminate_proc and invoked by runner.run
     import inspect
-    src = inspect.getsource(runner.run)
-    assert "proc.communicate(timeout=3)" in src
+    run_src = inspect.getsource(runner.run)
+    term_src = inspect.getsource(runner._terminate_proc)
+    assert "_terminate_proc(" in run_src
+    assert "proc.communicate(timeout=3)" in term_src
 
 
 # ── 7. Web CTF kb_read_file & _split_args ──
@@ -189,31 +193,30 @@ def test_analyze_electron_app_extract_to_guard(tmp_path):
 
 # ── 9. Crypto unpack image_base & 32-bit RVA calculation ──
 
-def test_crypto_unpack_32bit_image_base():
+def test_crypto_unpack_32bit_image_base(tmp_path, monkeypatch):
+    monkeypatch.setattr(crypto_unpack, "DEBUG_SCRIPTS_DIR", tmp_path)
     focus_funcs = [
         {"entry": "0x401234", "name": "sub_401234", "score": 10},
     ]
     script_path = crypto_unpack._x64dbg_script("sample32.exe", "crypto", ["VirtualAlloc"], focus_funcs)
     content = script_path.read_text(encoding="utf-8")
     assert "bp mod.main()+0x1234" in content
-    if script_path.exists():
-        script_path.unlink()
 
 
-def test_crypto_unpack_64bit_image_base():
+def test_crypto_unpack_64bit_image_base(tmp_path, monkeypatch):
+    monkeypatch.setattr(crypto_unpack, "DEBUG_SCRIPTS_DIR", tmp_path)
     focus_funcs = [
         {"entry": "0x140002500", "name": "sub_140002500", "score": 20},
     ]
     script_path = crypto_unpack._x64dbg_script("sample64.exe", "unpack", ["VirtualProtect"], focus_funcs)
     content = script_path.read_text(encoding="utf-8")
     assert "bp mod.main()+0x2500" in content
-    if script_path.exists():
-        script_path.unlink()
 
 
 # ── 10. Patch reports deduplication ──
 
-def test_patch_reports_deduplicates_child_patch_bytes(monkeypatch):
+def test_patch_reports_deduplicates_child_patch_bytes(tmp_path, monkeypatch):
+    monkeypatch.setattr(patch_reports, "REPORTS_DIR", tmp_path)
     mock_audit = [
         {
             "action": "patch_bytes",
@@ -239,10 +242,6 @@ def test_patch_reports_deduplicates_child_patch_bytes(monkeypatch):
     monkeypatch.setattr(patch_reports, "read_audit_records", lambda: mock_audit)
     report = patch_reports.generate_patch_report()
     assert report["records_included"] == 2
-    # Clean up generated report file
-    rep_file = Path(report["report_path"])
-    if rep_file.exists():
-        rep_file.unlink()
 
 
 # ── 11. Quarantine sample already in quarantine ──

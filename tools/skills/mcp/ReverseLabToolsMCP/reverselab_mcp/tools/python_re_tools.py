@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from ..audit import append_audit, audit_log_path
@@ -64,7 +65,12 @@ print(json.dumps({{"python_executable": sys.executable, "tools": tools, "install
 def python_re_tool_install(tool_id: str, version: str = "", user_scope: bool = True, timeout: int = 600) -> dict[str, Any]:
     """按 allowlist 安装 Python 逆向库，例如 lief、frida、angr。"""
     normalized = _normalize_tool_id(tool_id)
-    packages = [f"{pkg}=={version}" if version.strip() else pkg for pkg in PACKAGE_MAP[normalized]]
+    if not HOST_PYTHON_EXE.exists():
+        raise ToolError(f"host python not found: {HOST_PYTHON_EXE}")
+    cleaned_version = version.strip()
+    if cleaned_version and not re.fullmatch(r"[A-Za-z0-9._+-]+", cleaned_version):
+        raise ToolError(f"invalid version specifier: {version!r}")
+    packages = [f"{pkg}=={cleaned_version}" if cleaned_version else pkg for pkg in PACKAGE_MAP[normalized]]
     args = [str(HOST_PYTHON_EXE), "-m", "pip", "install"]
     if user_scope:
         args.append("--user")

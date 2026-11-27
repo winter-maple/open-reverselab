@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from ..config import IOC_EXPORTS_DIR, NOTES_DIR
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, resolve_existing_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .procmon_filters import PRESET_FILTERS
@@ -39,7 +39,7 @@ def _default_base_path(sample_name: str) -> Path:
 def _resolve_output_base(output_path: str, sample_name: str) -> Path:
     if not output_path:
         return _default_base_path(sample_name)
-    path = Path(output_path).expanduser().resolve()
+    path = anchor_path(output_path)
     ensure_under(path, [IOC_EXPORTS_DIR], "ioc output path")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix:
@@ -48,11 +48,7 @@ def _resolve_output_base(output_path: str, sample_name: str) -> Path:
 
 
 def _resolve_text_path(path: str) -> Path:
-    resolved = Path(path).expanduser().resolve(strict=True)
-    if not resolved.is_file():
-        raise ToolError(f"not a file: {resolved}")
-    ensure_under(resolved, [NOTES_DIR], "note path")
-    return resolved
+    return resolve_existing_under(path, [NOTES_DIR], "note path")
 
 
 def _sample_name(sample_path: str, summary_data: dict[str, Any]) -> str:
@@ -272,12 +268,9 @@ def _write_markdown(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _resolve_ioc_json_path(path: str) -> Path:
-    resolved = Path(path).expanduser().resolve(strict=True)
-    if not resolved.is_file():
-        raise ToolError(f"not a file: {resolved}")
+    resolved = resolve_existing_under(path, [IOC_EXPORTS_DIR], "ioc json path")
     if resolved.suffix.lower() != ".json":
-        raise ToolError(f"ioc json path is not a .json file: {resolved}")
-    ensure_under(resolved, [IOC_EXPORTS_DIR], "ioc json path")
+        raise ToolError(f"ioc path is not json: {resolved}")
     return resolved
 
 

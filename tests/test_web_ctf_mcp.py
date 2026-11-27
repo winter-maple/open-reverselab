@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -98,18 +97,13 @@ def test_ctf_autopilot_round_invokes_controller(tmp_path, monkeypatch):
     controller.write_text("# test controller\n", encoding="utf-8")
     called = {}
 
-    class FakeCompleted:
-        returncode = 0
-        stdout = '{"ok": true}'
-        stderr = ""
-
-    def fake_run(cmd, cwd, capture_output, text, timeout, stdin=None, **_kwargs):
-        called.update({"cmd": cmd, "cwd": cwd, "timeout": timeout, "stdin": stdin})
-        return FakeCompleted()
+    def fake_run(cmd, timeout=60, env=None):
+        called.update({"cmd": cmd, "timeout": timeout})
+        return 0, '{"ok": true}', ""
 
     monkeypatch.setattr(web_ctf, "CTF_AUTOPILOT", controller)
     monkeypatch.setattr(web_ctf, "ensure_under", lambda path, roots, label: path)
-    monkeypatch.setattr(web_ctf.subprocess, "run", fake_run)
+    monkeypatch.setattr(web_ctf, "_runner_run", fake_run)
 
     result = web_ctf.ctf_autopilot_round(
         str(manifest),
@@ -124,6 +118,4 @@ def test_ctf_autopilot_round_invokes_controller(tmp_path, monkeypatch):
     assert "--execute" in called["cmd"]
     assert "--allow-network-cve" in called["cmd"]
     assert called["cmd"][called["cmd"].index("--max-actions") + 1] == "2"
-    # controller 子进程不能继承 MCP server 的 stdio 管道
-    assert called["stdin"] is subprocess.DEVNULL
     assert called["timeout"] == 60

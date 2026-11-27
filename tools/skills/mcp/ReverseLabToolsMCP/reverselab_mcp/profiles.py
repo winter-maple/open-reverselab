@@ -11,6 +11,10 @@
 
 from __future__ import annotations
 
+import sys
+
+_WARNED_UNKNOWN_PROFILES: set[str] = set()
+
 VALID_PROFILES: frozenset[str] = frozenset({"core", "pe", "android", "ctf", "general"})
 
 # ── profile 组合预设 ────────────────────────────────────────────────
@@ -211,6 +215,16 @@ def is_tool_in_profile(tool_name: str, profile: str) -> bool:
     """判断工具是否属于指定 profile；未知工具直接 KeyError，防止静默泄漏进 core。"""
     declared = profiles_for(tool_name)
     canonical = normalize_profile(profile)
-    if canonical == "all" or canonical not in VALID_PROFILES:
+    if canonical == "all":
+        return True
+    if canonical not in VALID_PROFILES:
+        if canonical not in _WARNED_UNKNOWN_PROFILES:
+            _WARNED_UNKNOWN_PROFILES.add(canonical)
+            print(
+                f"[reverse_lab_tools] WARNING: unknown MCP profile {profile!r}; "
+                f"falling back to 'all'. Valid: {', '.join(sorted(VALID_PROFILES))}, all",
+                file=sys.stderr,
+                flush=True,
+            )
         return True
     return canonical in declared

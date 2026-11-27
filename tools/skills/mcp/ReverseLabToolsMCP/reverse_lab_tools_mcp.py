@@ -44,8 +44,10 @@ from reverselab_mcp.tools import (  # noqa: F401 - import 即注册
     yara_stub,
 )
 
-# 实例化：把各工具模块记录的注册落成 FastMCP 工具（见 reverselab_mcp/registry.py）。
-mcp = build_mcp()
+def __getattr__(name: str):
+    if name == "mcp":
+        return build_mcp()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def main() -> None:
@@ -67,7 +69,8 @@ def main() -> None:
     if notice:
         print(f"[{SERVER_NAME}] WARNING: {notice}", file=sys.stderr, flush=True)
 
-    mcp.run()
+    # 延迟实例化：--help / --list-profiles / smoke 子命令不需要初始化 FastMCP。
+    build_mcp().run()
 
 
 if __name__ == "__main__":

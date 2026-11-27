@@ -137,16 +137,11 @@ def test_ctf_autopilot_round_accepts_data_root_and_omits_bogus_flag(tmp_path, mo
     monkeypatch.setattr(web_ctf, "ALLOWED_ROOTS", [web_ctf.REVERSE_ROOT, data_root])
     seen_cmd = {}
 
-    class DummyProc:
-        returncode = 0
-        stdout = json.dumps({"status": "ok"})
-        stderr = ""
-
-    def fake_run(cmd, **kwargs):
+    def fake_run(cmd, timeout=60, env=None):
         seen_cmd["cmd"] = cmd
-        return DummyProc()
+        return 0, json.dumps({"status": "ok"}), ""
 
-    monkeypatch.setattr(web_ctf.subprocess, "run", fake_run)
+    monkeypatch.setattr(web_ctf, "_runner_run", fake_run)
     res = web_ctf.ctf_autopilot_round(str(manifest), max_actions=2)
     assert "error" not in res
     assert "--budget-seconds" not in seen_cmd["cmd"]

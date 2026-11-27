@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +27,9 @@ _WORD_RE = re.compile(r"[a-z0-9_]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 _QUERY_TOKEN_RE = re.compile(r"[a-z0-9_.\-:\u4e00-\u9fff]+")
-_KB_INDEX_CACHE: dict[str, tuple[int, int, list[dict[str, Any]]]] = {}
+_MIXED_SEGMENT_RE = re.compile(r"[a-z0-9_.\-:]+|[\u4e00-\u9fff]+")
+_KB_INDEX_CACHE_LOCK = threading.Lock()
+_KB_INDEX_CACHE: dict[str, tuple[int, int, str, list[dict[str, Any]]]] = {}
 
 
 def has_cjk(text: str) -> bool:
@@ -47,6 +51,29 @@ def cjk_subtokens(text: str) -> list[str]:
         elif len(run) == 3:
             out.extend([run[:2], run[1:]])
     return list(dict.fromkeys(out))
+
+
+def _query_fallback_tokens(query_lower: str) -> list[str]:
+    """Extract fallback subtokens for multi-word, CJK compound, and mixed ASCII+CJK queries."""
+    tokens: list[str] = []
+    if " " in query_lower:
+        raw_parts = _QUERY_TOKEN_RE.findall(query_lower)
+    else:
+        raw_parts = [query_lower]
+    for part in raw_parts:
+        segments = _MIXED_SEGMENT_RE.findall(part)
+        if len(segments) >= 2:
+            for seg in segments:
+                if is_valid_query(seg):
+                    tokens.append(seg)
+                if has_cjk(seg) and len(seg) >= 3:
+                    tokens.extend(cjk_subtokens(seg))
+        else:
+            if is_valid_query(part) and len(raw_parts) >= 2:
+                tokens.append(part)
+            if has_cjk(part) and len(part) >= 3:
+                tokens.extend(cjk_subtokens(part))
+    return list(dict.fromkeys(tokens))
 
 
 def signal_matches(query_lower: str, sig_lower: str) -> bool:
@@ -78,13 +105,9 @@ def score_entry(query_lower: str, entry: dict[str, Any]) -> int:
             score += SCORE_FILE
 
     if score == 0:
-        tokens: list[str] = []
-        if " " in query_lower:
-            tokens = [t for t in _QUERY_TOKEN_RE.findall(query_lower) if is_valid_query(t)]
-        elif has_cjk(query_lower) and len(query_lower) >= 3:
-            tokens = cjk_subtokens(query_lower)
+        tokens = _query_fallback_tokens(query_lower)
         if len(tokens) >= 2:
-            for tok in dict.fromkeys(tokens):
+            for tok in tokens:
                 if isinstance(entry_id, str) and entry_id:
                     id_low = entry_id.lower()
                     if tok in _WORD_RE.findall(id_low) or (
@@ -104,26 +127,37 @@ def score_entry(query_lower: str, entry: dict[str, Any]) -> int:
     return score
 
 
-def load_index_cached(index_path: Path) -> tuple[list[dict[str, Any]], str]:
-    """Load `kb-index.json` with `(mtime_ns, size)` caching; returns `(entries, error)`."""
+def load_index_meta_cached(index_path: Path) -> tuple[str, list[dict[str, Any]], str]:
+    """Load `kb-index.json` with `(mtime_ns, size)` caching; returns `(version, entries, error)`."""
     if not index_path.exists():
-        return [], f"kb-index.json not found at {index_path}"
+        return "", [], f"kb-index.json not found at {index_path}"
     try:
         st = index_path.stat()
         key = str(index_path)
-        cached = _KB_INDEX_CACHE.get(key)
-        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-            return cached[2], ""
+        with _KB_INDEX_CACHE_LOCK:
+            cached = _KB_INDEX_CACHE.get(key)
+            if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                return cached[2], copy.deepcopy(cached[3]), ""
         with open(index_path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as exc:
-        return [], f"cannot read {index_path}: {exc}"
+        return "", [], f"cannot read {index_path}: {exc}"
 
+    if not isinstance(data, dict):
+        return "", [], f"malformed kb-index.json at {index_path}: root is not an object"
     entries = data.get("entries", [])
     if not isinstance(entries, list):
-        return [], f"malformed kb-index.json at {index_path}: 'entries' is not a list"
-    _KB_INDEX_CACHE[key] = (st.st_mtime_ns, st.st_size, entries)
-    return entries, ""
+        return "", [], f"malformed kb-index.json at {index_path}: 'entries' is not a list"
+    version = str(data.get("version", ""))
+    with _KB_INDEX_CACHE_LOCK:
+        _KB_INDEX_CACHE[key] = (st.st_mtime_ns, st.st_size, version, copy.deepcopy(entries))
+    return version, entries, ""
+
+
+def load_index_cached(index_path: Path) -> tuple[list[dict[str, Any]], str]:
+    """Load `kb-index.json` with `(mtime_ns, size)` caching; returns `(entries, error)`."""
+    _version, entries, error = load_index_meta_cached(index_path)
+    return entries, error
 
 
 def search_entries(
@@ -170,7 +204,7 @@ def search_board_dir(
     projected: list[dict[str, Any]] = [
         {
             "board": board,
-            "id": item["entry"]["id"],
+            "id": str(item["entry"].get("id", "")),
             "priority": item["priority"],
             "score": item["score"],
             "status": item["entry"].get("status", ""),

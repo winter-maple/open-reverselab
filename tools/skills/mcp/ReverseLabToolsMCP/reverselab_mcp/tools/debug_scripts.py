@@ -6,7 +6,7 @@ from typing import Any
 
 from ..config import DEBUG_SCRIPTS_DIR
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, resolve_file, resolve_summary
 from ..utils import match_any, slug
 from . import ghidra_summary, triage
 from ..registry import _tool
@@ -182,7 +182,7 @@ def _default_output_path(sample_name: str, variant: str = "") -> Path:
 def _resolve_output_path(output_path: str, sample_name: str, variant: str = "") -> Path:
     if not output_path:
         return _default_output_path(sample_name, variant)
-    path = Path(output_path).expanduser().resolve()
+    path = anchor_path(output_path)
     ensure_under(path, [DEBUG_SCRIPTS_DIR], "debug script output")
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
@@ -251,16 +251,24 @@ def _build_function_breakpoints(
     function_query: str,
     function_addresses: str,
     function_limit: int,
+    expected_sample_name: str = "",
 ) -> tuple[list[dict[str, Any]], str]:
     if not summary_path and not function_query and not function_addresses:
         return [], ""
 
     path, data = _load_summary_data(summary_path)
+    program = data.get("program", {}) if isinstance(data.get("program"), dict) else {}
+    if not summary_path and expected_sample_name:
+        prog_name = str(program.get("name", "")).strip()
+        if prog_name and prog_name.lower() != expected_sample_name.lower() and Path(prog_name).stem.lower() != Path(expected_sample_name).stem.lower():
+            raise ToolError(
+                f"newest Ghidra summary ({path.name}) belongs to '{prog_name}', not '{expected_sample_name}'; "
+                "pass summary_path explicitly"
+            )
     items = data.get("functions", [])
     if not isinstance(items, list):
         items = []
 
-    program = data.get("program", {})
     image_base_text = str(program.get("image_base", "")).strip().lower().replace("0x", "")
     if not image_base_text:
         raise ToolError(f"summary has no image_base: {path}")
@@ -295,7 +303,7 @@ def _build_function_breakpoints(
 
     breakpoints: list[dict[str, Any]] = []
     for item in matches:
-        entry_value = int(str(item.get("entry")).replace("0x", ""), 16)
+        entry_value = int(str(item.get("entry")).strip().lower().removeprefix("0x"), 16)
         if entry_value < image_base:
             continue
         rva = entry_value - image_base
@@ -341,6 +349,7 @@ def make_x64dbg_breakpoint_script(
         function_query,
         function_addresses,
         function_limit,
+        expected_sample_name=sample_name if sample_path else "",
     )
 
     if not api_breakpoints and not function_breakpoints:

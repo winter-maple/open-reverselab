@@ -98,7 +98,7 @@ uv sync
 | 注解 | 派生规则 |
 |---|---|
 | `readOnlyHint` | 所有效应标志全 False |
-| `destructiveHint` | `may_discard_data` \| `executes_foreign_code` \| `mutates_device` |
+| `destructiveHint` | `may_discard_data` \| `executes_foreign_code` \| `destroys_device_state` |
 | `idempotentHint` | `idempotent` |
 | `openWorldHint` | `launches_process` \| `accesses_network` |
 
@@ -136,7 +136,7 @@ agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事
 }}
 ```
 
-111 个工具里 24 个有接线。`tests/test_mcp_artifact_edges.py` 三重校验每条边：
+115 个工具里 25 个有接线。`tests/test_mcp_artifact_edges.py` 三重校验每条边：
 两端工具存在、producer 真返回那个键、consumer 真有那个参数 —— 写接线图最容易
 犯的错就是字段名记混，这条测试抓过两次。
 

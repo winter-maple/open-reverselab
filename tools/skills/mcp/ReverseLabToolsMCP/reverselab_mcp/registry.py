@@ -139,8 +139,8 @@ def _tool(
         tool_name = name or func.__name__
         if not tool_name.startswith("_"):
             _ALL_TOOL_NAMES.append(tool_name)
-        if not _is_tool_in_profile(tool_name, _ACTIVE_PROFILE):
-            return func
+            if not _is_tool_in_profile(tool_name, _ACTIVE_PROFILE):
+                return func
         _REGISTRATIONS.append(_Registration(tool_name, func, audit))
         return func
 
@@ -204,10 +204,11 @@ def build_mcp() -> Any:
     server = FastMCP(SERVER_NAME)
     server._tool_manager = make_structured_error_tool_manager()()
     for reg in _REGISTRATIONS:
+        is_internal_probe = reg.tool_name.startswith("_")
         server.tool(
             name=reg.tool_name,
-            annotations=annotations_for(reg.tool_name),
-            meta=tool_meta(reg.tool_name) or None,
+            annotations=None if is_internal_probe else annotations_for(reg.tool_name),
+            meta=None if is_internal_probe else (tool_meta(reg.tool_name) or None),
         )(_safe_wrapper(reg))
     _mcp_instance = server
     return server
@@ -239,7 +240,8 @@ def _safe_call(
         return response
     response = clip_response(result)
     if audit:
-        _audit_tool_call(func, args, kwargs, response, status="ok")
+        status = "error" if isinstance(response, dict) and response.get("error") else "ok"
+        _audit_tool_call(func, args, kwargs, response, status=status)
     return response
 
 

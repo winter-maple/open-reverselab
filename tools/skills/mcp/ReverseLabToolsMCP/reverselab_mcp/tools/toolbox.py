@@ -28,8 +28,8 @@ from ..config import (
     X64DBG_ROOT,
 )
 from ..errors import ToolError
-from ..paths import check_tool, ensure_under, resolve_file
-from ..runner import launch, run
+from ..paths import anchor_path, check_tool, ensure_under, resolve_existing_under, resolve_file
+from ..runner import _decode_pipe, launch, reject_cmd_metachars, run
 from ..registry import _tool
 
 
@@ -106,6 +106,35 @@ TOOLBOX: dict[str, ToolSpec] = {
 }
 
 
+_FORBIDDEN_LAUNCH_FLAGS: dict[str, frozenset[str]] = {
+    "cutter": frozenset({"-i", "-c", "-e", "-s", "--script", "--python", "--eval"}),
+    "procmon": frozenset({"/backingfile", "/saveas", "/openlog", "/loadconfig", "/saveapplyfilter"}),
+    "procmon64": frozenset({"/backingfile", "/saveas", "/openlog", "/loadconfig", "/saveapplyfilter"}),
+    "procmon64a": frozenset({"/backingfile", "/saveas", "/openlog", "/loadconfig", "/saveapplyfilter"}),
+}
+
+
+def _validate_launch_extra_args(spec: ToolSpec, extra_list: list[str]) -> None:
+    if not extra_list:
+        return
+    if spec.path.suffix.lower() in {".bat", ".cmd"}:
+        rejection = reject_cmd_metachars(extra_list)
+        if rejection:
+            raise ToolError(f"refusing to launch {spec.tool_id} with unsafe extra_args: {rejection}")
+    blocked = _FORBIDDEN_LAUNCH_FLAGS.get(spec.tool_id)
+    if blocked:
+        is_procmon = spec.tool_id.startswith("procmon")
+        for arg in extra_list:
+            token = arg.split("=", 1)[0].split(":", 1)[0].strip().lower()
+            if is_procmon and token.startswith("-"):
+                token = "/" + token[1:]
+            if token in blocked:
+                raise ToolError(
+                    f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}; "
+                    "use dedicated MCP tools (e.g. procmon_start_capture / procmon_export_csv) instead"
+                )
+
+
 def _split_extra_args(extra_args: str) -> list[str]:
     if not extra_args.strip():
         return []
@@ -180,7 +209,9 @@ def toolbox_launch(tool_id: str, target_path: str = "", extra_args: str = "", vi
     if not spec.launchable:
         raise ToolError(f"tool is not configured for interactive launch: {spec.tool_id}")
 
-    args = [str(spec.path), *_split_extra_args(extra_args)]
+    extra_list = _split_extra_args(extra_args)
+    _validate_launch_extra_args(spec, extra_list)
+    args = [str(spec.path), *extra_list]
     target = ""
     if target_path:
         if not spec.supports_target:
@@ -202,7 +233,7 @@ def toolbox_launch(tool_id: str, target_path: str = "", extra_args: str = "", vi
 def _procmon_output_path(pml_path: str) -> Path:
     PROCMON_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     if pml_path:
-        path = Path(pml_path).expanduser().resolve()
+        path = anchor_path(pml_path).resolve()
         ensure_under(path, [PROCMON_EXPORTS_DIR], "procmon backing file")
         if path.suffix.lower() != ".pml":
             raise ToolError(f"Procmon backing file must use .pml suffix: {path}")
@@ -215,10 +246,9 @@ def _procmon_output_path(pml_path: str) -> Path:
 def _resolve_procmon_log(path: str) -> Path:
     if not path:
         raise ToolError("procmon log path is required")
-    resolved = Path(path).expanduser().resolve(strict=True)
+    resolved = resolve_existing_under(path, [PROCMON_EXPORTS_DIR], "procmon log path")
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")
-    ensure_under(resolved, [PROCMON_EXPORTS_DIR], "procmon log path")
     if resolved.suffix.lower() != ".pml":
         raise ToolError(f"procmon log must use .pml suffix: {resolved}")
     return resolved
@@ -242,7 +272,7 @@ def _default_procmon_csv_output(source_log: Path) -> Path:
 def _resolve_procmon_csv_output(output_path: str, source_log: Path) -> Path:
     if not output_path:
         return _default_procmon_csv_output(source_log)
-    resolved = Path(output_path).expanduser().resolve()
+    resolved = anchor_path(output_path).resolve()
     ensure_under(resolved, [PROCMON_EXPORTS_DIR], "procmon csv output")
     if resolved.suffix.lower() != ".csv":
         raise ToolError(f"procmon csv output must use .csv suffix: {resolved}")
@@ -307,8 +337,8 @@ def procmon_stop_capture(timeout: int = 30) -> dict[str, Any]:
     except subprocess.TimeoutExpired as exc:
         timed_out = True
         code = None
-        stdout = str(exc.stdout or "").strip()
-        stderr = str(exc.stderr or "").strip()
+        stdout = _decode_pipe(exc.stdout)
+        stderr = _decode_pipe(exc.stderr)
     return {
         "tool_id": spec.tool_id,
         "path": str(spec.path),
@@ -358,47 +388,86 @@ def procmon_export_csv(
         output.unlink()
 
     timed_out = False
-    try:
-        code, stdout, stderr = run(args, timeout=max(15, min(max(1, wait_timeout), 120)))
-    except subprocess.TimeoutExpired as exc:
-        timed_out = True
-        code = None
-        stdout = str(exc.stdout or "").strip()
-        stderr = str(exc.stderr or "").strip()
+    code: int | None = None
+    stdout = ""
+    stderr = ""
+    startupinfo = None
+    creationflags = 0
+    if IS_WINDOWS:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        creationflags = subprocess.CREATE_NO_WINDOW
+    export_proc = subprocess.Popen(
+        args,
+        cwd=str(spec.path.parent),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        startupinfo=startupinfo,
+        creationflags=creationflags,
+    )
 
     deadline = time.time() + max(1, wait_timeout)
     exported = False
     observed_size = 0
     last_size = -1
+    stable_ticks = 0
     while time.time() < deadline:
+        proc_rc = export_proc.poll()
         if output.exists():
             current_size = output.stat().st_size
-            if current_size > 0 and current_size == last_size:
+            if proc_rc is not None and current_size > 0:
+                code = proc_rc
                 observed_size = current_size
                 exported = True
                 break
+            if current_size > 0 and current_size == last_size:
+                stable_ticks += 1
+                if stable_ticks >= 3:
+                    observed_size = current_size
+                    exported = True
+                    break
+            else:
+                stable_ticks = 0
             last_size = current_size
-            time.sleep(1.0)
+            time.sleep(0.5)
             continue
+        if proc_rc is not None:
+            code = proc_rc
+            break
         time.sleep(0.5)
+    if code is None:
+        code = export_proc.poll()
+    if not exported:
+        timed_out = True
 
     auto_terminated = False
     terminate_result: Any = None
     force_kill_result: dict[str, Any] | None = None
     existing_after = _procmon_processes()
-    if terminate_when_done and not existing_before:
-        time.sleep(1.0)
+    if terminate_when_done and not existing_before and (export_proc.poll() is None or existing_after):
+        time.sleep(0.5)
         terminate_result = procmon_stop_capture(timeout=30)
         auto_terminated = bool(terminate_result and terminate_result.get("returncode") == 0)
-        time.sleep(5.0)
-        kill_code, kill_stdout, kill_stderr = run(["taskkill", "/IM", "Procmon64.exe", "/F"], timeout=30)
-        force_kill_result = {
-            "returncode": kill_code,
-            "stdout": kill_stdout,
-            "stderr": kill_stderr,
-        }
-        time.sleep(1.0)
+        if export_proc.poll() is None:
+            try:
+                export_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                export_proc.terminate()
+                try:
+                    export_proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    export_proc.kill()
         existing_after = _procmon_processes()
+        if existing_after:
+            kill_code, kill_stdout, kill_stderr = run(["taskkill", "/IM", "Procmon64.exe", "/F"], timeout=30)
+            force_kill_result = {
+                "returncode": kill_code,
+                "stdout": kill_stdout,
+                "stderr": kill_stderr,
+            }
+            time.sleep(0.5)
+            existing_after = _procmon_processes()
 
     note = (
         "Procmon CSV export completed."

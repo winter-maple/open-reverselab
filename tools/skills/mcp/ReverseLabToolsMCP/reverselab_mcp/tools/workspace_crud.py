@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import os
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
 from ..audit import append_audit, audit_log_path
 from ..config import EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, SCRIPTS_DIR
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, is_junction_path, is_relative_to
+from ..paths import anchor_path, ensure_under, is_junction_path, is_relative_to, is_root_itself
 from ..registry import _tool
 
 
@@ -41,14 +43,16 @@ ALLOWED_SCRIPT_OVERRIDE_DIRS = [
 
 
 def _check_script_protection(target: Path, action: str) -> None:
+    scripts_root = SCRIPTS_DIR.resolve()
+    if not is_relative_to(target, scripts_root):
+        return
     for allowed in ALLOWED_SCRIPT_OVERRIDE_DIRS:
-        if is_relative_to(target, allowed.resolve()):
+        allowed_resolved = allowed.resolve()
+        if target == allowed_resolved:
+            raise ToolError(f"refusing to {action} protected script directory itself: {target}")
+        if is_relative_to(target, allowed_resolved):
             return
-    if target.parent == SCRIPTS_DIR.resolve():
-        raise ToolError(f"refusing to {action} protected core script path: {target}")
-    for protected in PROTECTED_SCRIPT_DIRS:
-        if is_relative_to(target, protected.resolve()):
-            raise ToolError(f"refusing to {action} protected core script path: {target}")
+    raise ToolError(f"refusing to {action} protected core script path: {target}")
 TEXT_EXTENSIONS = {
     ".cmd",
     ".csv",
@@ -91,11 +95,50 @@ def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
     ensure_under(resolved, ARTIFACT_ROOTS, "workspace artifact path")
-    if any(resolved == r.resolve() for r in ARTIFACT_ROOTS):
+    if is_root_itself(resolved, ARTIFACT_ROOTS):
         raise ToolError(f"refusing to operate on artifact root itself: {resolved}")
     if must_exist and not resolved.exists():
         raise ToolError(f"path does not exist: {resolved}")
     return resolved
+
+
+def _atomic_write_text(target: Path, content: str) -> None:
+    tmp = target.parent / f".{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        tmp.replace(target)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _remove_path(target: Path) -> None:
+    if target.is_dir() and not is_junction_path(target):
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+
+
+def _stash_for_overwrite(destination: Path) -> Path | None:
+    if not destination.exists():
+        return None
+    backup = destination.parent / f".{destination.name}.bak.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    destination.rename(backup)
+    return backup
+
+
+def _restore_stash(backup: Path | None, destination: Path) -> None:
+    if backup is None or not backup.exists():
+        return
+    try:
+        if destination.exists():
+            _remove_path(destination)
+        backup.rename(destination)
+    except OSError:
+        pass
 
 
 @_tool()
@@ -110,7 +153,7 @@ def workspace_read_text(path: str, max_chars: int = 12000, offset: int = 0) -> d
     target = _resolve_text_target(path, must_exist=True)
     stat = target.stat()
     limit = max(1, max_chars)
-    start = max(0, int(offset))
+    start = max(0, offset)
     text = target.read_text(encoding="utf-8", errors="replace")
     total = len(text)
     window = text[start : start + limit]
@@ -162,7 +205,7 @@ def workspace_write_text(
     else:
         final_content = content + before_content
 
-    target.write_text(final_content, encoding="utf-8")
+    _atomic_write_text(target, final_content)
     stat = target.stat()
     audit_record = append_audit(
         {
@@ -211,21 +254,22 @@ def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = 
         _check_not_junction_mount(destination_path, "overwrite")
     destination.parent.mkdir(parents=True, exist_ok=True)
 
-    if source.is_dir():
+    backup: Path | None = None
+    try:
         if destination.exists() and overwrite:
-            if destination.is_dir():
-                shutil.rmtree(destination)
-            else:
-                destination.unlink()
-        shutil.copytree(source, destination)
-        kind = "directory"
+            backup = _stash_for_overwrite(destination)
+        if source.is_dir():
+            shutil.copytree(source, destination)
+            kind = "directory"
+        else:
+            shutil.copy2(source, destination)
+            kind = "file"
+    except BaseException:
+        _restore_stash(backup, destination)
+        raise
     else:
-        if destination.exists() and destination.is_dir():
-            if not overwrite:
-                raise ToolError(f"destination already exists and is a directory: {destination}")
-            shutil.rmtree(destination)
-        shutil.copy2(source, destination)
-        kind = "file"
+        if backup is not None and backup.exists():
+            _remove_path(backup)
 
     audit_record = append_audit(
         {
@@ -255,16 +299,22 @@ def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = 
     destination = _resolve_artifact_target(destination_path, must_exist=False)
     _check_script_protection(destination, "overwrite")
     _check_not_same_or_nested(source, destination, "move")
+    backup: Path | None = None
     if destination.exists():
         if not overwrite:
             raise ToolError(f"destination already exists: {destination}")
         _check_not_junction_mount(destination_path, "overwrite")
-        if destination.is_dir():
-            shutil.rmtree(destination)
-        else:
-            destination.unlink()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(source), str(destination))
+    try:
+        if destination.exists() and overwrite:
+            backup = _stash_for_overwrite(destination)
+        shutil.move(str(source), str(destination))
+    except BaseException:
+        _restore_stash(backup, destination)
+        raise
+    else:
+        if backup is not None and backup.exists():
+            _remove_path(backup)
     kind = "directory" if destination.is_dir() else "file"
 
     audit_record = append_audit(

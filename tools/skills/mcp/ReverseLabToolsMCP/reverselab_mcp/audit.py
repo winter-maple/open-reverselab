@@ -36,11 +36,32 @@ def audit_log_path() -> Path:
     return AUDIT_LOG
 
 
+def _read_tail_lines(path: Path, limit: int, chunk_size: int = 8192) -> list[str]:
+    if limit <= 0:
+        return []
+    with path.open("rb") as f:
+        f.seek(0, 2)
+        remaining = f.tell()
+        if remaining == 0:
+            return []
+        chunks: list[bytes] = []
+        newline_count = 0
+        while remaining > 0 and newline_count <= limit:
+            step = min(chunk_size, remaining)
+            remaining -= step
+            f.seek(remaining)
+            block = f.read(step)
+            chunks.append(block)
+            newline_count += block.count(b"\n")
+        raw = b"".join(reversed(chunks))
+    lines = raw.decode("utf-8", errors="replace").splitlines()
+    return lines[-limit:]
+
+
 def read_audit_tail(limit: int = 50) -> dict[str, Any]:
     if not AUDIT_LOG.exists():
         return {"audit_log": str(AUDIT_LOG), "records": [], "records_total_returned": 0}
-    lines = AUDIT_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
-    selected = lines[-max(0, limit):]
+    selected = _read_tail_lines(AUDIT_LOG, limit) if limit > 0 else []
     records = []
     for line in selected:
         try:

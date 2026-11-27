@@ -127,14 +127,37 @@ def resolve_patch_output(path: str) -> Path:
     return resolved
 
 
+def is_root_itself(resolved: Path, roots: list[Path]) -> bool:
+    """Return True if `resolved` equals any root or its DATA_ROOT equivalent."""
+    rev_resolved = REVERSE_ROOT.resolve()
+    has_data = DATA_ROOT is not None and DATA_ROOT.exists()
+    for root in roots:
+        root_resolved = root.resolve()
+        if resolved == root_resolved:
+            return True
+        if has_data and DATA_ROOT is not None:
+            try:
+                rel_to_repo = root_resolved.relative_to(rev_resolved)
+                if resolved == (DATA_ROOT / rel_to_repo).resolve():
+                    return True
+            except ValueError:
+                pass
+    return False
+
+
+def resolve_existing_under(path: str | Path, roots: list[Path], label: str) -> Path:
+    """Anchor, resolve(strict=True) as ToolError, and enforce `ensure_under`."""
+    resolved = _resolve_existing(path, label)
+    return ensure_under(resolved, roots, label)
+
+
 def resolve_generated_artifact(path: str) -> Path:
     if not path:
         raise ToolError("artifact path is required")
     resolved = _resolve_existing(path, "artifact")
     ensure_under(resolved, GENERATED_ROOTS, "artifact path")
-    for root in GENERATED_ROOTS:
-        if resolved == root.resolve():
-            raise ToolError(f"refusing to operate on generated root itself: {resolved}")
+    if is_root_itself(resolved, GENERATED_ROOTS):
+        raise ToolError(f"refusing to operate on generated root itself: {resolved}")
     return resolved
 
 

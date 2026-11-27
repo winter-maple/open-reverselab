@@ -22,6 +22,8 @@ def _case_output(source: Path, case_name: str, suffix: str = "") -> Path:
 
 def _copy_to_output(source: Path, output_path: str, case_name: str, overwrite: bool, suffix: str = "") -> Path:
     destination = resolve_patch_output(output_path) if output_path else _case_output(source, case_name, suffix)
+    if source.resolve() == destination.resolve():
+        raise ToolError(f"source and destination resolve to the same file: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and not overwrite:
         raise ToolError(f"destination already exists: {destination}")
@@ -74,7 +76,13 @@ def rizin_write_bytes(
 ) -> dict[str, Any]:
     """使用 Rizin raw write 在 patches 副本上写入十六进制字节。"""
     source = resolve_file(path)
+    if offset < 0:
+        raise ToolError("offset must be >= 0")
+    check_tool(RIZIN_EXE, "rizin")
     compact = _normalize_hex_bytes(new_bytes_hex)
+    size = source.stat().st_size
+    if offset > size:
+        raise ToolError(f"offset {offset} exceeds file size {size}")
     destination = _copy_to_output(source, output_path, case_name or f"{source.stem}_rizin_wx_{offset:x}", overwrite)
     old_bytes_hex = _read_old_bytes(destination, offset, len(compact) // 2)
     run_result = _run_rizin_write(destination, offset, f"wx {compact}", timeout)
@@ -115,14 +123,17 @@ def rizin_assemble_bytes(
 ) -> dict[str, Any]:
     """调用 rz-asm 把汇编文本转成机器码。"""
     check_tool(RZ_ASM_EXE, "rz-asm")
-    if not assembly.strip():
+    cleaned = assembly.strip()
+    if not cleaned:
         raise ToolError("assembly is required")
+    if cleaned.startswith("-"):
+        raise ToolError("assembly must not start with '-' (option injection guard)")
     args = [str(RZ_ASM_EXE), "-a", arch, "-b", str(bits)]
     if cpu.strip():
         args.extend(["-c", cpu.strip()])
     if syntax.strip():
         args.extend(["-s", syntax.strip()])
-    args.append(assembly)
+    args.append(cleaned)
     code, stdout, stderr = run(args, timeout=30)
     if code != 0 or not stdout.strip():
         raise ToolError(f"rz-asm failed: returncode={code}; stderr={stderr or stdout}")
@@ -175,6 +186,8 @@ def rizin_assemble_patch(
             "source_path": result["source_path"],
             "destination_path": result["destination_path"],
             "offset": offset,
+            "old_bytes_hex": result["old_bytes_hex"],
+            "new_bytes_hex": result["new_bytes_hex"],
             "assembly": assembly,
             "arch": arch,
             "bits": bits,

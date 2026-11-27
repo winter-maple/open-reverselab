@@ -41,6 +41,8 @@ def copy_sample_to_patches(path: str, case_name: str = "", output_name: str = ""
     source = resolve_file(path)
     destination_dir = _case_dir(source, case_name)
     destination = destination_dir / (slug(output_name) if output_name else source.name)
+    if source.resolve() == destination.resolve():
+        raise ToolError(f"source and destination are identical: {destination}")
     _copy_file(source, destination, overwrite=overwrite)
 
     source_hashes = hashes(source)
@@ -103,6 +105,8 @@ offset 是文件偏移（不是 RVA/VA），越界即报错。new_bytes_hex 是�
         destination_dir = _case_dir(source, case_name or f"{source.stem}_patch_{offset:x}")
         destination = destination_dir / f"{source.stem}.patched{source.suffix}"
 
+    if source.resolve() == destination.resolve():
+        raise ToolError(f"source and destination are identical: {destination}")
     _copy_file(source, destination, overwrite=overwrite)
 
     with destination.open("r+b") as f:
@@ -174,7 +178,7 @@ def _parse_hex_bytes(hex_text: str) -> bytes:
 def _compile_pattern_regex(values: list[int], masks: list[bool]) -> re.Pattern[bytes]:
     parts = [
         re.escape(bytes([expected])) if mask else b"."
-        for expected, mask in zip(values, masks)
+        for expected, mask in zip(values, masks, strict=True)
     ]
     return re.compile(b"".join(parts), re.DOTALL)
 
@@ -182,6 +186,8 @@ def _compile_pattern_regex(values: list[int], masks: list[bool]) -> re.Pattern[b
 @_tool()
 def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: int = 50) -> SearchPatternResult:
     """按十六进制 pattern 搜索文件，支持 ?? 通配。"""
+    import mmap
+
     source = resolve_file(path)
     if start_offset < 0:
         raise ToolError("start_offset must be >= 0")
@@ -189,26 +195,28 @@ def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: 
     pattern_len = len(values)
     pattern_re = _compile_pattern_regex(values, masks)
 
-    data = source.read_bytes()
     matches: list[Any] = []
     limit = max(0, max_matches)
-    end = len(data) - pattern_len
-    pos = start_offset
-    while limit > 0 and pos <= end:
-        m = pattern_re.search(data, pos)
-        if m is None:
-            break
-        offset = m.start()
-        matches.append(
-            {
-                "offset": offset,
-                "offset_hex": f"0x{offset:X}",
-                "matched_bytes_hex": data[offset:offset + pattern_len].hex().upper(),
-            }
-        )
-        if len(matches) >= limit:
-            break
-        pos = offset + 1
+    file_size = source.stat().st_size
+    end = file_size - pattern_len
+    if limit > 0 and file_size > 0 and start_offset <= end:
+        with source.open("rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            pos = start_offset
+            while pos <= end:
+                m = pattern_re.search(mm, pos)
+                if m is None:
+                    break
+                offset = m.start()
+                matches.append(
+                    {
+                        "offset": offset,
+                        "offset_hex": f"0x{offset:X}",
+                        "matched_bytes_hex": mm[offset:offset + pattern_len].hex().upper(),
+                    }
+                )
+                if len(matches) >= limit:
+                    break
+                pos = offset + 1
     return {
         "path": str(source),
         "pattern": pattern,
@@ -240,14 +248,15 @@ def patch_pattern(
     if occurrence < 0:
         raise ToolError("occurrence must be >= 0")
 
-    matches_result = search_pattern(str(source), pattern, start_offset=start_offset, max_matches=occurrence + 2 if require_unique else occurrence + 1)
-    matches = matches_result["matches"]
     if require_unique:
+        if occurrence != 0:
+            raise ToolError("occurrence must be 0 when require_unique=True")
         all_matches = search_pattern(str(source), pattern, start_offset=start_offset, max_matches=2)["matches"]
         if len(all_matches) != 1:
             raise ToolError(f"require_unique=True expected exactly 1 match, got {len(all_matches)}")
         match = all_matches[0]
     else:
+        matches = search_pattern(str(source), pattern, start_offset=start_offset, max_matches=occurrence + 1)["matches"]
         if len(matches) <= occurrence:
             raise ToolError(f"pattern occurrence not found: occurrence={occurrence}, matches={len(matches)}")
         match = matches[occurrence]
@@ -382,13 +391,27 @@ def list_generated_artifacts(root: str = "patches", limit: int = 100) -> dict[st
     base = root_map.get(root.lower())
     if base is None:
         raise ToolError(f"unknown root: {root}; expected one of: {', '.join(root_map)}")
-    base.mkdir(parents=True, exist_ok=True)
+    if not base.exists():
+        return {
+            "root": str(base),
+            "artifacts": [],
+            "artifacts_returned": 0,
+        }
+
+    def _safe_mtime(item: Path) -> float:
+        try:
+            return item.stat().st_mtime
+        except OSError:
+            return 0.0
 
     items = []
-    for path in sorted(base.rglob("*"), key=lambda item: item.stat().st_mtime if item.exists() else 0, reverse=True):
+    for path in sorted(base.rglob("*"), key=_safe_mtime, reverse=True):
         if len(items) >= max(0, limit):
             break
-        stat = path.stat()
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
         items.append(
             {
                 "path": str(path),

@@ -96,17 +96,12 @@ def test_run_ctf_tool_allows_normal_args_on_cmd_fallback(monkeypatch):
     def fake_tool_command(tool):
         return ["cmd.exe", "/c", "C:\\tools\\bin\\sqlmap.bat"], {"via_cmd": True}
 
-    class FakeCompleted:
-        returncode = 0
-        stdout = "ok"
-        stderr = ""
-
-    def fake_run(cmd, **kwargs):
+    def fake_run(cmd, timeout=60, env=None):
         calls.append(cmd)
-        return FakeCompleted()
+        return 0, "ok", ""
 
     monkeypatch.setattr(web_ctf, "_tool_command", fake_tool_command)
-    monkeypatch.setattr(web_ctf.subprocess, "run", fake_run)
+    monkeypatch.setattr(web_ctf, "_runner_run", fake_run)
     monkeypatch.setattr(web_ctf, "BIN_DIR", _Path("C:/tools/bin"))
     monkeypatch.setattr(web_ctf, "CTF_TOOLS_DIR", _Path("C:/tools/ctf-website"))
 

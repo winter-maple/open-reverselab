@@ -212,31 +212,88 @@ def _transitive_calls_cached(module_src: str, func_name: str, depth: int) -> fro
     return frozenset(_transitive_calls(module_src, func_name, depth))
 
 
-def _transitive_calls(module_src: str, func_name: str, depth: int = 3) -> set[str]:
-    """函数体 + 它调用的同模块函数的调用名（有限深度）。
+@lru_cache(maxsize=None)
+def _module_cross_imports(module_src: str) -> dict[str, tuple[str, str]]:
+    """提取同包相对导入 `from .mod import fn [as alias]` -> {local_name: (mod, fn)}。"""
+    mapping: dict[str, tuple[str, str]] = {}
+    try:
+        tree = ast.parse(module_src)
+    except SyntaxError:
+        return mapping
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.level >= 1 and node.module:
+            target_mod = node.module.split(".")[0]
+            for alias in node.names:
+                local = alias.asname or alias.name
+                mapping[local] = (target_mod, alias.name)
+    return mapping
 
-    用 `visited` 而不是「从下一层减掉已见名字」来控制终止 —— 后者是错的：
-    `next_frontier` 本身是 `calls` 的子集，而 `calls` 已经被并进 `names`，
-    所以 `next_frontier - names` 恒为空集，循环在第一层就 break，depth 参数
-    形同虚设。2026-10-13 外部审查发现：android_app_baseline 的第二层 28 个
-    调用名一个都没抓到，测试实际只检查了顶层函数体。
+
+def _transitive_calls(
+    module_src: str,
+    func_name: str,
+    depth: int = 3,
+    *,
+    sources: dict[str, str] | None = None,
+    module_name: str = "",
+) -> set[str]:
+    """函数体 + 它调用的同模块/跨模块工具函数的调用名（有限深度）。
+
+    同时追踪同模块调用、`other_mod.func()` 限定调用与 `from .other_mod import func`
+    跨模块导入，避免工具经由 `triage.triage_pe()` / `triage.rizin_imports()` 间接启子进程时
+    逃过效应核验。
     """
     names: set[str] = set()
-    visited: set[str] = {func_name}
-    frontier = {func_name}
+    if sources is None or not module_name:
+        visited_local: set[str] = {func_name}
+        frontier_local = {func_name}
+        for _ in range(depth + 1):
+            next_frontier: set[str] = set()
+            for name in frontier_local:
+                body = _source_of(module_src, name)
+                if not body:
+                    continue
+                calls = _call_names(body)
+                names |= calls
+                for call in calls:
+                    if call not in visited_local and _source_of(module_src, call):
+                        next_frontier.add(call)
+            visited_local |= next_frontier
+            frontier_local = next_frontier
+            if not frontier_local:
+                break
+        return names
+
+    visited: set[tuple[str, str]] = {(module_name, func_name)}
+    frontier: set[tuple[str, str]] = {(module_name, func_name)}
     for _ in range(depth + 1):
-        next_frontier: set[str] = set()
-        for name in frontier:
-            body = _source_of(module_src, name)
+        next_pairs: set[tuple[str, str]] = set()
+        for cur_mod, cur_func in frontier:
+            cur_src = sources.get(cur_mod, "")
+            body = _source_of(cur_src, cur_func)
             if not body:
                 continue
             calls = _call_names(body)
             names |= calls
+            cross_imports = _module_cross_imports(cur_src)
             for call in calls:
-                if call not in visited and _source_of(module_src, call):
-                    next_frontier.add(call)
-        visited |= next_frontier
-        frontier = next_frontier
+                if "." in call:
+                    prefix, _, attr = call.partition(".")
+                    if prefix in sources and (prefix, attr) not in visited and _source_of(sources[prefix], attr):
+                        next_pairs.add((prefix, attr))
+                else:
+                    if (cur_mod, call) not in visited and _source_of(cur_src, call):
+                        next_pairs.add((cur_mod, call))
+                    elif call in cross_imports:
+                        tgt_mod, tgt_fn = cross_imports[call]
+                        if (
+                            tgt_mod in sources
+                            and (tgt_mod, tgt_fn) not in visited
+                            and _source_of(sources[tgt_mod], tgt_fn)
+                        ):
+                            next_pairs.add((tgt_mod, tgt_fn))
+        visited |= next_pairs
+        frontier = next_pairs
         if not frontier:
             break
     return names
@@ -258,7 +315,7 @@ def test_declared_effects_cover_implementation_calls():
         src = sources.get(mod, "")
         if not src or not func:
             continue
-        calls = _transitive_calls(src, func)
+        calls = _transitive_calls(src, func, sources=sources, module_name=mod)
         declared = EFFECTS.get(tool, {})
         gaps = []
 
@@ -410,7 +467,7 @@ def test_no_tool_declares_device_mutation_without_doing_it():
             continue
         mod, _, func = target.partition(".")
         src = sources.get(mod, "")
-        calls = _transitive_calls(src, func)
+        calls = _transitive_calls(src, func, sources=sources, module_name=mod)
         if _touches_device(src, func, calls):
             continue
         over_declared.append(tool)

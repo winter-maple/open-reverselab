@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
 from ..config import DEBUG_SCRIPTS_DIR, REPORTS_DIR
-from ..paths import anchor_path, ensure_under, is_relative_to, resolve_file
+from ..paths import anchor_path, ensure_under, resolve_file
 from ..utils import slug
 from . import (
     analysis_notes,
@@ -66,12 +68,24 @@ def _artifact_paths(result: dict[str, Any]) -> list[str]:
     return paths
 
 
+def _dict_stdout(step: dict[str, Any], key: str) -> dict[str, Any]:
+    sub = step.get(key)
+    if not isinstance(sub, dict):
+        return {}
+    stdout = sub.get("stdout")
+    return stdout if isinstance(stdout, dict) else {}
+
+
 def _triage_highlights(triage_result: dict[str, Any]) -> dict[str, Any]:
     hashes = triage_result.get("hashes", {}) if isinstance(triage_result.get("hashes"), dict) else {}
-    info = (((triage_result.get("rizin_info", {}) or {}).get("stdout", {}) or {}).get("info", {}) or {})
-    sections = (((triage_result.get("sections", {}) or {}).get("stdout", {}) or {}).get("sections", []) or [])
-    imports = (((triage_result.get("imports", {}) or {}).get("stdout", {}) or {}).get("imports", []) or [])
-    strings = (((triage_result.get("strings", {}) or {}).get("stdout", {}) or {}).get("strings", []) or [])
+    info_raw = _dict_stdout(triage_result, "rizin_info").get("info")
+    info = info_raw if isinstance(info_raw, dict) else {}
+    sections_raw = _dict_stdout(triage_result, "sections").get("sections")
+    sections = sections_raw if isinstance(sections_raw, list) else []
+    imports_raw = _dict_stdout(triage_result, "imports").get("imports")
+    imports = imports_raw if isinstance(imports_raw, list) else []
+    strings_raw = _dict_stdout(triage_result, "strings").get("strings")
+    strings = strings_raw if isinstance(strings_raw, list) else []
     return {
         "name": hashes.get("name", ""),
         "size": hashes.get("size", ""),
@@ -103,9 +117,7 @@ def _write_battleplan_report(
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     sample_name = Path(sample_path).name
     if output_path:
-        path = Path(output_path).expanduser().resolve()
-        if not is_relative_to(path, REPORTS_DIR.resolve()):
-            raise ValueError(f"battleplan report must be under {REPORTS_DIR}: {path}")
+        path = ensure_under(anchor_path(output_path), [REPORTS_DIR], "battleplan report")
         path.parent.mkdir(parents=True, exist_ok=True)
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -286,10 +298,14 @@ def sample_full_workup(
         steps["ioc_refine"] = _safe_step("ioc_refine", ioc_extract.refine_ioc_sources, ioc_json, "")
     else:
         steps["ioc_refine"] = {"status": "skipped", "reason": "ioc_extract did not produce json_path"}
+    refined_ioc_json = (
+        str(steps["ioc_refine"].get("json_path", "")) if steps["ioc_refine"].get("status") == "ok" else ""
+    )
+    effective_ioc_json = refined_ioc_json or ioc_json
 
     if generate_rules:
-        steps["yara_stub"] = _safe_step("yara_stub", yara_stub.make_yara_stub, sample, effective_summary, ioc_json, "", "", 14, 8)
-        steps["sigma_stub"] = _safe_step("sigma_stub", sigma_stub.make_sigma_stub, sample, effective_summary, ioc_json, "", "")
+        steps["yara_stub"] = _safe_step("yara_stub", yara_stub.make_yara_stub, sample, effective_summary, effective_ioc_json, "", "", 14, 8)
+        steps["sigma_stub"] = _safe_step("sigma_stub", sigma_stub.make_sigma_stub, sample, effective_summary, effective_ioc_json, "", "")
     else:
         steps["yara_stub"] = {"status": "skipped", "reason": "generate_rules=False"}
         steps["sigma_stub"] = {"status": "skipped", "reason": "generate_rules=False"}
@@ -303,7 +319,11 @@ def sample_full_workup(
         if result.get("status") == "ok":
             artifact_paths.extend(path for path in _artifact_paths(result) if path not in artifact_paths)
 
-    manifest_path = battleplan.with_suffix(".json")
+    manifest_path = (
+        battleplan.with_name(f"{battleplan.stem}.manifest.json")
+        if battleplan.suffix.lower() == ".json"
+        else battleplan.with_suffix(".json")
+    )
     manifest = {
         "sample_path": sample,
         "summary_path": effective_summary,
@@ -368,7 +388,7 @@ def _triage_step(manifest: dict[str, Any]) -> dict[str, Any]:
 def _looks_packed(manifest: dict[str, Any]) -> tuple[bool, list[str]]:
     triage_step = _triage_step(manifest)
     reasons: list[str] = []
-    entropy = (((triage_step.get("die_entropy", {}) or {}).get("stdout", {}) or {}))
+    entropy = _dict_stdout(triage_step, "die_entropy")
     if str(entropy.get("status", "")).lower() == "packed":
         reasons.append("DiE entropy status is packed")
     for record in entropy.get("records", []) if isinstance(entropy.get("records"), list) else []:
@@ -379,7 +399,8 @@ def _looks_packed(manifest: dict[str, Any]) -> tuple[bool, list[str]]:
             continue
         if str(record.get("status", "")).lower() == "packed":
             reasons.append(f"packed section: {record.get('name', '')} entropy={record.get('entropy', '')}")
-    imports = (((triage_step.get("imports", {}) or {}).get("stdout", {}) or {}).get("imports", []) or [])
+    imports_raw = _dict_stdout(triage_step, "imports").get("imports")
+    imports = imports_raw if isinstance(imports_raw, list) else []
     names = {str(item.get("name", "")).lower() for item in imports if isinstance(item, dict)}
     if {"virtualalloc", "virtualprotect", "writeprocessmemory"}.intersection(names):
         reasons.append("memory allocation/protection APIs imported")
@@ -389,7 +410,8 @@ def _looks_packed(manifest: dict[str, Any]) -> tuple[bool, list[str]]:
 def _crypto_unpack_mode(manifest: dict[str, Any]) -> tuple[str, list[str]]:
     triage_step = _triage_step(manifest)
     steps = manifest.get("steps", {}) if isinstance(manifest.get("steps"), dict) else {}
-    imports = (((triage_step.get("imports", {}) or {}).get("stdout", {}) or {}).get("imports", []) or [])
+    imports_raw = _dict_stdout(triage_step, "imports").get("imports")
+    imports = imports_raw if isinstance(imports_raw, list) else []
     names = {str(item.get("name", "")).lower() for item in imports if isinstance(item, dict)}
 
     summary_focus = steps.get("ghidra_call_focus", {}) if isinstance(steps.get("ghidra_call_focus"), dict) else {}
@@ -568,6 +590,9 @@ def _build_action_queue(manifest: dict[str, Any], max_actions: int) -> list[dict
         )
     )
 
+    completed_raw = manifest.get("completed_actions", [])
+    completed = {str(item) for item in completed_raw if str(item).strip()} if isinstance(completed_raw, list) else set()
+    actions = [item for item in actions if item["id"] not in completed]
     actions.sort(key=lambda item: item["priority"], reverse=True)
     return actions[: max(1, max_actions)]
 
@@ -635,12 +660,40 @@ execute=False（默认）只规划、列出将要执行的动作，不产生副�
     action_queue = _build_action_queue(manifest, max_actions)
     executed: list[dict[str, Any]] = []
     if execute:
+        completed_list = (
+            [str(item) for item in manifest.get("completed_actions", []) if str(item).strip()]
+            if isinstance(manifest.get("completed_actions"), list)
+            else []
+        )
+        completed_set = set(completed_list)
+        manifest_updated = False
         for action in action_queue:
             if action.get("executable", True):
-                executed.append({"action": action, "result": _execute_action(action)})
+                result = _execute_action(action)
+                executed.append({"action": action, "result": result})
+                if result.get("status") == "ok":
+                    aid = str(action.get("id", "")).strip()
+                    if aid and aid not in completed_set:
+                        completed_list.append(aid)
+                        completed_set.add(aid)
+                        manifest_updated = True
+                    new_summary = str(result.get("summary_path", "")).strip()
+                    if new_summary and not manifest.get("summary_path"):
+                        manifest["summary_path"] = new_summary
+                        manifest_updated = True
+        if manifest_updated:
+            manifest["completed_actions"] = completed_list
+            tmp = resolved_manifest.with_name(
+                f".{resolved_manifest.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+            )
+            try:
+                tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+                tmp.replace(resolved_manifest)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
 
-    output_path = _autopilot_report_path(str(manifest.get("sample_path", "sample")))
-    payload = {
+    payload: dict[str, Any] = {
         "manifest_path": str(resolved_manifest),
         "sample_path": manifest.get("sample_path", ""),
         "summary_path": manifest.get("summary_path", ""),
@@ -648,7 +701,12 @@ execute=False（默认）只规划、列出将要执行的动作，不产生副�
         "execute": execute,
         "action_queue": action_queue,
         "executed": executed,
+        "completed_actions": manifest.get("completed_actions", []),
     }
-    output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    payload["output_path"] = str(output_path)
+    if execute:
+        output_path = _autopilot_report_path(str(manifest.get("sample_path", "sample")))
+        output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload["output_path"] = str(output_path)
+    else:
+        payload["output_path"] = ""
     return payload

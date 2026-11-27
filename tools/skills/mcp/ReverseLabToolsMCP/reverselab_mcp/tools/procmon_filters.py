@@ -7,7 +7,7 @@ from typing import Any
 
 from ..config import PROCMON_FILTERS_DIR
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from ..registry import _tool
@@ -183,7 +183,7 @@ def _default_output_path(sample_name: str) -> Path:
 def _resolve_output_path(output_path: str, sample_name: str) -> Path:
     if not output_path:
         return _default_output_path(sample_name)
-    path = Path(output_path).expanduser().resolve()
+    path = anchor_path(output_path)
     ensure_under(path, [PROCMON_FILTERS_DIR], "procmon filter output")
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
@@ -275,7 +275,9 @@ def _build_baseline_filters(
 def _build_preset_views(
     presets: list[str],
     path_hints: list[str],
+    extra_paths: list[str] | None = None,
 ) -> list[dict[str, Any]]:
+    explicit_extras = extra_paths or []
     views: list[dict[str, Any]] = []
     for preset in presets:
         spec = PRESET_FILTERS[preset]
@@ -305,6 +307,9 @@ def _build_preset_views(
             for hint in path_hints:
                 if hint.lower().startswith("http"):
                     rows.append(_filter_item("Path", "contains", hint, "Include", "网络相关路径或 URL 线索聚焦。"))
+
+        for extra in explicit_extras:
+            rows.append(_filter_item("Path", "contains", extra, "Include", "调用方显式指定的路径聚焦。"))
 
         deduped: list[dict[str, str]] = []
         seen: set[tuple[str, str, str, str]] = set()
@@ -370,7 +375,11 @@ def _build_observation_points(presets: list[str], path_hints: list[str]) -> list
 
 
 def _write_csv(path: Path, rows: list[dict[str, str]]) -> Path:
-    csv_path = path.with_suffix(".csv")
+    csv_path = (
+        path.with_name(f"{path.stem}.filters.csv")
+        if path.suffix.lower() == ".csv"
+        else path.with_suffix(".csv")
+    )
     with csv_path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["view", "column", "relation", "value", "action", "reason"])
         writer.writeheader()
@@ -509,7 +518,7 @@ def make_procmon_filters(
             path_hints.append(hint)
 
     baseline_filters = _build_baseline_filters(sample_name, include_noise_excludes)
-    preset_views = _build_preset_views(effective_presets, path_hints)
+    preset_views = _build_preset_views(effective_presets, path_hints, extra_paths)
     observation_points = _build_observation_points(effective_presets, path_hints)
 
     out_path = _resolve_output_path(output_path, sample_name)

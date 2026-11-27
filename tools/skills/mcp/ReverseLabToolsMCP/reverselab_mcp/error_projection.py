@@ -44,24 +44,69 @@ CATEGORIES = (
 # 按「稳定的前缀」匹配，不用正则扫全文 —— 全文匹配容易误判
 # （例如某个合法路径里含 "not found"）。
 _MESSAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    # 越界：ensure_under / ensure_child_path 抛的
-    ("out_of_bounds", re.compile(r"^(?:.*\b(?:escapes its root|is outside allowed roots|outside allowed|must be under)\b)", re.I)),
+    # 越界：ensure_under / ensure_child_path / resolve_patch_output / resolve_summary / root guards
+    (
+        "out_of_bounds",
+        re.compile(
+            r"^(?:refusing to |.*?\b(?:escapes its root|is outside allowed roots|outside allowed|"
+            r"is outside [^\n]*?directory|is outside exports\\windows\\ghidra|must be under)\b)",
+            re.I,
+        ),
+    ),
     # 冲突：目标已存在、源目标相同
-    ("conflict", re.compile(r"^(?:destination already exists|target already exists|.*\balready exists\b|source and destination are identical)", re.I)),
-    # 缺依赖：外部工具/解释器找不到
-    ("missing_dependency", re.compile(r"^(?:.*\b(?:not found on PATH|is not installed|not installed|host python not found|tool not installed)\b|unknown tool_id|tool has no safe version probe)", re.I)),
+    (
+        "conflict",
+        re.compile(
+            r"^(?:destination already exists|target already exists|.*?\balready exists\b|"
+            r"source and destination are identical|new_name resolves to the same path)",
+            re.I,
+        ),
+    ),
+    # 缺依赖：外部工具/解释器找不到（含 check_tool 的 `<tool> not found: <path>`）
+    (
+        "missing_dependency",
+        re.compile(
+            r"^(?:[^\n:]{1,64}\s+not found:|.*?\b(?:not found on PATH|is not installed|"
+            r"not installed|host python not found|tool not installed)\b|"
+            r"unknown tool_id|tool has no safe version probe)",
+            re.I,
+        ),
+    ),
     # 设备/服务不可达
-    ("unavailable", re.compile(r"^(?:.*\b(?:device not found|no devices|failed to connect|cannot connect|adb command failed|job .* not found|unknown job_id)\b)", re.I)),
+    (
+        "unavailable",
+        re.compile(
+            r"^(?:.*?\b(?:device not found|device offline|no devices|failed to connect|"
+            r"cannot connect|adb command failed|job .* not found|unknown job_id)\b)",
+            re.I,
+        ),
+    ),
     # 目标格式不支持
-    ("unsupported_target", re.compile(r"^(?:unsupported |unknown summary export schema|.*\bis not JSON\b|.*\broot is not an object\b)", re.I)),
+    (
+        "unsupported_target",
+        re.compile(
+            r"^(?:unsupported |unknown summary export schema|.*?\bis not JSON\b|"
+            r".*?\bnot a JSON summary\b|.*?\broot is not an object\b)",
+            re.I,
+        ),
+    ),
+    # 参数/路径前置校验：放于泛化 failed 之前，避免文件名含 "failed" 时误判为 execution_failure
+    (
+        "invalid_input",
+        re.compile(
+            r"^(?:(?:file|target|artifact|summary|path|sample|manifest)\s+does not exist:|"
+            r"not a file:|not a directory:|invalid |unknown |.*?\b(?:is required|must be|"
+            r"must contain|cannot be empty|is empty)\b)",
+            re.I,
+        ),
+    ),
     # 执行失败：外部命令非零退出
-    ("execution_failure", re.compile(r"^(?:.*\b(?:failed|returncode=|exit code)\b)", re.I)),
-    # 参数错：其余「缺 X / 不是文件 / 值非法」类
-    ("invalid_input", re.compile(
-        r"^(?:.*\b(?:is required|not a file|does not exist|must be|must contain|invalid |unknown |"
-        r"not a directory|no such file|cannot be empty|is empty)\b)",
-        re.I,
-    )),
+    ("execution_failure", re.compile(r"^(?:.*?\b(?:failed|returncode=|exit code)\b)", re.I)),
+    # 兜底参数/路径错误
+    (
+        "invalid_input",
+        re.compile(r"^(?:.*?\b(?:does not exist|not a file|not a directory|no such file)\b)", re.I),
+    ),
 )
 
 # ── 修复建议 ────────────────────────────────────────────────────────
@@ -187,8 +232,11 @@ def classify(exc: BaseException) -> str:
 
 
 def remediation_for(category: str, message: str) -> str:
-    """具体建议优先于通用建议。"""
+    """具体建议优先于通用建议。先按前缀匹配，未命中再做子串回退。"""
     lowered = message.lower()
+    for prefix, advice in REMEDIATION_BY_MESSAGE:
+        if lowered.startswith(prefix):
+            return advice
     for prefix, advice in REMEDIATION_BY_MESSAGE:
         if prefix in lowered:
             return advice

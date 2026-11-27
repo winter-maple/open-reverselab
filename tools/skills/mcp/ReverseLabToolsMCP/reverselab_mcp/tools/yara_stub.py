@@ -8,7 +8,7 @@ from typing import Any
 
 from ..config import IOC_EXPORTS_DIR, YARA_EXPORTS_DIR
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, resolve_existing_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .debug_scripts import PRESET_APIS
@@ -66,7 +66,7 @@ def _default_output_base(sample_name: str, rule_name: str) -> Path:
 def _resolve_output_base(output_path: str, sample_name: str, rule_name: str) -> Path:
     if not output_path:
         return _default_output_base(sample_name, rule_name)
-    path = Path(output_path).expanduser().resolve()
+    path = anchor_path(output_path).resolve()
     ensure_under(path, [YARA_EXPORTS_DIR], "yara output path")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix:
@@ -75,12 +75,11 @@ def _resolve_output_base(output_path: str, sample_name: str, rule_name: str) -> 
 
 
 def _resolve_ioc_path(ioc_json_path: str) -> Path:
-    resolved = Path(ioc_json_path).expanduser().resolve(strict=True)
+    resolved = resolve_existing_under(ioc_json_path, [IOC_EXPORTS_DIR], "ioc json path")
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")
     if resolved.suffix.lower() != ".json":
         raise ToolError(f"IOC path is not JSON: {resolved}")
-    ensure_under(resolved, [IOC_EXPORTS_DIR], "ioc json path")
     return resolved
 
 
@@ -320,11 +319,19 @@ def _pick_imports(summary_data: dict[str, Any], triage_result: dict[str, Any], l
 
 
 def _escape_yara_string(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("\"", "\\\"")
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+        .replace("\x00", "\\x00")
+    )
 
 
 def _rule_name(sample_name: str, explicit_rule_name: str) -> str:
-    base = slug(explicit_rule_name or Path(sample_name).stem).replace(".", "_")
+    raw = slug(explicit_rule_name or Path(sample_name).stem)
+    base = re.sub(r"[^A-Za-z0-9_]", "_", raw).strip("_")
     if not base or not (base[0].isalpha() or base[0] == "_"):
         base = f"sample_{base}" if base else "sample_rule"
     return f"reverselab_{base}"
@@ -336,7 +343,10 @@ def _build_condition_clauses(strings: list[dict[str, Any]], imports: list[dict[s
         threshold = 2 if len(strings) >= 4 else 1
         clauses.append(f"{threshold} of ($s*)")
     if imports:
-        import_checks = [f'pe.imports("{item["library"]}", "{item["name"]}")' for item in imports[:6]]
+        import_checks = [
+            f'pe.imports("{_escape_yara_string(item["library"])}", "{_escape_yara_string(item["name"])}")'
+            for item in imports[:6]
+        ]
         if len(import_checks) == 1:
             clauses.append(import_checks[0])
         else:
@@ -372,12 +382,10 @@ def _write_rule(path: Path, payload: dict[str, Any]) -> None:
     if behavior_tags:
         lines.append(f'    behavior_tags = "{_escape_yara_string(", ".join(behavior_tags))}"')
 
-    lines.extend(["", "  strings:"])
     if strings:
+        lines.extend(["", "  strings:"])
         for index, item in enumerate(strings, start=1):
             lines.append(f'    $s{index} = "{_escape_yara_string(item["value"])}" ascii wide nocase')
-    else:
-        lines.append('    $fallback = "MZ" ascii')
 
     lines.extend(["", "  condition:"])
     if len(condition_clauses) == 1:

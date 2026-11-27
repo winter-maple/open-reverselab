@@ -13,6 +13,7 @@ import shlex
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from ..kb_index import (  # noqa: F401 - compatibility re-exports for tests
     has_cjk as _has_cjk,
     is_valid_query as _is_valid_query,
     load_kb_entries_cached as _load_kb_entries_cached,
+    load_kb_meta_cached as _load_kb_meta_cached,
     resolve_board,
     score_kb_entry as _score_kb_entry,
     search_kb_board,
@@ -43,6 +45,11 @@ from ..kb_index import (  # noqa: F401 - compatibility re-exports for tests
 )
 from ..paths import ensure_child_path, ensure_under
 from ..registry import _tool
+from ..runner import (
+    CMD_METACHARS,
+    reject_cmd_metachars as _runner_reject_cmd_metachars,
+    run as _runner_run,
+)
 from ..schemas import KbRouterResult
 
 # ── KB roots for all boards ──
@@ -66,6 +73,20 @@ BURP_DIR = CTF_TOOLS_DIR / "burp"
 
 # ── HTTP Probe ──
 
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects to non-HTTP(S) schemes (e.g. file://, gopher://)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        scheme = urllib.parse.urlsplit(target).scheme.lower()
+        if scheme not in {"http", "https"}:
+            raise urllib.error.URLError(
+                f"refusing redirect to unsupported scheme: {scheme or '(none)'}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 @_tool()
 def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
     """对目标 URL 发起 GET 探测，收集 header/body/cookie/指纹。"""
@@ -80,27 +101,32 @@ def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
             "User-Agent": "ReverseLab/1.0",
             "Accept": "text/html,application/json,*/*",
         })
-        resp = urllib.request.urlopen(req, timeout=timeout)
-
-        body = resp.read(8192).decode("utf-8", errors="replace")
-        headers = dict(resp.headers)
-
-        return {
-            "url": url,
-            "status": resp.status,
-            "headers": headers,
-            "body_preview": body[:2048],
-            "server": headers.get("Server", ""),
-            "content_type": headers.get("Content-Type", ""),
-            "cookies": headers.get("Set-Cookie", ""),
-            "redirect_url": resp.url if resp.url != url else "",
-        }
+        opener = urllib.request.build_opener(_SafeRedirectHandler())
+        with opener.open(req, timeout=timeout) as resp:
+            body = resp.read(8192).decode("utf-8", errors="replace")
+            headers = dict(resp.headers.items())
+            set_cookies = resp.headers.get_all("Set-Cookie") or []
+            return {
+                "url": url,
+                "status": resp.status,
+                "headers": headers,
+                "body_preview": body[:2048],
+                "server": resp.headers.get("Server", ""),
+                "content_type": resp.headers.get("Content-Type", ""),
+                "cookies": "; ".join(set_cookies),
+                "set_cookies": set_cookies,
+                "redirect_url": resp.url if resp.url != url else "",
+            }
     except urllib.error.HTTPError as e:
+        try:
+            body_preview = e.read(8192).decode("utf-8", errors="replace")[:2048]
+        finally:
+            e.close()
         return {
             "url": url,
             "status": e.code,
-            "headers": dict(e.headers),
-            "body_preview": e.read(8192).decode("utf-8", errors="replace")[:2048],
+            "headers": dict(e.headers.items()) if e.headers else {},
+            "body_preview": body_preview,
             "error": str(e),
         }
     except Exception as e:
@@ -203,14 +229,14 @@ def kb_read_file(
 
     content = resolved.read_text(encoding="utf-8", errors="replace")
     total = len(content)
-    start = max(0, int(offset))
-    limit = max(1, min(int(max_chars), 65536))
+    start = max(0, offset)
+    limit = max(1, min(max_chars, 65536))
     window = content[start : start + limit]
     consumed = start + len(window)
     truncated = consumed < total
     out: dict[str, Any] = {
         "board": board,
-        "path": str(resolved.relative_to(REVERSE_ROOT)),
+        "path": _display_path(resolved),
         "size": total,
         "lines": content.count("\n"),
         "offset": start,
@@ -237,14 +263,11 @@ def kb_catalog(board: str = "") -> dict[str, Any]:
         if b not in KB_ROOTS:
             continue
         index_path = KB_ROOTS[b] / "kb-index.json"
-        if not index_path.exists():
-            all_catalogs[b] = {"error": "kb-index.json not found"}
+        version, entries, err = _load_kb_meta_cached(index_path)
+        if err:
+            all_catalogs[b] = {"error": err}
             continue
 
-        with open(index_path, encoding="utf-8") as f:
-            data = json.load(f)
-
-        entries = data.get("entries", [])
         categories: dict[str, dict[str, Any]] = {}
         planned: list[str] = []
         for entry in entries:
@@ -268,8 +291,8 @@ def kb_catalog(board: str = "") -> dict[str, Any]:
                     categories[cat]["entry_ids"].append(entry["id"])
 
         all_catalogs[b] = {
-            "version": data.get("version", ""),
-            "techniques_dir": str(KB_ROOTS[b].relative_to(REVERSE_ROOT)),
+            "version": version,
+            "techniques_dir": _display_path(KB_ROOTS[b]),
             "total_entries": len(entries),
             "total_files": sum(
                 len([f for f in e.get("files", []) if isinstance(f, str)]) for e in entries
@@ -324,9 +347,9 @@ def ctf_new_challenge(name: str, url: str = "") -> dict[str, Any]:
     )
 
     return {
-        "case": str(case_dir.relative_to(REVERSE_ROOT)),
+        "case": _display_path(case_dir),
         "url": url,
-        "links": str(links.relative_to(REVERSE_ROOT)),
+        "links": _display_path(links),
     }
 
 
@@ -345,7 +368,7 @@ def _resolve_manifest_file(manifest_path: str) -> Path:
     return resolved
 
 
-@_tool()
+@_tool(audit=True)
 def ctf_autopilot_round(
     manifest_path: str,
     max_actions: int = 4,
@@ -376,30 +399,21 @@ def ctf_autopilot_round(
         cmd.append("--allow-network-cve")
 
     try:
-        result = subprocess.run(
-            cmd,
-            cwd=str(REVERSE_ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdin=subprocess.DEVNULL,  # 子进程不能继承 MCP stdio 管道: 交互式工具(sqlmap "Press Enter")会阻塞到超时
-            timeout=max(timeout + 30, 60),
-        )
+        exit_code, stdout, stderr = _runner_run(cmd, timeout=max(timeout + 30, 60))
     except subprocess.TimeoutExpired:
         return {"error": f"timeout after {timeout}s", "manifest": str(resolved)}
 
     try:
-        payload: dict[str, Any] = json.loads(result.stdout)
+        payload: dict[str, Any] = json.loads(stdout)
     except json.JSONDecodeError:
         payload = {
-            "stdout": result.stdout[-8192:],
-            "stderr": result.stderr[-4096:],
+            "stdout": stdout[-8192:],
+            "stderr": stderr[-4096:],
         }
     payload.update(
         {
-            "exit_code": result.returncode,
-            "stderr": result.stderr[-4096:],
+            "exit_code": exit_code,
+            "stderr": stderr[-4096:],
         }
     )
     return payload
@@ -455,20 +469,13 @@ def _wrapper_candidates(wrapper_path: Path) -> list[Path]:
     return [wrapper_path.with_suffix(""), wrapper_path.with_suffix(".sh")]
 
 
-# cmd.exe metacharacters. subprocess on Windows quotes argv per MSVCRT rules,
-# which do NOT escape these — they land on the command line verbatim. Only
-# relevant on the `cmd /c wrapper.bat` fallback path; the direct
-# `[python, script.py, *args]` path passes args as real argv and is unaffected.
-_CMD_METACHARS = set('&|^<>()%!\n\r\x00')
+# cmd.exe metacharacters shared with runner.py (keep `_CMD_METACHARS` /
+# `_reject_cmd_metachars` module symbols for boundary tests and callers).
+_CMD_METACHARS = CMD_METACHARS
 
 
 def _reject_cmd_metachars(arg_list: list[str]) -> str | None:
-    for arg in arg_list:
-        bad = sorted({ch for ch in arg if ch in _CMD_METACHARS})
-        if bad:
-            rendered = " ".join(repr(ch) for ch in bad)
-            return f"argument {arg!r} contains cmd.exe metacharacter(s) {rendered}"
-    return None
+    return _runner_reject_cmd_metachars(arg_list)
 
 
 def _tool_command(tool: str) -> tuple[list[str] | None, dict]:
@@ -530,23 +537,13 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
     env = os.environ.copy()
     env["PATH"] = str(BIN_DIR) + os.pathsep + str(CTF_TOOLS_DIR / "bin") + os.pathsep + env.get("PATH", "")
     try:
-        result = subprocess.run(
-            cmd,
-            cwd=str(REVERSE_ROOT),
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdin=subprocess.DEVNULL,  # 同上: 给 EOF 而不是继承 MCP 管道
-            timeout=timeout,
-        )
+        exit_code, stdout, stderr = _runner_run(cmd, timeout=max(1, timeout), env=env)
         return {
             "tool": tool,
             "args": args,
-            "exit_code": result.returncode,
-            "stdout": result.stdout[-8192:],
-            "stderr": result.stderr[-2048:],
+            "exit_code": exit_code,
+            "stdout": stdout[-8192:],
+            "stderr": stderr[-2048:],
             **meta,
         }
     except subprocess.TimeoutExpired:
@@ -602,7 +599,7 @@ def ctf_save_request(raw_request: str, case_name: str = "default", filename: str
     }
 
 
-@_tool()
+@_tool(audit=True)
 def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: int = 300) -> dict[str, Any]:
     """用 sqlmap -r 运行已保存的 raw HTTP request。"""
     try:
@@ -660,7 +657,7 @@ def burp_launch(extra_args: str = "", launch: bool = False) -> dict[str, Any]:
         return {"error": f"cannot parse extra_args: {e}"}
     cmd = ["java", "-jar", str(jars[0]), *arg_list]
     response: dict[str, Any] = {
-        "jar": str(jars[0].relative_to(REVERSE_ROOT)),
+        "jar": _display_path(jars[0]),
         "command": cmd,
         "proxy": "http://127.0.0.1:8080",
         "launched": False,

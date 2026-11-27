@@ -27,6 +27,7 @@ from reverselab_core.kb_search import (  # noqa: E402, F401
     has_cjk,
     is_valid_query,
     load_index_cached as load_kb_entries_cached,
+    load_index_meta_cached as load_kb_meta_cached,
     score_entry as score_kb_entry,
     search_board_dir as search_kb_board,
     signal_matches,

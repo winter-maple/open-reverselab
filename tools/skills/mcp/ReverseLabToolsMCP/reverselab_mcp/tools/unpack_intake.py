@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import struct
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import EXPORTS_ROOT, SAMPLES_DIR, SCRIPTS_DIR
-from ..paths import ensure_under, resolve_file
+from ..paths import anchor_path, ensure_under, resolve_file
 from ..utils import slug
 from . import triage
 from ..registry import _tool
@@ -39,7 +40,7 @@ def _entropy(data: bytes) -> float:
     for count in counts:
         if count:
             p = count / total
-            value -= p * __import__("math").log2(p)
+            value -= p * math.log2(p)
     return round(value, 4)
 
 
@@ -428,7 +429,7 @@ def parse_android_crypto_unpack_result(result_json_path: str, output_path: str =
             "For mmap/mprotect executable transitions, dump the mapped region from Frida or debugger and run carve_payloads_from_dump.",
         ],
     }
-    destination = Path(output_path).expanduser().resolve() if output_path.strip() else UNPACK_EXPORTS_DIR / f"{slug(source.stem)}-android-crypto-unpack-parse-{_stamp()}.json"
+    destination = anchor_path(output_path) if output_path.strip() else UNPACK_EXPORTS_DIR / f"{slug(source.stem)}-android-crypto-unpack-parse-{_stamp()}.json"
     ensure_under(destination, [UNPACK_EXPORTS_DIR], "android crypto/unpack parse output")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -571,14 +572,16 @@ def _crypto_transform_candidates(keys: list[bytes], ivs: list[bytes], inputs: li
     for key in keys:
         for data in inputs:
             if AES and len(key) in (16, 24, 32) and data:
-                cipher_specs: list[tuple[str, Any, int, bytes]] = [("AES-ECB", lambda: AES.new(key, AES.MODE_ECB), 16, b"")]
+                cipher_specs: list[tuple[str, Any, int, bytes]] = [
+                    ("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB), 16, b"")
+                ]
                 for iv in ivs:
                     if len(iv) == 16:
                         cipher_specs.extend(
                             [
-                                ("AES-CBC", lambda iv=iv: AES.new(key, AES.MODE_CBC, iv), 16, iv),
-                                ("AES-CFB", lambda iv=iv: AES.new(key, AES.MODE_CFB, iv), 16, iv),
-                                ("AES-OFB", lambda iv=iv: AES.new(key, AES.MODE_OFB, iv), 16, iv),
+                                ("AES-CBC", lambda key=key, iv=iv: AES.new(key, AES.MODE_CBC, iv), 16, iv),
+                                ("AES-CFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_CFB, iv), 16, iv),
+                                ("AES-OFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_OFB, iv), 16, iv),
                             ]
                         )
                 for label, maker, block_size, used_iv in cipher_specs:
@@ -593,17 +596,31 @@ def _crypto_transform_candidates(keys: list[bytes], ivs: list[bytes], inputs: li
                                 add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv)
                         except Exception as exc:
                             errors.append(f"{label} {direction} failed: {exc}")
-            if ARC4 and len(key) in (5, 8, 16, 24, 32, 64, 128, 256) and data:
+            if ARC4 and 1 <= len(key) <= 256 and data:
                 try:
                     add("ARC4", "apply", ARC4.new(key).decrypt(data), key, b"")
                 except Exception as exc:
                     errors.append(f"ARC4 failed: {exc}")
             if DES and len(key) in (8, 24) and data:
                 klass = DES if len(key) == 8 else DES3
-                cipher_specs = [("DES-ECB" if len(key) == 8 else "3DES-ECB", lambda klass=klass: klass.new(key, klass.MODE_ECB), 8, b"")]
+                cipher_specs = [
+                    (
+                        "DES-ECB" if len(key) == 8 else "3DES-ECB",
+                        lambda klass=klass, key=key: klass.new(key, klass.MODE_ECB),
+                        8,
+                        b"",
+                    )
+                ]
                 for iv in ivs:
                     if len(iv) == 8:
-                        cipher_specs.append(("DES-CBC" if len(key) == 8 else "3DES-CBC", lambda klass=klass, iv=iv: klass.new(key, klass.MODE_CBC, iv), 8, iv))
+                        cipher_specs.append(
+                            (
+                                "DES-CBC" if len(key) == 8 else "3DES-CBC",
+                                lambda klass=klass, key=key, iv=iv: klass.new(key, klass.MODE_CBC, iv),
+                                8,
+                                iv,
+                            )
+                        )
                 for label, maker, block_size, used_iv in cipher_specs:
                     for direction in ["decrypt", "encrypt"]:
                         try:
@@ -686,7 +703,12 @@ def solve_crypto_from_evidence(
             matches.append({**candidate, "expected_output_index": expected_hex[value]})
 
     materialized: list[dict[str, Any]] = []
-    for index, item in enumerate(matches or [{"label": "captured-output", "direction": "captured", "hex": blob.hex(), "size": len(blob)} for blob in expected_outputs]):
+    targets_to_materialize = (
+        matches[:100]
+        if matches
+        else [{"label": "captured-output", "direction": "captured", "hex": blob.hex(), "size": len(blob)} for blob in expected_outputs[:100]]
+    )
+    for index, item in enumerate(targets_to_materialize):
         value = str(item.get("hex", ""))
         if not value:
             continue
@@ -739,6 +761,7 @@ def solve_crypto_from_evidence(
         ],
     }
     manifest_path = UNPACK_EXPORTS_DIR / f"{slug(source.stem)}-crypto-solve-{_stamp()}.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     manifest["manifest_path"] = str(manifest_path)
     return manifest
@@ -821,6 +844,7 @@ def postprocess_frida_crypto_result(
         ],
     }
     manifest_path = UNPACK_EXPORTS_DIR / f"{slug(source.stem)}-frida-crypto-postprocess-{_stamp()}.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     manifest["manifest_path"] = str(manifest_path)
     return manifest
@@ -897,7 +921,7 @@ def try_block_ciphers() -> None:
                         show(name + "-unpad", unpad_pkcs7(out))
                     except Exception as exc:
                         print(name, "failed", exc)
-            if len(key) in (5, 16, 32, 64, 128, 256):
+            if 1 <= len(key) <= 256:
                 try:
                     out = ARC4.new(key).decrypt(data)
                     show("ARC4", out)
@@ -957,8 +981,9 @@ def make_crypto_replay_scaffold(
     evidence = _crypto_evidence_from_messages(messages, source=source, data=data)
     out_dir = SCRIPTS_DIR / "crypto_replay"
     out_dir.mkdir(parents=True, exist_ok=True)
-    destination = Path(output_path).expanduser().resolve() if output_path.strip() else out_dir / f"{slug(source.stem)}-crypto-replay-{_stamp()}.py"
+    destination = anchor_path(output_path).resolve() if output_path.strip() else out_dir / f"{slug(source.stem)}-crypto-replay-{_stamp()}.py"
     ensure_under(destination, [out_dir], "crypto replay output")
+    destination.parent.mkdir(parents=True, exist_ok=True)
     script = _replay_script_text(evidence, str(source), algorithm_hint)
     destination.write_text(script, encoding="utf-8")
     manifest = {
@@ -973,6 +998,7 @@ def make_crypto_replay_scaffold(
         ],
     }
     manifest_path = UNPACK_EXPORTS_DIR / f"{slug(source.stem)}-crypto-replay-{_stamp()}.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     manifest["manifest_path"] = str(manifest_path)
     return manifest

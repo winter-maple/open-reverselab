@@ -42,6 +42,13 @@ class HashFileResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    # 响应截断/溢出落盘字段。见 reverselab_mcp/utils.py::clip_response
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class ExternalToolResult(TypedDict):
@@ -56,6 +63,12 @@ class ExternalToolResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class RizinBinInfoResult(TypedDict):
@@ -69,6 +82,12 @@ class RizinBinInfoResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class RizinSectionsResult(TypedDict):
@@ -82,6 +101,12 @@ class RizinSectionsResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class RizinImportsResult(TypedDict):
@@ -101,6 +126,12 @@ class RizinImportsResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class RizinStringsResult(TypedDict):
@@ -119,6 +150,12 @@ class RizinStringsResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class PatternMatchItem(TypedDict):
@@ -162,6 +199,12 @@ class SearchPatternResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class PeAddressToOffsetResult(TypedDict):
@@ -182,6 +225,12 @@ class PeAddressToOffsetResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class ListSamplesResult(TypedDict):
@@ -193,6 +242,12 @@ class ListSamplesResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class AndroidDeviceInfoResult(TypedDict):
@@ -206,6 +261,12 @@ class AndroidDeviceInfoResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class AndroidListPackagesResult(TypedDict):
@@ -218,6 +279,12 @@ class AndroidListPackagesResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class KbRouterResult(TypedDict):
@@ -232,6 +299,12 @@ class KbRouterResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class GhidraSummaryListResult(TypedDict):
@@ -242,6 +315,12 @@ class GhidraSummaryListResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class TriagePeResult(TypedDict):
@@ -263,6 +342,12 @@ class TriagePeResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 
 
 class ToolGraphResult(TypedDict):
@@ -275,4 +360,10 @@ class ToolGraphResult(TypedDict):
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
+    complete_response_path: NotRequired[str | None]
+    truncation_note: NotRequired[str | None]
+    truncated: NotRequired[bool | None]
+    original_chars: NotRequired[int | None]
+    reason: NotRequired[str | None]
+    preview: NotRequired[str | None]
 

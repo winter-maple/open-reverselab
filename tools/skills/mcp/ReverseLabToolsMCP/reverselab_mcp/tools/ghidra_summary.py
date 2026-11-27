@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any
 
 from ..config import GHIDRA_EXPORTS_DIR
@@ -23,9 +24,25 @@ LEGACY_SCHEMA = "legacy"
 # 一串空列表，会把「格式不兼容」误读成「这个样本没有导入表/字符串」。
 REQUIRED_SUMMARY_KEYS = ("functions", "imports", "strings")
 
+_SUMMARY_CACHE_LOCK = threading.Lock()
+_SUMMARY_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+_SUMMARY_CACHE_MAX = 32
+
+
+def _normalize_hex_address(raw: str) -> tuple[int | None, str]:
+    cleaned = raw.strip().lower()
+    if cleaned.startswith("0x"):
+        cleaned = cleaned[2:]
+    if not cleaned:
+        return None, ""
+    try:
+        return int(cleaned, 16), cleaned
+    except ValueError:
+        return None, cleaned
+
 
 def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
-    """加载并校验 Ghidra summary。
+    """加载并校验 Ghidra summary（按 (path, mtime_ns, size) 缓存，避免同次调用重复解析大 JSON）。
 
     所有 ghidra_summary_* 工具都从这里进，所以格式校验放在这一个点上。
 
@@ -34,6 +51,19 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
     （字段改名、嵌套层级变化），比报错危险得多。
     """
     path = resolve_summary(summary_path)
+    cache_key: tuple[str, int, int] | None = None
+    try:
+        st = path.stat()
+        cache_key = (str(path.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None:
+        with _SUMMARY_CACHE_LOCK:
+            cached = _SUMMARY_CACHE.get(cache_key)
+            if cached is not None:
+                return path, cached
+
     data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     if not isinstance(data, dict):
         raise ToolError(f"summary JSON root is not an object: {path}")
@@ -52,6 +82,12 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
             f"summary {path.name} (schema={schema}) 缺少必需的数组字段: {missing}。"
             f"这个文件不是完整的 Ghidra summary，或来自不兼容的导出器。"
         )
+
+    if cache_key is not None:
+        with _SUMMARY_CACHE_LOCK:
+            if len(_SUMMARY_CACHE) >= _SUMMARY_CACHE_MAX:
+                _SUMMARY_CACHE.pop(next(iter(_SUMMARY_CACHE)), None)
+            _SUMMARY_CACHE[cache_key] = data
 
     return path, data
 
@@ -108,15 +144,21 @@ def ghidra_summary_function_detail(
     if not isinstance(items, list):
         items = []
 
-    normalized_address = address.lower().replace("0x", "").strip()
+    wanted_int, normalized_address = _normalize_hex_address(address)
     normalized_name = name.lower().strip()
+    if not normalized_address and not normalized_name:
+        raise ToolError("at least one of address or name is required")
     for item in items:
         if not isinstance(item, dict):
             continue
-        entry = str(item.get("entry", "")).lower().replace("0x", "")
+        entry_int, entry_norm = _normalize_hex_address(str(item.get("entry", "")))
         item_name = str(item.get("name", "")).lower()
-        if normalized_address and normalized_address not in entry:
-            continue
+        if normalized_address:
+            if wanted_int is not None and entry_int is not None:
+                if entry_int != wanted_int:
+                    continue
+            elif entry_norm != normalized_address:
+                continue
         if normalized_name and normalized_name not in item_name:
             continue
         result = dict(item)
@@ -500,7 +542,7 @@ def ghidra_summary_call_focus(
         body_size = int(item.get("body_size", 0) or 0)
         if body_size < max(0, min_body_size):
             continue
-        score, reasons = _score_function(item, query_terms + behavior_hints)
+        score, reasons = _score_function(item, all_terms)
         if score <= 0 and all_terms:
             continue
         ranked_functions.append(

@@ -18,6 +18,10 @@ from ..schemas import ExternalToolResult, HashFileResult, RizinBinInfoResult, Ri
 _TRIAGE_CACHE_LOCK = threading.Lock()
 _TRIAGE_CACHE: dict[tuple[Any, ...], Any] = {}
 _TRIAGE_CACHE_MAX = 128
+# Separate cache for cheap file hashes so list_samples (up to 200 files) never
+# evicts expensive DiE / rz-bin external-tool triage entries.
+_HASH_CACHE: dict[tuple[Any, ...], Any] = {}
+_HASH_CACHE_MAX = 512
 
 
 def _file_sig(path: Path) -> tuple[str, int, int] | None:
@@ -29,15 +33,25 @@ def _file_sig(path: Path) -> tuple[str, int, int] | None:
         return None
 
 
-def _cached_probe(key: tuple[Any, ...], compute):
+def _cached_probe(
+    key: tuple[Any, ...],
+    compute,
+    should_cache=None,
+    *,
+    store: dict[tuple[Any, ...], Any] | None = None,
+    max_entries: int | None = None,
+):
+    cache = _TRIAGE_CACHE if store is None else store
+    cap = _TRIAGE_CACHE_MAX if max_entries is None else max_entries
     with _TRIAGE_CACHE_LOCK:
-        if key in _TRIAGE_CACHE:
-            return copy.deepcopy(_TRIAGE_CACHE[key])
+        if key in cache:
+            return copy.deepcopy(cache[key])
     val = compute()
-    with _TRIAGE_CACHE_LOCK:
-        if len(_TRIAGE_CACHE) >= _TRIAGE_CACHE_MAX:
-            _TRIAGE_CACHE.pop(next(iter(_TRIAGE_CACHE)), None)
-        _TRIAGE_CACHE[key] = copy.deepcopy(val)
+    if should_cache is None or should_cache(val):
+        with _TRIAGE_CACHE_LOCK:
+            if len(cache) >= cap:
+                cache.pop(next(iter(cache)), None)
+            cache[key] = copy.deepcopy(val)
     return val
 
 
@@ -65,7 +79,7 @@ def hashes(path: Path) -> Any:
 
     if sig is None:
         return _compute()
-    res = _cached_probe(("hashes", *sig), _compute)
+    res = _cached_probe(("hashes", *sig), _compute, store=_HASH_CACHE, max_entries=_HASH_CACHE_MAX)
     res["path"] = str(path)
     res["name"] = path.name
     return res
@@ -87,7 +101,7 @@ def rz_bin_json(path: Path, option: str, timeout: int = 60) -> Any:
 
     if sig is None:
         return _compute()
-    return _cached_probe(("rz_bin", option, *sig), _compute)
+    return _cached_probe(("rz_bin", option, *sig), _compute, should_cache=lambda r: r.get("returncode") == 0)
 
 
 def die_json(path: Path, args: list[str], timeout: int = 60) -> Any:
@@ -106,7 +120,7 @@ def die_json(path: Path, args: list[str], timeout: int = 60) -> Any:
 
     if sig is None:
         return _compute()
-    return _cached_probe(("diec", tuple(args), *sig), _compute)
+    return _cached_probe(("diec", tuple(args), *sig), _compute, should_cache=lambda r: r.get("returncode") == 0)
 
 
 def rz_strings_text(path: Path, limit: int, timeout: int = 60) -> Any:
@@ -121,7 +135,7 @@ def rz_strings_text(path: Path, limit: int, timeout: int = 60) -> Any:
     code, lines, stderr = (
         _compute_all_lines()
         if sig is None
-        else _cached_probe(("rz_strings", *sig), _compute_all_lines)
+        else _cached_probe(("rz_strings", *sig), _compute_all_lines, should_cache=lambda r: r[0] == 0)
     )
     return {
         "tool": "rz-bin",
@@ -164,7 +178,7 @@ def markdown_triage(result: dict[str, Any]) -> str:
         f"- Architecture: `{info.get('arch', '')}` `{info.get('bits', '')}`",
         f"- Subsystem: `{info.get('subsys', '')}`",
         f"- Base Address: `{info.get('baddr', '')}`",
-        f"- Entry Point: `{info.get('intrp', info.get('entry', ''))}`",
+        f"- Entry Point: `{info.get('entry', '')}`",
         f"- Compiler: `{info.get('compiler', '')}`",
         f"- PDB: `{info.get('dbg_file', '')}`",
         f"- NX: `{info.get('NX', '')}`",

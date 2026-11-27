@@ -177,8 +177,18 @@ SCHEMA_TO_TOOL = {
 # error / error_detail 由 _safe_call 在异常路径上注入（见 reverselab_mcp/errors.py），
 # 不在工具实现里出现 —— 但它们必须被每个工具级 schema 声明，否则 Pydantic
 # 会按 schema 把 structuredContent 裁掉，错误投影静默消失。
+CLIP_ENVELOPE_KEYS = {
+    "complete_response_path",
+    "truncation_note",
+    "truncated",
+    "original_chars",
+    "reason",
+    "preview",
+}
+
 GENERIC_KEYS = {
     "error", "error_detail",
+    *CLIP_ENVELOPE_KEYS,
     "tool", "args", "option", "returncode", "stdout", "stderr",
 }
 
@@ -333,6 +343,60 @@ def test_every_tool_schema_declares_error_detail():
     assert not missing, (
         f"这些 schema 没声明 error_detail，错误投影会被 Pydantic 裁掉: {sorted(missing)}"
     )
+
+
+def test_every_tool_schema_declares_clip_envelope_keys():
+    """工具级 TypedDict 必须声明 clip_response 注入的截断/落盘键，否则 structuredContent 会被裁空。"""
+    mod = _schema_module()
+    missing: list[str] = []
+    for name in sorted(_typed_dicts()):
+        if name in NESTED_ITEM_TYPES:
+            continue
+        cls = getattr(mod, name)
+        declared = set(cls.__annotations__)
+        absent = sorted(CLIP_ENVELOPE_KEYS - declared)
+        if absent:
+            missing.append(f"{name}: {absent}")
+    assert not missing, (
+        "以下 schema 缺少 clip_response 截断/溢出键，超长响应的 structuredContent 会变成全 None:\n  "
+        + "\n  ".join(missing)
+    )
+
+
+def test_clip_response_survives_fastmcp_output_schema(tmp_path, monkeypatch):
+    """实时验证 FastMCP 的 FuncMetadata.convert_result 不会裁掉 clip_response 字段。"""
+    pytest.importorskip("mcp.server.fastmcp", reason="mcp SDK not installed in this interpreter")
+    from mcp.server.fastmcp.utilities.func_metadata import func_metadata
+    from reverselab_mcp import config as mcp_config, utils
+    from reverselab_mcp.tools import triage
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+
+    meta = func_metadata(triage.rizin_strings, structured_output=True)
+
+    # 1) 逐串截断路径：保留 complete_response_path 与 truncation_note
+    per_string_clipped = utils.clip_response(
+        {"tool": "rz-bin", "stdout": {"strings": ["A" * 10000]}},
+        limit=1000,
+    )
+    _content1, structured1 = meta.convert_result(per_string_clipped)
+    assert isinstance(structured1, dict)
+    assert structured1.get("complete_response_path"), "逐串截断后的 complete_response_path 被 schema 裁掉了"
+    assert structured1.get("truncation_note"), "逐串截断后的 truncation_note 被 schema 裁掉了"
+
+    # 2) 整体折叠信封路径：保留 truncated / original_chars / reason / preview / complete_response_path
+    collapsed = utils.clip_response(
+        {"tool": "rz-bin", "stdout": {"strings": [f"s{i}" for i in range(400)]}},
+        limit=500,
+    )
+    assert collapsed.get("truncated") is True
+    _content2, structured2 = meta.convert_result(collapsed)
+    assert isinstance(structured2, dict)
+    assert structured2.get("truncated") is True
+    assert structured2.get("original_chars", 0) > 500
+    assert structured2.get("reason")
+    assert structured2.get("preview")
+    assert structured2.get("complete_response_path")
 
 
 def test_nested_item_types_do_not_declare_error_detail():

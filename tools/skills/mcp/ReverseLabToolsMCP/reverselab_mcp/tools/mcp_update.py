@@ -12,7 +12,7 @@ from typing import Any
 
 from ..artifact_edges import ARTIFACT_EDGES
 from ..config import REPORTS_DIR, REVERSE_ROOT
-from ..paths import is_relative_to
+from ..paths import anchor_path, is_relative_to
 from ..registry import _tool
 from ..runner import run
 from ..schemas import ToolGraphResult
@@ -21,6 +21,31 @@ from ..schemas import ToolGraphResult
 NPM_TIMEOUT = 45
 GIT_TIMEOUT = 60
 PYPI_TIMEOUT = 20
+_SAFE_GIT_URL_PREFIXES = ("https://", "http://", "ssh://", "git@")
+
+
+def _validate_git_url(url: str) -> str | None:
+    cleaned = url.strip()
+    if not cleaned:
+        return "missing git URL"
+    if cleaned.startswith("-") or any(ch in cleaned for ch in ("\n", "\r", "\x00")):
+        return f"unsafe git URL rejected: {cleaned!r}"
+    if not cleaned.startswith(_SAFE_GIT_URL_PREFIXES):
+        return f"unsupported git URL scheme: {cleaned!r}"
+    return None
+
+
+def _parse_latest_tag(remote_lines: str) -> tuple[dict[str, str], str]:
+    refs: dict[str, str] = {}
+    latest_tag = ""
+    for line in remote_lines.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        refs[parts[1]] = parts[0]
+        if parts[1].startswith("refs/tags/") and not parts[1].endswith("^{}"):
+            latest_tag = parts[1].removeprefix("refs/tags/")
+    return refs, latest_tag
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -120,21 +145,26 @@ def _npm_view(package: str) -> dict[str, Any]:
     return value
 
 
+def _strip_pypi_spec(spec: str) -> str:
+    return re.split(r"[\[\s=<>!~;@]", spec.strip(), maxsplit=1)[0]
+
+
 def _pypi_view(package: str) -> dict[str, Any]:
-    if not package:
+    pkg_name = _strip_pypi_spec(package)
+    if not pkg_name:
         return {"error": "missing PyPI package"}
-    url = f"https://pypi.org/pypi/{package}/json"
+    url = f"https://pypi.org/pypi/{pkg_name}/json"
     try:
         with urllib.request.urlopen(url, timeout=PYPI_TIMEOUT) as response:
             data = json.loads(response.read().decode("utf-8", errors="replace"))
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        return {"package": package, "error": str(exc)}
+        return {"package": pkg_name, "error": str(exc)}
     info = data.get("info", {}) if isinstance(data, dict) else {}
     return {
-        "package": package,
+        "package": pkg_name,
         "version": str(info.get("version", "")),
         "summary": str(info.get("summary", "")),
-        "project_url": f"https://pypi.org/project/{package}/",
+        "project_url": f"https://pypi.org/project/{pkg_name}/",
     }
 
 
@@ -147,18 +177,16 @@ def _git_remote_head(repo_path: Path) -> dict[str, Any]:
     code, remote_url, stderr = run(_resolve_command(["git", "-C", str(repo_path), "remote", "get-url", "origin"]), timeout=GIT_TIMEOUT)
     if code != 0:
         return {"local_head": local_head, "error": stderr or remote_url}
-    code, remote_lines, stderr = run(_resolve_command(["git", "ls-remote", remote_url, "HEAD", "refs/heads/main", "refs/tags/*"]), timeout=GIT_TIMEOUT)
+    url_error = _validate_git_url(remote_url)
+    if url_error:
+        return {"local_head": local_head, "remote_url": remote_url, "error": url_error}
+    code, remote_lines, stderr = run(
+        _resolve_command(["git", "ls-remote", "--", remote_url.strip(), "HEAD", "refs/heads/main", "refs/tags/*"]),
+        timeout=GIT_TIMEOUT,
+    )
     if code != 0:
         return {"local_head": local_head, "remote_url": remote_url, "error": stderr or remote_lines}
-    refs: dict[str, str] = {}
-    latest_tag = ""
-    for line in remote_lines.splitlines():
-        parts = line.split()
-        if len(parts) != 2:
-            continue
-        refs[parts[1]] = parts[0]
-        if parts[1].startswith("refs/tags/"):
-            latest_tag = parts[1].removeprefix("refs/tags/")
+    refs, latest_tag = _parse_latest_tag(remote_lines)
     remote_head = refs.get("refs/heads/main") or refs.get("HEAD", "")
     return {
         "local_head": local_head,
@@ -170,22 +198,19 @@ def _git_remote_head(repo_path: Path) -> dict[str, Any]:
 
 
 def _git_url_refs(url: str) -> dict[str, Any]:
-    if not url:
-        return {"error": "missing git URL"}
-    code, remote_lines, stderr = run(_resolve_command(["git", "ls-remote", url, "HEAD", "refs/heads/main", "refs/tags/*"]), timeout=GIT_TIMEOUT)
+    url_error = _validate_git_url(url)
+    if url_error:
+        return {"remote_url": url, "error": url_error}
+    cleaned = url.strip()
+    code, remote_lines, stderr = run(
+        _resolve_command(["git", "ls-remote", "--", cleaned, "HEAD", "refs/heads/main", "refs/tags/*"]),
+        timeout=GIT_TIMEOUT,
+    )
     if code != 0:
-        return {"remote_url": url, "error": stderr or remote_lines}
-    refs: dict[str, str] = {}
-    latest_tag = ""
-    for line in remote_lines.splitlines():
-        parts = line.split()
-        if len(parts) != 2:
-            continue
-        refs[parts[1]] = parts[0]
-        if parts[1].startswith("refs/tags/"):
-            latest_tag = parts[1].removeprefix("refs/tags/")
+        return {"remote_url": cleaned, "error": stderr or remote_lines}
+    refs, latest_tag = _parse_latest_tag(remote_lines)
     return {
-        "remote_url": url,
+        "remote_url": cleaned,
         "remote_head": refs.get("refs/heads/main") or refs.get("HEAD", ""),
         "latest_tag": latest_tag,
     }
@@ -209,17 +234,18 @@ def _local_node_project(args: list[str]) -> dict[str, Any] | None:
     data = _read_json(package_json)
     repo = data.get("repository", {})
     repo_url = repo.get("url", "") if isinstance(repo, dict) else str(repo)
-    repo_url = repo_url.removeprefix("git+")
-    if repo_url.endswith(".git"):
-        repo_url = repo_url
+    repo_url = repo_url.removeprefix("git+").strip()
     local = {
         "package_json": str(package_json),
         "name": str(data.get("name", "")),
         "version": str(data.get("version", "")),
         "repository": repo_url,
     }
-    if repo_url.startswith("http"):
-        code, refs, stderr = run(_resolve_command(["git", "ls-remote", repo_url, "HEAD", "refs/heads/main", "refs/tags/*"]), timeout=GIT_TIMEOUT)
+    if repo_url.startswith(("https://", "http://")) and _validate_git_url(repo_url) is None:
+        code, refs, stderr = run(
+            _resolve_command(["git", "ls-remote", "--", repo_url, "HEAD", "refs/heads/main", "refs/tags/*"]),
+            timeout=GIT_TIMEOUT,
+        )
         local["remote_accessible"] = code == 0
         local["remote_error"] = "" if code == 0 else (stderr or refs)
         if code == 0:
@@ -295,7 +321,13 @@ def mcp_update_audit(include_global: bool = True, include_workspace: bool = True
         item for item in entries
         if item.get("status") == "git_checked" and item.get("git", {}).get("up_to_date") is False
     ]
-    errors = [item for item in entries if "error" in item.get("latest", {}) or "error" in item.get("git", {})]
+    errors = [
+        item
+        for item in entries
+        if "error" in item.get("latest", {})
+        or "error" in item.get("git", {})
+        or bool((item.get("local_project") or {}).get("remote_error"))
+    ]
     return {
         "workspace_root": str(REVERSE_ROOT),
         "checked_count": len(entries),
@@ -309,7 +341,7 @@ def mcp_update_audit(include_global: bool = True, include_workspace: bool = True
 def _report_output_path(output_path: str = "") -> Path:
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     if output_path:
-        resolved = Path(output_path).expanduser().resolve()
+        resolved = anchor_path(output_path).resolve()
         if not is_relative_to(resolved, REPORTS_DIR.resolve()):
             raise ValueError(f"report output must be under {REPORTS_DIR}: {resolved}")
         if resolved.suffix.lower() != ".md":
@@ -385,9 +417,10 @@ def mcp_tool_graph(tool: str = "") -> ToolGraphResult:
     格式标识对应产物的 `export_schema` 字段 —— 例如 Ghidra summary 是
     `reverselab-ghidra-summary-v2`，读取方会拒绝未知格式而不是尽力解析。
     """
+    query = tool.strip()
     selected = (
-        [e for e in ARTIFACT_EDGES if e.from_tool == tool or e.to_tool == tool]
-        if tool.strip()
+        [e for e in ARTIFACT_EDGES if e.from_tool == query or e.to_tool == query]
+        if query
         else list(ARTIFACT_EDGES)
     )
 

@@ -52,9 +52,8 @@ ALLOWED_EXCEPTIONS: dict[str, str] = {
     # 2026-10-24 并源重构插入 import/docstring 后行号整体漂移，逐处复查重锚。
     "tools/toolbox.py:61": "局部变量穿透的已知局限：exe_name 由 allowlist 工具名派生（.exe 后缀），调用方无法影响",
     "tools/toolbox.py:65": "段是 ghidraRun.bat/ghidraRun 二选一的常量，调用方无法影响",
-    "tools/unpack_intake.py:139": "safe_subdir 已过 slug() 净化，是局部变量（穿透是已知局限）",
-    "tools/crypto_unpack.py:139": "mode 已在函数入口白名单校验为 crypto/unpack/both",
-    "tools/toolbox.py:239": "source_log 来自 _resolve_procmon_log，已 ensure_under 校验",
+    "tools/unpack_intake.py:140": "safe_subdir 已过 slug() 净化，是局部变量（穿透是已知局限）",
+    "tools/crypto_unpack.py:150": "mode 已在函数入口白名单校验为 crypto/unpack/both",
 }
 
 

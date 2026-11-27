@@ -199,9 +199,10 @@ def test_exception_reasons_are_substantive():
     [
         ("hash_file", True, False, False),
         ("kb_router", True, False, False),
-        # patch_bytes 走 MUTATES_ARTIFACT_COPY —— 要起 rizin 算补丁字节，
-        # 所以 openWorldHint 为 True（launches_process）
-        ("patch_bytes", False, False, True),
+        # patch_bytes 走纯 Python MUTATES_ARTIFACT_COPY，不启外部进程；
+        # rizin_assemble_patch 走 MUTATES_ARTIFACT_COPY_WITH_PROCESS（起 rz-asm/rizin）
+        ("patch_bytes", False, False, False),
+        ("rizin_assemble_patch", False, False, True),
         ("delete_sample", False, True, False),
         ("android_uninstall_package", False, True, True),
         ("android_frida_run_script", False, True, True),

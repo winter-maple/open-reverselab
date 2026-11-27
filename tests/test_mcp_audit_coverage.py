@@ -116,6 +116,10 @@ def test_file_producing_tools_request_audit():
         "refine_ioc_sources",
         "ctf_new_challenge",
         "ctf_save_request",
+        "ctf_autopilot_round",
+        "run_sqlmap_request",
+        "inspect_go_binary",
+        "analyze_electron_app",
     }
     by_name = {node.name: node for node in _tool_functions()}
 
