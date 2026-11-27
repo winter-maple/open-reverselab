@@ -3,13 +3,14 @@
 // The KB content stays Chinese (site pages only — the main repo is untouched),
 // but the /en/ locale needs real pages so the English site chrome (nav,
 // sidebar, search) wraps the KB. Each stub is a VitePress markdown include that
-// pulls the original file's body, so there is no content duplication:
+// pulls the original file's body via `@/kb/...` (VitePress only resolves
+// srcDir-relative includes when prefixed with `@`):
 //
-//   site/en/kb/ctf-website/README.md  ->  <!-- @include: /kb/ctf-website/README.md -->
+//   site/en/kb/ctf-website/README.md  ->  <!-- @include: @/kb/ctf-website/README.md -->
 //
 // Run AFTER scripts/ensure-kb.mjs (site/kb must exist). Files in site/en/kb
 // that no longer exist under site/kb are removed, keeping the copy in sync.
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -30,22 +31,56 @@ function collectMdFiles(dir, base = dir) {
   return out
 }
 
+function extractEnFrontmatter(mdText) {
+  const normalized = mdText.replace(/\r\n/g, '\n')
+  if (!normalized.startsWith('---\n')) return null
+  const end = normalized.indexOf('\n---', 4)
+  if (end === -1) return null
+  const fm = normalized.slice(4, end)
+  const titleMatch = fm.match(/^title_en:\s*(?:"([^"\n]*)"|'([^'\n]*)'|(.+))$/m)
+  const titleEn = (titleMatch?.[1] ?? titleMatch?.[2] ?? titleMatch?.[3] ?? '').trim()
+
+  let summaryEn = ''
+  const blockMatch = fm.match(/^summary_en:\s*[>|]-?\n((?:[ \t]+.*\n?)+)/m)
+  if (blockMatch) {
+    summaryEn = blockMatch[1]
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join(' ')
+  } else {
+    const inlineMatch = fm.match(/^summary_en:\s*(?:"([^"\n]*)"|'([^'\n]*)'|(.+))$/m)
+    summaryEn = (inlineMatch?.[1] ?? inlineMatch?.[2] ?? inlineMatch?.[3] ?? '').trim()
+  }
+
+  if (!titleEn && !summaryEn) return null
+  const lines = ['---']
+  if (titleEn) lines.push(`title: ${JSON.stringify(titleEn)}`)
+  if (summaryEn) lines.push(`description: ${JSON.stringify(summaryEn)}`)
+  lines.push('---', '')
+  return lines.join('\n')
+}
+
 if (!existsSync(kbDir)) {
   console.error('site/kb not found — run scripts/ensure-kb.mjs first')
   process.exit(1)
 }
 
 const sourceFiles = collectMdFiles(kbDir)
+const sourceSet = new Set(sourceFiles)
 let written = 0
 
 for (const rel of sourceFiles) {
+  const srcPath = path.join(kbDir, rel)
   const stubPath = path.join(enKbDir, rel)
   mkdirSync(path.dirname(stubPath), { recursive: true })
-  const include = `<!-- @include: /kb/${rel.split(path.sep).join('/')} -->\n`
+  const srcText = readFileSync(srcPath, 'utf-8')
+  const fmPrefix = extractEnFrontmatter(srcText) ?? ''
+  const include = `${fmPrefix}<!-- @include: @/kb/${rel.split(path.sep).join('/')} -->\n`
   let needsWrite = true
   if (existsSync(stubPath)) {
     try {
-      needsWrite = statSync(stubPath).mtimeMs < statSync(path.join(kbDir, rel)).mtimeMs
+      needsWrite = readFileSync(stubPath, 'utf-8') !== include
     } catch {
       needsWrite = true
     }
@@ -56,15 +91,19 @@ for (const rel of sourceFiles) {
   }
 }
 
-// Remove stubs whose source KB file is gone.
+// Remove stubs whose source KB file is gone, and prune empty orphan directories.
 let removed = 0
 const walk = (dir) => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) walk(full)
-    else {
+    if (entry.isDirectory()) {
+      walk(full)
+      if (readdirSync(full).length === 0) {
+        rmdirSync(full)
+      }
+    } else {
       const rel = path.relative(enKbDir, full).split(path.sep).join('/')
-      if (!sourceFiles.includes(rel)) {
+      if (!sourceSet.has(rel)) {
         rmSync(full, { force: true })
         removed++
       }

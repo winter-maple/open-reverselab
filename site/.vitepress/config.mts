@@ -1,12 +1,15 @@
 import { defineConfig } from 'vitepress'
 import { sidebar } from './sidebar'
 
+const base = process.env.VITEPRESS_BASE || '/'
+const baseNoSlash = base === '/' ? '' : base.replace(/\/+$/, '')
+
 /**
  * English sidebar derived from the auto-generated Chinese sidebar.
  * Only site-level UI text is translated; KB article titles/content stay as-is
- * (per "site pages only, main repo untouched" decision). KB links are
- * re-prefixed with /en/ so they resolve to the site/en/kb/** stubs, which
- * @include the original Chinese KB files.
+ * (per "site pages only, main repo untouched" decision). Both multi-sidebar
+ * route keys (`/kb/<board>/` -> `/en/kb/<board>/`) and nested KB links are
+ * re-prefixed with `/en` so they resolve to the `site/en/kb/**` stubs.
  */
 function toEnSidebar(zh: Record<string, unknown>): Record<string, unknown> {
   const translateText = (text: string): string => {
@@ -31,7 +34,13 @@ function toEnSidebar(zh: Record<string, unknown>): Record<string, unknown> {
     }
     return node
   }
-  return fix(zh) as Record<string, unknown>
+
+  const mapped: Record<string, unknown> = {}
+  for (const [routeKey, groups] of Object.entries(zh)) {
+    const enKey = routeKey.startsWith('/kb/') ? '/en' + routeKey : routeKey
+    mapped[enKey] = fix(groups)
+  }
+  return mapped
 }
 
 const enSidebar = toEnSidebar(sidebar)
@@ -43,6 +52,7 @@ const zhThemeConfig = {
     { text: 'APK Reverse', link: '/kb/apk-reverse/README' },
     { text: 'PE Reverse', link: '/kb/pe-reverse/README' },
     { text: 'General', link: '/kb/general/README' },
+    { text: 'Windows', link: '/kb/windows/README' },
     { text: 'MCP 工具', link: '/mcp-tools', activeMatch: '/mcp-tools' },
     { text: 'FAQ', link: '/faq', activeMatch: '/faq' },
     { text: 'GitHub', link: 'https://github.com/LING71671/open-reverselab' },
@@ -76,11 +86,12 @@ const zhThemeConfig = {
 
 const enThemeConfig = {
   nav: [
-    { text: 'Knowledge Base', link: '/en/kb/ctf-website/README', activeMatch: '/kb/' },
+    { text: 'Knowledge Base', link: '/en/kb/ctf-website/README', activeMatch: '/en/kb/' },
     { text: 'CTF Website', link: '/en/kb/ctf-website/README' },
     { text: 'APK Reverse', link: '/en/kb/apk-reverse/README' },
     { text: 'PE Reverse', link: '/en/kb/pe-reverse/README' },
     { text: 'General', link: '/en/kb/general/README' },
+    { text: 'Windows', link: '/en/kb/windows/README' },
     { text: 'MCP Tools', link: '/en/mcp-tools', activeMatch: '/en/mcp-tools' },
     { text: 'FAQ', link: '/en/faq', activeMatch: '/en/faq' },
     { text: 'GitHub', link: 'https://github.com/LING71671/open-reverselab' },
@@ -123,17 +134,19 @@ const languageDetectScript = `(function () {
   try {
     var pref = localStorage.getItem('rl-lang');
     if (pref) return;
+    var base = ${JSON.stringify(baseNoSlash)};
     var path = location.pathname;
-    if (path === '/en' || path.indexOf('/en/') === 0) return;
+    var rel = base && path.indexOf(base) === 0 ? path.slice(base.length) || '/' : path;
+    if (rel === '/en' || rel.indexOf('/en/') === 0) return;
     var lang = (navigator.language || 'zh').toLowerCase();
     if (lang.indexOf('en') === 0) {
-      location.replace('/en' + (path === '/' ? '/' : path));
+      location.replace(base + '/en' + (rel === '/' ? '/' : rel) + location.search + location.hash);
     }
   } catch (e) {}
 })();`
 
 export default defineConfig({
-  base: process.env.VITEPRESS_BASE || '/',
+  base,
   lang: 'zh-CN',
   title: 'ReverseLab',
   description: '开源逆向工程实验环境：204 篇可执行知识库 + 100+ MCP 自动化工具。Agent 原生，目录即约定。',
@@ -142,14 +155,11 @@ export default defineConfig({
     ['meta', { name: 'keywords', content: 'reverse engineering, 逆向工程, CTF, APK reverse, PE analysis, MCP tools, Frida, Ghidra, x64dbg, web security, knowledge base' }],
     ['meta', { name: 'author', content: 'ReverseLab' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:title', content: 'ReverseLab — 开源逆向工程实验环境' }],
-    ['meta', { property: 'og:description', content: '204 篇可执行知识库文章 + 100+ MCP 自动化工具，覆盖 CTF/APK/PE/加密/游戏作弊全领域。' }],
     ['meta', { property: 'og:site_name', content: 'ReverseLab' }],
-    ['meta', { property: 'og:locale', content: 'zh_CN' }],
     ['meta', { property: 'og:image', content: 'https://reverselab.int0.cc/assets/social-preview.png' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:image', content: 'https://reverselab.int0.cc/assets/social-preview.png' }],
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/assets/favicon.svg' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: `${baseNoSlash}/assets/favicon.svg` }],
   ],
 
   locales: {
@@ -158,6 +168,11 @@ export default defineConfig({
       lang: 'zh-CN',
       title: 'ReverseLab',
       description: '开源逆向工程实验环境：204 篇可执行知识库 + 100+ MCP 自动化工具。Agent 原生，目录即约定。',
+      head: [
+        ['meta', { property: 'og:title', content: 'ReverseLab — 开源逆向工程实验环境' }],
+        ['meta', { property: 'og:description', content: '204 篇可执行知识库文章 + 100+ MCP 自动化工具，覆盖 CTF/APK/PE/加密/游戏作弊全领域。' }],
+        ['meta', { property: 'og:locale', content: 'zh_CN' }],
+      ],
       themeConfig: zhThemeConfig,
     },
     en: {
@@ -166,6 +181,11 @@ export default defineConfig({
       link: '/en/',
       title: 'ReverseLab',
       description: 'Open-source reverse engineering lab: 204 executable knowledge-base articles + 100+ MCP automation tools. Agent-native, conventions as contracts.',
+      head: [
+        ['meta', { property: 'og:title', content: 'ReverseLab — Open-Source Reverse Engineering Lab' }],
+        ['meta', { property: 'og:description', content: '204 executable knowledge-base articles + 100+ MCP automation tools across CTF, Android APK, Windows PE, crypto, and game security.' }],
+        ['meta', { property: 'og:locale', content: 'en_US' }],
+      ],
       themeConfig: enThemeConfig,
     },
   },
@@ -178,7 +198,22 @@ export default defineConfig({
     siteTitle: 'ReverseLab',
     search: {
       provider: 'local',
-      options: {},
+      options: {
+        // Strip fenced code blocks before MiniSearch indexing so giant exploit
+        // snippets do not bloat local-search chunks (~4 MB/locale -> <1 MB).
+        // Headings, prose, tables, frontmatter titles/descriptions, and inline
+        // code tokens remain searchable across both locales.
+        _render(src, env, md) {
+          const stripped = src.replace(/^([ \t]*)(`{3,}|~{3,})[^\n]*\r?\n[\s\S]*?^\1\2[ \t]*$/gm, '')
+          const html = md.render(stripped, env)
+          if (env.frontmatter?.search === false) return ''
+          const fm = env.frontmatter || {}
+          const extra = [fm.title, fm.title_en, fm.description, fm.summary_en]
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .join(' ')
+          return extra ? `<p>${extra}</p>\n${html}` : html
+        },
+      },
     },
   },
 
@@ -217,10 +252,13 @@ export default defineConfig({
   },
 
   // kb/ 文章里的相对链接可能指向仓库内站点范围之外的文件
-  // （scripts/、tools/、cases/ 等），GitHub 上有效，站点构建时忽略。
+  // （scripts/、tools/、cases/、boards/ 等），GitHub 上有效，站点构建时仅忽略
+  // 指向非站点仓库目录的链接；站点内部 /kb/、/en/、/faq、/mcp-tools 死链保持报错。
   ignoreDeadLinks: [
-    // ignore external / non-kb relative targets
-    (href) => !/^(\/kb\/|\.?\/?kb\/)/.test(href) && !/^https?:/.test(href) && !/^mailto:/.test(href),
+    (href) =>
+      /(?:^|\/)(?:scripts|tools|cases|boards|templates|samples|exports|notes|reports|patches|projects|docs|mcps|reverselab_core|\.github)(?:\/|$)/.test(href) ||
+      /(?:^|\/)(?:CLAUDE|AGENTS|AI-USAGE|PUBLICATION|CONTRIBUTING|USAGE|PRODUCT|START|CHANGELOG)\.md$/i.test(href) ||
+      /^localhost(?::\d+)?\b/i.test(href),
   ],
 
   sitemap: {
@@ -228,8 +266,8 @@ export default defineConfig({
   },
 
   vite: {
-    // site/kb is a junction to ../kb; keep module paths inside site/ so
-    // Vite does not treat them as external files.
+    // site/kb is synced as a real directory by scripts/ensure-kb.mjs;
+    // keep symlinks=false so Vite resolves site modules deterministically.
     resolve: {
       symlinks: false,
     },

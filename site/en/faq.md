@@ -17,7 +17,7 @@ ReverseLab is an open-source reverse engineering lab that combines a knowledge b
 - **APK Reverse** (8 categories, 24 articles): DEX / Native / JNI / IL2CPP / Frida / Pinning / Unpacking / VMP / Repackaging
 - **PE Reverse** (10 categories, 32 articles): Ghidra static analysis / x64dbg dynamic debugging / TLS Callbacks / API Resolvers / VMP virtualization / IOC / YARA / Sigma / Patch / AV evasion
 - **General** (11 categories, 26 articles): Linux kernel exploitation / crypto algorithm identification / PRNG cracking / game cheating and anti-cheat / protocol reversing / firmware / hardware
-- **Windows** (1 article): Windows platform configuration-injection deep dive
+- **Windows** (4 articles): Windows platform internals & configuration-injection deep dives
 
 ## 3. What are MCP tools, and why do they matter?
 
@@ -58,4 +58,4 @@ ReverseLab is a **knowledge base and automation orchestration layer** — it int
 
 ## 8. How can I contribute to ReverseLab?
 
-See [CONTRIBUTING.md](https://github.com/LING71671/open-reverselab/blob/main/CONTRIBUTING.md). After adding or changing content, run `public_release_check.py`, `lab_healthcheck.py`, and `kb_doc_audit.py` to keep the directory structure, indexes, and documentation consistent.
+See [.github/CONTRIBUTING.md](https://github.com/LING71671/open-reverselab/blob/main/.github/CONTRIBUTING.md). After adding or changing content, run `public_release_check.py`, `lab_healthcheck.py`, and `kb_doc_audit.py` to keep the directory structure, indexes, and documentation consistent.

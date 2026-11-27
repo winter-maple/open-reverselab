@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import KB_BOARD_META, KB_BOARDS  # noqa: E402
+from reverselab_core.toolchain import load_tool_registry  # noqa: E402
 
 KB = ROOT / "kb"
 OUT_DIR = ROOT / "site" / ".vitepress"
@@ -59,7 +60,6 @@ def sort_key(name: str) -> tuple[int, str]:
 
 
 # 落地页，不是文章：不计入篇数、也不作为导航项。
-# attack-network.md 目前只有 4 个板块有（windows 没有）。
 LANDING_STEMS = {"README", "attack-network"}
 
 
@@ -108,7 +108,7 @@ def sidebar_items(directory: Path, rel_prefix: str) -> list[dict]:
 
 
 def build_sidebar() -> dict[str, list]:
-    """Return { board: [ { text, link, collapsed, items } ] }."""
+    """Return { '/kb/<board>/': [ { text, link, collapsed, items } ] }."""
     sidebar: dict[str, list] = {}
     for board, meta in BOARDS.items():
         techniques = KB / board / "techniques"
@@ -145,14 +145,12 @@ def build_sidebar() -> dict[str, list]:
         # Board README as the board landing page
         landing = f"/kb/{board}/README"
         root_items = [{"text": "板块总览", "link": landing}]
-        # 只有确实存在 attack-network.md 的板块才加"攻击网"入口。
-        # windows 板块没有这个落地页（只有顶层文章 + 板块 README），
-        # 无条件加会生成指向不存在页面的侧边栏链接，被发布到站点上。
+        # 只有确实存在 attack-network.md 的板块才加"攻击网"入口，避免将来新增无攻击网板块时生成死链。
         if (techniques / "attack-network.md").is_file():
             root_items.append({"text": "攻击网", "link": f"/kb/{board}/techniques/attack-network"})
         if bare_articles:
             root_items.append({"text": "板块文章", "items": bare_articles})
-        sidebar[board] = [{"text": meta["name"], "items": root_items}, *groups]
+        sidebar[f"/kb/{board}/"] = [{"text": meta["name"], "items": root_items}, *groups]
     return sidebar
 
 
@@ -187,7 +185,7 @@ def board_counts() -> dict:
 
 def build_mcp_tools() -> list[dict]:
     """Group ai-tool-registry.json tools by board with full metadata for the tools page."""
-    registry = json.loads((ROOT / "tools" / "ai-tool-registry.json").read_text(encoding="utf-8"))
+    registry = load_tool_registry(ROOT)
     grouped: dict[str, list[dict]] = {}
     for tool in registry.get("tools") or []:
         board = str(tool.get("board") or "misc")

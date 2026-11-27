@@ -12,6 +12,7 @@
   /* brand */
   --rl-primary: oklch(0.420 0.140 278);
   --rl-primary-2: oklch(0.340 0.130 280);
+  --rl-on-primary: #ffffff;
   --rl-primary-soft: oklch(0.955 0.020 280);
   --rl-accent: oklch(0.580 0.150 65);
   --rl-accent-soft: oklch(0.960 0.030 65);
@@ -24,6 +25,30 @@
   --rl-font-display: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
   --rl-font-body: system-ui, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --rl-font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+
+/* dark mode palette (OKLCH) */
+:root.dark {
+  --rl-bg: oklch(0.165 0.015 280);
+  --rl-surface: oklch(0.205 0.016 280);
+  --rl-surface-2: oklch(0.245 0.018 280);
+  --rl-ink: oklch(0.935 0.008 280);
+  --rl-ink-soft: oklch(0.790 0.012 280);
+  --rl-muted: oklch(0.640 0.014 280);
+  --rl-line: oklch(0.300 0.016 280);
+  --rl-primary: oklch(0.720 0.145 278);
+  --rl-primary-2: oklch(0.790 0.130 278);
+  --rl-on-primary: oklch(0.140 0.020 280);
+  --rl-primary-soft: oklch(0.270 0.050 278);
+  --rl-accent: oklch(0.760 0.140 65);
+  --rl-accent-soft: oklch(0.270 0.045 65);
+  --rl-ok: oklch(0.700 0.140 150);
+  --rl-warn: oklch(0.780 0.140 75);
+  --rl-danger: oklch(0.680 0.180 25);
+  --rl-code-bg: oklch(0.130 0.015 280);
+  --vp-c-green-soft: oklch(0.260 0.045 150);
+  --vp-c-yellow-soft: oklch(0.270 0.050 75);
+  --vp-c-red-soft: oklch(0.260 0.050 25);
 }
 
 /* map onto VitePress tokens */
@@ -111,9 +136,10 @@ h1, h2, h3, .vp-doc h1, .vp-doc h2, .vp-doc h3,
 .custom-block.warning { background: var(--rl-accent-soft); border-color: transparent; }
 .custom-block.danger { background: oklch(0.955 0.030 25 / 0.6); border-color: transparent; }
 
-/* table styling */
+/* table styling — preserve VitePress horizontal scroll on narrow screens */
 .vp-doc table {
-  display: table;
+  display: block;
+  overflow-x: auto;
   width: 100%;
   border-collapse: collapse;
 }
@@ -142,78 +168,6 @@ h1, h2, h3, .vp-doc h1, .vp-doc h2, .vp-doc h3,
   --vp-layout-max-width: 1280px;
 }
 
-/* board cards */
-.rl-board-card {
-  display: block;
-  border: 1px solid var(--rl-line);
-  border-radius: 12px;
-  padding: 20px 22px;
-  background: var(--rl-bg);
-  transition: border-color 180ms ease-out, transform 180ms ease-out;
-}
-.rl-board-card:hover {
-  border-color: var(--rl-primary);
-  transform: translateY(-2px);
-}
-.rl-board-card h3 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 6px;
-}
-.rl-board-card .blurb {
-  color: var(--rl-ink-soft);
-  font-size: 14px;
-  line-height: 1.6;
-  margin: 0 0 12px;
-}
-.rl-board-card .meta {
-  display: flex;
-  gap: 14px;
-  font-size: 13px;
-  color: var(--rl-muted);
-  font-variant-numeric: tabular-nums;
-}
-.rl-board-card .enter {
-  color: var(--rl-primary);
-  font-weight: 600;
-  font-size: 14px;
-}
-
-/* board badge */
-.rl-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  font-family: var(--rl-font-display);
-  white-space: nowrap;
-}
-.rl-badge::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* mcp tool chips */
-.rl-tool {
-  display: inline-block;
-  padding: 3px 10px;
-  margin: 0 6px 6px 0;
-  border: 1px solid var(--rl-line);
-  border-radius: 8px;
-  font-family: var(--rl-font-mono);
-  font-size: 12.5px;
-  color: var(--rl-ink-soft);
-  background: var(--rl-bg);
-  transition: border-color 150ms ease-out, color 150ms ease-out;
-}
-.rl-tool:hover {
-  border-color: var(--rl-primary);
-  color: var(--rl-primary);
+:root.dark .custom-block.danger {
+  background: oklch(0.260 0.050 25 / 0.7);
 }

@@ -9,17 +9,19 @@ const siteRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const kbLink = path.join(siteRoot, 'kb')
 const kbSource = path.resolve(siteRoot, '..', 'kb')
 
-function newestMtime(dir) {
-  let newest = 0
+function treeSummary(dir, base = dir) {
+  const files = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      newest = Math.max(newest, newestMtime(full))
+      files.push(...treeSummary(full, base))
     } else {
-      newest = Math.max(newest, statSync(full).mtimeMs)
+      const st = statSync(full)
+      files.push(`${path.relative(base, full).replace(/\\/g, '/')}:${st.size}:${Math.trunc(st.mtimeMs)}`)
     }
   }
-  return newest
+  files.sort()
+  return files
 }
 
 // Windows junctions break Vite's module resolution for VitePress pages:
@@ -40,7 +42,13 @@ const needsCopy = () => {
   } catch {
     return true
   }
-  return newestMtime(kbSource) > newestMtime(kbLink)
+  const src = treeSummary(kbSource)
+  const dst = treeSummary(kbLink)
+  if (src.length !== dst.length) return true
+  for (let i = 0; i < src.length; i += 1) {
+    if (src[i] !== dst[i]) return true
+  }
+  return false
 }
 
 if (needsCopy()) {

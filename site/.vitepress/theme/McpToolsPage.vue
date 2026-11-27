@@ -34,9 +34,6 @@ const aiCallable = groups.reduce((s, g) => s + g.tools.filter((t) => t.ai_callab
 
 const t = computed(() => ({
   title: isEn.value ? 'MCP Tools Directory' : 'MCP 工具目录',
-  desc: isEn.value
-    ? `${total} core tools, ${aiCallable} marked AI-callable. Configure via <code>tools/ai-tool-registry.json</code> and <code>.mcp.json</code> in the repo; the full 100+ tool set is verified by <code>mcp_smoke_check.py</code>.`
-    : `${total} 个核心工具，${aiCallable} 个标记为 AI 可调用。配置见仓库 <code>tools/ai-tool-registry.json</code> 与 <code>.mcp.json</code>；完整 100+ 工具集由 <code>mcp_smoke_check.py</code> 验证。`,
   manual: isEn.value ? 'Manual' : '手动',
 }))
 
@@ -47,7 +44,18 @@ const boardName = (board: string) => boardNames[board]?.[isEn.value ? 'en' : 'zh
   <div class="rl-tools">
     <header class="rl-tools-hero">
       <h1>{{ t.title }}</h1>
-      <p v-html="t.desc"></p>
+      <p v-if="isEn">
+        {{ total }} managed registry tools ({{ aiCallable }} marked AI-callable). Configure via
+        <code>tools/ai-tool-registry.json</code> and <code>.mcp.json</code> in the repo; the
+        separate <code>reverse_lab_tools</code> MCP server exposes 115 tools verified by
+        <code>mcp_smoke_check.py</code>.
+      </p>
+      <p v-else>
+        {{ total }} 个受管外部工具（其中 {{ aiCallable }} 个标记为 AI 可调用）。配置见仓库
+        <code>tools/ai-tool-registry.json</code> 与 <code>.mcp.json</code>；独立的
+        <code>reverse_lab_tools</code> MCP 服务器另注册 115 个自动化工具，由
+        <code>mcp_smoke_check.py</code> 验证。
+      </p>
     </header>
 
     <section v-for="g in groups" :key="g.board" class="rl-tools-group">

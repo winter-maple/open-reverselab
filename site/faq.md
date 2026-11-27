@@ -58,4 +58,4 @@ ReverseLab 是一个**知识库和自动化编排层**，它集成但不捆绑�
 
 ## 8. 如何为 ReverseLab 贡献？
 
-参考 [CONTRIBUTING.md](https://github.com/LING71671/open-reverselab/blob/main/CONTRIBUTING.md)。新增或修改内容后运行 `public_release_check.py`、`lab_healthcheck.py` 和 `kb_doc_audit.py`，确保目录、索引和文档结构保持一致。
+参考 [.github/CONTRIBUTING.md](https://github.com/LING71671/open-reverselab/blob/main/.github/CONTRIBUTING.md)。新增或修改内容后运行 `public_release_check.py`、`lab_healthcheck.py` 和 `kb_doc_audit.py`，确保目录、索引和文档结构保持一致。

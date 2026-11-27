@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { useData } from 'vitepress'
+import { useData, withBase } from 'vitepress'
 import boards from '../boards.json'
 import mcpTools from '../mcp-tools.json'
 
@@ -59,6 +59,7 @@ const boardSignals: Record<string, { zh: string; en: string }> = {
 
 const totalArticles = Object.values(boardList).reduce((s, b) => s + b.articles, 0)
 const totalTools = mcpGroups.reduce((s, g) => s + g.tools.length, 0)
+const totalBoards = boardKeys.length
 
 const activeMcpTab = ref<string>('all')
 const mcpSearchQuery = ref<string>('')
@@ -80,20 +81,79 @@ const filteredMcpGroups = computed(() => {
 })
 
 const selectedTool = ref<McpTool | null>(mcpGroups[0]?.tools[0] || null)
+const copyAnnouncement = ref<string>('')
 
 const selectTool = (tool: McpTool) => {
   selectedTool.value = tool
 }
 
+const mcpTabOrder = computed(() => ['all', ...mcpGroups.map((g) => g.board)])
+const terminalTabOrder: Array<'win' | 'unix' | 'agent'> = ['win', 'unix', 'agent']
+
+const onMcpTabKeydown = (event: KeyboardEvent) => {
+  const order = mcpTabOrder.value
+  const idx = order.indexOf(activeMcpTab.value)
+  if (idx === -1) return
+  let next = idx
+  if (event.key === 'ArrowRight') next = (idx + 1) % order.length
+  else if (event.key === 'ArrowLeft') next = (idx - 1 + order.length) % order.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = order.length - 1
+  else return
+  event.preventDefault()
+  activeMcpTab.value = order[next]
+  const el = document.getElementById(`rl-mcp-tab-${order[next]}`)
+  el?.focus()
+}
+
+const onTerminalTabKeydown = (event: KeyboardEvent) => {
+  const idx = terminalTabOrder.indexOf(activeTerminalTab.value)
+  if (idx === -1) return
+  let next = idx
+  if (event.key === 'ArrowRight') next = (idx + 1) % terminalTabOrder.length
+  else if (event.key === 'ArrowLeft') next = (idx - 1 + terminalTabOrder.length) % terminalTabOrder.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = terminalTabOrder.length - 1
+  else return
+  event.preventDefault()
+  activeTerminalTab.value = terminalTabOrder[next]
+  const el = document.getElementById(`rl-term-tab-${terminalTabOrder[next]}`)
+  el?.focus()
+}
+
 const copyToClipboard = async (text: string, id: string) => {
+  let ok = false
   try {
-    await navigator.clipboard.writeText(text)
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    }
+  } catch {
+    ok = false
+  }
+  if (!ok && typeof document !== 'undefined') {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+    } catch {
+      ok = false
+    }
+  }
+  if (ok) {
     copiedCommand.value = id
+    copyAnnouncement.value = isEn.value ? 'Command snippet copied to clipboard.' : '命令片段已复制到剪贴板。'
     setTimeout(() => {
       if (copiedCommand.value === id) copiedCommand.value = null
     }, 2000)
-  } catch (e) {
-    // fallback
+  } else {
+    copyAnnouncement.value = isEn.value ? 'Copy failed — select the snippet manually.' : '复制失败，请手动选中命令片段复制。'
   }
 }
 
@@ -104,48 +164,78 @@ const t = computed(() => ({
   kicker: isEn.value ? 'REVERSELAB // DEFENSIVE REVERSE-ENGINEERING BENCH' : 'REVERSELAB // 精密逆向工程实验台',
   title: isEn.value ? 'AI-Native Reverse Engineering & MCP Suite' : '开源逆向工程实验环境与自动化套件',
   tagline: isEn.value
-    ? `An executable reverse-engineering lab with ${totalArticles} articles and ${totalTools} core tools across 5 attack networks: from entry signals to memory breakpoints, every technique is test-driven and agent-ready.`
-    : `面向研究员与 AI Agent 的可执行逆向实验室：${totalArticles} 篇实战知识库与 ${totalTools} 个自动化工具，覆盖 5 大完整攻防攻击网，从入口信号到内存断点，每步皆可验证。`,
+    ? `An executable reverse-engineering lab with ${totalArticles} articles, ${totalTools} managed registry tools, and 115 reverse_lab_tools MCP tools across ${totalBoards} attack networks: from entry signals to memory breakpoints, every technique is test-driven and agent-ready.`
+    : `面向研究员与 AI Agent 的可执行逆向实验室：${totalArticles} 篇实战知识库、${totalTools} 个受管外部工具与 115 个 reverse_lab_tools MCP 工具，覆盖 ${totalBoards} 大完整攻防攻击网，从入口信号到内存断点，每步皆可验证。`,
   enterKb: isEn.value ? 'Explore Knowledge Base' : '进入实战知识库',
-  mcpExplorer: isEn.value ? 'MCP Tool Matrix' : '查看 MCP 工具生态',
+  mcpExplorer: isEn.value ? 'Registry Tool Matrix' : '查看工具生态矩阵',
   viewGitHub: isEn.value ? 'GitHub Repository' : 'GitHub 源码仓',
   statsArticles: isEn.value ? 'Executable Articles' : '篇实战手册',
-  statsTools: isEn.value ? 'MCP & Core Tools' : '个自动化工具',
+  statsTools: isEn.value ? 'Managed Registry Tools' : '个受管外部工具',
   statsBoards: isEn.value ? 'Attack Networks' : '大攻击网板块',
   statsVerified: isEn.value ? 'Test-Driven Playbooks' : '闭环实战打法',
-  boardsTitle: isEn.value ? 'Attack Networks & Analysis Boards' : '5 大闭环攻击网与实战板块',
+  boardsTitle: isEn.value ? `${totalBoards} Attack Networks & Analysis Boards` : `${totalBoards} 大闭环攻击网与实战板块`,
   boardsDesc: isEn.value
     ? 'Each board forms an end-to-end attack graph: entry signals → payload execution → branch analysis → evidence validation.'
     : '每个板块构成一条完整的闭环攻击网：入口信号识别 → 自动化脚本打点 → 路径分支研判 → 证据链闭环。',
   articleUnit: isEn.value ? 'Articles' : '篇手册',
   categoryUnit: isEn.value ? 'Categories' : '类技术',
   enterBoard: isEn.value ? 'Enter Board →' : '进入板块 →',
-  mcpTitle: isEn.value ? 'Agent MCP Tool Ecosystem' : 'Agent 原生 MCP 工具矩阵',
+  mcpTitle: isEn.value ? 'Managed Tool Registry & Agent Router' : '受管外部工具矩阵与 Agent 路由',
   mcpDesc: isEn.value
-    ? 'Standardized tools that autonomous AI agents (Codex, Claude Code) call directly to execute triage, static analysis, hook deployment, and crypto recovery.'
-    : '标准化逆向自动化工具库，支持 AI Agent（Codex、Claude Code）直连调用，自动完成初筛、静态解包、Frida Hook 与加密还原。',
+    ? `${totalTools} external tools managed via tools/ai-tool-registry.json (invoked through scripts/misc/ai_tool.py). For the separate 115-tool reverse_lab_tools MCP server, see the MCP Tools page.`
+    : `通过 tools/ai-tool-registry.json 统一管理的 ${totalTools} 个外部工具（经 scripts/misc/ai_tool.py 路由调用）；另配 115 个 reverse_lab_tools MCP 自动化工具，详见 MCP 工具目录页。`,
   mcpSearchPlaceholder: isEn.value ? 'Filter tools by name or id...' : '过滤工具名称或标识符...',
   allTabs: isEn.value ? 'All Boards' : '全板块',
-  toolInspectorTitle: isEn.value ? 'Agent Invocation Inspector' : 'AI Agent 调用示意',
+  toolInspectorTitle: isEn.value ? 'CLI Router / Tool Inspector' : 'CLI 路由与工具详情',
   startTitle: isEn.value ? 'Quickstart & Environment Setup' : '环境初始化与快速上手',
   startDesc: isEn.value
     ? 'Bootstrap your local workbench in seconds. All dependencies follow strictly audited offline recipes.'
     : '数秒完成本地实验环境初始化。工具链支持离线解包与自动化检测。',
   copyText: isEn.value ? 'Copy Snippet' : '复制命令',
   copiedText: isEn.value ? 'Copied!' : '已复制!',
+  noMatchingTools: isEn.value ? 'No tools match your current filter.' : '未找到匹配当前过滤条件的工具。',
+  clearFilter: isEn.value ? 'Reset filter' : '清空过滤',
+  lblToolId: isEn.value ? 'TOOL ID:' : '工具 ID:',
+  lblName: isEn.value ? 'NAME:' : '名称:',
+  lblCallable: isEn.value ? 'CALLABLE:' : 'AI 调用:',
+  lblExecMode: isEn.value ? 'EXEC MODE:' : '执行模式:',
+  lblNotes: isEn.value ? 'NOTES:' : '说明:',
+  callableYes: isEn.value ? 'YES (ai_tool.py ready)' : '支持（可通过 ai_tool.py 调用）',
+  callableNo: isEn.value ? 'NO (manual / probe only)' : '仅探测 / 手动启动',
+  cliInvocationLabel: isEn.value ? 'CLI Router Invocation (ai_tool.py):' : 'CLI 路由调用示例 (ai_tool.py):',
 }))
 
-const kbPath = (b: string) => `${isEn.value ? '/en' : ''}/kb/${b}/README`
+const kbPath = (b: string) => withBase(`${isEn.value ? '/en' : ''}/kb/${b}/README`)
+const mcpToolsPagePath = computed(() => withBase(isEn.value ? '/en/mcp-tools' : '/mcp-tools'))
 const mcpBoardName = (board: string) => mcpBoardNames[board]?.[isEn.value ? 'en' : 'zh'] ?? board
-const blurbOf = (b: Board) => (isEn.value ? enBlurbs[b.name] ?? b.blurb : b.blurb)
+const blurbOf = (slug: string, b: Board) => (isEn.value ? enBlurbs[slug] ?? b.blurb : b.blurb)
 const signalOf = (b: string) => (isEn.value ? boardSignals[b]?.en ?? '' : boardSignals[b]?.zh ?? '')
 
-const winCommands = `git clone https://github.com/LING71671/open-reverselab.git
+const cliInvocationFor = (tool: McpTool): string => {
+  if (tool.ai_callable) {
+    return `python scripts/misc/ai_tool.py run ${tool.id} -- --help`
+  }
+  if (tool.launch_mode === 'gui') {
+    return `# GUI tool (no-popup policy by default)\npython scripts/misc/ai_tool.py run ${tool.id} --allow-gui`
+  }
+  return `# Inspect entry in tools/ai-tool-registry.json\npython scripts/misc/ai_tool.py find ${tool.id}`
+}
+
+const winCommands = computed(() =>
+  isEn.value
+    ? `git clone https://github.com/LING71671/open-reverselab.git
+cd open-reverselab
+.\\scripts\\misc\\bootstrap.ps1
+.\\scripts\\misc\\install_tools.ps1 -CTF      # Install Web CTF toolchain
+.\\scripts\\misc\\install_tools.ps1 -Android  # Install APK reversing toolchain
+.\\scripts\\misc\\install_tools.ps1 -Windows  # Install PE analysis toolchain`
+    : `git clone https://github.com/LING71671/open-reverselab.git
 cd open-reverselab
 .\\scripts\\misc\\bootstrap.ps1
 .\\scripts\\misc\\install_tools.ps1 -CTF      # 安装 Web CTF 工具链
 .\\scripts\\misc\\install_tools.ps1 -Android  # 安装 APK 逆向工具链
 .\\scripts\\misc\\install_tools.ps1 -Windows  # 安装 PE 分析工具链`
+)
 
 const unixCommands = `git clone https://github.com/LING71671/open-reverselab.git
 cd open-reverselab
@@ -170,7 +260,7 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
         <span class="rl-telemetry-mono">{{ t.specVerified }}</span>
       </div>
       <div class="rl-telemetry-right">
-        <span class="rl-telemetry-tag">v1.2.1-PROD</span>
+        <span class="rl-telemetry-tag">OPEN-SOURCE · GPL-3.0</span>
       </div>
     </div>
 
@@ -189,10 +279,10 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
         </a>
         <a class="rl-btn rl-btn-secondary" href="#mcp-ecosystem">
           <span>{{ t.mcpExplorer }}</span>
-          <span class="rl-btn-badge rl-badge-accent">{{ totalTools }}+</span>
+          <span class="rl-btn-badge rl-badge-accent">{{ totalTools }}</span>
         </a>
         <a class="rl-btn rl-btn-ghost" href="https://github.com/LING71671/open-reverselab" target="_blank" rel="noopener">
-          <svg class="rl-icon" viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
+          <svg class="rl-icon" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
           </svg>
           <span>{{ t.viewGitHub }}</span>
@@ -206,11 +296,11 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
           <div class="rl-gauge-lbl">{{ t.statsArticles }}</div>
         </div>
         <div class="rl-gauge-card">
-          <div class="rl-gauge-val">{{ totalTools }}+</div>
+          <div class="rl-gauge-val">{{ totalTools }}</div>
           <div class="rl-gauge-lbl">{{ t.statsTools }}</div>
         </div>
         <div class="rl-gauge-card">
-          <div class="rl-gauge-val">5</div>
+          <div class="rl-gauge-val">{{ totalBoards }}</div>
           <div class="rl-gauge-lbl">{{ t.statsBoards }}</div>
         </div>
         <div class="rl-gauge-card">
@@ -250,10 +340,10 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
             <span v-if="!isEn" class="rl-cell-zh">{{ boardList[b].zh }}</span>
           </h3>
 
-          <p class="rl-cell-blurb">{{ blurbOf(boardList[b]) }}</p>
+          <p class="rl-cell-blurb">{{ blurbOf(b, boardList[b]) }}</p>
 
           <div class="rl-cell-signal">
-            <svg class="rl-signal-icon" viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
+            <svg class="rl-signal-icon" aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
               <path d="M1 8a.5.5 0 0 1 .5-.5h2a.5.5 0 0 1 .4.2l1.6 2.133 3.2-6.4a.5.5 0 0 1 .867-.04l2.4 4 1.533-1.84a.5.5 0 0 1 .767.64l-2 2.4a.5.5 0 0 1-.787.027L9.2 5.253 6.333 11a.5.5 0 0 1-.887.027L3.6 8.5H1.5A.5.5 0 0 1 1 8z"/>
             </svg>
             <span>{{ signalOf(b) }}</span>
@@ -282,9 +372,15 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
 
       <!-- Controls: Tabs + Filter -->
       <div class="rl-mcp-controls">
-        <div class="rl-tabs">
+        <div class="rl-tabs" role="tablist" :aria-label="t.mcpTitle" @keydown="onMcpTabKeydown">
           <button
+            id="rl-mcp-tab-all"
+            type="button"
             class="rl-tab-btn"
+            role="tab"
+            aria-controls="rl-mcp-panel"
+            :tabindex="activeMcpTab === 'all' ? 0 : -1"
+            :aria-selected="activeMcpTab === 'all'"
             :class="{ active: activeMcpTab === 'all' }"
             @click="activeMcpTab = 'all'"
           >
@@ -292,8 +388,14 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
           </button>
           <button
             v-for="g in mcpGroups"
+            :id="`rl-mcp-tab-${g.board}`"
             :key="g.board"
+            type="button"
             class="rl-tab-btn"
+            role="tab"
+            aria-controls="rl-mcp-panel"
+            :tabindex="activeMcpTab === g.board ? 0 : -1"
+            :aria-selected="activeMcpTab === g.board"
             :class="{ active: activeMcpTab === g.board }"
             @click="activeMcpTab = g.board"
           >
@@ -306,21 +408,35 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
             v-model="mcpSearchQuery"
             type="text"
             class="rl-search-input"
+            :aria-label="t.mcpSearchPlaceholder"
             :placeholder="t.mcpSearchPlaceholder"
           />
         </div>
       </div>
 
       <!-- Split Layout: Tool Catalog + Inspector -->
-      <div class="rl-mcp-workbench">
+      <div
+        id="rl-mcp-panel"
+        class="rl-mcp-workbench"
+        role="tabpanel"
+        :aria-labelledby="`rl-mcp-tab-${activeMcpTab}`"
+      >
         <div class="rl-mcp-catalog">
+          <div v-if="filteredMcpGroups.length === 0" class="rl-empty-state">
+            <p>{{ t.noMatchingTools }}</p>
+            <button type="button" class="rl-tab-btn" @click="mcpSearchQuery = ''; activeMcpTab = 'all'">
+              {{ t.clearFilter }}
+            </button>
+          </div>
           <div v-for="g in filteredMcpGroups" :key="g.board" class="rl-mcp-group-block">
             <div class="rl-group-badge">{{ mcpBoardName(g.board) }} ({{ g.tools.length }})</div>
             <div class="rl-tools-wrap">
               <button
                 v-for="tool in g.tools"
                 :key="tool.id"
+                type="button"
                 class="rl-tool-pill"
+                :aria-pressed="selectedTool?.id === tool.id"
                 :class="{ active: selectedTool?.id === tool.id }"
                 @click="selectTool(tool)"
               >
@@ -332,40 +448,42 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
           </div>
         </div>
 
-        <!-- Tool Detail / Protocol Inspector -->
+        <!-- Tool Detail / CLI Router Inspector -->
         <div class="rl-mcp-inspector">
           <div class="rl-inspector-header">
             <span class="rl-inspector-title">{{ t.toolInspectorTitle }}</span>
-            <span v-if="selectedTool" class="rl-status-pill">● ACTIVE</span>
+            <span v-if="selectedTool" class="rl-status-pill">● REGISTRY</span>
           </div>
 
           <div v-if="selectedTool" class="rl-inspector-body">
             <div class="rl-inspector-row">
-              <span class="lbl">TOOL ID:</span>
+              <span class="lbl">{{ t.lblToolId }}</span>
               <code class="val">{{ selectedTool.id }}</code>
             </div>
             <div class="rl-inspector-row">
-              <span class="lbl">NAME:</span>
+              <span class="lbl">{{ t.lblName }}</span>
               <span class="val">{{ selectedTool.name }}</span>
             </div>
             <div class="rl-inspector-row">
-              <span class="lbl">CALLABLE:</span>
-              <span class="val">{{ selectedTool.ai_callable ? 'YES (AI Agent Ready)' : 'NO' }}</span>
+              <span class="lbl">{{ t.lblCallable }}</span>
+              <span class="val">{{ selectedTool.ai_callable ? t.callableYes : t.callableNo }}</span>
             </div>
             <div class="rl-inspector-row">
-              <span class="lbl">EXEC_MODE:</span>
+              <span class="lbl">{{ t.lblExecMode }}</span>
               <span class="val">{{ selectedTool.launch_mode.toUpperCase() }}</span>
             </div>
+            <div v-if="selectedTool.notes" class="rl-inspector-row">
+              <span class="lbl">{{ t.lblNotes }}</span>
+              <span class="val">{{ selectedTool.notes }}</span>
+            </div>
             <div class="rl-inspector-code">
-              <div class="rl-code-label">Agent JSON-RPC Payload:</div>
-              <pre><code>{{ JSON.stringify({
-  "server": "reverse_lab_tools",
-  "tool": selectedTool.id,
-  "arguments": {
-    "target": "sample.bin",
-    "mode": selectedTool.launch_mode
-  }
-}, null, 2) }}</code></pre>
+              <div class="rl-code-label">{{ t.cliInvocationLabel }}</div>
+              <pre><code>{{ cliInvocationFor(selectedTool) }}</code></pre>
+            </div>
+            <div class="rl-inspector-row" style="margin-top: 12px; margin-bottom: 0;">
+              <a :href="mcpToolsPagePath" class="rl-cell-enter" style="margin-left: 0;">
+                {{ isEn ? 'View full directory & 115 MCP tools →' : '查看完整目录与 115 个 MCP 工具 →' }}
+              </a>
             </div>
           </div>
         </div>
@@ -383,23 +501,41 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
 
       <div class="rl-terminal-card">
         <div class="rl-terminal-header">
-          <div class="rl-terminal-buttons">
+          <div class="rl-terminal-buttons" role="tablist" :aria-label="t.startTitle" @keydown="onTerminalTabKeydown">
             <button
+              id="rl-term-tab-win"
+              type="button"
               class="rl-term-tab"
+              role="tab"
+              aria-controls="rl-term-panel"
+              :tabindex="activeTerminalTab === 'win' ? 0 : -1"
+              :aria-selected="activeTerminalTab === 'win'"
               :class="{ active: activeTerminalTab === 'win' }"
               @click="activeTerminalTab = 'win'"
             >
               PowerShell (Windows)
             </button>
             <button
+              id="rl-term-tab-unix"
+              type="button"
               class="rl-term-tab"
+              role="tab"
+              aria-controls="rl-term-panel"
+              :tabindex="activeTerminalTab === 'unix' ? 0 : -1"
+              :aria-selected="activeTerminalTab === 'unix'"
               :class="{ active: activeTerminalTab === 'unix' }"
               @click="activeTerminalTab = 'unix'"
             >
               Bash (macOS / Linux)
             </button>
             <button
+              id="rl-term-tab-agent"
+              type="button"
               class="rl-term-tab"
+              role="tab"
+              aria-controls="rl-term-panel"
+              :tabindex="activeTerminalTab === 'agent' ? 0 : -1"
+              :aria-selected="activeTerminalTab === 'agent'"
               :class="{ active: activeTerminalTab === 'agent' }"
               @click="activeTerminalTab = 'agent'"
             >
@@ -408,6 +544,7 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
           </div>
 
           <button
+            type="button"
             class="rl-copy-btn"
             @click="copyToClipboard(
               activeTerminalTab === 'win' ? winCommands : activeTerminalTab === 'unix' ? unixCommands : agentCommands,
@@ -418,11 +555,17 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
           </button>
         </div>
 
-        <div class="rl-terminal-body">
+        <div
+          id="rl-term-panel"
+          class="rl-terminal-body"
+          role="tabpanel"
+          :aria-labelledby="`rl-term-tab-${activeTerminalTab}`"
+        >
           <pre v-if="activeTerminalTab === 'win'"><code>{{ winCommands }}</code></pre>
           <pre v-else-if="activeTerminalTab === 'unix'"><code>{{ unixCommands }}</code></pre>
           <pre v-else><code>{{ agentCommands }}</code></pre>
         </div>
+        <span class="rl-sr-only" aria-live="polite">{{ copyAnnouncement }}</span>
       </div>
     </section>
   </div>
@@ -532,7 +675,7 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
 }
 .rl-btn-primary {
   background: var(--rl-primary);
-  color: #fff !important;
+  color: var(--rl-on-primary) !important;
   border: 1px solid var(--rl-primary);
 }
 .rl-btn-primary:hover {
@@ -558,8 +701,8 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
   color: var(--rl-ink) !important;
 }
 .rl-btn-badge {
-  background: rgba(255, 255, 255, 0.2);
-  color: #fff;
+  background: color-mix(in oklch, var(--rl-on-primary) 18%, transparent);
+  color: var(--rl-on-primary);
   padding: 1px 6px;
   border-radius: 4px;
   font-size: 12px;
@@ -664,6 +807,11 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
   padding: 2px 8px;
   border-radius: 4px;
 }
+:global(.dark) .rl-board-chip {
+  color: hsl(var(--bd-hue) 70% 80%);
+  background: hsl(var(--bd-hue) 35% 22%);
+  border-color: hsl(var(--bd-hue) 35% 32%);
+}
 .rl-cell-enter {
   margin-left: auto;
   font-size: 13px;
@@ -759,7 +907,7 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
 .rl-tab-btn.active {
   background: var(--rl-primary);
   border-color: var(--rl-primary);
-  color: #fff;
+  color: var(--rl-on-primary);
 }
 .rl-search-input {
   background: var(--rl-surface);
@@ -769,10 +917,30 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
   font-size: 13px;
   color: var(--rl-ink);
   width: 240px;
-  outline: none;
 }
 .rl-search-input:focus {
   border-color: var(--rl-primary);
+}
+.rl-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 16px;
+  color: var(--rl-muted);
+  font-size: 13px;
+}
+.rl-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* MCP Workbench Split */
@@ -967,7 +1135,7 @@ const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --ov
 }
 .rl-copy-btn:hover {
   background: var(--rl-primary);
-  color: #fff;
+  color: var(--rl-on-primary);
 }
 .rl-terminal-body {
   padding: 20px;

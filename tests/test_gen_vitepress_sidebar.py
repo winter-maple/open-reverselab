@@ -68,14 +68,16 @@ def test_attack_network_link_only_for_boards_that_have_it():
     sidebar = sidebar_gen.build_sidebar()
 
     for board in sidebar_gen.BOARDS:
-        links = _links(sidebar[board])
+        key = f"/kb/{board}/"
+        assert key in sidebar, f"sidebar key must be a VitePress route prefix: {key}"
+        links = _links(sidebar[key])
         has_page = (KB / board / "techniques" / "attack-network.md").is_file()
         assert any("attack-network" in link for link in links) is has_page, board
 
 
 def test_windows_board_keeps_article_and_landing_page():
     sidebar = sidebar_gen.build_sidebar()
-    links = _links(sidebar["windows"])
+    links = _links(sidebar["/kb/windows/"])
 
     assert "/kb/windows/README" in links
     assert "/kb/windows/techniques/notepadpp-config-injection.md" in links
@@ -86,7 +88,8 @@ def test_every_sidebar_link_target_exists():
     """生成的每个链接都必须指向真实文件（死链会被发布到站点上）。"""
     sidebar = sidebar_gen.build_sidebar()
 
-    for board, groups in sidebar.items():
+    for route_prefix, groups in sidebar.items():
+        assert route_prefix.startswith("/kb/") and route_prefix.endswith("/"), route_prefix
         for link in _links(groups):
             rel = link.lstrip("/")
             if link.endswith("/README"):
