@@ -58,10 +58,20 @@ class Fingerprint:
         return " ".join(p for p in parts if p).strip()
 
 
+MAX_JSON_BYTES = 32 * 1024 * 1024
+CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
+
+
 def fetch_json(url: str, timeout: float = 30.0) -> dict[str, Any]:
+    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"unsupported URL scheme: {scheme or '(none)'}; http and https only")
     req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-Fingerprint-CVE/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+        raw = resp.read(MAX_JSON_BYTES + 1)
+        if len(raw) > MAX_JSON_BYTES:
+            raise ValueError(f"response from {url} exceeded {MAX_JSON_BYTES} bytes")
+        return json.loads(raw.decode("utf-8", errors="replace"))
 
 
 def load_fingerprints(path: Path) -> list[Fingerprint]:
@@ -151,8 +161,8 @@ def collect_candidate_cves(fps: list[Fingerprint], per_fp_limit: int, min_score:
         time.sleep(0.7)
         for item in vulns:
             cve_obj = item.get("cve") or {}
-            cve_id = cve_obj.get("id")
-            if not cve_id:
+            cve_id = str(cve_obj.get("id") or "").strip().upper()
+            if not cve_id or not CVE_ID_RE.fullmatch(cve_id):
                 continue
             score, reasons = version_relevance(fp, cve_obj)
             if score < min_score:
@@ -235,11 +245,20 @@ def main() -> int:
     if not fps:
         raise SystemExit("no fingerprints found")
 
-    candidates = collect_candidate_cves(fps, args.per_fingerprint_limit, args.min_score)
+    cve_out = Path(args.cve_out)
+    if args.no_network:
+        print("[OFFLINE] --no-network enabled; loading cached CVEs from", cve_out)
+        candidates: dict[str, dict[str, Any]] = {}
+        if cve_out.is_dir():
+            for path in sorted(cve_out.glob("CVE-*.json")):
+                cid = path.stem.upper()
+                if CVE_ID_RE.fullmatch(cid):
+                    candidates[cid] = {"cve": cid, "score": args.min_score, "fingerprints": [], "reasons": ["cached"]}
+    else:
+        candidates = collect_candidate_cves(fps, args.per_fingerprint_limit, args.min_score)
     if not candidates:
         raise SystemExit("no candidate CVEs found; lower --min-score or improve fingerprints")
 
-    cve_out = Path(args.cve_out)
     cves = enrich_cves(candidates, cve_out, max_cves=args.max_cves, no_network=args.no_network)
 
     graph_out = Path(args.graph_out)

@@ -15,6 +15,7 @@ import re
 import ssl
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -53,19 +54,38 @@ def slugify(text: str) -> str:
 
 
 def fetch(url: str, timeout: float = 10.0) -> dict:
+    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"unsupported URL scheme: {scheme or '(none)'}; http and https only")
     req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-CTF-Intake/1.0"})
     start = time.time()
     ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        body = resp.read(1024 * 1024)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            body = resp.read(1024 * 1024)
+            return {
+                "url": url,
+                "final_url": resp.geturl(),
+                "status": resp.status,
+                "elapsed_ms": round((time.time() - start) * 1000, 2),
+                "headers": dict(resp.headers.items()),
+                "body_text": body.decode("utf-8", errors="replace"),
+                "body_size": len(body),
+            }
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(1024 * 1024)
+        finally:
+            exc.close()
         return {
             "url": url,
-            "final_url": resp.geturl(),
-            "status": resp.status,
+            "final_url": exc.geturl(),
+            "status": exc.code,
             "elapsed_ms": round((time.time() - start) * 1000, 2),
-            "headers": dict(resp.headers.items()),
+            "headers": dict(exc.headers.items()) if exc.headers else {},
             "body_text": body.decode("utf-8", errors="replace"),
             "body_size": len(body),
+            "http_error": str(exc),
         }
 
 

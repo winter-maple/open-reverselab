@@ -27,6 +27,11 @@ import ctf_loop_status
 
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.toolchain import discover_data_root  # noqa: E402
+
 SCHEMA = "reverselab.ctf_website.ai_manifest.v1"
 AUTOPILOT_SCHEMA = "reverselab.ctf_website.autopilot.v1"
 
@@ -44,18 +49,12 @@ def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
 
 
 def _allowed_manifest_roots() -> list[Path]:
-    import os
-
     roots = [ROOT.resolve()]
-    raw_data = os.environ.get("REVERSELAB_DATA_ROOT", "").strip()
-    if raw_data:
-        cand = Path(raw_data).expanduser()
-        if cand.exists():
-            roots.append(cand.resolve())
-    elif os.name == "nt":
-        default_data = Path("E:/lab-data")
-        if default_data.exists():
-            roots.append(default_data.resolve())
+    data_root = discover_data_root(ROOT)
+    if data_root is not None and data_root.exists():
+        resolved = data_root.resolve()
+        if resolved not in roots:
+            roots.append(resolved)
     return roots
 
 
@@ -505,7 +504,7 @@ def run_round(
     plan_result = ctf_ai_next.plan(manifest, manifest_path)
     selected = select_actions(plan_result, max_actions)
     started_at = utc_now()
-    round_id = "R-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    round_id = "R-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     action_records: list[dict[str, Any]] = []
 
     for action in selected:

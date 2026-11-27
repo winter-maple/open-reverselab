@@ -55,10 +55,15 @@ const fleetName = typeof args === 'object' && args?.fleetName ? slugify(args.fle
 const caseRoot = typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases'
 const casePrefix = typeof args === 'object' && args?.casePrefix ? slugify(args.casePrefix) : fleetName
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
-const batchSize = typeof args === 'object' && args?.batchSize ? Math.max(1, Number(args.batchSize)) : 0
-const maxActions = typeof args === 'object' && args?.maxActions ? Number(args.maxActions) : 0
-const maxWorkflows = typeof args === 'object' && args?.maxWorkflows ? Number(args.maxWorkflows) : 0
-const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
+function toNonNegInt(value, fallback = 0) {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback
+}
+
+const batchSize = typeof args === 'object' && args?.batchSize ? toNonNegInt(args.batchSize, 0) : 0
+const maxActions = typeof args === 'object' && args?.maxActions ? toNonNegInt(args.maxActions, 0) : 0
+const maxWorkflows = typeof args === 'object' && args?.maxWorkflows ? toNonNegInt(args.maxWorkflows, 0) : 0
+const innerIterations = typeof args === 'object' && args?.innerIterations ? toNonNegInt(args.innerIterations, 0) : 0
 const workerIds = typeof args === 'object' && args?.workerIds ? args.workerIds : []
 const testOrigin = typeof args === 'object' && args?.testOrigin ? args.testOrigin : undefined
 const redirectProbeHost = typeof args === 'object' && args?.redirectProbeHost ? args.redirectProbeHost : undefined

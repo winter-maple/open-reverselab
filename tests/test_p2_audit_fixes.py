@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -327,6 +330,9 @@ def test_claude_workflows_parse_json_routes_and_avoid_parallel_manifest_races():
             assert "不要直接修改 ${manifest}" in text, wf.name
 
     # Validate JS syntax + router JSON parsing via Node
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("node not installed")
     node_check = r"""
 const fs = require('fs');
 const path = require('path');
@@ -352,7 +358,7 @@ const invalid = parseRoutePlan('not json');
 if (invalid !== null) throw new Error('Invalid route plan should return null');
 """
     proc = subprocess.run(
-        ["node", "-e", node_check, str(workflow_dir)],
+        [node_bin, "-e", node_check, str(workflow_dir)],
         capture_output=True,
         text=True,
         check=False,

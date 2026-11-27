@@ -52,7 +52,7 @@ def _completed_history(manifest: dict) -> tuple[set[str], set[str], bool]:
             has_executed_rounds = True
         for item in round_rec.get("actions") or []:
             exec_info = item.get("execution") or {}
-            if exec_info.get("status") in {"executed", "ok", "skipped"}:
+            if exec_info.get("status") in {"executed", "ok"}:
                 action_name = str(item.get("action") or "").strip()
                 cmd_text = str(item.get("command") or "").strip()
                 if action_name:

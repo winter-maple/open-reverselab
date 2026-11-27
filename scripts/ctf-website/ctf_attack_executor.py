@@ -7,6 +7,7 @@ import argparse
 import html.parser
 import json
 import ssl
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -16,6 +17,11 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.toolchain import discover_data_root  # noqa: E402
+
 DEFAULT_USER_AGENT = "ReverseLab-CTF-AttackExecutor/1.0"
 SSRF_PARAM_NAMES = {"url", "uri", "redirect", "callback", "next", "return", "proxy", "fetch", "webhook", "image", "avatar", "src", "dest", "target"}
 FILE_PARAM_NAMES = {"file", "path", "page", "template", "include", "download", "view", "doc", "document", "read", "load", "img", "image"}
@@ -74,6 +80,15 @@ def display_path(path: Path) -> str:
         return str(path.resolve())
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        scheme = urllib.parse.urlsplit(target).scheme.lower()
+        if scheme not in {"http", "https"}:
+            raise urllib.error.URLError(f"refusing redirect to unsupported scheme: {scheme or '(none)'}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def http_error_301(self, req, fp, code, msg, headers):
         return fp
@@ -84,6 +99,28 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     http_error_308 = http_error_301
 
 
+def _resolve_manifest_path(raw_path: str) -> Path:
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    path = path.resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"manifest not found: {path}")
+    if path.name != "ai_manifest.json":
+        raise ValueError(f"expected ai_manifest.json, got: {path}")
+    roots = [ROOT.resolve()]
+    data_root = discover_data_root(ROOT)
+    if data_root is not None and data_root.exists():
+        roots.append(data_root.resolve())
+    for allowed in roots:
+        try:
+            path.relative_to(allowed)
+            return path
+        except ValueError:
+            continue
+    raise ValueError(f"manifest is outside workspace root: {path}")
+
+
 def request_url(
     url: str,
     *,
@@ -92,6 +129,17 @@ def request_url(
     max_body: int = 256 * 1024,
     follow_redirects: bool = True,
 ) -> dict[str, Any]:
+    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    if scheme not in {"http", "https"}:
+        return {
+            "url": url,
+            "status": 0,
+            "elapsed_ms": 0.0,
+            "headers": {},
+            "body_text": "",
+            "body_size": 0,
+            "error": f"unsupported URL scheme: {scheme or '(none)'}; http and https only",
+        }
     req_headers = {"User-Agent": DEFAULT_USER_AGENT, "Accept": "text/html,application/json,*/*"}
     if headers:
         req_headers.update(headers)
@@ -100,7 +148,10 @@ def request_url(
     ctx = ssl.create_default_context()
     try:
         if follow_redirects:
-            cm = urllib.request.urlopen(req, timeout=timeout, context=ctx)
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPSHandler(context=ctx), _SafeRedirectHandler()
+            )
+            cm = opener.open(req, timeout=timeout)
         else:
             opener = urllib.request.build_opener(
                 urllib.request.HTTPSHandler(context=ctx), _NoRedirectHandler()
@@ -120,13 +171,16 @@ def request_url(
                 "error": "",
             }
     except urllib.error.HTTPError as exc:
-        body = exc.read(max_body)
+        try:
+            body = exc.read(max_body)
+        finally:
+            exc.close()
         return {
             "url": url,
             "final_url": exc.geturl(),
             "status": exc.code,
             "elapsed_ms": round((time.time() - started) * 1000, 2),
-            "headers": dict(exc.headers.items()),
+            "headers": dict(exc.headers.items()) if exc.headers else {},
             "body_text": body.decode("utf-8", errors="replace"),
             "body_size": len(body),
             "error": str(exc),
@@ -235,12 +289,13 @@ def inspect_javascript(manifest: dict[str, Any], manifest_path: Path, *, limit: 
         baseline = request_url(base)
         assets = parse_assets(baseline.get("final_url") or base, baseline.get("body_text", ""))
         scripts = assets["scripts"]
+    scripts = [str(s) for s in scripts if s and is_same_origin(base, str(s))]
     endpoint_tokens: set[str] = set()
     fetched: list[dict[str, Any]] = []
     for script in scripts[:limit]:
         resp = request_url(script, max_body=512 * 1024)
         body = resp.get("body_text", "")
-        for token in set(part.strip("'\"`);, ") for part in body.replace("\\/", "/").split()):
+        for token in {part.strip("'\"`);, ") for part in body.replace("\\/", "/").split()}:
             if token.startswith(("/api/", "/graphql", "/admin", "/auth", "/oauth", "http://", "https://")):
                 endpoint_tokens.add(token)
         fetched.append({"url": script, "status": resp.get("status"), "body_size": resp.get("body_size"), "error": resp.get("error")})
@@ -479,7 +534,7 @@ def main(argv: list[str] | None = None) -> int:
     ssrf_targets = args.ssrf_target or ["http://127.0.0.1/", "http://localhost/", "http://169.254.169.254/"]
     lfi_payloads = args.lfi_payload or ["../../../etc/passwd", "..%2f..%2f..%2fetc%2fpasswd", "../../../windows/win.ini", "WEB-INF/web.xml", ".env"]
     result = execute(
-        Path(args.manifest).expanduser().resolve(),
+        _resolve_manifest_path(args.manifest),
         probes,
         limit=args.limit,
         origin=args.origin,

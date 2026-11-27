@@ -5,12 +5,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 
-TERMINAL_HYPOTHESIS_STATES = {"dead", "failed", "false_positive", "confirmed-negative", "done"}
+TERMINAL_HYPOTHESIS_STATES = {
+    "dead",
+    "failed",
+    "false_positive",
+    "confirmed-negative",
+    "done",
+    "rejected",
+    "confirmed",
+}
+_REJECTED_EVIDENCE_STATES = {"rejected", "false_positive", "dead", "failed", "confirmed-negative"}
+_FLAG_RE = re.compile(r"\b(?:flag|ctf|dasctf|nssctf|htb|picoctf)\{[^}\s]{3,}\}", re.I)
 
 
 def parse_time(value: str) -> datetime | None:
@@ -24,11 +35,20 @@ def parse_time(value: str) -> datetime | None:
 
 def has_flag_evidence(manifest: dict[str, Any]) -> bool:
     for item in manifest.get("evidence", []) or []:
+        if isinstance(item, str):
+            if _FLAG_RE.search(item):
+                return True
+            continue
+        if not isinstance(item, dict):
+            continue
+        ev_status = str(item.get("evidence_status") or item.get("status") or "").strip().lower()
+        if ev_status in _REJECTED_EVIDENCE_STATES:
+            continue
         item_type = str(item.get("type", "")).lower()
-        text = json.dumps(item, ensure_ascii=False).lower()
         if item_type in {"flag", "ctf_flag", "solve", "solved"}:
             return True
-        if "flag{" in text or "ctf{" in text:
+        text = json.dumps(item, ensure_ascii=False)
+        if _FLAG_RE.search(text):
             return True
     return False
 

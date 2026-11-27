@@ -30,11 +30,12 @@ if (!rawTarget) {
   throw new Error('ctf-24h-round requires args.target or string target')
 }
 const target = rawTarget
-const safeTarget = target
-  .replace(/^https?:\/\//, '')
-  .replace(/[^a-zA-Z0-9._-]+/g, '-')
-  .replace(/^-+|-+$/g, '')
-  .toLowerCase()
+const safeTarget =
+  target
+    .replace(/^https?:\/\//, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase() || 'target'
 const caseRoot = typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases'
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const caseName = typeof args === 'object' && args?.caseName ? args.caseName : safeTarget
@@ -43,9 +44,13 @@ const manifest =
   typeof args === 'object' && args?.manifest
     ? args.manifest
     : `${caseDir}/ai_manifest.json`
-const maxActions = typeof args === 'object' && args?.maxActions ? args.maxActions : 0
-const maxWorkflows = typeof args === 'object' && args?.maxWorkflows ? args.maxWorkflows : 0
-const innerIterations = typeof args === 'object' && args?.innerIterations ? args.innerIterations : 0
+function toNonNegInt(value) {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0
+}
+const maxActions = typeof args === 'object' && args?.maxActions ? toNonNegInt(args.maxActions) : 0
+const maxWorkflows = typeof args === 'object' && args?.maxWorkflows ? toNonNegInt(args.maxWorkflows) : 0
+const innerIterations = typeof args === 'object' && args?.innerIterations ? toNonNegInt(args.innerIterations) : 0
 const workerIds = typeof args === 'object' && args?.workerIds ? args.workerIds : []
 const testOrigin = typeof args === 'object' && args?.testOrigin ? args.testOrigin : undefined
 const redirectProbeHost = typeof args === 'object' && args?.redirectProbeHost ? args.redirectProbeHost : undefined

@@ -14,10 +14,31 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects to non-HTTP(S) schemes (e.g. file://, gopher://)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        scheme = urllib.parse.urlsplit(target).scheme.lower()
+        if scheme not in {"http", "https"}:
+            raise urllib.error.URLError(
+                f"refusing redirect to unsupported scheme: {scheme or '(none)'}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def probe(url: str, timeout: float = 8.0, method: str = "GET") -> dict:
+    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    if scheme not in {"http", "https"}:
+        return {
+            "ok": False,
+            "url": url,
+            "error": f"unsupported URL scheme: {scheme or '(none)'}; http and https only",
+        }
     req = urllib.request.Request(
         url,
         method=method,
@@ -27,9 +48,13 @@ def probe(url: str, timeout: float = 8.0, method: str = "GET") -> dict:
         },
     )
     ctx = ssl.create_default_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        _SafeRedirectHandler(),
+    )
     start = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             body = resp.read(4096)
             elapsed = time.time() - start
             return {

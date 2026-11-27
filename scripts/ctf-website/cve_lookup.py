@@ -28,10 +28,19 @@ EPSS_URL = "https://api.first.org/data/v1/epss"
 KEV_GITHUB_RAW = "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json"
 
 
+MAX_JSON_BYTES = 32 * 1024 * 1024
+
+
 def fetch_json(url: str, timeout: float = 20.0) -> dict:
+    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"unsupported URL scheme: {scheme or '(none)'}; http and https only")
     req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-CTF-CVE/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+        raw = resp.read(MAX_JSON_BYTES + 1)
+        if len(raw) > MAX_JSON_BYTES:
+            raise ValueError(f"response from {url} exceeded {MAX_JSON_BYTES} bytes")
+        return json.loads(raw.decode("utf-8", errors="replace"))
 
 
 def nvd_lookup(cve_id: str) -> dict:
