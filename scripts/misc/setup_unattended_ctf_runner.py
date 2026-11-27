@@ -158,10 +158,6 @@ def ensure_key(text: str, key: str, value_line: str) -> str:
 
 def merge_runner_extras(path: Path, overwrite: bool) -> str:
     """Add approval/sandbox/MCP while preserving model_instructions_file and other keys."""
-    if path.exists() and not overwrite:
-        # Still ensure critical runner keys if missing, without full rewrite intent.
-        pass
-
     if not path.exists():
         # configure script should have created it; create minimal if needed
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -190,6 +186,8 @@ def configure_model_instructions() -> dict:
         cwd=str(ROOT),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if proc.returncode != 0:

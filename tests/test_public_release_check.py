@@ -79,7 +79,8 @@ def test_junction_manifest_guard_unit():
 
 def test_gate_blocks_junction_manifest_data_entries(tmp_path):
     """端到端：被扫描清单里出现带 data 条目的 junction manifest 必须让门禁 FAIL。"""
-    probe = ROOT / "scripts" / "misc" / "_gate_probe_manifest.json"
+    probe = tmp_path / "scripts" / "misc" / "_gate_probe_manifest.json"
+    probe.parent.mkdir(parents=True, exist_ok=True)
     probe_payload = json.dumps(
         [
             {"link": "tools/android/jadx", "base": "tools", "target_rel": "android/jadx"},
@@ -88,24 +89,21 @@ def test_gate_blocks_junction_manifest_data_entries(tmp_path):
         ensure_ascii=False,
         indent=2,
     )
-    try:
-        probe.write_text(probe_payload, encoding="utf-8")
-        paths_file = tmp_path / "paths.txt"
-        paths_file.write_text(probe.relative_to(ROOT).as_posix() + "\n", encoding="utf-8")
-        proc = subprocess.run(
-            [sys.executable, str(GATE), "--paths-from", str(paths_file)],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-        )
-        assert proc.returncode == 1, proc.stdout
-        failures = json.loads(proc.stdout)["failures"]
-        assert any("junction manifest data entries" in f for f in failures), failures
-    finally:
-        probe.unlink(missing_ok=True)
+    probe.write_text(probe_payload, encoding="utf-8")
+    paths_file = tmp_path / "paths.txt"
+    paths_file.write_text(probe.relative_to(tmp_path).as_posix() + "\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(paths_file)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 1, proc.stdout
+    failures = json.loads(proc.stdout)["failures"]
+    assert any("junction manifest data entries" in f for f in failures), failures
 
 
 def test_gate_allows_tracked_tools_skeleton(tmp_path):

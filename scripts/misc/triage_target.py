@@ -80,7 +80,8 @@ def extract_strings(data: bytes, min_len: int = 5, limit: int = 25) -> list[str]
 
 def triage_pe(file_path: Path) -> dict[str, Any]:
     hashes = hash_file(file_path)
-    file_bytes = file_path.read_bytes()[:1048576]
+    with file_path.open("rb") as f:
+        file_bytes = f.read(1048576)
     res: dict[str, Any] = {
         "board": "pe-reverse",
         "fileType": "Windows PE Binary",
@@ -232,6 +233,24 @@ def triage_pe(file_path: Path) -> dict[str, Any]:
     return res
 
 
+def triage_dex(file_path: Path) -> dict[str, Any]:
+    hashes = hash_file(file_path)
+    with file_path.open("rb") as f:
+        head = f.read(1048576)
+    res: dict[str, Any] = {
+        "board": "apk-reverse",
+        "fileType": "Android Dalvik Executable (DEX)",
+        "targetPath": str(file_path),
+        **hashes,
+    }
+    if head.startswith(b"dex\n") and len(head) >= 8:
+        res["dexVersion"] = head[4:7].decode("ascii", errors="replace")
+    else:
+        res["parseWarning"] = "missing standard dex\\n magic header"
+    res["stringsSample"] = extract_strings(head, min_len=6, limit=15)
+    return res
+
+
 def triage_apk(file_path: Path) -> dict[str, Any]:
     hashes = hash_file(file_path)
     res: dict[str, Any] = {
@@ -299,6 +318,8 @@ def classify_file(file_path: Path) -> dict[str, Any]:
             "targetPath": str(file_path),
             **hash_file(file_path),
         }
+    if magic.startswith(b"dex\n"):
+        return triage_dex(file_path)
     if magic.startswith(b"\x7fELF"):
         return {
             "board": "general",
@@ -417,8 +438,10 @@ def triage_target(target: str) -> dict[str, Any]:
 
     if primary["ext"] == ".exe":
         res = triage_pe(primary_path)
-    elif primary["ext"] in (".apk", ".dex"):
+    elif primary["ext"] == ".apk":
         res = triage_apk(primary_path)
+    elif primary["ext"] == ".dex":
+        res = triage_dex(primary_path)
     else:
         res = classify_file(primary_path)
 

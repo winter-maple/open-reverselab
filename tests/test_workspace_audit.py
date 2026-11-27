@@ -1,101 +1,87 @@
 from __future__ import annotations
 
 import subprocess
-from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from conftest import load_script_module
 
 
 workspace_audit = load_script_module("scripts/misc/workspace_audit.py", "workspace_audit_test")
-ROOT = Path(__file__).resolve().parents[1]
 
 
-@contextmanager
-def workspace_tmp_dir():
-    with TemporaryDirectory(dir=ROOT / "tmp") as directory:
-        yield Path(directory)
+def test_directory_usage_groups_files_by_top_level(tmp_path):
+    (tmp_path / "exports").mkdir()
+    (tmp_path / "exports" / "capture.bin").write_bytes(b"a" * 7)
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "summary.md").write_bytes(b"b" * 3)
+
+    rows = {row["path"]: row for row in workspace_audit.directory_usage(tmp_path)}
+
+    assert rows["exports"]["files"] == 1
+    assert rows["exports"]["bytes"] == 7
+    assert rows["notes"]["bytes"] == 3
 
 
-def test_directory_usage_groups_files_by_top_level():
-    with workspace_tmp_dir() as tmp_path:
-        (tmp_path / "exports").mkdir()
-        (tmp_path / "exports" / "capture.bin").write_bytes(b"a" * 7)
-        (tmp_path / "notes").mkdir()
-        (tmp_path / "notes" / "summary.md").write_bytes(b"b" * 3)
+def test_find_legacy_aliases_distinguishes_migrations_from_junctions(tmp_path, monkeypatch):
+    (tmp_path / "exports" / "apk-reverse").mkdir(parents=True)
+    (tmp_path / "projects" / "pe-reverse").mkdir(parents=True)
+    monkeypatch.setattr(Path, "is_junction", lambda path: path.name == "pe-reverse", raising=False)
 
-        rows = {row["path"]: row for row in workspace_audit.directory_usage(tmp_path)}
+    aliases = workspace_audit.find_legacy_aliases(tmp_path)
 
-        assert rows["exports"]["files"] == 1
-        assert rows["exports"]["bytes"] == 7
-        assert rows["notes"]["bytes"] == 3
-
-
-def test_find_legacy_aliases_distinguishes_migrations_from_junctions(monkeypatch):
-    with workspace_tmp_dir() as tmp_path:
-        (tmp_path / "exports" / "apk-reverse").mkdir(parents=True)
-        (tmp_path / "projects" / "pe-reverse").mkdir(parents=True)
-        monkeypatch.setattr(Path, "is_junction", lambda path: path.name == "pe-reverse")
-
-        aliases = workspace_audit.find_legacy_aliases(tmp_path)
-
-        assert {(item["path"], item["kind"]) for item in aliases} == {
-            ("exports/apk-reverse", "directory"),
-            ("projects/pe-reverse", "junction"),
+    assert {(item["path"], item["kind"]) for item in aliases} == {
+        ("exports/apk-reverse", "directory"),
+        ("projects/pe-reverse", "junction"),
+    }
+    assert {item["canonical_path"] for item in aliases} == {
+        "exports/android",
+        "projects/windows",
+    }
+    assert workspace_audit.legacy_board_migrations(aliases) == [
+        {
+            "path": "exports/apk-reverse",
+            "canonical_path": "exports/android",
+            "kind": "directory",
         }
-        assert {item["canonical_path"] for item in aliases} == {
-            "exports/android",
-            "projects/windows",
-        }
-        assert workspace_audit.legacy_board_migrations(aliases) == [
-            {
-                "path": "exports/apk-reverse",
-                "canonical_path": "exports/android",
-                "kind": "directory",
-            }
-        ]
+    ]
 
 
-def test_find_root_local_files_keeps_known_local_navigation_files():
-    with workspace_tmp_dir() as tmp_path:
-        (tmp_path / "README.md").write_text("tracked", encoding="utf-8")
-        (tmp_path / ".env").write_text("local", encoding="utf-8")
-        (tmp_path / "LOCAL-WORKSPACE.md").write_text("local", encoding="utf-8")
-        (tmp_path / "scratch.js").write_text("local", encoding="utf-8")
+def test_find_root_local_files_keeps_known_local_navigation_files(tmp_path):
+    (tmp_path / "README.md").write_text("tracked", encoding="utf-8")
+    (tmp_path / ".env").write_text("local", encoding="utf-8")
+    (tmp_path / "LOCAL-WORKSPACE.md").write_text("local", encoding="utf-8")
+    (tmp_path / "scratch.js").write_text("local", encoding="utf-8")
 
-        result = workspace_audit.find_root_local_files(tmp_path, {"README.md"})
+    result = workspace_audit.find_root_local_files(tmp_path, {"README.md"})
 
-        assert result == ["scratch.js"]
-
-
-def test_find_root_local_files_excludes_explicitly_ignored_names():
-    with workspace_tmp_dir() as tmp_path:
-        (tmp_path / "README.md").write_text("tracked", encoding="utf-8")
-        (tmp_path / "session.log").write_text("local", encoding="utf-8")
-        (tmp_path / "scratch.js").write_text("local", encoding="utf-8")
-
-        result = workspace_audit.find_root_local_files(
-            tmp_path, {"README.md"}, {"session.log"}
-        )
-
-        assert result == ["scratch.js"]
+    assert result == ["scratch.js"]
 
 
-def test_build_report_lists_git_ignored_root_files_as_information():
-    with workspace_tmp_dir() as tmp_path:
-        subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
-        (tmp_path / ".gitignore").write_text("/session.log\n", encoding="utf-8")
-        subprocess.run(
-            ["git", "-C", str(tmp_path), "add", ".gitignore"], check=True
-        )
-        (tmp_path / "session.log").write_text("local", encoding="utf-8")
-        (tmp_path / "scratch.js").write_text("local", encoding="utf-8")
+def test_find_root_local_files_excludes_explicitly_ignored_names(tmp_path):
+    (tmp_path / "README.md").write_text("tracked", encoding="utf-8")
+    (tmp_path / "session.log").write_text("local", encoding="utf-8")
+    (tmp_path / "scratch.js").write_text("local", encoding="utf-8")
 
-        report = workspace_audit.build_report(tmp_path, include_usage=False)
+    result = workspace_audit.find_root_local_files(
+        tmp_path, {"README.md"}, {"session.log"}
+    )
 
-        assert report["ignored_root_local_files"] == ["session.log"]
-        assert report["root_local_files"] == ["scratch.js"]
+    assert result == ["scratch.js"]
+
+
+def test_build_report_lists_git_ignored_root_files_as_information(tmp_path):
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("/session.log\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "add", ".gitignore"], check=True
+    )
+    (tmp_path / "session.log").write_text("local", encoding="utf-8")
+    (tmp_path / "scratch.js").write_text("local", encoding="utf-8")
+
+    report = workspace_audit.build_report(tmp_path, include_usage=False)
+
+    assert report["ignored_root_local_files"] == ["session.log"]
+    assert report["root_local_files"] == ["scratch.js"]
 
 
 def test_has_actionable_findings_requires_a_clean_report():

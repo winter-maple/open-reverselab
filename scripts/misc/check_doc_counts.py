@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import KB_BOARD_META, KB_BOARDS  # noqa: E402
+from reverselab_core.toolchain import load_tool_registry  # noqa: E402
 
 BOARDS = KB_BOARDS
 BOARD_ALIASES = {board: [board, KB_BOARD_META[board]["name"]] for board in KB_BOARDS}
@@ -54,7 +55,11 @@ def _load_sidebar_module():
 def real_counts() -> dict:
     sidebar = _load_sidebar_module()
     per_board = sidebar.board_counts()
-    registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    registry = (
+        load_tool_registry(ROOT)
+        if REGISTRY == ROOT / "tools" / "ai-tool-registry.json"
+        else json.loads(REGISTRY.read_text(encoding="utf-8"))
+    )
     mcp_tools = sum(
         len(re.findall(r"^@_tool\(", path.read_text(encoding="utf-8"), re.M))
         for path in sorted(MCP_TOOLS_DIR.rglob("*.py"))
@@ -198,32 +203,39 @@ def check_board_counts(counts: dict, failures: list[str]) -> None:
             else:
                 failures.append(f"kb/README.md: no count row for board {board}")
 
-    # 站点 FAQ 的分板块行：「（N 分类 M 篇）」
-    for rel, pattern in (
-        ("site/faq.md", r"(\d+) 分类 (\d+) 篇"),
-        ("site/en/faq.md", r"(\d+) categories, (\d+) articles"),
+    # 站点 FAQ 的分板块行：「（N 分类 M 篇）」以及平铺板块「（M 篇）」
+    for rel, pattern, flat_pattern in (
+        ("site/faq.md", r"(\d+) 分类 (\d+) 篇", r"（(\d+) 篇）"),
+        ("site/en/faq.md", r"(\d+) categories, (\d+) articles", r"\((\d+) articles?\)"),
     ):
         text = _read(rel)
         for line in text.splitlines():
             if "**" not in line:
                 continue
             for board, aliases in BOARD_ALIASES.items():
-                if not any(alias in line for alias in aliases):
+                if not any(f"**{alias}**" in line for alias in aliases):
                     continue
-                m = re.search(pattern, line)
-                if not m:
-                    continue
-                claimed_cat, claimed_art = int(m.group(1)), int(m.group(2))
                 expected_art = per_board[board]["articles"]
                 expected_cat = per_board[board]["categories"]
-                if claimed_art != expected_art:
-                    failures.append(
-                        f"{rel}: {board} 篇数 says {claimed_art}, actual {expected_art}"
-                    )
-                if expected_cat and claimed_cat != expected_cat:
-                    failures.append(
-                        f"{rel}: {board} 分类数 says {claimed_cat}, actual {expected_cat}"
-                    )
+                m = re.search(pattern, line)
+                if m:
+                    claimed_cat, claimed_art = int(m.group(1)), int(m.group(2))
+                    if claimed_art != expected_art:
+                        failures.append(
+                            f"{rel}: {board} 篇数 says {claimed_art}, actual {expected_art}"
+                        )
+                    if expected_cat and claimed_cat != expected_cat:
+                        failures.append(
+                            f"{rel}: {board} 分类数 says {claimed_cat}, actual {expected_cat}"
+                        )
+                elif expected_cat == 0:
+                    fm = re.search(flat_pattern, line)
+                    if not fm:
+                        failures.append(f"{rel}: {board} missing flat article count")
+                    elif int(fm.group(1)) != expected_art:
+                        failures.append(
+                            f"{rel}: {board} 篇数 says {fm.group(1)}, actual {expected_art}"
+                        )
 
     # README.md / README.zh.md 树状速览与 boards/*/README.md 口径校验
     for board in ("ctf-website", "apk-reverse", "pe-reverse", "general"):

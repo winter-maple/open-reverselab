@@ -94,7 +94,7 @@ def main() -> None:
     y = H - 96
     labels = ["CTF Website", "APK Reverse", "PE Reverse", "General", "Windows"]
     lab_f = font(24, bold=False)
-    for color, name in zip(BOARD_BARS, labels):
+    for color, name in zip(BOARD_BARS, labels, strict=True):
         d.rectangle([x, y, x + bar_w, y + 40], fill=color)
         d.text((x + bar_w + 10, y + 6), name, font=lab_f, fill=INK)
         x += bar_w + 10 + d.textlength(name, font=lab_f) + 28

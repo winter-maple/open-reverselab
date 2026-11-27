@@ -27,6 +27,11 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.toolchain import load_tool_registry  # noqa: E402
+
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
 REPORT_DIR = ROOT / "reports" / "misc" / "toolcheck"
 USER_PATH_RE = re.compile(r"\b[A-Za-z]:\\Users\\[^\\\s\"']+", re.I)
@@ -412,7 +417,11 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
 
     registry_path = Path(args.registry)
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    registry = (
+        load_tool_registry(ROOT)
+        if registry_path.resolve() == REGISTRY.resolve()
+        else json.loads(registry_path.read_text(encoding="utf-8"))
+    )
     tools = registry.get("tools") or []
     if args.board:
         boards = set(args.board)

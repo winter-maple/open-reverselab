@@ -21,6 +21,11 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.toolchain import load_tool_registry  # noqa: E402
+
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
 PLAYBOOK = ROOT / "tools" / "ai-tool-playbook.json"
 FINDINGS = ROOT / "kb" / "ai-findings" / "findings.jsonl"
@@ -47,7 +52,11 @@ def score_text(hay: str, terms: list[str]) -> int:
 
 
 def build_context(task: str, board: str = "", limit: int = 6) -> dict[str, Any]:
-    registry = load_json(REGISTRY)
+    registry = (
+        load_tool_registry(ROOT)
+        if REGISTRY == ROOT / "tools" / "ai-tool-registry.json"
+        else load_json(REGISTRY)
+    )
     playbook = load_json(PLAYBOOK)
     terms = [t for t in task.lower().split() if len(t) >= 3]
 

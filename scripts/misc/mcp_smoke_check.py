@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -37,10 +38,13 @@ def _load_server_config() -> tuple[Any | None, str]:
 
     command = server.get("command")
     args = server.get("args", [])
-    env = server.get("env") or None
+    merged_env = dict(os.environ)
+    if isinstance(server.get("env"), dict):
+        merged_env.update({str(k): str(v) for k, v in server["env"].items()})
+    merged_env["REVERSELAB_MCP_PROFILE"] = "all"
     if not command or not isinstance(args, list):
         return None, f"{SERVER_NAME} must define command and args"
-    return StdioServerParameters(command=command, args=[str(arg) for arg in args], env=env), ""
+    return StdioServerParameters(command=command, args=[str(arg) for arg in args], env=merged_env), ""
 
 
 def _json_from_tool_result(result: Any) -> dict[str, Any]:

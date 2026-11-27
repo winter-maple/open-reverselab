@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -48,7 +49,7 @@ def _load_server_configs() -> dict[str, dict]:
         try:
             data = json.loads(CLAUDE_CONFIG.read_text(encoding="utf-8"))
             servers.update(data.get("mcpServers") or {})
-        except json.JSONDecodeError:
+        except (OSError, json.JSONDecodeError):
             print(f"[warn] cannot parse {CLAUDE_CONFIG}", file=sys.stderr)
 
     repo_config = ROOT / ".mcp.json"
@@ -56,7 +57,7 @@ def _load_server_configs() -> dict[str, dict]:
         try:
             data = json.loads(repo_config.read_text(encoding="utf-8"))
             servers.update(data.get("mcpServers") or {})
-        except json.JSONDecodeError:
+        except (OSError, json.JSONDecodeError):
             print(f"[warn] cannot parse {repo_config}", file=sys.stderr)
 
     # 只保留 stdio 型（有 command）；http/sse 型没有本地进程可拉。
@@ -135,9 +136,15 @@ def _request_tools(cfg: dict) -> tuple[list[dict] | None, str]:
     return None, "no tools/list response" + (f" | stderr: {' / '.join(stderr_tail)}" if stderr_tail else "")
 
 
+_SAFE_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
 def _tool_filename(tool: dict) -> str:
-    """One file per tool, named by the tool name. Matches the existing layout."""
-    return f"{tool['name']}.json"
+    """One file per tool, named by the tool name. Reject path-traversal names."""
+    name = str(tool.get("name") or "").strip()
+    if not name or name in {".", ".."} or not _SAFE_TOOL_NAME_RE.fullmatch(name):
+        raise ValueError(f"unsafe MCP tool name rejected: {name!r}")
+    return f"{name}.json"
 
 
 def _render_tool(tool: dict) -> str:
@@ -181,7 +188,8 @@ def _write_server(name: str, tools: list[dict], check: bool) -> tuple[bool, str]
     for fname, content in expected.items():
         path = server_dir / fname
         if not path.exists() or path.read_text(encoding="utf-8") != content:
-            path.write_text(content, encoding="utf-8")
+            with path.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.write(content)
     return True, f"{name}: wrote {len(expected)} tools"
 
 

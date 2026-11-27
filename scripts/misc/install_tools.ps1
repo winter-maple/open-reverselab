@@ -56,14 +56,22 @@ ReverseLab 工具安装脚本
 function Invoke-Download {
     param([string]$Url, [string]$Output)
     Write-Host "  Downloading: $Url" -ForegroundColor Gray
+    $prevProgress = $ProgressPreference
     try {
         $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest -Uri $Url -OutFile $Output -UseBasicParsing
+        if (-not (Test-Path -LiteralPath $Output) -or (Get-Item -LiteralPath $Output).Length -eq 0) {
+            Write-Warning "  Download produced empty/missing file: $Output"
+            return $false
+        }
+        return $true
     } catch {
         Write-Warning "  Download failed: $Url"
         Write-Warning "  Error: $_"
+        return $false
+    } finally {
+        $ProgressPreference = $prevProgress
     }
-    $ProgressPreference = 'Continue'
 }
 
 function Invoke-GitClone {
@@ -173,7 +181,7 @@ function Install-Apktool {
     $jarUrl = "https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_2.11.0.jar"
     $jarPath = Join-Path $dir "apktool.jar"
     if (-not (Test-Path $jarPath)) {
-        Invoke-Download -Url $jarUrl -Output $jarPath
+        if (-not (Invoke-Download -Url $jarUrl -Output $jarPath)) { return }
     } else {
         Write-Host "  apktool.jar exists, skipping." -ForegroundColor Yellow
     }
@@ -182,7 +190,7 @@ function Install-Apktool {
     $batUrl = "https://raw.githubusercontent.com/iBotPeaches/Apktool/master/scripts/windows/apktool.bat"
     $batPath = Join-Path $dir "apktool.bat"
     if (-not (Test-Path $batPath)) {
-        Invoke-Download -Url $batUrl -Output $batPath
+        if (-not (Invoke-Download -Url $batUrl -Output $batPath)) { return }
     }
 
     New-ToolBat -Name "apktool" -Target $batPath
@@ -198,7 +206,7 @@ function Install-Jadx {
     if (-not $url) { return }
 
     $zip = Join-Path $downloadsDir "jadx-latest.zip"
-    Invoke-Download -Url $url -Output $zip
+    if (-not (Invoke-Download -Url $url -Output $zip)) { return }
     Write-Host "  Extracting jadx..." -ForegroundColor Gray
     Expand-Archive -Path $zip -DestinationPath $dir -Force
 
@@ -216,7 +224,7 @@ function Install-UberApkSigner {
     if (-not $url) { return }
 
     $jarPath = Join-Path $dir "uber-apk-signer.jar"
-    Invoke-Download -Url $url -Output $jarPath
+    if (-not (Invoke-Download -Url $url -Output $jarPath)) { return }
     New-ToolBat -Name "uber-apk-signer" -Target $jarPath
     Write-Host "  uber-apk-signer done." -ForegroundColor Green
 }
@@ -234,7 +242,7 @@ function Install-Cutter {
     if (-not $url) { return }
 
     $zip = Join-Path $downloadsDir "cutter-latest.zip"
-    Invoke-Download -Url $url -Output $zip
+    if (-not (Invoke-Download -Url $url -Output $zip)) { return }
     Write-Host "  Extracting Cutter..." -ForegroundColor Gray
     Expand-Archive -Path $zip -DestinationPath $dir -Force
 
@@ -255,7 +263,7 @@ function Install-PEBear {
     if (-not $url) { return }
 
     $zip = Join-Path $downloadsDir "pebear-latest.zip"
-    Invoke-Download -Url $url -Output $zip
+    if (-not (Invoke-Download -Url $url -Output $zip)) { return }
     Write-Host "  Extracting PE-bear..." -ForegroundColor Gray
     Expand-Archive -Path $zip -DestinationPath $dir -Force
 
@@ -272,7 +280,7 @@ function Install-DiE {
     if (-not $url) { return }
 
     $zip = Join-Path $downloadsDir "die-latest.zip"
-    Invoke-Download -Url $url -Output $zip
+    if (-not (Invoke-Download -Url $url -Output $zip)) { return }
     Write-Host "  Extracting DiE..." -ForegroundColor Gray
     Expand-Archive -Path $zip -DestinationPath $dir -Force
 
@@ -295,7 +303,7 @@ function Install-Procmon {
 
     $url = "https://download.sysinternals.com/files/ProcessMonitor.zip"
     $zip = Join-Path $downloadsDir "procmon.zip"
-    Invoke-Download -Url $url -Output $zip
+    if (-not (Invoke-Download -Url $url -Output $zip)) { return }
     Write-Host "  Extracting Procmon..." -ForegroundColor Gray
     Expand-Archive -Path $zip -DestinationPath $dir -Force
 
@@ -310,7 +318,7 @@ function Install-ProcDump {
 
     $url = "https://download.sysinternals.com/files/Procdump.zip"
     $zip = Join-Path $downloadsDir "procdump.zip"
-    Invoke-Download -Url $url -Output $zip
+    if (-not (Invoke-Download -Url $url -Output $zip)) { return }
     Write-Host "  Extracting ProcDump..." -ForegroundColor Gray
     Expand-Archive -Path $zip -DestinationPath $dir -Force
 
@@ -462,9 +470,10 @@ function Install-GoTool {
             $url = Get-GitHubLatestAssetUrl -Repo $ReleaseRepo -Pattern "${Name}_.*_windows_amd64\.exe"
         }
         if ($url) {
-            $tmp = Join-Path $downloadsDir "$Name-latest"
-            Invoke-Download -Url $url -Output $tmp
-            if ($tmp -match '\.zip$') {
+            $ext = if ($url -match '\.zip($|\?)') { ".zip" } else { ".exe" }
+            $tmp = Join-Path $downloadsDir "$Name-latest$ext"
+            if (-not (Invoke-Download -Url $url -Output $tmp)) { return }
+            if ($ext -eq ".zip") {
                 Expand-Archive -Path $tmp -DestinationPath $binDir -Force
             } else {
                 Copy-Item $tmp $exePath -Force
@@ -521,7 +530,7 @@ function Install-Maven {
     }
 
     $zip = Join-Path $downloadsDir "maven.zip"
-    Invoke-Download -Url $url -Output $zip
+    if (-not (Invoke-Download -Url $url -Output $zip)) { return }
     Write-Host "  Extracting Maven..." -ForegroundColor Gray
     Expand-Archive -Path $zip -DestinationPath (Join-Path $toolsDir "common") -Force
     Write-Host "  Maven done." -ForegroundColor Green

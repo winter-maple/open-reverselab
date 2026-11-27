@@ -26,28 +26,15 @@ ROOT = Path(__file__).resolve().parents[2]
 MCP_JSON = ROOT / ".mcp.json"
 LOCAL_PROFILE_FILE = ROOT / ".reverselab-local" / "mcp-profile"
 MCP_PKG = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+if str(MCP_PKG) not in sys.path:
+    sys.path.insert(0, str(MCP_PKG))
 
-VALID_PROFILES = (
-    "core",
-    "minimal",
-    "pe",
-    "pe-reverse",
-    "windows",
-    "android",
-    "apk",
-    "apk-reverse",
-    "general",
-    "ctf",
-    "web",
-    "ctf-website",
-    "all",
-    "full",
-)
+from reverselab_mcp.profiles import PROFILE_ALIASES, normalize_profile  # noqa: E402
+
+VALID_PROFILES = tuple(k for k in PROFILE_ALIASES if k)
 
 
 def _load_profile_summary() -> dict:
-    if str(MCP_PKG) not in sys.path:
-        sys.path.insert(0, str(MCP_PKG))
     from reverselab_mcp.registry import profile_summary
 
     return profile_summary()
@@ -94,12 +81,13 @@ def main() -> int:
         print(json.dumps(compact, ensure_ascii=False, indent=2))
         return 0
 
-    profile = args.profile.strip().lower()
-    if profile not in VALID_PROFILES:
-        print(json.dumps({"error": f"unknown profile: {profile!r}", "valid": list(VALID_PROFILES)}), file=sys.stderr)
+    raw_profile = args.profile.strip().lower()
+    if raw_profile not in VALID_PROFILES:
+        print(json.dumps({"error": f"unknown profile: {raw_profile!r}", "valid": list(VALID_PROFILES)}), file=sys.stderr)
         return 2
+    profile = normalize_profile(raw_profile)
 
-    if profile in ("all", "full"):
+    if profile == "all":
         LOCAL_PROFILE_FILE.unlink(missing_ok=True)
     else:
         LOCAL_PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -107,7 +95,7 @@ def main() -> int:
 
     result: dict[str, object] = {
         "ok": True,
-        "profile": "all" if profile in ("all", "full") else profile,
+        "profile": profile,
         "profile_file": str(LOCAL_PROFILE_FILE.relative_to(ROOT)).replace("\\", "/"),
     }
 
@@ -115,7 +103,7 @@ def main() -> int:
         data = json.loads(MCP_JSON.read_text(encoding="utf-8"))
         srv = data.setdefault("mcpServers", {}).setdefault("reverse_lab_tools", {})
         env = srv.setdefault("env", {})
-        if profile in ("all", "full"):
+        if profile == "all":
             env.pop("REVERSELAB_MCP_PROFILE", None)
         else:
             env["REVERSELAB_MCP_PROFILE"] = profile

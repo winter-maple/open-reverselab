@@ -28,6 +28,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.boards import KB_BOARDS  # noqa: E402
+
 SITE = ROOT / "site"
 PUBLIC = SITE / "public"
 
@@ -51,7 +56,7 @@ PUBLIC_FILES = ["robots.txt", "llms.txt", "llms-full.txt"]
 def check_frontmatter() -> list[str]:
     """检查所有 KB 文章的 frontmatter 完整性。"""
     failures = []
-    for board in ("ctf-website", "apk-reverse", "pe-reverse", "general", "windows"):
+    for board in KB_BOARDS:
         board_dir = ROOT / "kb" / board / "techniques"
         if not board_dir.exists():
             continue

@@ -50,14 +50,22 @@ DEV_TOOLS: tuple[tuple[str, list[str]], ...] = (
     ("java", ["java", "-version"]),
 )
 
-RE_TOOLS: tuple[tuple[str, str, list[str]], ...] = (
-    ("rz-bin", "tools/windows/Cutter/rz-bin.exe", ["-v"]),
-    ("diec", "tools/windows/die/diec.exe", ["--version"]),
-    ("jadx", "tools/android/jadx/bin/jadx.bat", ["--version"]),
-    ("apktool", "tools/android/apktool/apktool.bat", ["--version"]),
-    ("adb", "tools/android/platform-tools/adb.exe", ["version"]),
-    ("frida", "", ["--version"]),
-    ("sqlmap", "tools/ctf-website/sqlmap/sqlmap.py", ["--version"]),
+RE_TOOLS: tuple[tuple[str, tuple[str, ...], list[str]], ...] = (
+    (
+        "rz-bin",
+        (
+            "tools/windows/Cutter/rz-bin.exe",
+            "tools/windows/Cutter/Cutter-*/rz-bin.exe",
+            "tools/windows/Cutter/Cutter-*/Cutter-*/rz-bin.exe",
+        ),
+        ["-v"],
+    ),
+    ("diec", ("tools/windows/die/diec.exe",), ["--version"]),
+    ("jadx", ("tools/android/jadx/bin/jadx.bat",), ["--version"]),
+    ("apktool", ("tools/android/apktool/apktool.bat",), ["--version"]),
+    ("adb", ("tools/android/platform-tools/adb.exe",), ["version"]),
+    ("frida", (), ["--version"]),
+    ("sqlmap", ("tools/ctf-website/sqlmap/sqlmap.py",), ["--version"]),
 )
 
 PY_RE_LIBS = ("pefile", "lief", "capstone", "keystone", "unicorn", "frida", "Crypto", "yara", "angr")
@@ -91,6 +99,20 @@ def is_fresh(path: Path) -> bool:
         return False
 
 
+def _resolve_local_tool(patterns: tuple[str, ...]) -> Path | None:
+    for rel in patterns:
+        if any(ch in rel for ch in "*?["):
+            matches = sorted(ROOT.glob(rel), reverse=True)
+            for match in matches:
+                if match.is_file():
+                    return match
+        else:
+            cand = ROOT / rel
+            if cand.is_file():
+                return cand
+    return None
+
+
 def _run_short(cmd: list[str], timeout: float = 2.5) -> str:
     exe = shutil.which(cmd[0]) if not Path(cmd[0]).is_file() else cmd[0]
     if not exe:
@@ -107,11 +129,45 @@ def _run_short(cmd: list[str], timeout: float = 2.5) -> str:
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     try:
         proc = subprocess.run([exe, *cmd[1:]], **kwargs)
+        if proc.returncode != 0:
+            return f"不可用 (exit={proc.returncode})"
         combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
         first = next((ln.strip() for ln in combined.splitlines() if ln.strip()), "")
-        return first[:120] if first else ("可用" if proc.returncode == 0 else f"exit={proc.returncode}")
+        return first[:120] if first else "可用"
     except Exception:
         return "探测超时/不可用"
+
+
+def _probe_adb_devices(adb_exe: str, timeout: float = 3.0) -> str:
+    kwargs: dict = {
+        "stdin": subprocess.DEVNULL,
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run([adb_exe, "devices"], **kwargs)
+        if proc.returncode != 0:
+            return f"adb 异常 (exit={proc.returncode})"
+        devices: list[str] = []
+        for raw_line in (proc.stdout or "").splitlines():
+            line = raw_line.strip()
+            if not line or line.lower().startswith("list of devices") or line.startswith("*"):
+                continue
+            parts = line.split()
+            if len(parts) >= 2:
+                devices.append(f"{parts[0]} ({parts[1]})")
+            else:
+                devices.append(line)
+        if not devices:
+            return "已连接 0 台设备"
+        return f"已连接 {len(devices)} 台设备: {', '.join(devices[:5])}"
+    except Exception:
+        return "adb 探测超时/不可用"
 
 
 def redact_env_value(name: str, value: str) -> str:
@@ -139,9 +195,9 @@ def collect_snapshot() -> str:
     with ThreadPoolExecutor(max_workers=8) as pool:
         dev_futures = {label: pool.submit(_run_short, cmd) for label, cmd in DEV_TOOLS}
         re_futures = {}
-        for label, rel_hint, flags in RE_TOOLS:
-            local_cand = ROOT / rel_hint if rel_hint else None
-            if local_cand and local_cand.is_file():
+        for label, rel_patterns, flags in RE_TOOLS:
+            local_cand = _resolve_local_tool(rel_patterns) if rel_patterns else None
+            if local_cand is not None:
                 if local_cand.suffix.lower() == ".py":
                     re_futures[label] = pool.submit(_run_short, [sys.executable, str(local_cand), *flags])
                 else:
@@ -151,7 +207,7 @@ def collect_snapshot() -> str:
         ghidra_dirs = sorted((ROOT / "tools" / "common").glob("ghidra_*")) if (ROOT / "tools" / "common").is_dir() else []
         adb_cand = ROOT / "tools" / "android" / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
         adb_exe = str(adb_cand) if adb_cand.is_file() else (shutil.which("adb") or "")
-        adb_future = pool.submit(_run_short, [adb_exe, "devices"], 3.0) if adb_exe else None
+        adb_future = pool.submit(_probe_adb_devices, adb_exe, 3.0) if adb_exe else None
         git_branch = pool.submit(_run_short, ["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"])
 
         dev_lines = [f"- **{k}**: {f.result()}" for k, f in dev_futures.items()]

@@ -22,9 +22,15 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.toolchain import find_tool_entry, load_tool_registry  # noqa: E402
+
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
 PLAYBOOK = ROOT / "tools" / "ai-tool-playbook.json"
 FINDINGS = ROOT / "kb" / "ai-findings" / "findings.jsonl"
+_CMD_METACHARS = set("&|^<>()%!\n\r\x00")
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -32,10 +38,17 @@ def load_json(path: Path) -> dict[str, Any]:
 
 
 def registry_tools() -> list[dict[str, Any]]:
+    if REGISTRY == ROOT / "tools" / "ai-tool-registry.json":
+        return load_tool_registry(ROOT).get("tools", [])
     return load_json(REGISTRY).get("tools", [])
 
 
 def tool_by_id(tool_id: str) -> dict[str, Any]:
+    if REGISTRY == ROOT / "tools" / "ai-tool-registry.json":
+        hit = find_tool_entry(tool_id, ROOT)
+        if hit is not None:
+            return hit
+        raise SystemExit(f"tool not found: {tool_id}")
     for tool in registry_tools():
         if tool.get("id") == tool_id:
             return tool
@@ -75,6 +88,13 @@ def _argv_for_executable(command_path: Path, extra_args: list[str]) -> list[str]
         return [resolved_python, *extra_args]
     if suffix in {".bat", ".cmd"}:
         if os.name == "nt":
+            for arg in extra_args:
+                bad = sorted({ch for ch in arg if ch in _CMD_METACHARS})
+                if bad:
+                    rendered = " ".join(repr(ch) for ch in bad)
+                    raise SystemExit(
+                        f"refusing to run .bat/.cmd through cmd.exe: argument {arg!r} contains cmd.exe metacharacter(s) {rendered}"
+                    )
             return [os.environ.get("COMSPEC", "cmd.exe"), "/c", command, *extra_args]
         for candidate in _posix_wrapper_candidates(command_path):
             if candidate.exists():
@@ -196,6 +216,9 @@ def run_tool(args: argparse.Namespace) -> int:
         cwd=str(ROOT),
         env=env,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=args.timeout,

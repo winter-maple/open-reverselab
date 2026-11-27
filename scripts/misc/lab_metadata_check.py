@@ -74,33 +74,6 @@ def _load_server_config() -> dict[str, Any]:
     return server
 
 
-def _rpc_messages(calls: list[tuple[str, dict[str, Any]]]) -> str:
-    messages: list[dict[str, Any]] = [
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {"name": "metadata-check", "version": "1"},
-            },
-        },
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-    ]
-    for index, (name, args) in enumerate(calls, start=100):
-        messages.append(
-            {
-                "jsonrpc": "2.0",
-                "id": index,
-                "method": "tools/call",
-                "params": {"name": name, "arguments": args},
-            }
-        )
-    return "\n".join(json.dumps(m) for m in messages) + "\n"
-
-
 # 必须边写边读，不能一次灌完再收。
 # 实测：一次性写 10 个 tool call 再 close(stdin)，server 把响应写进 stdio
 # 管道而我们没在读，缓冲写满后响应被丢 —— 只有前 5 个能出来。这不是工具
@@ -157,13 +130,22 @@ def _run_server(calls: list[tuple[str, dict[str, Any]]]) -> dict[int, Any]:
             },
         })
         # 等 initialize 响应再继续 —— server 未就绪时发 tool call 会被忽略
+        init_ok = False
         for _ in range(100):
-            if 1 in responses:
+            with lock:
+                if 1 in responses:
+                    init_ok = True
+                    break
+            if proc.poll() is not None:
                 break
             time.sleep(0.1)
+        if not init_ok:
+            return responses
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         for index, (name, args) in enumerate(calls, start=100):
+            if proc.poll() is not None:
+                break
             send({
                 "jsonrpc": "2.0",
                 "id": index,
@@ -176,6 +158,8 @@ def _run_server(calls: list[tuple[str, dict[str, Any]]]) -> dict[int, Any]:
             with lock:
                 if all(i in responses for i in range(100, 100 + len(calls))) and 2 in responses:
                     break
+            if proc.poll() is not None:
+                break
             time.sleep(0.2)
     finally:
         try:
@@ -313,7 +297,7 @@ def check_meta_edges(responses: dict[int, Any]) -> tuple[list[str], list[str]]:
     with_edges = {e.from_tool for e in ARTIFACT_EDGES} | {e.to_tool for e in ARTIFACT_EDGES}
     advertised: set[str] = set()
     for tool in tools:
-        meta = tool.get("_meta") or tool.get("meta")
+        meta = tool.get("_meta")
         if isinstance(meta, dict) and "x-artifact-edges" in meta:
             advertised.add(tool["name"])
 

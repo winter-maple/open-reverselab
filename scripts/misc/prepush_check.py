@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run every gate CI enforces, locally and in the same order.
 
-CI splits the checks across four workflows. These have failed on commits
+CI splits the checks across two workflows (`release-check.yml` and `deploy-site.yml`). These have failed on commits
 whose `public-release-check` was green:
 
   - the site build (Deploy to GitHub Pages / Cloudflare Pages) catches
@@ -80,7 +80,9 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
     py = sys.executable
     checks: list[tuple[str, list[str], Path, int]] = [
         ("public release", [py, "scripts/misc/public_release_check.py"], ROOT, 300),
+        ("lab healthcheck", [py, "scripts/misc/lab_healthcheck.py"], ROOT, 300),
         ("kb doc audit", [py, "scripts/misc/kb_doc_audit.py"], ROOT, 300),
+        ("kb frontmatter", [py, "scripts/misc/add_frontmatter.py", "--verify"], ROOT, 300),
         ("llms generation", [py, "scripts/misc/generate_llms_txt.py"], ROOT, 300),
         ("seo audit", [py, "scripts/misc/seo_audit.py"], ROOT, 300),
         ("doc counts", [py, "scripts/misc/check_doc_counts.py"], ROOT, 300),
@@ -88,6 +90,49 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
         ("ruff", [py, "-m", "ruff", "check", "."], ROOT, 300),
         ("pytest", [py, "-m", "pytest", "-q"], ROOT, 900),
     ]
+    if shutil.which("uv"):
+        mcp_project = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+        checks.append(
+            (
+                "mcp pyrefly",
+                ["uv", "run", "--with", "pyrefly", "pyrefly", "check"],
+                mcp_project,
+                300,
+            )
+        )
+        metadata_cmd = [
+            "uv",
+            "run",
+            "--project",
+            str(mcp_project),
+            "python",
+            "scripts/misc/lab_metadata_check.py",
+        ]
+        if not (ROOT / "mcps" / "reverse_lab_tools" / "tools").is_dir():
+            metadata_cmd.append("--skip-catalog")
+        checks.append(("mcp metadata", metadata_cmd, ROOT, 300))
+        checks.append(
+            (
+                "mcp live tests",
+                [
+                    "uv",
+                    "run",
+                    "--project",
+                    str(mcp_project),
+                    "--with",
+                    "pytest",
+                    "--with",
+                    "pyyaml",
+                    "pytest",
+                    "tests/test_mcp_audit_coverage.py",
+                    "tests/test_mcp_input_guard.py",
+                    "tests/test_mcp_output_schemas.py",
+                    "-q",
+                ],
+                ROOT,
+                300,
+            )
+        )
     if not skip_site:
         checks.append(
             (

@@ -188,21 +188,21 @@ def format_frontmatter(meta: dict) -> str:
     # 核心字段
     for field in ["id", "title", "title_en", "summary", "summary_en",
                    "board", "category", "difficulty", "language", "last_updated"]:
-        val = meta.get(field, "")
+        val = str(meta.get(field, "") or "")
         if field in ("summary", "summary_en") and val:
-            lines.append(f'{field}: >')
-            for para_line in val.replace('\n', ' ').split('。'):
+            lines.append(f"{field}: >")
+            for para_line in val.replace("\n", " ").split("。"):
                 para_line = para_line.strip()
                 if para_line:
-                    lines.append(f'  {para_line}。')
+                    lines.append(f"  {para_line}。")
         else:
-            lines.append(f'{field}: "{val}"')
+            lines.append(f"{field}: {json.dumps(val, ensure_ascii=False)}")
 
     # 列表字段
     for field in ["signals", "mcp_tools", "keywords", "tags", "related_articles"]:
         val = meta.get(field, [])
         if val:
-            items = ", ".join(f'"{v}"' for v in val)
+            items = ", ".join(json.dumps(str(v), ensure_ascii=False) for v in val)
             lines.append(f"{field}: [{items}]")
         else:
             lines.append(f"{field}: []")
@@ -225,20 +225,19 @@ def apply_frontmatter(path: Path, frontmatter: str, dry_run: bool = False) -> bo
 def verify() -> list[str]:
     """验证所有文章都有完整的 frontmatter。"""
     failures = []
-    for board, path in technique_files():
-        text = path.read_text(encoding="utf-8", errors="replace")
+    for _board, path in technique_files():
+        text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
         if not has_frontmatter(text):
             failures.append(f"missing-frontmatter: {path.relative_to(ROOT)}")
             continue
-        # 解析 YAML
         t = text.lstrip()
-        end = t.find("---", 3)
-        if end == -1:
+        m_end = re.search(r"(?m)^---\s*$", t[3:])
+        if not m_end:
             failures.append(f"malformed-frontmatter: {path.relative_to(ROOT)}")
             continue
-        fm_text = t[3:end]
+        fm_text = t[3 : 3 + m_end.start()]
         for field in REQUIRED_FIELDS:
-            if f"{field}:" not in fm_text:
+            if not re.search(rf"(?m)^{re.escape(field)}:", fm_text):
                 failures.append(f"missing-field:{field} in {path.relative_to(ROOT)}")
     return failures
 

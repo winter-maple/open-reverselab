@@ -28,17 +28,6 @@ CLI = ROOT / "scripts" / "ctf-website" / "kb_router.py"
 
 kb_router = load_script_module("scripts/ctf-website/kb_router.py", "kb_router_test")
 
-# 旧版 GUI workbench 已移除；保留可选跳过守卫以防本地残留用例收集失败。
-GUI_SERVER_PATH = ROOT / "scripts" / "gui" / "reverselab_gui_server.py"
-gui_server = (
-    load_script_module("scripts/gui/reverselab_gui_server.py", "gui_server_test")
-    if GUI_SERVER_PATH.is_file()
-    else None
-)
-requires_gui = pytest.mark.skipif(
-    gui_server is None, reason="GUI workbench 已移除"
-)
-
 
 def run_cli(*args: str, env: dict | None = None):
     """跑真实子进程 —— B1 是 stdio 编码问题，只有真管道才复现得出。"""
@@ -99,17 +88,6 @@ def test_cli_output_is_locale_independent():
 
     assert proc.returncode == 0, proc.stderr
     assert "05-crypto-unpack/02-vmp-virtualization-analysis.md" in proc.stdout
-
-
-@requires_gui
-def test_gui_server_decodes_cli_output_as_utf8():
-    """GUI 走 subprocess 管道，必须按 UTF-8 解码，否则中文信号乱码。"""
-    raw = gui_server.run_kb_router_raw("支付")
-
-    assert raw["exit"] == 0, raw["stderr"]
-    assert "12-payment" in raw["stdout"]
-    assert "\ufffd" not in raw["stdout"]  # 无替换字符
-    assert "支付" in raw["stdout"]
 
 
 # ── B2 board 硬编码 ──
@@ -603,25 +581,6 @@ def test_cli_and_mcp_scoring_stay_in_parity():
 
     assert not mismatches, f"CLI/MCP 打分漂移: {mismatches[:5]}"
     assert len(queries) > 500, "查询集过小，起不到防漂移作用"
-
-
-@requires_gui
-def test_gui_route_signal_delegates_to_mcp_scoring():
-    """GUI 不再自持打分实现；空 query 不得返回全库（旧实现会返回 75 条）。"""
-    web_ctf = _mcp_web_ctf()
-
-    assert gui_server.route_signal("") == []
-    assert gui_server.route_signal("a") == []
-
-    gui_items = gui_server.route_signal("jwt")
-    mcp_items = web_ctf.kb_router("jwt", "ctf-website")["top"]
-
-    assert [item["id"] for item in gui_items] == [item["id"] for item in mcp_items]
-    # 前端契约：data-technique 必须是相对 techniques 的路径
-    first = gui_items[0]["files"][0]
-    assert first["path"] == "02-auth/jwt/00-overview.md"
-    assert first["display"] == "kb/ctf-website/techniques/02-auth/jwt/00-overview.md"
-    assert first["exists"] is True
 
 
 # ── MCP README 工具表与实现防漂移 ──

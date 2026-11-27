@@ -149,7 +149,7 @@ def generate_llms_txt(articles: list[dict]) -> str:
     for a in articles:
         by_board[a["board"]].append(a)
 
-    for board in ["ctf-website", "apk-reverse", "pe-reverse", "general", "windows"]:
+    for board in KB_BOARDS:
         items = by_board.get(board, [])
         if not items:
             continue
@@ -251,7 +251,7 @@ def main() -> int:
         print("No articles found!")
         return 1
 
-    print(f"Found {len(articles)} articles across {len(set(a['board'] for a in articles))} boards")
+    print(f"Found {len(articles)} articles across {len({a['board'] for a in articles})} boards")
 
     # 先在内存里生成两份内容，再落盘：否则任何生成期/编码期异常都会留下
     # "llms.txt 已更新、llms-full.txt 仍是旧版" 的互不一致半成品状态。

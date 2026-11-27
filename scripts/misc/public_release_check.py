@@ -31,7 +31,7 @@ CODE_EXTS = {
     ".sh", ".bash", ".ps1", ".bat", ".cmd",
 }
 # 除 \t(09) \n(0a) \r(0d) 之外的控制字符；二进制文件里这些占比很高。
-_CONTROL_BYTES = bytes([*range(0x00, 0x09), *range(0x0E, 0x20)])
+_CONTROL_BYTES = bytes([*range(0x09), *range(0x0E, 0x20)])
 _CONTROL_TOLERANCE = 0.05
 SECRET_PATTERNS = {
     "private key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
@@ -208,8 +208,10 @@ def _unpushed_commits() -> list[tuple[str, str]]:
         author_email = parts[1].strip() if len(parts) > 1 else ""
         committer_email = parts[2].strip() if len(parts) > 2 else ""
         # GitHub web-flow / squash merges keep the external PR author's email
-        # while using noreply@github.com as committer (#22).
-        if committer_email and "noreply" in committer_email.lower():
+        # while using noreply@github.com as committer (#22). Restrict strictly
+        # to noreply@github.com so personal noreply committers cannot mask
+        # a leaked personal author email.
+        if committer_email.lower() == "noreply@github.com":
             continue
         commits.append((short, author_email))
     return commits
@@ -253,7 +255,14 @@ def tracked_files(staged: bool = False) -> list[Path]:
 
 
 def main() -> int:
+    global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=None,
+        help="override repository root (useful for isolated tests)",
+    )
     parser.add_argument(
         "--paths-from",
         type=Path,
@@ -265,6 +274,8 @@ def main() -> int:
         help="scan only files staged for the release candidate",
     )
     args = parser.parse_args()
+    if args.root is not None:
+        ROOT = args.root.expanduser().resolve()
     failures: list[str] = []
     advisories: list[str] = []
     if args.paths_from:

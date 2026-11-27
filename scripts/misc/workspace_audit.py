@@ -153,7 +153,11 @@ def find_legacy_aliases(root: Path) -> list[dict[str, str]]:
                     {
                         "path": legacy_path.relative_to(root).as_posix(),
                         "canonical_path": f"{artifact_root}/{canonical}",
-                        "kind": "junction" if legacy_path.is_junction() else "directory",
+                        "kind": (
+                            "junction"
+                            if getattr(legacy_path, "is_junction", lambda: False)()
+                            else "directory"
+                        ),
                     }
                 )
     return aliases

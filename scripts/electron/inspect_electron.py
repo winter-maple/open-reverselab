@@ -63,13 +63,22 @@ class AsarArchive:
         self._flatten_tree(self.header_json.get("files", {}), "")
 
     def _flatten_tree(self, node: Dict[str, Any], current_path: str) -> None:
+        if not isinstance(node, dict):
+            return
         for name, info in node.items():
+            if not isinstance(info, dict):
+                continue
             rel = f"{current_path}/{name}".lstrip("/")
             if "files" in info:
                 self._flatten_tree(info["files"], rel)
             elif "size" in info and "offset" in info:
-                offset = int(info["offset"])
-                size = int(info["size"])
+                try:
+                    offset = int(info["offset"])
+                    size = int(info["size"])
+                except (TypeError, ValueError):
+                    continue
+                if offset < 0 or size < 0:
+                    continue
                 self.files[rel] = (offset, size)
 
     def read_file(self, rel_path: str) -> Optional[bytes]:
@@ -77,8 +86,10 @@ class AsarArchive:
         if rel not in self.files:
             return None
         offset, size = self.files[rel]
+        if offset < 0 or size < 0:
+            return None
         start = self._data_offset + offset
-        if start + size > self._file_size:
+        if start < self._data_offset or start + size > self._file_size:
             return None
         try:
             with open(self.asar_path, "rb") as f:
@@ -90,12 +101,25 @@ class AsarArchive:
     def extract_all(self, dest_dir: str) -> int:
         dest_root = Path(dest_dir).resolve()
         count = 0
-        for rel in self.files:
-            out_path = (dest_root / rel.lstrip("/\\")).resolve()
-            if not out_path.is_relative_to(dest_root):
-                continue
-            content = self.read_file(rel)
-            if content is not None:
+        try:
+            handle = open(self.asar_path, "rb")
+        except OSError:
+            return 0
+        with handle as f:
+            for rel, (offset, size) in self.files.items():
+                if offset < 0 or size < 0:
+                    continue
+                start = self._data_offset + offset
+                if start < self._data_offset or start + size > self._file_size:
+                    continue
+                out_path = (dest_root / rel.lstrip("/\\")).resolve()
+                if not out_path.is_relative_to(dest_root):
+                    continue
+                try:
+                    f.seek(start)
+                    content = f.read(size)
+                except OSError:
+                    continue
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 out_path.write_bytes(content)
                 count += 1
@@ -313,13 +337,14 @@ def inspect_electron_app(
     )
 
     metadata: Dict[str, Any] = {}
-    if package_json:
+    if isinstance(package_json, dict):
+        deps_obj = package_json.get("dependencies")
         metadata = {
             "name": package_json.get("name"),
             "version": package_json.get("version"),
             "description": package_json.get("description"),
             "main_entry": package_json.get("main"),
-            "dependencies": list(package_json.get("dependencies", {}).keys()),
+            "dependencies": list(deps_obj.keys()) if isinstance(deps_obj, dict) else [],
         }
 
     return {

@@ -67,7 +67,9 @@ def _load_json(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, str(exc)
 
 
-def collect_checks(cwd: Path = Path.cwd()) -> list[Check]:
+def collect_checks(cwd: Path | None = None) -> list[Check]:
+    if cwd is None:
+        cwd = Path.cwd()
     checks: list[Check] = []
 
     if cwd.resolve() == ROOT:
