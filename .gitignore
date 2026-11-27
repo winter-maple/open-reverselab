@@ -213,8 +213,7 @@ site/public/llms-full.txt
 # Nested standalone project (has its own git repo; not part of open-reverseLab)
 open-city-ai/
 
-# VPS 网关部署脚本：已迁出至独立私有仓库 winter-maple/vps-deploy（本地副本
-# E:\vps-deploy）。原目录若仍在原处，不再纳入本仓库。
+# 外部网关部署脚本目录（不属于本仓库，本地残留时自动忽略）
 /9router-deploy/
 /magpie-deploy/
 /opencode2api-deploy/

@@ -90,6 +90,7 @@ kb/                                204 篇文章，5 大板块
 | `apk-reverse` | APK · DEX · adb · Frida · jadx · smali · SO · native | `android_app_baseline`、`android_crypto_unpack_recipe`、`android_frida_*` |
 | `pe-reverse` | PE · EXE · DLL · x64dbg · Ghidra · Procmon · packer · malware | `triage_pe`、`ghidra_headless_analyze`、`make_x64dbg_breakpoint_script`、`sample_full_workup` |
 | `general` | AES · DES · RSA · protobuf · 游戏作弊 · EAC / BE / Vanguard · 固件 · JTAG · SDR | `die_scan`、`ghidra_*`、`rizin_*`、`python_re_tool_*` |
+| `windows` | 应用配置注入 · Windows 持久化 · 组件滥用 | `kb_router(board="windows")`、`procmon_*`、`make_sigma_stub` |
 | `misc` | MCP 配置 · skill 安装 · 环境自检 | `mcp_smoke_check`、`ai_toolcheck`、`lab_healthcheck` |
 
 完整目录树见 [kb/](kb/) 目录。
@@ -100,7 +101,7 @@ kb/                                204 篇文章，5 大板块
 
 按你的角色选路径，平台差异在下面分别给出。
 
-> **第一次来？** 先读 **[USAGE.md](USAGE.md)** —— 面向人的实操手册：三种用法、目录约定、命令速查、故障排查。
+> **第一次来？** 先读 **[USAGE.md](USAGE.md)** —— 面向人的实操手册：两种用法、目录约定、命令速查、故障排查。
 
 ### 给真人用户
 

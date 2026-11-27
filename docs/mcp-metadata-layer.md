@@ -17,6 +17,7 @@
 | 模块 | 职责 |
 |---|---|
 | `reverselab_mcp/registry.py` | 注册落账唯一入口：FastMCP 实例化、profile 过滤、`_safe_call` 包装 |
+| `reverselab_mcp/profiles.py` | 声明式 `TOOL_PROFILES` 归属表与 profile 别名归一化 |
 | `reverselab_mcp/effects.py` | 效应表 + MCP 注解派生 + AST 工具名解析与注册清单扫描 |
 | `reverselab_mcp/schemas.py` | 高频工具的返回结构（TypedDict） |
 | `reverselab_mcp/artifact_edges.py` | 工具接线图 + `mcp_tool_graph()` |
@@ -266,15 +267,17 @@ path
 
 ## 7. 验证门禁
 
-### 单元测试（`tests/test_mcp_*.py`，389 条）
+### 单元测试（`tests/test_mcp_*.py`）
 
 | 文件 | 守什么 |
 |---|---|
 | `test_mcp_tool_effects.py` | 效应表键集合、注解派生、描述措辞扫描 |
 | `test_mcp_effects_match_implementation.py` | 声明的效应 vs 实际调用的能力 |
+| `test_mcp_tool_profiles.py` | 声明式 `TOOL_PROFILES` 键集合与 profile 别名一致性 |
 | `test_mcp_output_schemas.py` | 逐工具校验 schema 字段真实存在 |
 | `test_mcp_artifact_edges.py` | 每条边两端存在、producer 真产出该键 |
 | `test_mcp_path_join_boundaries.py` | 路径拼接必须净化或校验 |
+| `test_mcp_audit_coverage.py` | 落盘工具审计装饰器与审计日志契约 |
 | `test_mcp_input_guard.py` | 参数校验失败的分类与提示 |
 | `test_mcp_response_limits.py` | 截断、溢出落盘、容量上限 |
 

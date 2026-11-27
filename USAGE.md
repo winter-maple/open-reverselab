@@ -7,9 +7,9 @@
 | 文档 | 给谁 | 回答什么 |
 |---|---|---|
 | **USAGE.md**（本文） | **人** | 怎么用、敲什么命令、产物在哪 |
-| [START.md](START.md) | 人 | 第一次用选哪个入口（39 行速查） |
+| [START.md](START.md) | 人 | 第一次用选哪个入口（42 行速查） |
 | [AI-USAGE.md](AI-USAGE.md) | **AI Agent** | Agent 的任务路由与落盘约定 |
-| [AGENTS.md](AGENTS.md) | AI Agent | 完整行为规范（454 行） |
+| [AGENTS.md](AGENTS.md) | AI Agent | 完整行为规范 |
 | [docs/mcp-metadata-layer.md](docs/mcp-metadata-layer.md) | **改 MCP 工具层的人** | 元数据设计：效应表/schema/接线图/错误投影/门禁 |
 | [README.md](README.md) | 访客 | 这是什么项目、怎么装 |
 
@@ -214,14 +214,15 @@ python scripts/ctf-website/kb_router.py --json "<信号>"             # 机器�
 python scripts/misc/generate_llms_txt.py            # 重生成 site/public/llms*.txt
 python scripts/misc/gen_vitepress_sidebar.py        # 重生成站点侧栏
 
-# 检查是否过期（CI 用 --check）
-python scripts/misc/generate_llms_txt.py --check
+# 校验文档计数与索引信号是否同步
+python scripts/misc/check_doc_counts.py
+python scripts/misc/sync_kb_index_signals.py --check
 ```
 
 ### 质量门禁（提交前）
 
 ```bash
-python -m pytest tests/      # 155+ 测试
+python -m pytest tests/      # 560+ 测试
 ruff check .                 # Python lint
 python scripts/misc/kb_doc_audit.py    # KB 结构审计
 python scripts/misc/seo_audit.py       # 站点 SEO + 计数一致性

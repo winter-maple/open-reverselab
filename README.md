@@ -90,6 +90,7 @@ kb/                                204 articles, 5 boards
 | `apk-reverse` | APK · DEX · adb · Frida · jadx · smali · SO · native | `android_app_baseline`, `android_crypto_unpack_recipe`, `android_frida_*` |
 | `pe-reverse` | PE · EXE · DLL · x64dbg · Ghidra · Procmon · packer · malware | `triage_pe`, `ghidra_headless_analyze`, `make_x64dbg_breakpoint_script`, `sample_full_workup` |
 | `general` | AES · DES · RSA · protobuf · game cheat · EAC / BE / Vanguard · firmware · JTAG · SDR | `die_scan`, `ghidra_*`, `rizin_*`, `python_re_tool_*` |
+| `windows` | Notepad++ / app config injection · Windows persistence · component abuse | `kb_router(board="windows")`, `procmon_*`, `make_sigma_stub` |
 | `misc` | MCP config · skill install · env health check | `mcp_smoke_check`, `ai_toolcheck`, `lab_healthcheck` |
 
 The complete directory tree is available under [kb/](kb/).
@@ -100,7 +101,7 @@ The complete directory tree is available under [kb/](kb/).
 
 Pick the path that matches your role, not your platform — the platform differences are below the role split.
 
-> **New here?** Read **[USAGE.md](USAGE.md)** first — the human-facing manual: three ways to use the lab, directory conventions, command reference, and troubleshooting.
+> **New here?** Read **[USAGE.md](USAGE.md)** first — the human-facing manual: two ways to use the lab, directory conventions, command reference, and troubleshooting.
 
 ### For humans
 

@@ -7,7 +7,7 @@
 
 ## 我只想确认能不能跑
 
-1. Windows 双击 `START_HERE.bat`。
+1. Windows 双击 `START_HERE.bat`；macOS / Linux 在仓库根目录运行 `./START_HERE.sh`。
 2. 确认最后显示 `现在可以用 Codex APP 打开这个文件夹，或在 Claude Code 中 cd 到这里。`
 3. 需要机器可读结果时看 `reports/misc/first-run-report.json` 和 `reports/misc/mcp-smoke-report.json`。
 

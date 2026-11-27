@@ -4,6 +4,20 @@ All notable changes to the open-reverseLab project will be documented in this fi
 
 ## [Unreleased]
 
+### Security, Reliability & Architecture Audit Fixes
+
+- `fix(mcp-security)`：加固核心边界与子进程执行：`paths.is_root_itself` 覆盖 `DATA_ROOT` 映射根阻断根目录删除绕过；`runner` 与 `ghidra_headless` / `toolbox` / `ai_tool` 拒绝 Windows `.bat`/`.cmd` 路径上的 `cmd.exe` 元字符并封禁 `cutter`/`procmon` 危险参数；`mcp_update` 校验 Git URL 防选项注入与 `^{}` tag 过滤；`android_mumu` 收紧 Frida `load-bridge` 白名单并消除拒绝时的 `.wait()` 死锁、改经 `python -` stdin 传入辅助脚本（绕过 Windows 32 KiB argv 上限且零临时文件）、校验 `subdirs_csv` 与 `install_frida_server.ps1` 参数及缓存目录边界
+- `fix(mcp-tools)`：`schemas.py` 为全部 15 个工具级 `TypedDict` 补齐 `clip_response` 截断/溢出落盘字段，避免 FastMCP `structuredContent` 裁空；`effects.py` 拆分 `MUTATES_ARTIFACT_COPY` / `MUTATES_ARTIFACT_COPY_WITH_PROCESS` 并将 `destructiveHint` 收敛至 `destroys_device_state`；`pe.py` 修复 `SizeOfHeaders` 头部空隙 RVA 映射；`ghidra_summary` 新增文件签名缓存与精确十六进制地址匹配、`triage` 拆分独立 `_HASH_CACHE`、`android_device_info` 改用单次批量 `getprop`；`workspace_crud` / `sample_crud` 改为临时文件原子写与覆盖前备份；`input_guard` 修复多字段 Pydantic 校验复数正则；`error_projection` 修正 `not found:` / `refusing to` 规则优先级；`registry._safe_call` 对 dict 错误返回记录 `status="error"`；`kb_search` 增加中英混合分词回退与缓存锁；修复 `yara_stub` / `sigma_stub` / `workflow` / `web_ctf` / `crypto_unpack` / `debug_scripts` / `ioc_extract` / `procmon_filters` / `rizin_write` / `mutations` / `evidence_ledger` / `audit` 路径锚定与边界缺陷
+- `fix(tools)`：修复 `ExaPoolMCP` 锁覆盖与多 key 重试上限；修复 `mitmproxy_capture` 模板双花括号、JSON 注入、`modify` 顺序与默认 `127.0.0.1` 监听；修复 `proxy_pool` HTTP/HTTPS 代理映射、SOCKS 防宿主机直连泄露、raw 文本解析与原子持久化；`scan-re-tools.ps1` 改由 `$repoRoot` 派生候选工具路径
+- `fix(ctf-scripts)`：`ctf_autopilot` 用 `reverselab_core.toolchain.discover_data_root` 替换硬编码盘符并增加微秒级 `round_id`；`ctf_attack_executor` / `ctf_intake` 限制 `http`/`https` 协议与同源 JS 探测；`ctf_loop_status` 纳入 `rejected`/`confirmed` 并排除已拒绝假旗标；`ctf_ai_next` 不再将 `skipped` 视作已完成；`env_snapshot` 修复 `rz-bin` 发现、非零退出码判定与 `adb devices` 解析；`mcp_smoke_check` 固定 `REVERSELAB_MCP_PROFILE=all`；`triage_target` 支持独立 `.dex` 初筛与有界读取；`inspect_electron` 校验负 ASAR 偏移/大小并复用句柄；收口脚本对 `reverselab_core` 与 `profiles.py` 的共享调用
+- `fix(site)`：修复 `gen-en-kb-stubs.mjs` `@include: @/kb/...` 语法解决全部 233 篇英文 KB 空页问题并抽取英文 frontmatter；新增跨平台 `site/scripts/run-py.mjs` 与 `ensure-kb.mjs` 完整文件树比对；字体改为 `latin` 子集加载（`.woff2` 46 → 6）且本地搜索剔除代码块缩容；修复 VitePress 侧边栏路由前缀 `/kb/<board>/` 与 `/en/kb/<board>/` 映射、补充 `Windows` 导航、修复英文首页 `blurbOf` 与 `HomePage.vue` 真实 `ai_tool.py` 路由展示、补齐 `:root.dark` 深色主题令牌与无障碍属性、消除 `404.md` SSR hydration 偏差并修复 FAQ 篇数与 `.github/CONTRIBUTING.md` 链接
+- `chore(ci,tests,docs)`：`tests/conftest.py` 隔离 MCP 审计与证据账本、消除测试向 `exports/` 泄漏、移除失效 GUI 跳过用例；`test_mcp_effects_match_implementation.py` 升级跨模块传递效应核验、`test_mcp_output_schemas.py` 增加 FastMCP 实时截断验证并新增回归测试 `tests/test_post_9ded50a_audit_fixes.py`；加固 `release-check.yml`（最小权限、live MCP 测试与 `lab_metadata_check`）、`deploy-site.yml`（PR 校验）、`prepush_check.py` 与 `pyrefly.toml`（纳入 `reverselab_core`）；同步 `README` / `USAGE` / `START` / `ReverseLabToolsMCP/README` / `docs/mcp-metadata-layer.md`
+
+### Refactored — `reverselab_core` 共享内核与声明式 MCP Profile
+
+- `refactor(core)`：抽离零依赖 `reverselab_core/`（`boards.py` / `kb_search.py` / `toolchain.py`）统一板块元数据、KB 检索打分与工具链/注册表加载；收口声明式 `reverselab_mcp/profiles.py`（`TOOL_PROFILES` 与 115 工具严格 1:1 校验）及 `cli_smoke.py` / `reverse_lab_tools_mcp.py` 入口
+- `fix(kb)`：补齐 `kb/windows/techniques/attack-network.md` 与中文知识库技术条目索引同步
+
 ### Fixed — Codex 配置替换与校验脚本
 
 - `fix(codex)`：`configure_codex_model_instructions.py` 的整行替换正则改为 `^\s*model_instructions_file\s*=[^\r\n]*`，旧值残留不再与新行拼接出非法 TOML；`verify_codex_ctf_profile.ps1` 以 UTF-8 读取 `.codex/*.toml` 与 `CODEX.md`，中文断言改用 `\uXXXX` 正则并在文件头加 BOM，兼容 PowerShell 5.1
@@ -212,6 +226,6 @@ All notable changes to the open-reverseLab project will be documented in this fi
 - 5 板块路由架构: ctf-website / apk-reverse / pe-reverse / general / windows
 - Agent 原生上下文链: CLAUDE.md → CODEX.md (Codex) → AGENTS.md → AI-USAGE.md → boards/<board>/AI-USAGE.md
 - 公开/私有边界约定: `PUBLICATION.md`
-- 代码共献指南: `.github/CONTRIBUTING.md`
+- 代码贡献指南: `.github/CONTRIBUTING.md`
 - 安全策略: `SECURITY.md`
 - GPL-3.0-only 许可证

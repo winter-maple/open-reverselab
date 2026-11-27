@@ -25,8 +25,9 @@
 | `kb_router` | 按信号搜索通用知识库（board="general"） |
 | `kb_read_file` | 读取通用技术文件 |
 | `kb_catalog` | 查看通用知识库目录 |
-| `triage_pe` / `die_scan` / `rizin_*` | 二进制初筛（跨架构适用） |
+| `die_scan` / `rizin_*` / `inspect_go_binary` / `analyze_electron_app` | 跨架构/跨语言二进制初筛与解包检查 |
 | `ghidra_headless_analyze` | 多架构反编译分析 |
+| `solve_crypto_from_evidence` / `make_crypto_replay_scaffold` | 密码学证据自动求解与复现脚手架 |
 | `python_re_tool_install` | 安装 Python 逆向库（angr/z3/pycryptodome） |
 | `hash_file` | 文件哈希计算 |
 

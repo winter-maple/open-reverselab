@@ -3185,7 +3185,7 @@ if __name__ == "__main__":
 - [04-canonicalization.md](04-canonicalization.md) — 规范化攻击 (密钥注入)
 - [05-length-extension.md](05-length-extension.md) — 长度扩展攻击 (需要密钥)
 - [12-payment/payment-callback-async.md](../12-payment/payment-callback-async.md) — 回调签名密钥
-- [02-auth/jwt/](../02-auth/jwt/) — JWT 密钥攻击
+- [02-auth/jwt/00-overview.md](../02-auth/jwt/00-overview.md) — JWT 密钥攻击
 
 ## MCP 工具映射
 

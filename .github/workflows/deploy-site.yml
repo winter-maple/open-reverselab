@@ -6,6 +6,18 @@ on:
     paths:
       - 'site/**'
       - 'kb/**'
+      - 'reverselab_core/**'
+      - 'tools/ai-tool-registry.json'
+      - 'scripts/misc/gen_vitepress_sidebar.py'
+      - 'scripts/misc/generate_llms_txt.py'
+      - 'scripts/misc/gen_social_preview.py'
+      - '.github/workflows/deploy-site.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'kb/**'
+      - 'reverselab_core/**'
+      - 'tools/ai-tool-registry.json'
       - 'scripts/misc/gen_vitepress_sidebar.py'
       - 'scripts/misc/generate_llms_txt.py'
       - 'scripts/misc/gen_social_preview.py'
@@ -51,7 +63,7 @@ jobs:
         # fork 上这一步会因为缺少 CLOUDFLARE_API_TOKEN 直接报红叉，但它并不代表代码有问题；
         # 用 if 跳过即可——构建步骤在 fork 上照常运行，起到"站点能否构建"的校验作用。
         # fork 若想自行部署：把下面的仓库名改成自己的，或设置仓库变量 ENABLE_SITE_DEPLOY=true。
-        if: github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true'
+        if: github.event_name != 'pull_request' && (github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true')
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -85,7 +97,7 @@ jobs:
         id: pages
         # fork 上没有 Pages 站点，enablement 还会尝试去"启用 Pages"（多余副作用）；
         # 跳过它，构建步骤会用下面的 '/open-reverselab/' 回退值，fork 仍能得到构建校验。
-        if: github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true'
+        if: github.event_name != 'pull_request' && (github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true')
         uses: actions/configure-pages@v5
         with:
           enablement: true
@@ -102,6 +114,7 @@ jobs:
         run: npm run build
 
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: site/.vitepress/dist
@@ -109,7 +122,7 @@ jobs:
   github-pages-deploy:
     # fork 上 deploy-pages 会因为未启用 Pages 而失败（同样是红叉噪声）。
     # 整 job 跳过比只跳步骤干净：GitHub 会显示为 skipped 而非 failed。
-    if: github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true'
+    if: github.event_name != 'pull_request' && (github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true')
     permissions:
       contents: read
       pages: write

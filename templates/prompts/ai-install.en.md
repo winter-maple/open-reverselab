@@ -15,7 +15,9 @@ Goals:
      python scripts/misc/first_run_check.py --write-report
      uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report
      powershell -NoProfile -ExecutionPolicy Bypass -File scripts/misc/start_here.ps1
-   - macOS / Linux: no .bat/.ps1 entry points; run directly (Python and uv are cross-platform):
+   - macOS / Linux: prefer running `./START_HERE.sh` from the repository root (runs bootstrap + first_run_check + MCP smoke), or run the individual checks directly:
+     ./START_HERE.sh
+     # or step by step:
      python3 scripts/misc/first_run_check.py --write-report
      uv run --project tools/skills/mcp/ReverseLabToolsMCP python3 scripts/misc/mcp_smoke_check.py --write-report
 4. Confirm that .mcp.json contains mcpServers.reverse_lab_tools.

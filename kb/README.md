@@ -12,5 +12,5 @@ Reusable knowledge lives here. Unlike `notes/`, this is not per-case evidence; i
 | Windows | [windows](windows/README.md) | 4 篇 — Windows 生态攻击面（配置注入/持久化/组件滥用，非 PE 二进制） |
 | General | [general](general/README.md) | 11 类 26 篇 — 密码学/协议/内核漏洞/方法论/语言/应用/固件/硬件/射频/AI 安全 |
 
-篇数以 `python scripts/misc/generate_llms_txt.py --check` 的输出为准（该检查已进 CI）；
-新增文章后需同步本表，否则 `--check` 会报 STALE。
+篇数以 `python scripts/misc/check_doc_counts.py` 的校验结果为准（该门禁已进 CI）；
+新增文章后需同步本表与站点文档，否则 `check_doc_counts.py` 会报错。
