@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Scan known local reverse-engineering tools and generate a unified inventory.
@@ -18,6 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Resolve active tool roots: Android SDK / MSYS2 may live outside the default %LOCALAPPDATA%\Android\Sdk and C:\msys64.
+$repoRoot = Split-Path -Parent $PSScriptRoot
 $androidSdkRoot = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT }
     elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME }
     else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
@@ -33,8 +34,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\common\ghidra_12.1.2_PUBLIC\ghidraRun.bat',
-            'E:\open-reverselab\tools\common\ghidra_12.1.2_PUBLIC\ghidraRun.bat'
+            "$repoRoot\tools\common\ghidra_12.1.2_PUBLIC\ghidraRun.bat"
         )
         Commands = @()
     }
@@ -44,8 +44,8 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\common\radare2\bin\r2.exe',
-            'E:\open-reverselab\tools\bin\r2.bat'
+            "$repoRoot\tools\common\radare2\bin\r2.exe",
+            "$repoRoot\tools\bin\r2.bat"
         )
         Commands = @('r2')
     }
@@ -55,8 +55,8 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\Cutter\Cutter-v2.5.0-Windows-x86_64\cutter.exe',
-            'E:\open-reverselab\tools\windows\Cutter-v2.4.1-Windows-x86_64\Cutter-v2.4.1-Windows-x86_64\cutter.exe'
+            "$repoRoot\tools\windows\Cutter\Cutter-v2.5.0-Windows-x86_64\cutter.exe",
+            "$repoRoot\tools\windows\Cutter-v2.4.1-Windows-x86_64\Cutter-v2.4.1-Windows-x86_64\cutter.exe"
         )
         Commands = @('cutter')
     }
@@ -66,7 +66,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\die\diec.exe'
+            "$repoRoot\tools\windows\die\diec.exe"
         )
         Commands = @('diec')
     }
@@ -76,7 +76,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\PE-bear\PE-bear.exe'
+            "$repoRoot\tools\windows\PE-bear\PE-bear.exe"
         )
         Commands = @()
     }
@@ -86,7 +86,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\HxD\HxD.exe'
+            "$repoRoot\tools\windows\HxD\HxD.exe"
         )
         Commands = @('hxd')
     }
@@ -96,7 +96,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\upx\upx.exe'
+            "$repoRoot\tools\windows\upx\upx.exe"
         )
         Commands = @('upx')
     }
@@ -108,7 +108,7 @@ $tools = @(
         Candidates = @(
             'C:\Program Files\IDA Pro\ida64.exe',
             'E:\IDA\ida64.exe',
-            'E:\open-reverselab\tools\windows\ida\ida64.exe'
+            "$repoRoot\tools\windows\ida\ida64.exe"
         )
         Commands = @('ida64', 'ida')
     }
@@ -118,8 +118,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\dnSpy\dnSpy.exe',
-            'E:\open-reverselab\tools\windows\dnSpy\dnSpy.exe'
+            "$repoRoot\tools\windows\dnSpy\dnSpy.exe"
         )
         Commands = @('dnSpy')
     }
@@ -129,8 +128,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\ollydbg\ollydbg.exe',
-            'E:\open-reverselab\tools\windows\ollydbg\ollydbg.exe'
+            "$repoRoot\tools\windows\ollydbg\ollydbg.exe"
         )
         Commands = @('ollydbg')
     }
@@ -140,8 +138,7 @@ $tools = @(
         Category = 'Dynamic Debug'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\x64dbg\release\x64\x64dbg.exe',
-            'E:\open-reverselab\tools\windows\x64dbg\release\x64\x64dbg.exe'
+            "$repoRoot\tools\windows\x64dbg\release\x64\x64dbg.exe"
         )
         Commands = @('x64dbg')
     }
@@ -151,8 +148,7 @@ $tools = @(
         Category = 'Dynamic Debug'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\x64dbg\release\x32\x32dbg.exe',
-            'E:\open-reverselab\tools\windows\x64dbg\release\x32\x32dbg.exe'
+            "$repoRoot\tools\windows\x64dbg\release\x32\x32dbg.exe"
         )
         Commands = @('x32dbg')
     }
@@ -193,8 +189,8 @@ $tools = @(
         Category = 'Dynamic Debug'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\ProcessMonitor\Procmon64.exe',
-            'E:\open-reverselab\tools\windows\ProcessMonitor\Procmon.exe'
+            "$repoRoot\tools\windows\ProcessMonitor\Procmon64.exe",
+            "$repoRoot\tools\windows\ProcessMonitor\Procmon.exe"
         )
         Commands = @('procmon')
     }
@@ -204,8 +200,8 @@ $tools = @(
         Category = 'Dynamic Debug'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\procdump\procdump64a.exe',
-            'E:\open-reverselab\tools\windows\procdump\procdump.exe'
+            "$repoRoot\tools\windows\procdump\procdump64a.exe",
+            "$repoRoot\tools\windows\procdump\procdump.exe"
         )
         Commands = @('procdump')
     }
@@ -215,8 +211,8 @@ $tools = @(
         Category = 'Dynamic Debug'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\scylla\Scylla_x64.exe',
-            'E:\open-reverselab\tools\windows\scylla\Scylla_x86.exe'
+            "$repoRoot\tools\windows\scylla\Scylla_x64.exe",
+            "$repoRoot\tools\windows\scylla\Scylla_x86.exe"
         )
         Commands = @()
     }
@@ -226,8 +222,7 @@ $tools = @(
         Category = 'Dynamic Debug'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\cheat-engine\cheatengine-x86_64.exe',
-            'E:\open-reverselab\tools\windows\cheat-engine\cheatengine-x86_64.exe'
+            "$repoRoot\tools\windows\cheat-engine\cheatengine-x86_64.exe"
         )
         Commands = @()
     }
@@ -237,8 +232,7 @@ $tools = @(
         Category = 'Dynamic Debug'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\windows\reclass\ReClass.NET.exe',
-            'E:\open-reverselab\tools\windows\reclass\ReClass.NET.exe'
+            "$repoRoot\tools\windows\reclass\ReClass.NET.exe"
         )
         Commands = @()
     }
@@ -248,8 +242,7 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\android\apktool\apktool.jar',
-            'E:\open-reverselab\tools\android\apktool\apktool.jar'
+            "$repoRoot\tools\android\apktool\apktool.jar"
         )
         Commands = @('apktool')
     }
@@ -259,8 +252,7 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\android\jadx\bin\jadx.bat',
-            'E:\open-reverselab\tools\android\jadx\bin\jadx.bat'
+            "$repoRoot\tools\android\jadx\bin\jadx.bat"
         )
         Commands = @('jadx')
     }
@@ -270,8 +262,8 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\android\jadx\bin\jadx-gui.bat',
-            'E:\open-reverselab\tools\android\jadx\jadx-gui-1.5.5.exe'
+            "$repoRoot\tools\android\jadx\bin\jadx-gui.bat",
+            "$repoRoot\tools\android\jadx\jadx-gui-1.5.5.exe"
         )
         Commands = @()
     }
@@ -281,8 +273,7 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\android\baksmali\baksmali-3.0.9-fat.jar',
-            'E:\open-reverselab\tools\android\baksmali\baksmali-3.0.9-fat.jar'
+            "$repoRoot\tools\android\baksmali\baksmali-3.0.9-fat.jar"
         )
         Commands = @('baksmali')
     }
@@ -292,7 +283,7 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\android\uber-apk-signer\uber-apk-signer.jar'
+            "$repoRoot\tools\android\uber-apk-signer\uber-apk-signer.jar"
         )
         Commands = @()
     }
@@ -383,7 +374,7 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\android\mobile\frida\frida-server-*-android-x86_64'
+            "$repoRoot\tools\android\mobile\frida\frida-server-*-android-x86_64"
         )
         Commands = @()
     }
@@ -514,7 +505,7 @@ $tools = @(
         Category = 'Runtime'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\common\apache-maven-3.9.11\bin\mvn.cmd'
+            "$repoRoot\tools\common\apache-maven-3.9.11\bin\mvn.cmd"
         )
         Commands = @('mvn')
     }
@@ -524,7 +515,7 @@ $tools = @(
         Category = 'Runtime'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\common\go\bin\go.exe'
+            "$repoRoot\tools\common\go\bin\go.exe"
         )
         Commands = @('go')
     }
@@ -594,7 +585,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'GUI'
         Candidates = @(
-            'E:\open-reverselab\tools\ctf-website\burp\burpsuite_desktop_v2026.6.jar'
+            "$repoRoot\tools\ctf-website\burp\burpsuite_desktop_v2026.6.jar"
         )
         Commands = @()
     }
@@ -604,7 +595,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\sqlmap.bat'
+            "$repoRoot\tools\bin\sqlmap.bat"
         )
         Commands = @('sqlmap')
     }
@@ -614,7 +605,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\ffuf.bat'
+            "$repoRoot\tools\bin\ffuf.bat"
         )
         Commands = @('ffuf')
     }
@@ -624,7 +615,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\gobuster.bat'
+            "$repoRoot\tools\bin\gobuster.bat"
         )
         Commands = @('gobuster')
     }
@@ -634,7 +625,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\feroxbuster.bat'
+            "$repoRoot\tools\bin\feroxbuster.bat"
         )
         Commands = @('feroxbuster')
     }
@@ -644,7 +635,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\dirsearch.bat'
+            "$repoRoot\tools\bin\dirsearch.bat"
         )
         Commands = @('dirsearch')
     }
@@ -654,7 +645,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\httpx.bat'
+            "$repoRoot\tools\bin\httpx.bat"
         )
         Commands = @('httpx')
     }
@@ -664,7 +655,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\katana.bat'
+            "$repoRoot\tools\bin\katana.bat"
         )
         Commands = @('katana')
     }
@@ -674,7 +665,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\nuclei.bat'
+            "$repoRoot\tools\bin\nuclei.bat"
         )
         Commands = @('nuclei')
     }
@@ -684,7 +675,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\jwt_tool.bat'
+            "$repoRoot\tools\bin\jwt_tool.bat"
         )
         Commands = @('jwt_tool')
     }
@@ -694,7 +685,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
-            'E:\open-reverselab\tools\bin\searchsploit.bat'
+            "$repoRoot\tools\bin\searchsploit.bat"
         )
         Commands = @('searchsploit')
     }
@@ -724,7 +715,7 @@ $tools = @(
 foreach ($tool in $tools) {
     $tool.Candidates = @($tool.Candidates | ForEach-Object {
         $_.Replace('C:\msys64', $msysRoot).Replace("$env:LOCALAPPDATA\Android\Sdk", $androidSdkRoot)
-    })
+    } | Select-Object -Unique)
 }
 
 function Get-FileVersion {

@@ -559,10 +559,7 @@
       "command": "python",
       "args": [
         "tools/proxy-pipeline/pipeline.py",
-        "test",
-        "httpbin.org",
-        "--port",
-        "443"
+        "--help"
       ],
       "safe_probe": {
         "type": "command",

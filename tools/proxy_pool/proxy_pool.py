@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import sys
 import time
+import urllib.parse
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, asdict
 from pathlib import Path
@@ -30,9 +33,12 @@ ROOT = Path(__file__).resolve().parents[2]
 # Data models
 # ---------------------------------------------------------------------------
 
+_DEFAULT_PORTS = {"http": 8080, "https": 443, "socks4": 1080, "socks5": 1080}
+
+
 @dataclass
 class Proxy:
-    url: str          # protocol://host:port
+    url: str          # protocol://[user:pass@]host:port
     protocol: str = ""  # http, https, socks4, socks5
     host: str = ""
     port: int = 0
@@ -45,21 +51,18 @@ class Proxy:
     last_failure: float = 0.0
 
     def __post_init__(self):
-        if not self.protocol:
-            parsed = self.url.split("://", 1)
-            if len(parsed) == 2:
-                self.protocol = parsed[0]
-                hostport = parsed[1]
-            else:
-                self.protocol = "http"
-                hostport = self.url
-            if ":" in hostport:
-                h, p = hostport.rsplit(":", 1)
-                self.host = h
-                self.port = int(p)
-            else:
-                self.host = hostport
-                self.port = 8080
+        raw = self.url.strip()
+        if not self.protocol or not self.host or not self.port:
+            parse_target = raw if "://" in raw else f"http://{raw}"
+            parsed = urllib.parse.urlsplit(parse_target)
+            if not self.protocol:
+                self.protocol = (parsed.scheme or "http").lower()
+            if not self.host:
+                self.host = parsed.hostname or ""
+            if not self.port:
+                self.port = parsed.port or _DEFAULT_PORTS.get(self.protocol, 8080)
+            if "://" not in raw and self.host:
+                self.url = f"{self.protocol}://{self.host}:{self.port}"
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Proxy":
@@ -78,18 +81,20 @@ class Proxy:
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _ssl_context() -> ssl.SSLContext:
+def _ssl_context(*, verify: bool = True) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    if not verify:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     return ctx
 
 
 def _urllib_proxy_handler(proxy: Proxy) -> urllib.request.ProxyHandler:
-    """Build a ProxyHandler for urllib that routes through the given proxy."""
-    scheme = "socks5" if proxy.protocol == "socks5" else proxy.protocol
-    proxy_url = f"{scheme}://{proxy.host}:{proxy.port}"
-    return urllib.request.ProxyHandler({proxy.protocol: proxy_url})
+    """Build a ProxyHandler for urllib that routes both HTTP and HTTPS through an HTTP/HTTPS proxy."""
+    if proxy.is_socks:
+        raise ValueError(f"urllib ProxyHandler does not support {proxy.protocol} proxies")
+    proxy_url = proxy.url if "://" in proxy.url else f"{proxy.protocol}://{proxy.host}:{proxy.port}"
+    return urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
 
 
 # ---------------------------------------------------------------------------
@@ -110,49 +115,56 @@ def load_sources(config_path: Path) -> list[dict[str, Any]]:
 def fetch_api_source(source: dict[str, Any]) -> list[Proxy]:
     """Fetch proxies from an API source."""
     proxies: list[Proxy] = []
-    url = source["url"]
+    url = str(source["url"]).strip()
+    if urllib.parse.urlsplit(url).scheme.lower() not in {"http", "https"}:
+        print(f"[warn] source {source.get('id', '?')}: unsupported URL scheme in {url}", file=sys.stderr)
+        return proxies
     fmt = source.get("format", "raw")
     timeout = source.get("timeout_sec", 15.0)
 
     try:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "application/json"},
+            headers={
+                "User-Agent": "ReverseLab-ProxyPool/1.0",
+                "Accept": "application/json" if fmt != "raw" else "text/plain,*/*",
+            },
         )
-        https_handler = urllib.request.HTTPSHandler(context=_ssl_context())
+        https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=True))
         opener = urllib.request.build_opener(https_handler)
         with opener.open(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+            raw_text = resp.read().decode("utf-8", errors="replace")
 
-        if fmt == "geonode":
-            for item in data.get("data", []):
-                proto = (item.get("protocols", ["http"]) or ["http"])[0].lower()
-                proxies.append(Proxy(
-                    url=f"{proto}://{item['ip']}:{item['port']}",
-                    source_id=source["id"],
-                    anon_level=item.get("anonymityLevel", "unknown"),
-                    country=item.get("country", ""),
-                ))
-        elif fmt == "proxyscrape":
-            for item in data.get("proxies", []):
-                proxies.append(Proxy(
-                    url=f"{item['protocol']}://{item['ip']}:{item['port']}",
-                    source_id=source["id"],
-                    anon_level=item.get("anonymityLevel", "unknown"),
-                ))
-        elif fmt == "json_list":
-            for item in data if isinstance(data, list) else data.get("proxies", data.get("data", [])):
-                if isinstance(item, str):
-                    proxies.append(Proxy(url=item, source_id=source["id"]))
-                elif isinstance(item, dict):
+        if fmt in {"geonode", "proxyscrape", "json_list"}:
+            data = json.loads(raw_text)
+            if fmt == "geonode":
+                for item in data.get("data", []):
+                    proto = (item.get("protocols", ["http"]) or ["http"])[0].lower()
                     proxies.append(Proxy(
-                        url=item.get("url", item.get("proxy", f"{item.get('host','')}:{item.get('port','')}")),
+                        url=f"{proto}://{item['ip']}:{item['port']}",
                         source_id=source["id"],
+                        anon_level=item.get("anonymityLevel", "unknown"),
+                        country=item.get("country", ""),
                     ))
+            elif fmt == "proxyscrape":
+                for item in data.get("proxies", []):
+                    proxies.append(Proxy(
+                        url=f"{item['protocol']}://{item['ip']}:{item['port']}",
+                        source_id=source["id"],
+                        anon_level=item.get("anonymityLevel", "unknown"),
+                    ))
+            else:
+                for item in data if isinstance(data, list) else data.get("proxies", data.get("data", [])):
+                    if isinstance(item, str):
+                        proxies.append(Proxy(url=item, source_id=source["id"]))
+                    elif isinstance(item, dict):
+                        proxies.append(Proxy(
+                            url=item.get("url", item.get("proxy", f"{item.get('host','')}:{item.get('port','')}")),
+                            source_id=source["id"],
+                        ))
         else:
-            # raw: parse as text
-            raw = data if isinstance(data, str) else json.dumps(data)
-            for line in raw.splitlines():
+            # raw: parse line-by-line text without forcing json.loads
+            for line in raw_text.splitlines():
                 line = line.strip()
                 if line and not line.startswith("#"):
                     proxies.append(Proxy(url=line, source_id=source["id"]))
@@ -186,22 +198,36 @@ def fetch_inline_source(source: dict[str, Any]) -> list[Proxy]:
 # Validation
 # ---------------------------------------------------------------------------
 
+def _validate_socks_proxy(proxy: Proxy, test_url: str, timeout: float) -> None:
+    """Validate a SOCKS4/SOCKS5 proxy without leaking direct host connections."""
+    try:
+        import httpx
+    except ImportError as exc:
+        raise RuntimeError("SOCKS proxy validation requires httpx[socks] (not installed)") from exc
+    with httpx.Client(proxy=proxy.url, verify=False, timeout=timeout, follow_redirects=True) as client:
+        resp = client.get(test_url, headers={"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"})
+        resp.raise_for_status()
+
+
 def validate_proxy(proxy: Proxy, test_url: str, timeout: float = 8.0) -> Proxy:
     """Test a single proxy against test_url. Updates latency_ms on success."""
     start = time.time()
     try:
-        proxy_handler = _urllib_proxy_handler(proxy)
-        https_handler = urllib.request.HTTPSHandler(context=_ssl_context())
-        opener = urllib.request.build_opener(proxy_handler, https_handler)
-        req = urllib.request.Request(
-            test_url,
-            headers={"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"},
-        )
-        with opener.open(req, timeout=timeout) as resp:
-            resp.read(1024)
-            proxy.latency_ms = round((time.time() - start) * 1000, 1)
-            proxy.last_checked = time.time()
-            proxy.failures = 0
+        if proxy.is_socks:
+            _validate_socks_proxy(proxy, test_url, timeout)
+        else:
+            proxy_handler = _urllib_proxy_handler(proxy)
+            https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=False))
+            opener = urllib.request.build_opener(proxy_handler, https_handler)
+            req = urllib.request.Request(
+                test_url,
+                headers={"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"},
+            )
+            with opener.open(req, timeout=timeout) as resp:
+                resp.read(1024)
+        proxy.latency_ms = round((time.time() - start) * 1000, 1)
+        proxy.last_checked = time.time()
+        proxy.failures = 0
     except Exception:
         proxy.latency_ms = 0
         proxy.failures += 1
@@ -235,18 +261,25 @@ def load_pool(pool_path: Path) -> dict[str, Any]:
 def save_pool(pool_path: Path, pool: dict[str, Any]) -> None:
     pool["updated"] = time.time()
     pool_path.parent.mkdir(parents=True, exist_ok=True)
-    pool_path.write_text(json.dumps(pool, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = pool_path.with_name(f"{pool_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(pool, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(pool_path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _proxies_from_pool(pool: dict[str, Any]) -> list[Proxy]:
-    """Deserialize all stored proxy dicts back to Proxy objects, sorted by latency."""
+    """Deserialize stored proxy dicts, evicting dead entries (3+ consecutive failures)."""
     proxies = [Proxy.from_dict(d) for d in pool.get("proxies", [])]
-    # Evict dead entries (3+ failures and last failure > 5 min ago)
-    now = time.time()
     cleaned: list[Proxy] = []
     for p in proxies:
-        if p.failures >= 3 and (now - p.last_failure) > 300:
-            continue  # evict
+        if p.failures >= 3 and not p.alive:
+            continue  # evict persistently dead proxy
         cleaned.append(p)
     pool["proxies"] = [asdict(p) for p in cleaned]
     return cleaned
@@ -345,32 +378,50 @@ def cmd_validate(args: argparse.Namespace) -> int:
                 entry["last_checked"] = updated.last_checked
                 entry["failures"] = updated.failures
                 entry["last_failure"] = updated.last_failure
+        _proxies_from_pool(pool)
         save_pool(Path(args.pool), pool)
 
     print(json.dumps([asdict(p) for p in results], ensure_ascii=False, indent=2))
     return 0
 
 
+def _default_pool_strategy() -> str:
+    example = ROOT / "tools/proxy_pool/proxy_sources.example.json"
+    if example.exists():
+        try:
+            data = json.loads(example.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return str((data.get("pool") or {}).get("strategy", "round_robin"))
+        except (OSError, ValueError):
+            pass
+    return "round_robin"
+
+
 def cmd_rotate(args: argparse.Namespace) -> int:
     pool = load_pool(Path(args.pool))
+    before_count = len(pool.get("proxies", []))
     proxies = _proxies_from_pool(pool)
     alive = [p for p in proxies if p.alive]
     if args.protocol:
         alive = [p for p in alive if p.protocol == args.protocol]
 
     if not alive:
+        if len(pool.get("proxies", [])) != before_count:
+            save_pool(Path(args.pool), pool)
         print("[error] no alive proxies in pool", file=sys.stderr)
         return 1
 
-    strategy = args.strategy or json.loads(
-        (ROOT / "tools/proxy_pool/proxy_sources.example.json").read_text(encoding="utf-8")
-    ).get("pool", {}).get("strategy", "round_robin")
+    strategy = args.strategy or _default_pool_strategy()
 
     if strategy == "random":
         chosen = random.choice(alive)
+        if len(pool.get("proxies", [])) != before_count:
+            save_pool(Path(args.pool), pool)
     elif strategy == "lowest_latency":
         alive.sort(key=lambda p: p.latency_ms)
         chosen = alive[0]
+        if len(pool.get("proxies", [])) != before_count:
+            save_pool(Path(args.pool), pool)
     else:
         # round_robin
         cursor = pool.get("cursor", 0) % len(alive)

@@ -32,6 +32,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -182,11 +183,20 @@ class KeyPool:
             return {"keys": {}}
 
     def _write_state(self, state: dict[str, Any]) -> None:
-        tmp = self.state_path.with_name("state.json.tmp")
-        tmp.write_text(
-            json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
+        tmp = self.state_path.with_name(
+            f"state.json.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
         )
-        tmp.replace(self.state_path)
+        try:
+            tmp.write_text(
+                json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            tmp.replace(self.state_path)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def choose(self) -> tuple[str, str]:
         """返回 (key_id, key)。
@@ -260,21 +270,22 @@ class KeyPool:
                 else:
                     slot["cooldown_until"] = now + COOLDOWN_NETWORK
             self._write_state(state)
-        record = {
-            "ts": round(now, 3),
-            "key": key_id,
-            "ok": ok,
-            "status": status,
-            "cost_usd": round(cost, 6),
-            "note": note[:200],
-        }
-        with open(self.usage_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+            record = {
+                "ts": round(now, 3),
+                "key": key_id,
+                "ok": ok,
+                "status": status,
+                "cost_usd": round(cost, 6),
+                "note": note[:200],
+            }
+            with open(self.usage_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def status(self) -> dict[str, Any]:
         keys = self.load()
         now = time.time()
-        state = self._read_state()
+        with _locked(self.state_path):
+            state = self._read_state()
         rows = []
         for key in keys:
             kid = _key_id(key)
@@ -310,7 +321,7 @@ POOL = KeyPool()
 def _post(path: str, payload: dict[str, Any]) -> tuple[dict[str, Any], str, float]:
     """带 key 轮换的 POST；返回 (响应 JSON, key_id, costDollars)。"""
     keys = POOL.load()
-    attempts = max(1, min(len(keys) * 2, 6))
+    attempts = max(1, min(len(keys) * 2, max(len(keys), 6)))
     last_error = "没有可用 key"
     for _ in range(attempts):
         kid, key = POOL.choose()
@@ -333,7 +344,12 @@ def _post(path: str, payload: dict[str, Any]) -> tuple[dict[str, Any], str, floa
                 POOL.report(kid, ok=False, status=0, note="response is not JSON")
                 last_error = f"key {kid} 返回的不是 JSON"
                 continue
-            cost = float((data.get("costDollars") or {}).get("total") or 0.0)
+            if not isinstance(data, dict):
+                POOL.report(kid, ok=False, status=0, note="response JSON is not an object")
+                last_error = f"key {kid} 返回的 JSON 不是对象"
+                continue
+            cost_obj = data.get("costDollars")
+            cost = float(cost_obj.get("total") or 0.0) if isinstance(cost_obj, dict) else 0.0
             POOL.report(kid, ok=True, cost=cost)
             return data, kid, cost
         body = resp.text[:300]
