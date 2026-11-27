@@ -37,7 +37,7 @@ from ._frida_runtime import (
     android_frida_run_script,
     android_frida_status,
 )
-from ._frida_templates import android_frida_render_template
+from ._frida_templates import _frida_bridge_prelude, _frida_export_helper_js, android_frida_render_template
 from ._paths import _app_output_path, _package_output_dir
 from ._serial import _serial
 from ._transfer import (
@@ -47,6 +47,7 @@ from ._transfer import (
     _package_private_dirs,
     _remote_dir_exists,
     _snapshot_package_subdirs,
+    _validate_subdirs,
 )
 
 
@@ -244,7 +245,7 @@ def android_package_fs_recipe(
     target = _serial(serial)
     package_root = _package_output_dir(package_name.strip()) / f"fs-recipe-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     package_root.mkdir(parents=True, exist_ok=True)
-    subdirs = [item.strip() for item in subdirs_csv.split(",") if item.strip()]
+    subdirs = _validate_subdirs([item.strip() for item in subdirs_csv.split(",") if item.strip()])
     private_dirs = _package_private_dirs(package_name.strip(), target)
     results: dict[str, Any] = {
         "serial": target,
@@ -325,12 +326,12 @@ def android_runtime_file_watch_recipe(
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
-    subdirs = [item.strip() for item in subdirs_csv.split(",") if item.strip()]
+    subdirs = _validate_subdirs([item.strip() for item in subdirs_csv.split(",") if item.strip()])
     before_snapshot = _snapshot_package_subdirs(package_name.strip(), target, subdirs, max_depth, max_entries)
     start_result: dict[str, Any] | None = None
     if launch:
         start_result = android_start_package(package_name.strip(), "", target)
-    wait_seconds = max(0, min(int(observe_seconds), 60))
+    wait_seconds = max(0, min(observe_seconds, 60))
     if wait_seconds:
         time.sleep(wait_seconds)
     after_snapshot = _snapshot_package_subdirs(package_name.strip(), target, subdirs, max_depth, max_entries)
@@ -429,6 +430,7 @@ def android_http_observation_recipe(
 
     rendered_templates = []
     combined_scripts: list[str] = []
+    prelude_header = _frida_bridge_prelude() + _frida_export_helper_js()
     for template_id in normalized_templates:
         rendered = android_frida_render_template(template_id, "")
         rendered_templates.append(
@@ -438,8 +440,13 @@ def android_http_observation_recipe(
                 "description": rendered.get("description", ""),
             }
         )
-        combined_scripts.append(f"// template: {template_id}\n{rendered['script_source']}")
+        body = rendered["script_source"]
+        if body.startswith(prelude_header):
+            body = body[len(prelude_header):].lstrip("\n")
+        combined_scripts.append(f"// template: {template_id}\n(function () {{\n{body}\n}})();")
+    merged_script = prelude_header + "\n" + "\n\n".join(combined_scripts)
 
+    effective_observe = max(1, min(observe_seconds, 60))
     frida_run: dict[str, Any]
     can_run_frida = bool(frida_status_after.get("frida_server_running") and frida_status_after.get("matched_device") and selection.get("selected"))
     frida_output_path = _app_output_path(package_name.strip(), "frida", f"http-observation-{slug(package_name)}", ".json")
@@ -447,10 +454,10 @@ def android_http_observation_recipe(
         try:
             frida_run = android_frida_run_script(
                 str(selection["selected"]),
-                "\n\n".join(combined_scripts),
+                merged_script,
                 target,
                 "attach",
-                observe_seconds,
+                effective_observe,
                 str(frida_output_path),
             )
         except Exception as exc:
@@ -460,8 +467,7 @@ def android_http_observation_recipe(
                 "error": str(exc),
             }
     else:
-        wait_seconds = max(1, min(int(observe_seconds), 60))
-        time.sleep(wait_seconds)
+        time.sleep(effective_observe)
         frida_run = {
             "skipped": True,
             "reason": "Frida bridge, frida-server, or target process unavailable",
@@ -481,7 +487,7 @@ def android_http_observation_recipe(
         "package_name": package_name.strip(),
         "target_process": target_process.strip(),
         "launch": launch,
-        "observe_seconds": max(1, min(int(observe_seconds), 60)),
+        "observe_seconds": effective_observe,
         "templates_requested": normalized_templates,
         "templates_rendered": rendered_templates,
         "current_activity_before": current_activity_before,
@@ -508,7 +514,7 @@ def android_http_observation_recipe(
             "package_name": package_name.strip(),
             "target_process": selection.get("selected", ""),
             "launch": launch,
-            "observe_seconds": max(1, min(int(observe_seconds), 60)),
+            "observe_seconds": effective_observe,
             "output_path": str(destination),
         }
     )

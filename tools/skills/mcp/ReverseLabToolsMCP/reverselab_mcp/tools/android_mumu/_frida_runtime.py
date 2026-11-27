@@ -138,14 +138,28 @@ def _frida_message_event_summary(messages: list[dict[str, Any]]) -> dict[str, An
     }
 
 
+def _validate_frida_install_params(version: str, arch: str, remote_path: str = "/data/local/tmp/frida-server") -> tuple[str, str, str]:
+    clean_version = version.strip()
+    clean_arch = arch.strip()
+    clean_remote = remote_path.strip()
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", clean_version):
+        raise ToolError(f"invalid frida version: {version!r}")
+    # 真实 arch 形如 android-x86_64 / linux-arm64-musl，含连字符。
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", clean_arch):
+        raise ToolError(f"invalid frida arch: {arch!r}")
+    if (
+        not clean_remote.startswith("/")
+        or ".." in clean_remote.split("/")
+        or not re.fullmatch(r"/[A-Za-z0-9._/@+-]+", clean_remote)
+    ):
+        raise ToolError(f"invalid frida remote_path: {remote_path!r}")
+    return clean_version, clean_arch, clean_remote
+
+
 def _frida_binary(version: str, arch: str) -> Path:
     # version/arch reach the cache filename and the release URL unvalidated; a
     # `..\..` version would write outside the cache dir.
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version.strip()):
-        raise ToolError(f"invalid frida version: {version!r}")
-    # 真实 arch 形如 android-x86_64 / linux-arm64-musl，含连字符。
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", arch.strip()):
-        raise ToolError(f"invalid frida arch: {arch!r}")
+    version, arch, _ = _validate_frida_install_params(version, arch)
     cache_dir = REVERSE_ROOT / "tools" / "android" / "mobile" / "frida"
     cache_dir.mkdir(parents=True, exist_ok=True)
     archive = ensure_child_path(cache_dir, f"frida-server-{version}-{arch}.xz", label="frida archive")
@@ -154,7 +168,19 @@ def _frida_binary(version: str, arch: str) -> Path:
         return binary
     if not archive.exists():
         url = f"https://github.com/frida/frida/releases/download/{version}/{archive.name}"
-        urllib.request.urlretrieve(url, archive)
+        tmp_archive = ensure_child_path(cache_dir, f"{archive.name}.tmp.{uuid.uuid4().hex[:8]}", label="frida archive temp")
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp:
+                with tmp_archive.open("wb") as fh:
+                    while True:
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+            tmp_archive.replace(archive)
+        except BaseException:
+            tmp_archive.unlink(missing_ok=True)
+            raise
     payload = lzma.decompress(archive.read_bytes())
     # Frida publishes no checksum file, so integrity is asserted by shape: the
     # decompressed payload must be an ELF/PE/Mach-O with a plausible size. That
@@ -165,8 +191,14 @@ def _frida_binary(version: str, arch: str) -> Path:
         raise ToolError(f"frida-server payload looks truncated: {len(payload)} bytes from {archive}")
     if payload[:4] != b"\x7fELF":
         raise ToolError(f"frida-server payload is not an ELF binary: {archive}")
-    binary.write_bytes(payload)
-    binary.chmod(0o755)
+    tmp_bin = ensure_child_path(cache_dir, f"{binary.name}.tmp.{uuid.uuid4().hex[:8]}", label="frida binary temp")
+    try:
+        tmp_bin.write_bytes(payload)
+        tmp_bin.chmod(0o755)
+        tmp_bin.replace(binary)
+    except BaseException:
+        tmp_bin.unlink(missing_ok=True)
+        raise
     return binary
 
 
@@ -200,6 +232,7 @@ def _android_frida_ensure_server_blocking(
     remote_path: str = "/data/local/tmp/frida-server",
     force: bool = False,
 ) -> dict[str, Any]:
+    version, arch, remote_path = _validate_frida_install_params(version, arch, remote_path)
     target = _serial(serial)
     script = (REVERSE_ROOT / "scripts" / "android" / "install_frida_server.ps1").resolve()
     if IS_WINDOWS and script.exists():
@@ -307,7 +340,7 @@ def android_frida_ensure_server(
     force=True 强制整份重推 frida-server（默认按设备端 sha256 一致则跳过）。
     """
     # 广告默认值保持 ""（docstring 解释语义），真实默认值只此一处定义。
-    version = version or DEFAULT_FRIDA_VERSION
+    version, arch, _ = _validate_frida_install_params(version or DEFAULT_FRIDA_VERSION, arch)
     target = _serial(serial)
     job_id = uuid.uuid4().hex[:12]
     job: dict[str, Any] = {
@@ -343,9 +376,13 @@ def android_frida_ensure_server(
     threading.Thread(target=worker, name=f"frida-install-{job_id}", daemon=True).start()
 
     deadline = time.time() + max(0, wait_seconds)
-    while job["status"] == "running" and time.time() < deadline:
+    while time.time() < deadline:
+        with _INSTALL_JOBS_LOCK:
+            if job["status"] != "running":
+                return _job_snapshot(job)
         time.sleep(0.2)
-    return _job_snapshot(job)
+    with _INSTALL_JOBS_LOCK:
+        return _job_snapshot(job)
 
 
 @_tool()
@@ -364,7 +401,10 @@ def android_frida_install_status(job_id: str = "") -> dict[str, Any]:
 def _host_frida_json(source: str) -> dict[str, Any]:
     if not HOST_PYTHON_EXE.exists():
         raise ToolError(f"host python not found: {HOST_PYTHON_EXE}")
-    code, stdout, stderr = run([str(HOST_PYTHON_EXE), "-c", source], timeout=180)
+    # Pass the helper script over stdin (`python -`) rather than `-c <argv>` so
+    # large Frida scripts never hit Windows' 32 KiB CreateProcess argv limit
+    # and no temporary script files are written to disk.
+    code, stdout, stderr = run([str(HOST_PYTHON_EXE), "-"], timeout=180, input_text=source)
     if code != 0:
         raise ToolError(f"host frida helper failed: returncode={code}; stderr={stderr or stdout}")
     try:
@@ -409,7 +449,7 @@ def android_frida_processes(serial: str = "", query: str = "", limit: int = 50) 
 import frida, json
 serial = {json.dumps(target, ensure_ascii=False)}
 query = {json.dumps(query, ensure_ascii=False)}.lower()
-limit = {int(limit)}
+limit = {limit}
 mgr = frida.get_device_manager()
 dev = next((d for d in mgr.enumerate_devices() if d.id == serial), None)
 if dev is None:
@@ -456,7 +496,7 @@ duration_seconds 上限 120；到时自动 detach 并写结果 JSON 到 exports/
     if normalized_mode not in {"attach", "spawn"}:
         raise ToolError("mode must be one of: attach, spawn")
     target_serial = _serial(serial)
-    duration = max(1, min(int(duration_seconds), 120))
+    duration = max(1, min(duration_seconds, 120))
     destination = _android_output_path(output_path, f"frida-run-{slug(target)}", ".json")
     # render_template already returns a self-contained script; only prepend when
     # the caller supplied a bare script.
@@ -517,12 +557,19 @@ def on_message(message, data):
     if message.get("type") == "send":
         payload = message.get("payload")
         if isinstance(payload, dict) and payload.get("type") == "frida:load-bridge":
-            name = str(payload.get("name", "")).lower()
-            path = _BRIDGE_DIR / f"{{name}}.js"
-            if path.exists():
+            name = str(payload.get("name", "")).strip().lower()
+            allowed_bridges = {{"java", "objc", "swift"}}
+            if name not in allowed_bridges:
+                messages.append({{"type": "error", "description": f"bridge rejected: {{name}}"}})
+                script_obj.post({{"type": "frida:bridge-loaded", "filename": "", "source": "", "error": f"bridge rejected: {{name}}"}})
+                return
+            bridge_root = _BRIDGE_DIR.resolve()
+            path = (bridge_root / f"{{name}}.js").resolve()
+            if path.parent == bridge_root and path.is_file():
                 script_obj.post({{"type": "frida:bridge-loaded", "filename": path.name, "source": path.read_text(encoding="utf-8")}})
             else:
                 messages.append({{"type": "error", "description": f"bridge not found: {{name}}"}})
+                script_obj.post({{"type": "frida:bridge-loaded", "filename": "", "source": "", "error": f"bridge not found: {{name}}"}})
             return
     if len(messages) >= MAX_MESSAGES:
         dropped += 1

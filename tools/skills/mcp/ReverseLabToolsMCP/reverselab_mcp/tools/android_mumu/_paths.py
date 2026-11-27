@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ...config import ANDROID_EXPORTS_DIR
-from ...paths import ensure_child_path, ensure_under
+from ...paths import anchor_path, ensure_child_path, ensure_under
 from ...utils import slug
 
 
@@ -30,7 +30,7 @@ def _clip_output(text: str, limit: int = _OUTPUT_CLIP_CHARS) -> str:
 
 def _android_output_path(output_path: str, prefix: str, suffix: str) -> Path:
     if output_path.strip():
-        destination = Path(output_path).expanduser().resolve()
+        destination = anchor_path(output_path).resolve()
         ensure_under(destination, [ANDROID_EXPORTS_DIR], "android output path")
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -43,15 +43,15 @@ def _find_existing_app_output_dir(package_name: str) -> Path | None:
     normalized = package_name.strip()
     if not normalized or not ANDROID_EXPORTS_DIR.exists():
         return None
+    slugged = slug(normalized)
+    exact = ANDROID_EXPORTS_DIR / slugged
+    if exact.is_dir():
+        return exact
     for child in ANDROID_EXPORTS_DIR.iterdir():
         if not child.is_dir() or child.name == "packages":
             continue
-        if (child / "packages" / normalized).exists():
+        if (child / "packages" / normalized).exists() or (child / "packages" / slugged).exists():
             return child
-        for category in ["artifacts", "logs", "screenshots", "package-info", "frida"]:
-            category_dir = child / category
-            if category_dir.exists() and any(category_dir.glob(f"*{normalized}*")):
-                return child
     return None
 
 
@@ -71,7 +71,7 @@ def _app_output_dir(package_name: str) -> Path:
 
 def _app_output_path(package_name: str, category: str, prefix: str, suffix: str, output_path: str = "") -> Path:
     if output_path.strip():
-        destination = Path(output_path).expanduser().resolve()
+        destination = anchor_path(output_path).resolve()
         ensure_under(destination, [ANDROID_EXPORTS_DIR], "android app output path")
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

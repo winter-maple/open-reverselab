@@ -12,7 +12,7 @@ from typing import Any
 from ...audit import append_audit, audit_log_path
 from ...config import ANDROID_EXPORTS_DIR
 from ...errors import ToolError
-from ...paths import ensure_under, resolve_file
+from ...paths import anchor_path, ensure_under, resolve_file
 from ...registry import _tool
 from ...utils import slug
 from ._exec import _adb, _sh_quote, _shell, _shell_stdout, _su_cmd
@@ -43,15 +43,22 @@ def _push_via_mumu_shell(source: Path, remote_path: str, timeout: int = 300) -> 
     remote_b64 = f"{remote_path}.reverselab.b64"
     quoted_path = _sh_quote(remote_path)
     quoted_b64 = _sh_quote(remote_b64)
-    setup = _su_cmd(f"mkdir -p $(dirname {quoted_path}) && : > {quoted_b64}")
-    _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", setup], timeout=timeout, check=True)
-    chunk_size = 32768
-    for index in range(0, len(data), chunk_size):
-        chunk = data[index:index + chunk_size]
-        append = _su_cmd(f"printf %s {_sh_quote(chunk)} >> {quoted_b64}")
-        _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", append], timeout=timeout, check=True)
-    finalize = _su_cmd(f"base64 -d {quoted_b64} > {quoted_path} && rm -f {quoted_b64}")
-    _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", finalize], timeout=timeout, check=True)
+    try:
+        setup = _su_cmd(f"mkdir -p $(dirname {quoted_path}) && : > {quoted_b64}")
+        _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", setup], timeout=timeout, check=True)
+        chunk_size = 32768
+        for index in range(0, len(data), chunk_size):
+            chunk = data[index:index + chunk_size]
+            append = _su_cmd(f"printf %s {_sh_quote(chunk)} >> {quoted_b64}")
+            _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", append], timeout=timeout, check=True)
+        finalize = _su_cmd(f"base64 -d {quoted_b64} > {quoted_path} && rm -f {quoted_b64}")
+        _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", finalize], timeout=timeout, check=True)
+    except Exception:
+        try:
+            _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", _su_cmd(f"rm -f {quoted_b64}")], timeout=30, check=False)
+        except Exception:
+            pass
+        raise
 
 
 def _remote_path_exists(path: str, serial: str = "", as_root: bool = True) -> bool:
@@ -73,10 +80,33 @@ def _validate_package_name(package_name: str) -> str:
     return pkg
 
 
+def _validate_subdirs(raw_subdirs: list[str] | None) -> list[str]:
+    import re
+
+    normalized_subdirs: list[str] = []
+    for item in raw_subdirs or ["shared_prefs", "databases", "files"]:
+        raw = item.strip()
+        if not raw:
+            continue
+        if raw.startswith(("/", "\\")) or "\\" in raw:
+            raise ToolError(f"invalid subdir name: {item!r}")
+        sub = raw.strip("/")
+        if not sub:
+            continue
+        parts = sub.split("/")
+        if any(
+            p in {"", ".", ".."} or not re.fullmatch(r"[A-Za-z0-9._+-]+", p)
+            for p in parts
+        ):
+            raise ToolError(f"invalid subdir name: {item!r}")
+        normalized_subdirs.append(sub)
+    return normalized_subdirs
+
+
 def _package_private_dirs(package_name: str, serial: str = "") -> list[str]:
     pkg = _validate_package_name(package_name)
     output = _shell_stdout(
-        f"dumpsys package {_sh_quote(pkg)} | grep -E 'dataDir=|credentialProtectedDataDir=|deviceProtectedDataDir='",
+        f"dumpsys package {_sh_quote(pkg)} | grep -E 'dataDir=|credentialProtectedDataDir=|deviceProtectedDataDir=' || true",
         serial=serial,
         timeout=60,
     )
@@ -100,8 +130,8 @@ def _package_private_dirs(package_name: str, serial: str = "") -> list[str]:
 
 
 def _list_remote_tree(path: str, serial: str = "", max_depth: int = 2, max_entries: int = 200) -> list[str]:
-    depth = max(1, int(max_depth))
-    entries = max(1, int(max_entries))
+    depth = max(1, max_depth)
+    entries = max(1, max_entries)
     command = f"find {_sh_quote(path)} -maxdepth {depth} \\( -type d -o -type f \\) | head -n {entries}"
     stdout = _shell_stdout(command, serial=serial, as_root=True, timeout=60)
     return [line.strip() for line in stdout.splitlines() if line.strip()]
@@ -143,14 +173,7 @@ def _snapshot_package_subdirs(
     max_depth: int = 2,
     max_entries: int = 200,
 ) -> dict[str, Any]:
-    normalized_subdirs: list[str] = []
-    for item in subdirs or ["shared_prefs", "databases", "files"]:
-        sub = item.strip().strip("/")
-        if not sub:
-            continue
-        if ".." in sub.split("/") or any(c in sub for c in ("\x00", "\n", "\r")):
-            raise ToolError(f"invalid subdir name: {item!r}")
-        normalized_subdirs.append(sub)
+    normalized_subdirs = _validate_subdirs(subdirs)
     roots = []
     for root_dir in _package_private_dirs(package_name, serial):
         root_item: dict[str, Any] = {
@@ -250,7 +273,7 @@ def android_pull_file(remote_path: str, serial: str = "", output_path: str = "")
         raise ToolError("remote_path is required")
     target = _serial(serial)
     if output_path.strip():
-        destination = Path(output_path).expanduser().resolve()
+        destination = anchor_path(output_path).resolve()
         ensure_under(destination, [ANDROID_EXPORTS_DIR], "android pull output")
         destination.parent.mkdir(parents=True, exist_ok=True)
     else:

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from ...config import ADB_EXE
@@ -32,6 +33,7 @@ def _online_adb_serials() -> list[str]:
 # last known-good form first, then fall through the rest, and remember whichever
 # one actually produced root.
 _ROOT_SU_DIALECTS: dict[str, str] = {}
+_ROOT_SU_DIALECTS_LOCK = threading.Lock()
 
 
 _ROOT_SU_DIALECTS_ORDER = ("su_c", "su_who", "su_root_c")
@@ -40,7 +42,8 @@ _ROOT_SU_DIALECTS_ORDER = ("su_c", "su_who", "su_root_c")
 def _root_shell_candidates(command: str, serial: str = "") -> list[tuple[str, str]]:
     """Return (dialect_name, shell_command) pairs, best-known dialect first."""
     key = serial.strip() or _serial("")
-    preferred = _ROOT_SU_DIALECTS.get(key)
+    with _ROOT_SU_DIALECTS_LOCK:
+        preferred = _ROOT_SU_DIALECTS.get(key)
     order = list(_ROOT_SU_DIALECTS_ORDER)
     # 显式收窄 str | None：`preferred in order` 不会让类型检查器收窄，
     # pyrefly 会报 list.remove/insert 收到 str | None。语义与原来一致
@@ -59,7 +62,21 @@ def _root_shell_candidates(command: str, serial: str = "") -> list[tuple[str, st
 
 def _is_su_dialect_error(stderr: str) -> bool:
     text = (stderr or "").lower()
-    return "invalid uid/gid" in text or "failed to exec" in text or "not found" in text and "su" in text
+    return "invalid uid/gid" in text or "failed to exec" in text or ("not found" in text and "su" in text)
+
+
+def _is_adb_transport_error(stderr: str) -> bool:
+    text = (stderr or "").lower()
+    return any(
+        marker in text
+        for marker in (
+            "device offline",
+            "no devices/emulators found",
+            "more than one device",
+            "protocol fault",
+            "closed",
+        )
+    ) or ("device " in text and " not found" in text)
 
 
 def _adb(args: list[str], serial: str = "", timeout: int = 60, check: bool = True) -> tuple[int, str, str]:
@@ -83,9 +100,13 @@ def _shell(command: str, serial: str = "", as_root: bool = False, timeout: int =
             for dialect, candidate in _root_shell_candidates(command, serial=serial):
                 code, stdout, stderr = _adb(["shell", candidate], serial=serial, timeout=timeout, check=False)
                 if code == 0:
-                    _ROOT_SU_DIALECTS[serial.strip() or _serial("")] = dialect
+                    with _ROOT_SU_DIALECTS_LOCK:
+                        _ROOT_SU_DIALECTS[serial.strip() or _serial("")] = dialect
                     break
-                if not _is_su_dialect_error(stderr or stdout):
+                diag = stderr or stdout
+                if _is_adb_transport_error(diag):
+                    raise ToolError(f"adb command failed: returncode={code}; stderr={diag}")
+                if not _is_su_dialect_error(diag):
                     break
             else:
                 raise ToolError(f"root shell failed: {stderr or stdout}")
@@ -129,13 +150,18 @@ def _shell_stdout(command: str, serial: str = "", as_root: bool = False, timeout
 @_tool()
 def android_mumu_instance_info(serial: str = "") -> dict[str, Any]:
     """读取 MuMu 当前实例状态、候选 serial 和 adb 可达性。"""
-    info = _mumu_info()
-    candidates = _candidate_serials(serial)
-    candidate_status = [{"serial": item, "tcp_open": _tcp_open(item)} for item in candidates]
     adb_devices = android_adb_devices()
+    info = adb_devices.get("mumu_info") if isinstance(adb_devices.get("mumu_info"), dict) else _mumu_info()
+    candidates = _candidate_serials(serial, mumu_info=info)
+    candidate_status = [{"serial": item, "tcp_open": _tcp_open(item)} for item in candidates]
+    explicit = serial.strip()
+    if explicit and ":" not in explicit:
+        resolved = explicit
+    else:
+        resolved = next((row["serial"] for row in candidate_status if row["tcp_open"]), candidates[0])
     return {
         "vmindex": _mumu_vmindex(),
-        "resolved_serial": _serial(serial),
+        "resolved_serial": resolved,
         "candidate_serials": candidate_status,
         "mumu_info": info,
         "adb_devices": adb_devices,
@@ -226,13 +252,16 @@ def android_adb_devices() -> dict[str, Any]:
                 key, value = token.split(":", 1)
                 item[key] = value
         devices.append(item)
-    candidates = _candidate_serials("")
+    info = _mumu_info()
+    candidates = _candidate_serials("", mumu_info=info)
+    candidate_status = [{"serial": item, "tcp_open": _tcp_open(item)} for item in candidates]
+    resolved = next((row["serial"] for row in candidate_status if row["tcp_open"]), candidates[0])
     return {
         "returncode": code,
         "stderr": stderr,
         "devices": devices,
         "device_count": len(devices),
-        "resolved_serial": _serial(""),
-        "candidate_serials": [{"serial": item, "tcp_open": _tcp_open(item)} for item in candidates],
-        "mumu_info": _mumu_info(),
+        "resolved_serial": resolved,
+        "candidate_serials": candidate_status,
+        "mumu_info": info,
     }

@@ -164,22 +164,21 @@ def test_rendered_templates_are_self_contained():
         assert removed not in rendered
 
 
-def test_run_script_does_not_double_prepend_prelude(monkeypatch):
+def test_run_script_does_not_double_prepend_prelude(tmp_path, monkeypatch):
     captured = {}
 
     def fake_host(source: str):
         captured["source"] = source
         return {"device": {}, "target": "x", "mode": "attach", "resolved_pid": 1, "spawned_pid": None, "messages": [], "message_count": 0}
 
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", tmp_path)
     patch_android_everywhere(monkeypatch, "_host_frida_json", fake_host)
     patch_android_everywhere(monkeypatch, "_serial", lambda serial="": "127.0.0.1:5555")
     patch_android_everywhere(monkeypatch, "append_audit", lambda payload: {"operation_id": "test"})
-    # 从模块自身常量派生，不要硬编码机器绝对路径（会带出用户名并被
-    # public_release_check 判为泄露，且换机器即失效）。
     patch_android_everywhere(
         monkeypatch,
         "_android_output_path",
-        lambda *a, **k: android_mumu.ANDROID_EXPORTS_DIR / "_test.json",
+        lambda *a, **k: tmp_path / "_test.json",
     )
 
     rendered = android_mumu.android_frida_render_template("native_dlopen")["script_source"]

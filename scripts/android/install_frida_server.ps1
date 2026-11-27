@@ -1,4 +1,4 @@
-param(
+﻿param(
     # 留空则按 ANDROID_HOME → ANDROID_SDK_ROOT → PATH 顺序自动解析。
     # 不要硬编码机器特定的 SDK 路径：换台机器就失效，而且会把本机目录布局
     # 写进公开仓库（门禁的路径规则只认 \Users\，拦不住这种默认值）。
@@ -12,6 +12,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Version -notmatch '^[0-9]+(?:\.[0-9]+)*$') {
+    throw "invalid frida version: $Version"
+}
+if ($Arch -notmatch '^[a-z0-9][a-z0-9_-]*$') {
+    throw "invalid frida arch: $Arch"
+}
+if ($RemotePath -notmatch '^/[A-Za-z0-9._/@+-]+$' -or $RemotePath.Contains('..')) {
+    throw "invalid frida remote path: $RemotePath"
+}
 
 function Resolve-AdbPath {
     param([string]$Explicit)
@@ -93,24 +103,46 @@ $cacheDir = [System.IO.Path]::GetFullPath($cacheDir)
 New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 
 $archiveName = "frida-server-$Version-$Arch.xz"
-$archivePath = Join-Path $cacheDir $archiveName
+$archivePath = [System.IO.Path]::GetFullPath((Join-Path $cacheDir $archiveName))
 $binaryName = "frida-server-$Version-$Arch"
-$binaryPath = Join-Path $cacheDir $binaryName
+$binaryPath = [System.IO.Path]::GetFullPath((Join-Path $cacheDir $binaryName))
+if (-not $archivePath.StartsWith($cacheDir + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -or
+    -not $binaryPath.StartsWith($cacheDir + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "frida cache path escaped cache directory: $cacheDir"
+}
 $url = "https://github.com/frida/frida/releases/download/$Version/$archiveName"
 
 if (-not (Test-Path -LiteralPath $archivePath)) {
-    Invoke-WebRequest -Uri $url -OutFile $archivePath
+    $tmpArchive = "$archivePath.tmp.$PID"
+    try {
+        Invoke-WebRequest -Uri $url -OutFile $tmpArchive -TimeoutSec 120
+        Move-Item -LiteralPath $tmpArchive -Destination $archivePath -Force
+    } finally {
+        if (Test-Path -LiteralPath $tmpArchive) {
+            Remove-Item -LiteralPath $tmpArchive -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 if (-not (Test-Path -LiteralPath $binaryPath)) {
     @"
-import lzma
+import lzma, sys, uuid
 from pathlib import Path
 
-archive = Path(r"$archivePath")
-target = Path(r"$binaryPath")
-target.write_bytes(lzma.decompress(archive.read_bytes()))
-"@ | & $decompressPython -
+archive = Path(sys.argv[1])
+target = Path(sys.argv[2])
+payload = lzma.decompress(archive.read_bytes())
+if len(payload) < 1024 * 1024:
+    raise SystemExit(f"frida-server payload looks truncated: {len(payload)} bytes")
+if payload[:4] != b"\x7fELF":
+    raise SystemExit("frida-server payload is not an ELF binary")
+tmp = target.with_name(f"{target.name}.tmp.{uuid.uuid4().hex[:8]}")
+tmp.write_bytes(payload)
+tmp.replace(target)
+"@ | & $decompressPython - $archivePath $binaryPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "failed to decompress/verify frida-server archive: $archivePath"
+    }
 }
 
 # frida-server versions are pinned per target; the client (frida python/tools)

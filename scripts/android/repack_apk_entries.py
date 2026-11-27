@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
+import uuid
 from pathlib import Path
 import zipfile
 
@@ -12,35 +14,43 @@ def copy_with_replacements(
     replacements: dict[str, Path],
 ) -> None:
     dst_apk.parent.mkdir(parents=True, exist_ok=True)
+    tmp_apk = dst_apk.parent / f".{dst_apk.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    try:
+        with zipfile.ZipFile(src_apk, "r") as src, zipfile.ZipFile(
+            tmp_apk, "w"
+        ) as dst:
+            written: set[str] = set()
+            existing_names: set[str] = set()
 
-    with zipfile.ZipFile(src_apk, "r") as src, zipfile.ZipFile(
-        dst_apk, "w"
-    ) as dst:
-        written: set[str] = set()
+            for info in src.infolist():
+                name = info.filename
+                existing_names.add(name)
+                payload = replacements.get(name)
+                if payload is None:
+                    data = src.read(info)
+                else:
+                    data = payload.read_bytes()
+                    written.add(name)
 
-        for info in src.infolist():
-            name = info.filename
-            payload = replacements.get(name)
-            if payload is None:
-                data = src.read(name)
-            else:
-                data = payload.read_bytes()
-                written.add(name)
+                new_info = zipfile.ZipInfo(name)
+                new_info.date_time = info.date_time
+                new_info.compress_type = info.compress_type
+                new_info.comment = info.comment
+                new_info.create_system = info.create_system
+                new_info.external_attr = info.external_attr
+                dst.writestr(new_info, data)
 
-            new_info = zipfile.ZipInfo(name)
-            new_info.date_time = info.date_time
-            new_info.compress_type = info.compress_type
-            new_info.comment = info.comment
-            new_info.create_system = info.create_system
-            new_info.external_attr = info.external_attr
-            dst.writestr(new_info, data)
+            for name, payload in replacements.items():
+                if name in written or name in existing_names:
+                    continue
+                new_info = zipfile.ZipInfo(name)
+                new_info.compress_type = zipfile.ZIP_DEFLATED
+                dst.writestr(new_info, payload.read_bytes())
 
-        for name, payload in replacements.items():
-            if name in written or name in src.namelist():
-                continue
-            new_info = zipfile.ZipInfo(name)
-            new_info.compress_type = zipfile.ZIP_DEFLATED
-            dst.writestr(new_info, payload.read_bytes())
+        os.replace(tmp_apk, dst_apk)
+    except BaseException:
+        tmp_apk.unlink(missing_ok=True)
+        raise
 
 
 def parse_mapping(values: list[str]) -> dict[str, Path]:

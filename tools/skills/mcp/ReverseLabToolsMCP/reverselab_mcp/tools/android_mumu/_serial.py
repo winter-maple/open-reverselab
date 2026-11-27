@@ -24,11 +24,11 @@ def _mumu_info() -> dict[str, Any]:
     return {}
 
 
-def _candidate_serials(serial: str = "") -> list[str]:
+def _candidate_serials(serial: str = "", mumu_info: dict[str, Any] | None = None) -> list[str]:
     candidates: list[str] = []
     if serial.strip():
         candidates.append(serial.strip())
-    info = _mumu_info()
+    info = _mumu_info() if mumu_info is None else mumu_info
     adb_port = info.get("adb_port")
     if isinstance(adb_port, int) and adb_port > 0:
         candidates.append(f"127.0.0.1:{adb_port}")
@@ -61,7 +61,7 @@ def _tcp_open(serial: str, timeout_seconds: float = 0.5) -> bool:
         sock.close()
 
 
-def _serial(serial: str = "") -> str:
+def _serial(serial: str = "", candidates: list[str] | None = None) -> str:
     explicit = serial.strip()
     # 非 TCP 端点（emulator-5554、真机 serial）在 _tcp_open 下恒为 False，
     # 旧逻辑会在任何 TCP 候选端口可达时把它静默替换掉——AVD 场景被换成
@@ -69,10 +69,11 @@ def _serial(serial: str = "") -> str:
     # 而实际服务端在跑。显式传入即优先，与 boards/android/AI-USAGE.md 的说明一致。
     if explicit and ":" not in explicit:
         return explicit
-    for candidate in _candidate_serials(serial):
+    cands = candidates if candidates is not None else _candidate_serials(serial)
+    for candidate in cands:
         if _tcp_open(candidate):
             return candidate
-    return _candidate_serials(serial)[0]
+    return cands[0]
 
 
 def _is_default_mumu_serial(serial: str) -> bool:

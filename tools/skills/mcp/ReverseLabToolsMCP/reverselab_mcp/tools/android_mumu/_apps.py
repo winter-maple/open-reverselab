@@ -12,7 +12,7 @@ from typing import Any
 from ...audit import append_audit, audit_log_path
 from ...config import ANDROID_EXPORTS_DIR
 from ...errors import ToolError
-from ...paths import ensure_under, resolve_file
+from ...paths import anchor_path, ensure_under, resolve_file
 from ...registry import _tool
 from ...schemas import AndroidDeviceInfoResult, AndroidListPackagesResult
 from ...utils import contains, slug
@@ -20,7 +20,7 @@ from ._exec import _adb, _sh_quote, _shell
 from ._mumu_cli import _mumu_cli, _mumu_vmindex
 from ._paths import _android_output_path, _package_output_dir
 from ._serial import _is_default_mumu_serial, _serial
-from ._transfer import _pull_via_mumu_shell
+from ._transfer import _pull_via_mumu_shell, _validate_package_name
 
 
 def _focused_logcat_lines(log_path: Path, package_name: str, limit: int = 200) -> dict[str, Any]:
@@ -70,8 +70,18 @@ def android_device_info(serial: str = "") -> AndroidDeviceInfoResult:
         "ro.build.fingerprint": "",
         "ro.build.hv.platform": "",
     }
-    for key in list(props):
-        props[key] = _shell(f"getprop {key}", serial=target, timeout=20)["stdout"].strip()
+    bulk_stdout = _shell("getprop", serial=target, timeout=20).get("stdout", "")
+    parsed_bulk = False
+    for line in bulk_stdout.splitlines():
+        line = line.strip()
+        if line.startswith("[") and "]: [" in line and line.endswith("]"):
+            parsed_bulk = True
+            k, v = line[1:-1].split("]: [", 1)
+            if k in props:
+                props[k] = v.strip()
+    if not parsed_bulk:
+        for key in list(props):
+            props[key] = _shell(f"getprop {key}", serial=target, timeout=20)["stdout"].strip()
     shell_id = _shell("id", serial=target, timeout=20)
     root_id = _shell("id", serial=target, as_root=True, timeout=20)
     return {
@@ -157,32 +167,31 @@ def android_uninstall_package(package_name: str, serial: str = "", keep_data: bo
 从**设备上**移除该包。keep_data=False（默认）连同应用数据一起删除，设备上无法恢复；
 keep_data=True 保留 /data/data/<pkg> 下的数据。包不存在时 adb 报错并原样返回。
 只影响指定的 serial，不触碰其他设备。"""
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    pkg = _validate_package_name(package_name)
     target = _serial(serial)
     try:
         args = ["uninstall"]
         if keep_data:
             args.append("-k")
-        args.append(package_name.strip())
+        args.append(pkg)
         code, stdout, stderr = _adb(args, serial=target, timeout=120, check=True)
     except Exception:
         if not _is_default_mumu_serial(serial):
             raise
-        code, stdout, stderr = _mumu_cli(["control", "--vmindex", _mumu_vmindex(), "app", "uninstall", "--package", package_name.strip()], timeout=120, check=True)
+        code, stdout, stderr = _mumu_cli(["control", "--vmindex", _mumu_vmindex(), "app", "uninstall", "--package", pkg], timeout=120, check=True)
     audit_record = append_audit(
         {
             "action": "android_uninstall_package",
             "status": "ok",
             "serial": target,
-            "package_name": package_name.strip(),
+            "package_name": pkg,
             "keep_data": keep_data,
         }
     )
     return {
         "operation_id": audit_record["operation_id"],
         "serial": target,
-        "package_name": package_name.strip(),
+        "package_name": pkg,
         "keep_data": keep_data,
         "returncode": code,
         "stdout": stdout,
@@ -329,7 +338,7 @@ def android_clear_logcat(serial: str = "") -> dict[str, Any]:
 def android_current_activity(serial: str = "") -> dict[str, Any]:
     """读取当前前台 Activity。"""
     target = _serial(serial)
-    output = _shell("dumpsys activity top | grep -E 'ACTIVITY|ResumedActivity|mResumedActivity|topResumedActivity'", serial=target, timeout=60)
+    output = _shell("dumpsys activity top | grep -E 'ACTIVITY|ResumedActivity|mResumedActivity|topResumedActivity' || true", serial=target, timeout=60)
     lines = [line.strip() for line in output["stdout"].splitlines() if line.strip()]
     package_name = ""
     activity_name = ""
@@ -422,17 +431,24 @@ def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[
     remote_path = "/sdcard/Download/reverselab-screenshot.png"
     _shell(f"screencap -p {_sh_quote(remote_path)}", serial=target, timeout=60)
     if output_path.strip():
-        destination = Path(output_path).expanduser().resolve()
+        destination = anchor_path(output_path).resolve()
         ensure_under(destination, [ANDROID_EXPORTS_DIR], "android screenshot output")
+        destination.parent.mkdir(parents=True, exist_ok=True)
     else:
         destination = _android_output_path("", "mumu-screenshot", ".png")
     try:
-        code, stdout, stderr = _adb(["pull", remote_path, str(destination)], serial=target, timeout=120, check=True)
-    except Exception:
-        if not _is_default_mumu_serial(serial):
-            raise
-        _pull_via_mumu_shell(remote_path, destination, timeout=180)
-        code, stdout, stderr = 0, "", ""
+        try:
+            code, stdout, stderr = _adb(["pull", remote_path, str(destination)], serial=target, timeout=120, check=True)
+        except Exception:
+            if not _is_default_mumu_serial(serial):
+                raise
+            _pull_via_mumu_shell(remote_path, destination, timeout=180)
+            code, stdout, stderr = 0, "", ""
+    finally:
+        try:
+            _shell(f"rm -f {_sh_quote(remote_path)}", serial=target, timeout=20)
+        except Exception:
+            pass
     return {
         "serial": target,
         "remote_path": remote_path,

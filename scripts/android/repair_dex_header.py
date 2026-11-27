@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import uuid
 import zlib
 from pathlib import Path
 
@@ -17,7 +19,13 @@ def repair_dex_header(path: Path) -> dict[str, str]:
     checksum = zlib.adler32(data[12:]) & 0xFFFFFFFF
     data[8:12] = checksum.to_bytes(4, "little")
 
-    path.write_bytes(data)
+    tmp = path.parent / f".{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return {
         "path": str(path),
         "sha1": signature.hex(),
