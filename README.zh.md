@@ -109,6 +109,14 @@ kb/                                204 篇文章，5 大板块
 
 **macOS / Linux** —— 在仓库根目录运行 `./START_HERE.sh`。它做同样的首次检查，并使用 `tools/bin/` 下的 POSIX shell wrapper；Windows 专属的 GUI / PE 工具会被跳过或明确标注。
 
+**1 分钟零重依赖端到端体验** —— 无需先装 IDA / Ghidra / MuMu，即可在隔离临时沙箱内跑通 5 条真实分析主链（KB 信号路由、.NET PE 副本 patch + 规避检测、Electron ASAR 证据切片、静态摘要 → IOC → YARA/Sigma、Frida HMAC-SHA256 自动求解）：
+
+```bash
+python scripts/misc/demo_walkthrough.py
+# 可选：保留生成的合成样本、patch 副本、YARA/Sigma 规则与复现脚本以便查看
+python scripts/misc/demo_walkthrough.py --keep-dir work/demo-walkthrough
+```
+
 <details>
 <summary><b>按板块安装（首次检查通过后）</b></summary>
 

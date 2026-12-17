@@ -109,6 +109,14 @@ Pick the path that matches your role, not your platform — the platform differe
 
 **macOS / Linux** — run `./START_HERE.sh` from the repo root. It does the same first-run checks using POSIX shell wrappers under `tools/bin/`. Windows-only GUI/PE tools are skipped or reported as such.
 
+**1-minute zero-dependency walkthrough** — try 5 real analysis chains (KB routing, .NET PE copy-on-write patch + evasion scan, Electron ASAR + evidence slicing, static summary → IOC → YARA/Sigma, and Frida HMAC-SHA256 solver) in an isolated temp sandbox before installing IDA/Ghidra/MuMu:
+
+```bash
+python scripts/misc/demo_walkthrough.py
+# Optional: persist generated synthetic samples, patched binary, YARA/Sigma rules & replay script
+python scripts/misc/demo_walkthrough.py --keep-dir work/demo-walkthrough
+```
+
 <details>
 <summary><b>Per-board install (after first-run passes)</b></summary>
 

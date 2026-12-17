@@ -239,6 +239,7 @@ def build_payload(checks: list[Check], report_path: Path = DEFAULT_REPORT) -> di
         "next_steps": [
             f"Codex APP: open this folder directly: {ROOT}",
             f"Claude Code: run `cd {ROOT}` before starting the session.",
+            "Try the 1-minute zero-dependency synthetic walkthrough: `python scripts/misc/demo_walkthrough.py`.",
             _tool_install_hint(),
         ],
     }

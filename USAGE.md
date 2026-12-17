@@ -45,6 +45,9 @@ Agent 会自己走完整链路：识别板块 → 查知识库 → 调 MCP 工�
 ### 用法 B：命令行直调（不用 Agent）
 
 ```bash
+# 1 分钟零重依赖全链路体验（隔离临时沙箱，自动生成合法合成样本并跑通 5 条主链）
+python scripts/misc/demo_walkthrough.py
+
 # 知识库检索（按信号找技术文档）
 python scripts/ctf-website/kb_router.py --board pe-reverse "脱壳 upx"
 python scripts/ctf-website/kb_router.py --all "protobuf"
