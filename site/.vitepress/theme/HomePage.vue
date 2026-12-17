@@ -237,9 +237,21 @@ cd open-reverselab
 bash ./scripts/misc/bootstrap.sh
 python3 ./scripts/misc/lab_healthcheck.py`
 
-const agentCommands = `python ./scripts/misc/setup_unattended_ctf_runner.py --overwrite
-# Claude Code / Codex:
-/loop /ctf-24h <target_url> [case_name]`
+const agentCommands = computed(() =>
+  isEn.value
+    ? `# 1. Zero-dependency walkthrough (runs 5 synthetic analysis chains in an isolated sandbox)
+python scripts/misc/demo_walkthrough.py
+# 2. Point project-local Codex instructions at CODEX.md (safe, keeps existing approval policy)
+python scripts/misc/configure_codex_model_instructions.py
+# 3. Verify the reverse_lab_tools MCP server end-to-end
+uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py`
+    : `# 1. 零依赖体验（在隔离沙箱中跑通 5 条实战分析链路）
+python scripts/misc/demo_walkthrough.py
+# 2. 绑定项目级 Codex 指令到 CODEX.md（安全接入，不修改审批与沙箱策略）
+python scripts/misc/configure_codex_model_instructions.py
+# 3. 端到端验证 reverse_lab_tools MCP 服务
+uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py`
+)
 </script>
 
 <template>

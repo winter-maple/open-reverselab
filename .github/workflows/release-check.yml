@@ -37,8 +37,13 @@ jobs:
       - name: Git hook installer sanity
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          # 0=已安装, 1=未安装均为合法返回码，显式关闭原生退出码自动终止并用 $rc 校验。
+          $PSNativeCommandUseErrorActionPreference = $false
           python scripts/misc/install_git_hooks.py --check
-          if ($LASTEXITCODE -notin 0, 1) { exit $LASTEXITCODE }
+          $rc = $LASTEXITCODE
+          if ($rc -notin 0, 1) { exit $rc }
+          exit 0
       - name: Core health check
         run: python scripts/misc/lab_healthcheck.py
       - name: Bootstrap core wrappers
@@ -74,6 +79,8 @@ jobs:
       - name: Sync ReverseLabToolsMCP and ExaPoolMCP
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           uv sync --project tools/skills/mcp/ReverseLabToolsMCP
           uv sync --project tools/skills/mcp/ExaPoolMCP
       # 必须在项目自己的 uv 环境里跑：pyrefly 从"运行它的解释器"解析第三方包，
@@ -85,6 +92,8 @@ jobs:
       - name: PowerShell syntax check
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $errors = @()
           @(
             Get-ChildItem scripts -Recurse -Filter *.ps1
@@ -102,6 +111,8 @@ jobs:
       - name: MCP live metadata, contract tests & CLI smoke
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           uv run --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
           uv run --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py --help
           uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog

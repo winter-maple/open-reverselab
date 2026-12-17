@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 NODE_BIN = shutil.which("node")
@@ -54,15 +56,121 @@ def test_all_site_scripts_pass_node_syntax_check() -> None:
 
 
 @pytest.mark.skipif(NODE_BIN is None, reason="node executable not available")
-def test_gen_en_kb_stubs_is_idempotent() -> None:
-    proc = subprocess.run(
-        [NODE_BIN, str(ROOT / "site" / "scripts" / "gen-en-kb-stubs.mjs")],
-        cwd=str(ROOT / "site"),
+def test_gen_en_kb_stubs_is_idempotent(tmp_path: Path) -> None:
+    """Sandbox gen-en-kb-stubs against synthetic tmp_path fixtures without touching site/kb."""
+    site_dir = tmp_path / "site"
+    kb_dir = site_dir / "kb" / "ctf-website"
+    tech_dir = kb_dir / "techniques"
+    tech_dir.mkdir(parents=True)
+
+    (kb_dir / "README.md").write_text(
+        "---\ntitle: CTF 总览\n---\n\n# CTF\n",
+        encoding="utf-8",
+    )
+    (tech_dir / "sample-sqli.md").write_text(
+        (
+            "---\n"
+            'id: "ctf-website/sample-sqli"\n'
+            'title: "SQL 注入示例"\n'
+            'title_en: "SQL Injection Sample"\n'
+            "summary_en: >\n"
+            "  Minimal synthetic article used to verify\n"
+            "  English stub generation idempotency.\n"
+            "---\n\n"
+            "# SQL 注入示例\n"
+        ),
+        encoding="utf-8",
+    )
+    orphan = site_dir / "en" / "kb" / "obsolete" / "stale.md"
+    orphan.parent.mkdir(parents=True)
+    orphan.write_text("<!-- @include: @/kb/obsolete/stale.md -->\n", encoding="utf-8")
+
+    script = str(ROOT / "site" / "scripts" / "gen-en-kb-stubs.mjs")
+
+    first = subprocess.run(
+        [NODE_BIN, script, "--site-dir", str(site_dir)],
+        cwd=str(tmp_path),
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
         timeout=30,
     )
-    assert proc.returncode == 0, proc.stderr or proc.stdout
-    assert "0 written, 0 removed" in proc.stdout
+    assert first.returncode == 0, first.stderr or first.stdout
+    assert "2 written, 1 removed" in first.stdout
+    assert not orphan.exists()
+    assert not orphan.parent.exists()
+
+    generated = (site_dir / "en" / "kb" / "ctf-website" / "techniques" / "sample-sqli.md").read_text(
+        encoding="utf-8"
+    )
+    assert 'title: "SQL Injection Sample"' in generated
+    assert 'description: "Minimal synthetic article used to verify English stub generation idempotency."' in generated
+    assert "<!-- @include: @/kb/ctf-website/techniques/sample-sqli.md -->" in generated
+
+    second = subprocess.run(
+        [NODE_BIN, script, "--site-dir", str(site_dir)],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert second.returncode == 0, second.stderr or second.stdout
+    assert "0 written, 0 removed" in second.stdout
+
+    env = dict(os.environ)
+    env["REVERSELAB_SITE_DIR"] = str(site_dir)
+    third = subprocess.run(
+        [NODE_BIN, script],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert third.returncode == 0, third.stderr or third.stdout
+    assert "0 written, 0 removed" in third.stdout
+
+
+def test_release_check_workflow_multiline_pwsh_steps_fail_fast() -> None:
+    """Every multi-line pwsh step in release-check.yml must guard native exit codes."""
+    workflow_path = ROOT / ".github" / "workflows" / "release-check.yml"
+    data = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    steps = data["jobs"]["windows-smoke"]["steps"]
+
+    checked_strict_steps = 0
+    for step in steps:
+        if step.get("shell") != "pwsh":
+            continue
+        run_block = str(step.get("run", ""))
+        lines = [ln.strip() for ln in run_block.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        if len(lines) <= 1:
+            continue
+        assert "$ErrorActionPreference = 'Stop'" in run_block, (
+            f"pwsh step {step.get('name')!r} missing $ErrorActionPreference = 'Stop'"
+        )
+        if "$LASTEXITCODE" in run_block:
+            # Explicit exit-code inspection (e.g. 0/1 allowed for hook --check)
+            assert "$PSNativeCommandUseErrorActionPreference = $false" in run_block
+        else:
+            assert "$PSNativeCommandUseErrorActionPreference = $true" in run_block, (
+                f"multi-line pwsh step {step.get('name')!r} must set "
+                "$PSNativeCommandUseErrorActionPreference = $true"
+            )
+            checked_strict_steps += 1
+
+    assert checked_strict_steps >= 3
+
+
+def test_homepage_agent_commands_do_not_expose_unattended_dangerous_runner() -> None:
+    """Homepage one-click copy snippet must use safe everyday commands, not danger-full-access setup."""
+    homepage = (ROOT / "site" / ".vitepress" / "theme" / "HomePage.vue").read_text(encoding="utf-8")
+    assert "setup_unattended_ctf_runner.py" not in homepage
+    assert "danger-full-access" not in homepage
+    assert "python scripts/misc/demo_walkthrough.py" in homepage
+    assert "python scripts/misc/configure_codex_model_instructions.py" in homepage
+    assert "python scripts/misc/mcp_smoke_check.py" in homepage

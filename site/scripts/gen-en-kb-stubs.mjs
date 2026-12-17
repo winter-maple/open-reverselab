@@ -10,11 +10,40 @@
 //
 // Run AFTER scripts/ensure-kb.mjs (site/kb must exist). Files in site/en/kb
 // that no longer exist under site/kb are removed, keeping the copy in sync.
+// Optional override for isolated testing: `--site-dir <dir>` or `REVERSELAB_SITE_DIR`.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
-const siteRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const defaultSiteRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+
+function resolveSiteRoot(argv, env) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--site-dir') {
+      const value = argv[i + 1]
+      if (!value || value.startsWith('--')) {
+        console.error('error: --site-dir requires a directory path')
+        process.exit(2)
+      }
+      return path.resolve(value)
+    }
+    if (arg.startsWith('--site-dir=')) {
+      const value = arg.slice('--site-dir='.length)
+      if (!value) {
+        console.error('error: --site-dir requires a directory path')
+        process.exit(2)
+      }
+      return path.resolve(value)
+    }
+  }
+  if (env.REVERSELAB_SITE_DIR && env.REVERSELAB_SITE_DIR.trim()) {
+    return path.resolve(env.REVERSELAB_SITE_DIR.trim())
+  }
+  return defaultSiteRoot
+}
+
+const siteRoot = resolveSiteRoot(process.argv.slice(2), process.env)
 const kbDir = path.join(siteRoot, 'kb')
 const enKbDir = path.join(siteRoot, 'en', 'kb')
 
@@ -62,7 +91,7 @@ function extractEnFrontmatter(mdText) {
 }
 
 if (!existsSync(kbDir)) {
-  console.error('site/kb not found — run scripts/ensure-kb.mjs first')
+  console.error(`site/kb not found (${kbDir}) — run scripts/ensure-kb.mjs first`)
   process.exit(1)
 }
 

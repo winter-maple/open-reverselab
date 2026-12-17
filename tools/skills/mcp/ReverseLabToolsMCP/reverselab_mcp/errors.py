@@ -3,7 +3,40 @@ from __future__ import annotations
 from typing import Any
 
 from .config import linked_worktree_notice
-from .error_projection import project as _project_error
+from .error_projection import (
+    classify as _classify_error,
+    project as _project_error,
+    remediation_for as _remediation_for,
+)
+
+# `reverselab.envelope.v1` error.kind -> `error_projection.CATEGORIES` 规范映射。
+_ENVELOPE_KIND_TO_CATEGORY: dict[str, str] = {
+    "missing_engine": "missing_dependency",
+    "missing_dependency": "missing_dependency",
+    "invalid_argument": "invalid_input",
+    "invalid_input": "invalid_input",
+    "not_found": "invalid_input",
+    "out_of_bounds": "out_of_bounds",
+    "unsupported": "unsupported_target",
+    "unsupported_format": "unsupported_target",
+    "unsupported_target": "unsupported_target",
+    "timeout": "execution_failure",
+    "partial": "execution_failure",
+    "execution_failed": "execution_failure",
+    "execution_failure": "execution_failure",
+    "tool_failed": "execution_failure",
+    "unavailable": "unavailable",
+    "conflict": "conflict",
+    "internal": "internal_error",
+    "internal_error": "internal_error",
+}
+
+
+def envelope_kind_for_error(exc: BaseException, default: str = "invalid_argument") -> str:
+    """将越界异常对齐为 envelope `out_of_bounds`，其余保持调用方默认 kind。"""
+    if _classify_error(exc) == "out_of_bounds":
+        return "out_of_bounds"
+    return default
 
 
 class ToolError(RuntimeError):
@@ -62,9 +95,19 @@ def enrich_error_dict(payload: dict[str, Any]) -> dict[str, Any]:
         exc = ToolError(err_text)
         message = describe_error(exc)
         enriched = dict(payload)
-        enriched["error_detail"] = _project_error(exc, message)
-        if raw_error.get("remedy") and isinstance(enriched["error_detail"], dict):
-            enriched["error_detail"].setdefault("remediation", str(raw_error["remedy"]))
+        detail = _project_error(exc, message)
+        kind = str(raw_error.get("kind") or "").strip().lower()
+        mapped_category = _ENVELOPE_KIND_TO_CATEGORY.get(kind)
+        if mapped_category is not None and detail.get("category") != "out_of_bounds":
+            detail["category"] = mapped_category
+            detail["remediation"] = _remediation_for(mapped_category, message)
+        remedy = raw_error.get("remedy")
+        if isinstance(remedy, str):
+            if remedy.strip():
+                detail["remediation"] = remedy.strip()
+        elif remedy:
+            detail["remediation"] = str(remedy)
+        enriched["error_detail"] = detail
         return enriched
     exc = ToolError(str(raw_error))
     message = describe_error(exc)

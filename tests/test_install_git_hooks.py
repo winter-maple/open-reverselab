@@ -9,6 +9,7 @@ pre-commit hook 是隐私门禁的第一道自动闸：`.gitignore` 只能挡已
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -53,20 +54,40 @@ def test_check_reports_status_without_crashing():
     assert code in (0, 1)
 
 
-def test_install_is_idempotent():
-    """重复安装不报错（第二次会识别到自己写的 hook）。"""
+def test_install_is_idempotent(tmp_path, monkeypatch):
+    """重复安装不报错（第二次会识别到自己写的 hook），且绝不改动真实 .git/hooks。"""
+    fake_hooks = tmp_path / "hooks"
+    fake_hooks.mkdir()
+    monkeypatch.setattr(hooks_installer, "hooks_dir", lambda: fake_hooks)
+
     first = hooks_installer.install()
     second = hooks_installer.install()
     assert first == 0
     assert second == 0
+    assert hooks_installer.check() == 0
 
 
-def test_installed_hook_is_executable_or_parseable():
-    """装好的 hook 要么可执行（POSIX），要么内容含标记（Windows）。"""
-    hook = hooks_installer.hooks_dir() / "pre-commit"
-    assert hook.exists(), "hook 未安装"
-    text = hook.read_text(encoding="utf-8", errors="replace")
-    assert hooks_installer.HOOK_MARKER in text
+def test_installed_hook_is_executable_or_parseable(tmp_path, monkeypatch):
+    """装好的 hook 要么可执行（POSIX），要么内容含标记（Windows），且使用 Unix LF 换行。"""
+    fake_hooks = tmp_path / "hooks"
+    fake_hooks.mkdir()
+    monkeypatch.setattr(hooks_installer, "hooks_dir", lambda: fake_hooks)
+
+    assert hooks_installer.install() == 0
+    for name, marker in (
+        ("pre-commit", hooks_installer.HOOK_MARKER),
+        ("pre-push", hooks_installer.PREPUSH_MARKER),
+    ):
+        hook = fake_hooks / name
+        assert hook.exists(), f"{name} hook 未安装"
+        raw = hook.read_bytes()
+        assert b"#!/bin/sh\n" in raw, f"{name} 必须以 Unix LF shebang 开头"
+        assert b"\r" not in raw, f"{name} 不得包含 CR (\\r) 字符"
+        text = hook.read_text(encoding="utf-8", errors="replace")
+        assert marker in text
+        if os.name != "nt":
+            assert hook.stat().st_mode & 0o111 != 0
+    assert hooks_installer.check() == 0
 
 
 def test_refuses_to_overwrite_foreign_hook(tmp_path, monkeypatch):

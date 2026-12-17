@@ -38,6 +38,7 @@ MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp.effects import EFFECTS  # noqa: E402
+from reverselab_mcp.error_projection import CATEGORIES as ERROR_CATEGORIES  # noqa: E402
 
 SERVER_TIMEOUT = 180
 
@@ -58,6 +59,11 @@ PROBE_CASES: tuple[tuple[str, dict[str, Any]], ...] = (
     ("workspace_read_text", {"path": "/__probe_outside_root__/x.txt"}),
     ("workspace_read_text", {"path": "notes/__reverselab_probe_missing__.md"}),
     ("list_samples", {"subdir": "__reverselab_probe_missing__"}),
+    # reverselab.envelope.v1 只读格式适配器探针（缺文件在进入外部引擎前即返回）
+    ("dotnet_metadata", {"path": "__reverselab_probe_missing__.exe"}),
+    ("dotnet_list_types", {"path": "__reverselab_probe_missing__.exe"}),
+    ("pcap_summary", {"path": "__reverselab_probe_missing__.pcap"}),
+    ("wasm_info", {"path": "__reverselab_probe_missing__.wasm"}),
 )
 
 
@@ -274,6 +280,12 @@ def check_error_detail_survives_schema(responses: dict[int, Any]) -> tuple[list[
         detail = projected.get("error_detail")
         if not isinstance(detail, dict) or "category" not in detail or "remediation" not in detail:
             failures.append(f"{name}: error_detail 结构不完整: {detail}")
+            continue
+        if detail["category"] not in ERROR_CATEGORIES or detail["category"] == "internal_error":
+            failures.append(f"{name}: error_detail.category 异常: {detail['category']!r}")
+            continue
+        if not str(detail.get("remediation") or "").strip():
+            failures.append(f"{name}: error_detail.remediation 为空")
             continue
 
         if "error_detail" not in structured:

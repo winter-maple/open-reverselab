@@ -10,7 +10,7 @@ import shutil
 from typing import Any
 
 from ..contracts.envelope import Coverage, component_failure, fail, ok
-from ..errors import ToolError
+from ..errors import ToolError, envelope_kind_for_error
 from ..paths import resolve_file
 from ..registry import _tool
 from ..runner import run_component
@@ -33,7 +33,7 @@ def wasm_info(path: str, wat_bytes: int = 8192) -> dict[str, Any]:
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
-        return fail("wasm_info", kind="invalid_argument", message=str(exc))
+        return fail("wasm_info", kind=envelope_kind_for_error(exc), message=str(exc))
 
     objdump = _find("WASM_OBJDUMP", ["wasm-objdump", "wasm-objdump.exe"])
     wat = _find("WASM2WAT", ["wasm2wat", "wasm2wat.exe"])

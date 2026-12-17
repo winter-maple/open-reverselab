@@ -22,6 +22,9 @@ from reverselab_core.http_safety import (
     SafeRedirectHandler as _SafeRedirectHandler,
     validate_http_url as _validate_http_url,
 )
+from reverselab_core.shell_safety import (
+    windows_cmd_unsafe_reason as _windows_cmd_unsafe_reason,
+)
 
 from ..config import ALLOWED_ROOTS, REVERSE_ROOT, SCRIPTS_DIR
 from ..errors import ToolError
@@ -540,8 +543,15 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
     except ValueError as e:
         return {"tool": tool, "args": args, "error": f"cannot parse args: {e}"}
 
+    cmd = base_cmd + arg_list
+    env = os.environ.copy()
+    env["PATH"] = str(BIN_DIR) + os.pathsep + str(CTF_TOOLS_DIR / "bin") + os.pathsep + env.get("PATH", "")
+
     if meta.get("via_cmd"):
-        rejection = _reject_cmd_metachars(arg_list)
+        check_targets = arg_list
+        if len(base_cmd) >= 3 and base_cmd[1].strip().lower() in {"/c", "/k"}:
+            check_targets = [*base_cmd[2:], *arg_list]
+        rejection = _reject_cmd_metachars(check_targets)
         if rejection:
             return {
                 "tool": tool,
@@ -549,10 +559,16 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
                 "error": f"refusing to run through cmd.exe: {rejection}. "
                 f"Install the tool source under {CTF_TOOLS_DIR} or run it directly.",
             }
-
-    cmd = base_cmd + arg_list
-    env = os.environ.copy()
-    env["PATH"] = str(BIN_DIR) + os.pathsep + str(CTF_TOOLS_DIR / "bin") + os.pathsep + env.get("PATH", "")
+    else:
+        unsafe = _windows_cmd_unsafe_reason(cmd, search_path=env["PATH"])
+        if unsafe is not None:
+            _kind, rejection = unsafe
+            return {
+                "tool": tool,
+                "args": args,
+                "error": f"refusing to run through cmd.exe: {rejection}. "
+                f"Install the tool source under {CTF_TOOLS_DIR} or run it directly.",
+            }
     try:
         exit_code, stdout, stderr = _runner_run(cmd, timeout=max(1, timeout), env=env)
         return {

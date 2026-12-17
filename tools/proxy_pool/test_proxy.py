@@ -14,7 +14,36 @@ import json
 import ssl
 import sys
 import time
+import urllib.parse
 import urllib.request
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.http_safety import (  # noqa: E402
+    SafeRedirectHandler,
+    validate_http_url,
+)
+
+_HTTP_PROXY_SCHEMES = frozenset({"http", "https"})
+_SOCKS_PROXY_SCHEMES = frozenset({"socks4", "socks5", "socks5h"})
+_SUPPORTED_PROXY_SCHEMES = _HTTP_PROXY_SCHEMES | _SOCKS_PROXY_SCHEMES
+
+_IP_LEAK_HEADERS = frozenset(
+    {
+        "x-forwarded-for",
+        "x-real-ip",
+        "client-ip",
+        "x-client-ip",
+        "true-client-ip",
+        "forwarded",
+    }
+)
+_PROXY_DISCLOSE_HEADERS = frozenset({"via", "x-proxy-id", "proxy-connection"})
+_REQUEST_HEADERS = {"User-Agent": "ReverseLab-ProxyTest/1.0", "Accept": "*/*"}
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -24,9 +53,124 @@ def _ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-def test_proxy(proxy_url: str, test_url: str, timeout: float = 8.0) -> dict:
+def _validate_test_url(test_url: str) -> str | None:
+    err = validate_http_url(test_url)
+    if err:
+        return err
+    parsed = urllib.parse.urlsplit(test_url.strip())
+    if not parsed.hostname:
+        return "invalid test_url: missing hostname"
+    return None
+
+
+def _parse_proxy(proxy_url: str) -> tuple[str, str]:
+    """Return ``(scheme, normalized_proxy_url)`` or raise ``ValueError``."""
+    raw = proxy_url.strip()
+    if not raw:
+        raise ValueError("empty proxy URL")
+    candidate = raw if "://" in raw else f"http://{raw}"
+    parsed = urllib.parse.urlsplit(candidate)
+    scheme = parsed.scheme.lower()
+    if scheme not in _SUPPORTED_PROXY_SCHEMES:
+        raise ValueError(
+            f"unsupported proxy scheme: {scheme or '(none)'}; "
+            "supported: http, https, socks4, socks5, socks5h"
+        )
+    if not parsed.hostname:
+        raise ValueError(f"invalid proxy URL (missing host): {proxy_url}")
+    return scheme, candidate
+
+
+def _urllib_proxy_handler(proxy_url: str) -> urllib.request.ProxyHandler:
+    """Build a ProxyHandler that routes both HTTP and HTTPS through an HTTP/HTTPS proxy."""
+    scheme, normalized = _parse_proxy(proxy_url)
+    if scheme in _SOCKS_PROXY_SCHEMES:
+        raise ValueError(f"urllib ProxyHandler does not support {scheme} proxies")
+    return urllib.request.ProxyHandler({"http": normalized, "https": normalized})
+
+
+def _test_http_proxy(
+    proxy_url: str, test_url: str, timeout: float
+) -> tuple[str, dict[str, str]]:
+    """Send test request through an HTTP/HTTPS proxy via urllib with SafeRedirectHandler."""
+    proxy_handler = _urllib_proxy_handler(proxy_url)
+    https_handler = urllib.request.HTTPSHandler(context=_ssl_context())
+    opener = urllib.request.build_opener(
+        SafeRedirectHandler(), proxy_handler, https_handler
+    )
+    req = urllib.request.Request(test_url, headers=_REQUEST_HEADERS)
+    with opener.open(req, timeout=timeout) as resp:
+        body = resp.read(4096).decode("utf-8", errors="replace")
+        return body, dict(resp.headers.items())
+
+
+def _test_socks_proxy(
+    proxy_url: str, test_url: str, timeout: float
+) -> tuple[str, dict[str, str]]:
+    """Send test request strictly through a SOCKS proxy via httpx[socks] (fail-closed)."""
+    try:
+        import httpx
+        import socksio  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            "SOCKS proxy testing requires httpx[socks] (httpx and socksio must be installed)"
+        ) from exc
+
+    with httpx.Client(
+        proxy=proxy_url,
+        verify=False,
+        timeout=timeout,
+        follow_redirects=True,
+        max_redirects=10,
+        trust_env=False,
+    ) as client:
+        resp = client.get(test_url, headers=_REQUEST_HEADERS)
+        resp.raise_for_status()
+        body = resp.text[:4096]
+        return body, dict(resp.headers.items())
+
+
+def _infer_anon_level(
+    resp_headers: dict[str, str], body: str, exit_ip: str | None
+) -> str:
+    """Infer anonymity only when observable evidence exists; otherwise return 'unknown'.
+
+    Endpoints such as ``httpbin.org/ip`` only return ``{"origin": "..."}`` and do not
+    echo incoming request headers, so the absence of proxy headers in the HTTP *response*
+    does NOT prove an ``elite`` proxy.
+    """
+    resp_lower = {str(k).lower(): str(v).strip() for k, v in resp_headers.items()}
+
+    if exit_ip and "," in str(exit_ip):
+        parts = [p.strip() for p in str(exit_ip).split(",") if p.strip()]
+        if len(parts) >= 2:
+            return "transparent"
+
+    echoed: dict[str, str] | None = None
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict) and isinstance(data.get("headers"), dict) and data["headers"]:
+        echoed = {str(k).lower(): str(v).strip() for k, v in data["headers"].items()}
+
+    if echoed is not None:
+        if any(echoed.get(h) for h in _IP_LEAK_HEADERS):
+            return "transparent"
+        if any(echoed.get(h) or resp_lower.get(h) for h in _PROXY_DISCLOSE_HEADERS):
+            return "anonymous"
+        return "elite"
+
+    if resp_lower.get("x-forwarded-for"):
+        return "transparent"
+    if resp_lower.get("via"):
+        return "anonymous"
+    return "unknown"
+
+
+def test_proxy(proxy_url: str, test_url: str, timeout: float = 8.0) -> dict[str, Any]:
     """Test a proxy's connectivity, latency, and anonymity."""
-    result = {
+    result: dict[str, Any] = {
         "proxy": proxy_url,
         "ok": False,
         "latency_ms": 0,
@@ -36,47 +180,45 @@ def test_proxy(proxy_url: str, test_url: str, timeout: float = 8.0) -> dict:
         "error": None,
     }
 
-    # Parse protocol
-    parsed = proxy_url.split("://", 1)
-    protocol = parsed[0] if len(parsed) == 2 else "http"
+    url_err = _validate_test_url(test_url)
+    if url_err:
+        result["error"] = url_err
+        return result
 
+    try:
+        scheme, normalized_proxy = _parse_proxy(proxy_url)
+    except ValueError as exc:
+        result["error"] = str(exc)
+        return result
+
+    clean_url = test_url.strip()
     start = time.time()
     try:
-        proxy_handler = urllib.request.ProxyHandler({protocol: proxy_url})
-        https_handler = urllib.request.HTTPSHandler(context=_ssl_context())
-        opener = urllib.request.build_opener(proxy_handler, https_handler)
-        req = urllib.request.Request(
-            test_url,
-            headers={"User-Agent": "ReverseLab-ProxyTest/1.0", "Accept": "*/*"},
-        )
-        with opener.open(req, timeout=timeout) as resp:
-            body = resp.read(4096).decode("utf-8", errors="replace")
-            elapsed = time.time() - start
-            result["ok"] = True
-            result["latency_ms"] = round(elapsed * 1000, 1)
-            result["headers"] = dict(resp.headers.items())
-            result["body_preview"] = body[:512]
+        if scheme in _SOCKS_PROXY_SCHEMES:
+            body, headers = _test_socks_proxy(normalized_proxy, clean_url, timeout)
+        else:
+            body, headers = _test_http_proxy(normalized_proxy, clean_url, timeout)
 
-            # Try to extract exit IP from common test endpoints
-            try:
-                data = json.loads(body)
+        elapsed = time.time() - start
+        result["ok"] = True
+        result["latency_ms"] = round(elapsed * 1000, 1)
+        result["headers"] = headers
+        result["body_preview"] = body[:512]
+
+        # Try to extract exit IP from common test endpoints
+        try:
+            data = json.loads(body)
+            if isinstance(data, dict):
                 result["exit_ip"] = data.get("ip") or data.get("origin", "")
-            except json.JSONDecodeError:
+            else:
                 result["exit_ip"] = body.strip()
+        except json.JSONDecodeError:
+            result["exit_ip"] = body.strip()
+
+        result["anon_level"] = _infer_anon_level(headers, body, result["exit_ip"])
 
     except Exception as exc:
         result["error"] = str(exc)
-
-    # Determine anonymity level
-    if result["ok"]:
-        forwarded_for = result["headers"].get("X-Forwarded-For", "")
-        via = result["headers"].get("Via", "")
-        if not forwarded_for and not via:
-            result["anon_level"] = "elite"
-        elif forwarded_for:
-            result["anon_level"] = "transparent"
-        else:
-            result["anon_level"] = "anonymous"
 
     return result
 

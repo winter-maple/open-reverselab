@@ -11,7 +11,7 @@ import subprocess
 from typing import Any
 
 from ..contracts.envelope import Coverage, component_failure, fail, ok
-from ..errors import ToolError
+from ..errors import ToolError, envelope_kind_for_error
 from ..paths import resolve_file
 from ..registry import _tool
 from ..runner import run, run_component
@@ -42,7 +42,7 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
-        return fail("pcap_summary", kind="invalid_argument", message=str(exc))
+        return fail("pcap_summary", kind=envelope_kind_for_error(exc), message=str(exc))
     tshark = _tshark()
     if not tshark:
         return fail(
@@ -144,7 +144,7 @@ def pcap_extract_http(
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
-        return fail("pcap_extract_http", kind="invalid_argument", message=str(exc))
+        return fail("pcap_extract_http", kind=envelope_kind_for_error(exc), message=str(exc))
     tshark = _tshark()
     if not tshark:
         return fail(

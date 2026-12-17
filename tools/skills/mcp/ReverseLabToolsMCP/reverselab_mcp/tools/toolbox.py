@@ -117,11 +117,91 @@ TOOLBOX: dict[str, ToolSpec] = {
 }
 
 
+_PROCMON_FORBIDDEN_FLAGS: frozenset[str] = frozenset(
+    {
+        "/backingfile",
+        "/saveas",
+        "/saveas1",
+        "/saveas2",
+        "/openlog",
+        "/loadconfig",
+        "/saveapplyfilter",
+        "/terminate",
+    }
+)
+
+_X64DBG_TOOL_IDS: frozenset[str] = frozenset(
+    {"x32dbg", "x64dbg", "x96dbg", "x32dbg_unsigned", "x64dbg_unsigned"}
+)
+
+_X64DBG_FORBIDDEN_FLAGS: frozenset[str] = frozenset(
+    {
+        "-a",
+        "--attach",
+        "-p",
+        "--pid",
+        "-e",
+        "--event",
+        "-s",
+        "--script",
+        "-c",
+        "--cmd",
+        "--command",
+        "--eval",
+        "-plugin",
+        "--plugin",
+        "-ini",
+        "--ini",
+        "-run",
+        "--run",
+    }
+)
+
+_GHIDRA_GUI_FORBIDDEN_FLAGS: frozenset[str] = frozenset(
+    {
+        "-javaagent",
+        "-agentlib",
+        "-agentpath",
+        "-xbootclasspath",
+        "-xx:onerror",
+        "-xx:onoutofmemoryerror",
+        "-cp",
+        "-classpath",
+        "--class-path",
+        "-jar",
+        "-vmargs",
+        "-prescript",
+        "-postscript",
+        "-scriptpath",
+        "-import",
+        "-process",
+        "-deleteproject",
+        "-overwrite",
+        "--script",
+        "--eval",
+    }
+)
+
 _FORBIDDEN_LAUNCH_FLAGS: dict[str, frozenset[str]] = {
-    "cutter": frozenset({"-i", "-c", "-e", "-s", "--script", "--python", "--eval"}),
-    "procmon": frozenset({"/backingfile", "/saveas", "/openlog", "/loadconfig", "/saveapplyfilter"}),
-    "procmon64": frozenset({"/backingfile", "/saveas", "/openlog", "/loadconfig", "/saveapplyfilter"}),
-    "procmon64a": frozenset({"/backingfile", "/saveas", "/openlog", "/loadconfig", "/saveapplyfilter"}),
+    "cutter": frozenset({"-i", "-c", "-e", "-s", "--script", "--python", "--eval", "--command", "--cmd"}),
+    "procmon": _PROCMON_FORBIDDEN_FLAGS,
+    "procmon64": _PROCMON_FORBIDDEN_FLAGS,
+    "procmon64a": _PROCMON_FORBIDDEN_FLAGS,
+    "ghidra_gui": _GHIDRA_GUI_FORBIDDEN_FLAGS,
+    "x32dbg": _X64DBG_FORBIDDEN_FLAGS,
+    "x64dbg": _X64DBG_FORBIDDEN_FLAGS,
+    "x96dbg": _X64DBG_FORBIDDEN_FLAGS,
+    "x32dbg_unsigned": _X64DBG_FORBIDDEN_FLAGS,
+    "x64dbg_unsigned": _X64DBG_FORBIDDEN_FLAGS,
+}
+
+_FORBIDDEN_SHORT_OPTION_LETTERS: dict[str, frozenset[str]] = {
+    "cutter": frozenset({"i", "c", "e", "s"}),
+    "x32dbg": frozenset({"a", "p", "e", "s", "c"}),
+    "x64dbg": frozenset({"a", "p", "e", "s", "c"}),
+    "x96dbg": frozenset({"a", "p", "e", "s", "c"}),
+    "x32dbg_unsigned": frozenset({"a", "p", "e", "s", "c"}),
+    "x64dbg_unsigned": frozenset({"a", "p", "e", "s", "c"}),
 }
 
 
@@ -133,16 +213,62 @@ def _validate_launch_extra_args(spec: ToolSpec, extra_list: list[str]) -> None:
         if rejection:
             raise ToolError(f"refusing to launch {spec.tool_id} with unsafe extra_args: {rejection}")
     blocked = _FORBIDDEN_LAUNCH_FLAGS.get(spec.tool_id)
-    if blocked:
-        is_procmon = spec.tool_id.startswith("procmon")
-        for arg in extra_list:
-            token = arg.split("=", 1)[0].split(":", 1)[0].strip().lower()
-            if is_procmon and token.startswith("-"):
-                token = "/" + token[1:]
-            if token in blocked:
+    blocked_short = _FORBIDDEN_SHORT_OPTION_LETTERS.get(spec.tool_id)
+    if not blocked and not blocked_short:
+        return
+
+    is_procmon = spec.tool_id.startswith("procmon")
+    is_ghidra_gui = spec.tool_id == "ghidra_gui"
+    is_xdbg = spec.tool_id in _X64DBG_TOOL_IDS
+
+    for arg in extra_list:
+        stripped = arg.strip()
+        if not stripped:
+            continue
+
+        if is_procmon:
+            token = stripped.split("=", 1)[0].split(":", 1)[0].strip().lower()
+            if token.startswith("-"):
+                token = "/" + token.lstrip("-")
+            if blocked and token in blocked:
                 raise ToolError(
                     f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}; "
                     "use dedicated MCP tools (e.g. procmon_start_capture / procmon_export_csv) instead"
+                )
+            continue
+
+        if is_ghidra_gui:
+            token_eq = stripped.split("=", 1)[0].strip().lower()
+            token_colon = token_eq.split(":", 1)[0].strip().lower()
+            candidates = {token_eq, token_colon}
+            if not token_colon.startswith("/"):
+                candidates.add(token_colon.split("/", 1)[0])
+            if stripped.startswith("@") or (blocked and bool(candidates & blocked)):
+                raise ToolError(
+                    f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}; "
+                    "use ghidra_headless_analyze for scripted analysis instead"
+                )
+            continue
+
+        norm_stripped = ("-" + stripped[1:]) if (is_xdbg and stripped.startswith("/")) else stripped
+        token = norm_stripped.split("=", 1)[0].split(":", 1)[0].strip().lower()
+        if blocked and token in blocked:
+            raise ToolError(
+                f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}; "
+                "use dedicated MCP tools instead of passing script/command execution flags"
+            )
+        if (
+            blocked_short
+            and norm_stripped.startswith("-")
+            and not norm_stripped.startswith("--")
+            and len(norm_stripped) >= 2
+        ):
+            short_part = norm_stripped[1:]
+            cluster = short_part.split("=", 1)[0].split(":", 1)[0]
+            if short_part[0].lower() in blocked_short or any(ch.lower() in blocked_short for ch in cluster):
+                raise ToolError(
+                    f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}; "
+                    "use dedicated MCP tools instead of passing script/command execution flags"
                 )
 
 

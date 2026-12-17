@@ -1,0 +1,264 @@
+"""P0 security regression tests for tools/proxy_pool/test_proxy.py."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import types
+import urllib.error
+import urllib.request
+
+import pytest
+
+from conftest import load_script_module
+from reverselab_core.http_safety import SafeRedirectHandler
+
+test_proxy_mod = load_script_module("tools/proxy_pool/test_proxy.py", "test_proxy_p0_mod")
+
+
+class _FakeUrllibResponse:
+    def __init__(self, body: bytes, headers: dict[str, str] | None = None) -> None:
+        self._buf = io.BytesIO(body)
+        self.headers = headers or {}
+
+    def read(self, n: int = -1) -> bytes:
+        return self._buf.read(n)
+
+    def __enter__(self) -> _FakeUrllibResponse:
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+
+def test_http_proxy_handler_maps_both_http_and_https(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HTTP/HTTPS proxy config must populate both http and https keys and wire SafeRedirectHandler."""
+    handler = test_proxy_mod._urllib_proxy_handler("http://127.0.0.1:8080")
+    assert handler.proxies == {
+        "http": "http://127.0.0.1:8080",
+        "https": "http://127.0.0.1:8080",
+    }
+
+    https_handler = test_proxy_mod._urllib_proxy_handler("https://user:pass@127.0.0.1:8443")
+    assert https_handler.proxies == {
+        "http": "https://user:pass@127.0.0.1:8443",
+        "https": "https://user:pass@127.0.0.1:8443",
+    }
+
+    bare_handler = test_proxy_mod._urllib_proxy_handler("127.0.0.1:8080")
+    assert bare_handler.proxies == {
+        "http": "http://127.0.0.1:8080",
+        "https": "http://127.0.0.1:8080",
+    }
+
+    captured_handlers: list[object] = []
+
+    class _FakeOpener:
+        def open(self, req: urllib.request.Request, timeout: float = 0.0) -> _FakeUrllibResponse:
+            assert req.full_url == "https://httpbin.org/ip"
+            return _FakeUrllibResponse(
+                json.dumps({"origin": "203.0.113.10"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+
+    def _fake_build_opener(*handlers: object) -> _FakeOpener:
+        captured_handlers.extend(handlers)
+        return _FakeOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", _fake_build_opener)
+
+    res = test_proxy_mod.test_proxy("http://127.0.0.1:8080", "https://httpbin.org/ip")
+    assert res["ok"] is True
+    assert res["exit_ip"] == "203.0.113.10"
+    # httpbin.org/ip does not echo request headers, so anon_level must stay unknown (not elite).
+    assert res["anon_level"] == "unknown"
+
+    proxy_handlers = [h for h in captured_handlers if isinstance(h, urllib.request.ProxyHandler)]
+    assert len(proxy_handlers) == 1
+    assert proxy_handlers[0].proxies == {
+        "http": "http://127.0.0.1:8080",
+        "https": "http://127.0.0.1:8080",
+    }
+    assert any(isinstance(h, SafeRedirectHandler) for h in captured_handlers)
+
+
+@pytest.mark.parametrize(
+    "proxy_url",
+    [
+        "socks4://127.0.0.1:1080",
+        "socks5://127.0.0.1:1080",
+        "socks5h://127.0.0.1:1080",
+    ],
+)
+@pytest.mark.parametrize("missing_pkg", ["httpx", "socksio"])
+def test_socks_proxy_never_falls_back_to_urllib_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    proxy_url: str,
+    missing_pkg: str,
+) -> None:
+    """SOCKS proxies must never touch urllib and must fail-closed when httpx/socksio is missing."""
+
+    def _forbid_urllib(*args: object, **kwargs: object) -> None:
+        raise AssertionError("SOCKS proxy must never call urllib directly")
+
+    monkeypatch.setattr(urllib.request, "build_opener", _forbid_urllib)
+    monkeypatch.setattr(urllib.request, "urlopen", _forbid_urllib)
+    monkeypatch.setitem(sys.modules, missing_pkg, None)
+
+    with pytest.raises(ValueError, match="does not support"):
+        test_proxy_mod._urllib_proxy_handler(proxy_url)
+
+    res = test_proxy_mod.test_proxy(proxy_url, "https://httpbin.org/ip")
+    assert res["ok"] is False
+    assert res["exit_ip"] is None
+    assert "httpx[socks]" in (res["error"] or "")
+
+
+def test_socks5_routes_strictly_through_httpx_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When httpx + socksio are present, SOCKS5 runs via httpx.Client(proxy=..., trust_env=False)."""
+
+    def _forbid_urllib(*args: object, **kwargs: object) -> None:
+        raise AssertionError("SOCKS proxy must never call urllib")
+
+    monkeypatch.setattr(urllib.request, "build_opener", _forbid_urllib)
+    monkeypatch.setattr(urllib.request, "urlopen", _forbid_urllib)
+
+    recorded: dict[str, object] = {}
+
+    class _FakeResp:
+        text = json.dumps({"origin": "198.51.100.7"})
+        headers = {"Content-Type": "application/json"}
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, **kwargs: object) -> None:
+            recorded["init"] = kwargs
+
+        def __enter__(self) -> _FakeClient:
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            return False
+
+        def get(self, url: str, headers: dict[str, str] | None = None) -> _FakeResp:
+            recorded["url"] = url
+            recorded["headers"] = headers
+            return _FakeResp()
+
+    fake_httpx = types.ModuleType("httpx")
+    fake_httpx.Client = _FakeClient  # type: ignore[attr-defined]
+    fake_socksio = types.ModuleType("socksio")
+    monkeypatch.setitem(sys.modules, "httpx", fake_httpx)
+    monkeypatch.setitem(sys.modules, "socksio", fake_socksio)
+
+    res = test_proxy_mod.test_proxy("socks5://127.0.0.1:1080", "https://httpbin.org/ip", timeout=5.0)
+    assert res["ok"] is True
+    assert res["exit_ip"] == "198.51.100.7"
+    assert res["anon_level"] == "unknown"
+    assert recorded["url"] == "https://httpbin.org/ip"
+    init_kwargs = recorded["init"]
+    assert isinstance(init_kwargs, dict)
+    assert init_kwargs["proxy"] == "socks5://127.0.0.1:1080"
+    assert init_kwargs["trust_env"] is False
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "file:///etc/passwd",
+        "file:///C:/Windows/win.ini",
+        "gopher://127.0.0.1:6379/_INFO",
+        "ftp://example.com/resource",
+        "http://",
+        "",
+    ],
+)
+def test_non_http_or_invalid_test_url_is_rejected_before_network(
+    monkeypatch: pytest.MonkeyPatch, bad_url: str
+) -> None:
+    """Non-HTTP(S) and malformed test_url values must fail before constructing any client."""
+
+    def _forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("network path must not execute for rejected test_url")
+
+    monkeypatch.setattr(urllib.request, "build_opener", _forbid)
+    monkeypatch.setattr(test_proxy_mod, "_test_socks_proxy", _forbid)
+
+    res = test_proxy_mod.test_proxy("http://127.0.0.1:8080", bad_url)
+    assert res["ok"] is False
+    assert res["error"]
+    if bad_url not in ("http://",):
+        assert "unsupported URL scheme" in res["error"]
+
+
+@pytest.mark.parametrize("bad_proxy", ["ftp://127.0.0.1:21", "file:///tmp/x", "http://", ""])
+def test_unsupported_proxy_scheme_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, bad_proxy: str
+) -> None:
+    def _forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("network path must not execute for unsupported proxy")
+
+    monkeypatch.setattr(urllib.request, "build_opener", _forbid)
+    monkeypatch.setattr(test_proxy_mod, "_test_socks_proxy", _forbid)
+
+    res = test_proxy_mod.test_proxy(bad_proxy, "https://httpbin.org/ip")
+    assert res["ok"] is False
+    assert res["error"]
+
+
+def test_anon_level_inference_requires_observable_evidence() -> None:
+    # Plain IP endpoint without echoed headers -> unknown (not elite)
+    assert (
+        test_proxy_mod._infer_anon_level(
+            {"Content-Type": "application/json"},
+            json.dumps({"origin": "203.0.113.5"}),
+            "203.0.113.5",
+        )
+        == "unknown"
+    )
+    # Multi-IP origin implies X-Forwarded-For leakage -> transparent
+    assert (
+        test_proxy_mod._infer_anon_level(
+            {"Content-Type": "application/json"},
+            json.dumps({"origin": "198.51.100.1, 203.0.113.5"}),
+            "198.51.100.1, 203.0.113.5",
+        )
+        == "transparent"
+    )
+    # Header-echoing endpoint with clean headers -> elite
+    assert (
+        test_proxy_mod._infer_anon_level(
+            {"Content-Type": "application/json"},
+            json.dumps({"headers": {"Host": "httpbin.org", "User-Agent": "ReverseLab-ProxyTest/1.0"}}),
+            None,
+        )
+        == "elite"
+    )
+    # Header-echoing endpoint exposing X-Forwarded-For -> transparent
+    assert (
+        test_proxy_mod._infer_anon_level(
+            {},
+            json.dumps({"headers": {"Host": "httpbin.org", "X-Forwarded-For": "198.51.100.1"}}),
+            None,
+        )
+        == "transparent"
+    )
+    # Header-echoing endpoint exposing Via (without client IP) -> anonymous
+    assert (
+        test_proxy_mod._infer_anon_level(
+            {},
+            json.dumps({"headers": {"Host": "httpbin.org", "Via": "1.1 proxy.local"}}),
+            None,
+        )
+        == "anonymous"
+    )
+
+
+def test_safe_redirect_handler_blocks_file_scheme_redirect() -> None:
+    handler = SafeRedirectHandler()
+    req = urllib.request.Request("http://example.com/start")
+    with pytest.raises(urllib.error.URLError, match="unsupported scheme"):
+        handler.redirect_request(req, None, 302, "Found", {}, "file:///etc/passwd")  # type: ignore[arg-type]

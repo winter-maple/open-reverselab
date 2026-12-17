@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ..contracts.envelope import Coverage, fail, ok
-from ..errors import ToolError
+from ..errors import ToolError, envelope_kind_for_error
 from ..paths import resolve_file
 from ..registry import _tool
 from ..runner import run
@@ -118,7 +118,7 @@ def dotnet_metadata(path: str) -> dict[str, Any]:
         data = _read(target)
         layout = _layout(data)
     except (ToolError, OSError, struct.error) as exc:
-        return fail("dotnet_metadata", kind="invalid_argument", message=str(exc))
+        return fail("dotnet_metadata", kind=envelope_kind_for_error(exc), message=str(exc))
 
     if layout["directory_count"] <= 14:
         return ok(
@@ -229,7 +229,7 @@ def dotnet_list_types(path: str, kind: str = "classes") -> dict[str, Any]:
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
-        return fail("dotnet_list_types", kind="invalid_argument", message=str(exc))
+        return fail("dotnet_list_types", kind=envelope_kind_for_error(exc), message=str(exc))
     mapping = {
         "classes": "c",
         "interfaces": "i",
@@ -255,5 +255,5 @@ def dotnet_decompile_type(path: str, type_name: str) -> dict[str, Any]:
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
-        return fail("dotnet_decompile_type", kind="invalid_argument", message=str(exc))
+        return fail("dotnet_decompile_type", kind=envelope_kind_for_error(exc), message=str(exc))
     return _run_ilspy(["-t", type_name.strip(), str(target)], "dotnet_decompile_type", target)

@@ -153,7 +153,7 @@ def install() -> int:
                 print(f"[!] {hook} already exists and was not created by this script.")
                 print("    Refusing to overwrite. Inspect it, then re-run with --remove first.")
                 return 1
-        hook.write_text(body, encoding="utf-8")
+        hook.write_text(body.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
         if os.name != "nt":
             hook.chmod(hook.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
         print(f"[OK] installed {name} hook: {hook}")

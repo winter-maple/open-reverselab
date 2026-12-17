@@ -14,10 +14,21 @@ from pathlib import Path
 # Windows filesystem attributes and reparse tags
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003  # NTFS Junction point
+_WIN_MISSING_ERRORS = frozenset({2, 3})  # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
 
 
 def _is_missing_error(exc: OSError) -> bool:
-    return isinstance(exc, FileNotFoundError) or getattr(exc, "errno", None) in (errno.ENOENT, errno.EINVAL)
+    """True only when `exc` definitively reports a missing file/path.
+
+    Windows maps WinError 448 (ERROR_UNTRUSTED_MOUNT_POINT) to `errno.EINVAL`,
+    so `errno.EINVAL` must never be treated as a missing path (fail-closed).
+    """
+    if os.name == "nt":
+        winerror = getattr(exc, "winerror", None)
+        if winerror is not None:
+            return winerror in _WIN_MISSING_ERRORS
+        return isinstance(exc, FileNotFoundError)
+    return isinstance(exc, FileNotFoundError) or getattr(exc, "errno", None) == errno.ENOENT
 
 
 def safe_exists(path: Path) -> bool:
@@ -74,18 +85,16 @@ def is_reparse_point(path: str | Path | os.DirEntry) -> bool:
 
 
 def is_junction(path: str | Path | os.DirEntry) -> bool:
-    """True specifically for NTFS directory junctions (mount points)."""
+    """True specifically for NTFS directory junctions (mount points).
+
+    Uses `stat(follow_symlinks=False)` directly instead of `os.path.isjunction` /
+    `Path.is_junction`, which swallow `OSError` (including WinError 448
+    ERROR_UNTRUSTED_MOUNT_POINT) and return `False`, inverting fail-closed safety.
+    """
     if os.name != "nt":
         return False
 
     try:
-        is_junc = getattr(os.path, "isjunction", None)
-        if callable(is_junc):
-            return bool(is_junc(path))
-        path_is_junc = getattr(path, "is_junction", None)
-        if callable(path_is_junc):
-            return bool(path_is_junc())
-
         if isinstance(path, os.DirEntry):
             s = path.stat(follow_symlinks=False)
         elif isinstance(path, Path):

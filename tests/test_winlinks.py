@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import errno
 import os
 import sys
 import tempfile
 from pathlib import Path
+
+import pytest
+
 from conftest import load_script_module
+from reverselab_core import winlinks as core_winlinks
 
 winlinks = load_script_module("scripts/misc/_winlinks.py", "winlinks_test")
 
@@ -66,3 +71,71 @@ def test_symlink_detection():
         # file symlink is not a directory junction
         assert not winlinks.is_junction(link)
         assert winlinks.is_link_or_junction(link)
+
+
+def _make_win_oserror(winerror: int, err_no: int, message: str = "winerror") -> OSError:
+    exc = OSError(err_no, message)
+    exc.winerror = winerror  # type: ignore[attr-defined]
+    exc.errno = err_no
+    return exc
+
+
+def test_winerror_448_is_fail_closed_and_not_treated_as_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """WinError 448 (ERROR_UNTRUSTED_MOUNT_POINT) maps to errno.EINVAL on Windows.
+
+    All reparse/junction guards must fail closed (return True) instead of treating
+    errno.EINVAL as a missing file or letting os.path.isjunction swallow OSError.
+    """
+    monkeypatch.setattr(core_winlinks.os, "name", "nt")
+
+    untrusted = _make_win_oserror(448, errno.EINVAL, "The file cannot be accessed by the system")
+    assert core_winlinks._is_missing_error(untrusted) is False
+    assert core_winlinks._is_missing_error(OSError(errno.EINVAL, "invalid argument")) is False
+
+    # Even if os.path.isjunction / Path.is_junction swallow errors and return False,
+    # winlinks.is_junction must bypass them and fail closed on stat(follow_symlinks=False).
+    monkeypatch.setattr(os.path, "isjunction", lambda _p: False, raising=False)
+    monkeypatch.setattr(Path, "is_junction", lambda _self: False, raising=False)
+
+    probe = tmp_path / "untrusted_junction"
+
+    def raise_winerror_448(self: Path, *, follow_symlinks: bool = True):
+        raise untrusted
+
+    monkeypatch.setattr(Path, "stat", raise_winerror_448)
+    monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
+
+    assert core_winlinks.is_reparse_point(probe) is True
+    assert core_winlinks.is_junction(probe) is True
+    assert core_winlinks.is_link_or_junction(probe) is True
+    assert winlinks.is_reparse_point(str(probe)) is True
+    assert winlinks.is_junction(str(probe)) is True
+    assert winlinks.is_link_or_junction(str(probe)) is True
+
+
+def test_missing_errors_return_false_across_nt_and_posix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    probe = tmp_path / "definitely_missing"
+
+    # Windows: FileNotFoundError and winerror 2 / 3 are treated as missing (-> False).
+    monkeypatch.setattr(core_winlinks.os, "name", "nt")
+    for missing_exc in (
+        FileNotFoundError("no such file"),
+        _make_win_oserror(2, errno.ENOENT, "ERROR_FILE_NOT_FOUND"),
+        _make_win_oserror(3, errno.ENOENT, "ERROR_PATH_NOT_FOUND"),
+    ):
+        assert core_winlinks._is_missing_error(missing_exc) is True
+
+        def _raise_missing(self: Path, *, follow_symlinks: bool = True, _e: OSError = missing_exc):
+            raise _e
+
+        monkeypatch.setattr(Path, "stat", _raise_missing)
+        monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
+        assert core_winlinks.is_reparse_point(probe) is False
+        assert core_winlinks.is_junction(probe) is False
+        assert core_winlinks.is_link_or_junction(probe) is False
+
+    # POSIX: FileNotFoundError / ENOENT are missing, EINVAL is NOT missing.
+    monkeypatch.setattr(core_winlinks.os, "name", "posix")
+    assert core_winlinks._is_missing_error(FileNotFoundError("missing")) is True
+    assert core_winlinks._is_missing_error(OSError(errno.ENOENT, "missing")) is True
+    assert core_winlinks._is_missing_error(OSError(errno.EINVAL, "einval")) is False

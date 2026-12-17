@@ -32,6 +32,11 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from reverselab_core.shell_safety import (  # noqa: E402
+    CMD_METACHARS as _CMD_METACHARS,
+    reject_cmd_metachars as _reject_cmd_metachars,
+    windows_cmd_unsafe_reason as _windows_cmd_unsafe_reason,
+)
 from reverselab_core.toolchain import load_tool_registry, resolve_registry_path  # noqa: E402
 
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
@@ -157,13 +162,23 @@ def _posix_wrapper_candidates(command_path: Path) -> list[Path]:
     return [command_path.with_suffix(""), command_path.with_suffix(".sh")]
 
 
-def command_argv(command: str, args: list[str]) -> list[str]:
+def command_argv(command: str, args: list[str], *, search_path: str | None = None) -> list[str]:
     command_path = repo_path(command)
     suffix = command_path.suffix.lower()
     if not command_path.is_absolute() and command_path.parts in {("python",), ("python3",)}:
         return [shutil.which(str(command_path)) or sys.executable, *args]
     if suffix in {".bat", ".cmd"}:
         if os.name == "nt":
+            bad_cmd_chars = sorted({ch for ch in str(command_path) if ch in (_CMD_METACHARS - frozenset("()"))})
+            if bad_cmd_chars:
+                rendered = " ".join(repr(ch) for ch in bad_cmd_chars)
+                raise ValueError(
+                    f"refusing to run .bat/.cmd through cmd.exe: command {str(command_path)!r} "
+                    f"contains cmd.exe metacharacter(s) {rendered}"
+                )
+            rejection = _reject_cmd_metachars(args)
+            if rejection:
+                raise ValueError(f"refusing to run .bat/.cmd through cmd.exe: {rejection}")
             return [os.environ.get("COMSPEC", "cmd.exe"), "/c", str(command_path), *args]
         for candidate in _posix_wrapper_candidates(command_path):
             if candidate.exists():
@@ -174,7 +189,12 @@ def command_argv(command: str, args: list[str]) -> list[str]:
         if path_tool:
             return [path_tool, *args]
         return [str(command_path), *args]
-    return [str(command_path), *args]
+    argv = [str(command_path), *args]
+    unsafe = _windows_cmd_unsafe_reason(argv, search_path=search_path)
+    if unsafe is not None:
+        _kind, rejection = unsafe
+        raise ValueError(f"refusing to run .bat/.cmd through cmd.exe: {rejection}")
+    return argv
 
 
 def sha256_file(path: Path) -> str:
@@ -367,7 +387,7 @@ def check_command(tool: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]
 
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as sink:
         try:
-            argv = command_argv(command, args)
+            argv = command_argv(command, args, search_path=env.get("PATH"))
             proc = subprocess.Popen(
                 argv,
                 stdout=sink,

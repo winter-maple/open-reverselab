@@ -18,7 +18,7 @@ MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 if str(MCP_ROOT) not in sys.path:
     sys.path.insert(0, str(MCP_ROOT))
 
-from reverselab_mcp import config, paths, static_config  # noqa: E402
+from reverselab_mcp import config, error_projection, paths, registry, static_config  # noqa: E402
 from reverselab_mcp.tools import (  # noqa: E402
     dotnet,
     ghidra_headless,
@@ -282,3 +282,87 @@ def test_verify_engines_and_evasion_detector() -> None:
     res = evasion.scan_bytes(blob)
     assert any(i.startswith("anti_analysis_or_alloc_apis:") for i in res["indicators"])
     assert any(i.startswith("x64_direct_syscall_stubs:") for i in res["indicators"])
+
+
+def test_envelope_v1_errors_project_cleanly_through_safe_call(
+    isolated_roots: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End-to-end C4 regression: reverselab.envelope.v1 failures keep canonical categories,
+    propagate non-empty remedy into error_detail.remediation, and preserve out_of_bounds."""
+    # Shrink ALLOWED_ROOTS to samples/ only so a sibling file under tmp_path is truly out of bounds.
+    allowed = (isolated_roots["samples"].resolve(),)
+    monkeypatch.setattr(config, "ALLOWED_ROOTS", allowed)
+    monkeypatch.setattr(paths, "ALLOWED_ROOTS", allowed)
+
+    sample_pe = isolated_roots["samples"] / "managed.exe"
+    sample_pe.write_bytes(_build_pe(managed=True))
+    non_pe = isolated_roots["samples"] / "plain.txt"
+    non_pe.write_text("not a PE", encoding="utf-8")
+    sample_pcap = isolated_roots["samples"] / "demo.pcap"
+    sample_pcap.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 32)
+    sample_wasm = isolated_roots["samples"] / "demo.wasm"
+    sample_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00")
+    outside = tmp_path / "outside_secret.bin"
+    outside.write_bytes(b"SECRET")
+
+    # 1. missing_engine -> missing_dependency + remedy overwrites generic remediation
+    monkeypatch.setattr(dotnet, "_ilspycmd", lambda: None)
+    res_dotnet = registry._safe_call(dotnet.dotnet_list_types, str(sample_pe))
+    assert res_dotnet["error"]["kind"] == "missing_engine"
+    assert res_dotnet["error_detail"]["category"] == "missing_dependency"
+    assert res_dotnet["error_detail"]["remediation"] == res_dotnet["error"]["remedy"]
+
+    monkeypatch.setattr(pcap, "_tshark", lambda: None)
+    res_pcap = registry._safe_call(pcap.pcap_summary, str(sample_pcap))
+    assert res_pcap["error"]["kind"] == "missing_engine"
+    assert res_pcap["error_detail"]["category"] == "missing_dependency"
+    assert "Wireshark" in res_pcap["error_detail"]["remediation"]
+
+    monkeypatch.setattr(wasm, "_find", lambda _env, _names: None)
+    res_wasm = registry._safe_call(wasm.wasm_info, str(sample_wasm))
+    assert res_wasm["error"]["kind"] == "missing_engine"
+    assert res_wasm["error_detail"]["category"] == "missing_dependency"
+    assert "WABT" in res_wasm["error_detail"]["remediation"]
+
+    # 2. static_headless_analyze both backends missing -> missing_dependency + remedy
+    monkeypatch.setattr(static_analysis, "find_ida_executable", lambda: None)
+    monkeypatch.setattr(ida_headless, "find_ida_executable", lambda: None)
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_HEADLESS_BAT", isolated_roots["root"] / "missing_ghidra.bat")
+    res_static = registry._safe_call(static_analysis.static_headless_analyze, str(sample_pe))
+    assert res_static["error"]["kind"] == "missing_engine"
+    assert res_static["error_detail"]["category"] == "missing_dependency"
+    assert "IDA Pro or Ghidra" in res_static["error_detail"]["remediation"]
+
+    # 3. invalid_argument (non-PE) -> invalid_input (never internal_error)
+    res_non_pe = registry._safe_call(dotnet.dotnet_metadata, str(non_pe))
+    assert res_non_pe["error"]["kind"] == "invalid_argument"
+    assert res_non_pe["error_detail"]["category"] == "invalid_input"
+    assert res_non_pe["error_detail"]["category"] in error_projection.CATEGORIES
+
+    # 4. out-of-bounds paths keep consistent out_of_bounds in BOTH error.kind and error_detail.category
+    for fn, args in (
+        (dotnet.dotnet_metadata, (str(outside),)),
+        (dotnet.dotnet_list_types, (str(outside),)),
+        (dotnet.dotnet_decompile_type, (str(outside), "Demo.App")),
+        (pcap.pcap_summary, (str(outside),)),
+        (pcap.pcap_extract_http, (str(outside),)),
+        (wasm.wasm_info, (str(outside),)),
+    ):
+        oob = registry._safe_call(fn, *args)
+        assert oob["ok"] is False, fn.__name__
+        assert oob["error"]["kind"] == "out_of_bounds", fn.__name__
+        assert oob["error_detail"]["category"] == "out_of_bounds", fn.__name__
+
+    # 5. timeout / partial -> execution_failure + remedy preserved
+    monkeypatch.setattr(pcap, "_tshark", lambda: "tshark")
+
+    def raise_timeout(cmd: list[str], timeout: int = 180) -> tuple[int, str, str]:
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    monkeypatch.setattr(pcap, "run", raise_timeout)
+    res_timeout = registry._safe_call(pcap.pcap_summary, str(sample_pcap))
+    assert res_timeout["error"]["kind"] == "timeout"
+    assert res_timeout["error_detail"]["category"] == "execution_failure"
+    assert "smaller capture" in res_timeout["error_detail"]["remediation"]

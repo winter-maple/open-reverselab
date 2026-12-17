@@ -9,8 +9,8 @@ from typing import Any, BinaryIO
 
 from reverselab_core.shell_safety import (
     CMD_METACHARS as CMD_METACHARS,
-    is_windows_batch as _is_windows_batch,
     reject_cmd_metachars as reject_cmd_metachars,
+    windows_cmd_unsafe_reason as _windows_cmd_unsafe_reason,
 )
 
 from .config import REVERSE_ROOT
@@ -181,6 +181,33 @@ def _read_bounded_stream(stream: BinaryIO | None, max_bytes: int, sink: list[byt
     truncated.append(was_truncated)
 
 
+def _extract_path_env(env: dict[str, str] | None, cwd: Path | None = None) -> str | None:
+    base_path: str | None = None
+    if env is not None:
+        for key, value in env.items():
+            if key.upper() == "PATH":
+                base_path = value
+                break
+    if cwd is not None:
+        effective = base_path if base_path is not None else os.environ.get("PATH", "")
+        return f"{cwd}{os.pathsep}{effective}" if effective else str(cwd)
+    return base_path
+
+
+def _check_windows_cmd_safety(
+    args: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+    verb: str = "run",
+) -> None:
+    unsafe = _windows_cmd_unsafe_reason(args, search_path=_extract_path_env(env, cwd))
+    if unsafe is not None:
+        kind, rejection = unsafe
+        label = "Windows cmd.exe command" if kind == "cmd.exe" else "Windows batch script"
+        raise ToolError(f"refusing to {verb} {label} {args[0]!r}: {rejection}")
+
+
 def run(
     args: list[str],
     timeout: int = 60,
@@ -188,10 +215,8 @@ def run(
     input_text: str | None = None,
     max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> tuple[int, str, str]:
-    if args and _is_windows_batch(args[0]):
-        rejection = reject_cmd_metachars(args[1:])
-        if rejection:
-            raise ToolError(f"refusing to run Windows batch script {args[0]!r}: {rejection}")
+    if args:
+        _check_windows_cmd_safety(args, env=env, verb="run")
 
     startupinfo = None
     creationflags = 0
@@ -301,10 +326,8 @@ def spawn(
     cwd: Path | None = None,
     close_fds: bool = True,
 ) -> subprocess.Popen[bytes]:
-    if args and _is_windows_batch(args[0]):
-        rejection = reject_cmd_metachars(args[1:])
-        if rejection:
-            raise ToolError(f"refusing to launch Windows batch script {args[0]!r}: {rejection}")
+    if args:
+        _check_windows_cmd_safety(args, cwd=cwd, verb="launch")
 
     startupinfo = None
     creationflags = 0

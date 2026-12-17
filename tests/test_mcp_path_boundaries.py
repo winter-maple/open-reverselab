@@ -160,7 +160,7 @@ def test_su_cmd_quotes_the_whole_payload():
     assert wrapped.count("'") >= 2
 
 
-def test_pull_via_mumu_shell_does_not_leave_expansion_live(monkeypatch):
+def test_pull_via_mumu_shell_does_not_leave_expansion_live(tmp_path, monkeypatch):
     captured: dict[str, list[str]] = {}
 
     def fake_mumu_cli(args, timeout=0, check=False):
@@ -170,7 +170,7 @@ def test_pull_via_mumu_shell_does_not_leave_expansion_live(monkeypatch):
     patch_android_everywhere(monkeypatch, "_mumu_cli", fake_mumu_cli)
     patch_android_everywhere(monkeypatch, "_mumu_vmindex", lambda: "0")
 
-    android_mumu._pull_via_mumu_shell("/tmp/$(touch /tmp/pwned)", Path("/dev/null"))
+    android_mumu._pull_via_mumu_shell("/tmp/$(touch /tmp/pwned)", tmp_path / "out.bin")
 
     cmd = captured["args"][-1]
     # 整条命令必须被单引号包住，$( ) 才不会在设备侧展开
