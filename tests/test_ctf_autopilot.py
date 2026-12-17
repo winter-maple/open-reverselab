@@ -80,3 +80,60 @@ def test_run_round_execute_creates_fingerprint_template(tmp_path):
     assert updated["fingerprints"] == str(fingerprint_path)
     assert updated["evidence"][0]["type"] == "fingerprint_template"
     assert result["round"]["actions"][0]["execution"]["handler"] == "create_fingerprint_template"
+
+
+def test_autopilot_rejects_manifest_paths_escaping_workspace(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.delenv("REVERSELAB_DATA_ROOT", raising=False)
+    workspace = tmp_path / "workspace"
+    case_dir = workspace / "cases" / "escape-test"
+    case_dir.mkdir(parents=True)
+    monkeypatch.setattr(ctf_autopilot, "ROOT", workspace)
+
+    outside_dir = tmp_path / "outside-exports"
+    manifest_path = case_dir / "ai_manifest.json"
+    write_manifest(
+        manifest_path,
+        {
+            "schema": "reverselab.ctf_website.ai_manifest.v1",
+            "case": "escape-test",
+            "board": "ctf-website",
+            "target": {"url": "http://example.test/"},
+            "paths": {
+                "case": str(case_dir),
+                "exports": str(outside_dir),
+                "reports": str(workspace / "reports" / "ctf-website" / "escape-test"),
+            },
+            "baseline": {},
+            "parsed": {"links": [], "scripts": [], "forms": []},
+            "evidence": [],
+            "dead_ends": [],
+        },
+    )
+
+    with pytest.raises(ValueError, match="escapes workspace root"):
+        ctf_autopilot.run_round(manifest_path, max_actions=1, execute=False, max_rounds=1)
+    assert not outside_dir.exists()
+
+    # Relative traversal in reports path must also be rejected
+    write_manifest(
+        manifest_path,
+        {
+            "schema": "reverselab.ctf_website.ai_manifest.v1",
+            "case": "escape-test",
+            "board": "ctf-website",
+            "target": {"url": "http://example.test/"},
+            "paths": {
+                "case": str(case_dir),
+                "exports": str(workspace / "exports" / "ctf-website" / "escape-test"),
+                "reports": "../../outside-reports",
+            },
+            "baseline": {},
+            "parsed": {"links": [], "scripts": [], "forms": []},
+            "evidence": [],
+            "dead_ends": [],
+        },
+    )
+    with pytest.raises(ValueError, match="escapes workspace root"):
+        ctf_autopilot.run_round(manifest_path, max_actions=1, execute=False, max_rounds=1)

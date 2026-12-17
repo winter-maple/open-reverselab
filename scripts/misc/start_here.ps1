@@ -36,15 +36,34 @@ function Resolve-Uv {
     return $null
 }
 
+$script:LastStepExitCode = 0
+
 function Invoke-Step {
     param(
         [string]$Title,
-        [scriptblock]$Action
+        [scriptblock]$Action,
+        [switch]$AllowFailure,
+        [string]$FailureWarning = ""
     )
 
     Write-Host ""
     Write-Host "== $Title ==" -ForegroundColor Cyan
+    $global:LASTEXITCODE = 0
     & $Action
+    $exitCode = if ($null -eq $LASTEXITCODE) { 0 } else { [int]$LASTEXITCODE }
+    $script:LastStepExitCode = $exitCode
+    if ($exitCode -ne 0) {
+        if ($AllowFailure) {
+            if ($FailureWarning) {
+                Write-Warning $FailureWarning
+            } else {
+                Write-Warning "$Title exited with code $exitCode."
+            }
+            return
+        }
+        Write-Host "[FAIL] $Title failed with exit code $exitCode." -ForegroundColor Red
+        exit $exitCode
+    }
 }
 
 Set-Location -LiteralPath $Root
@@ -106,22 +125,31 @@ Invoke-Step "2. Create core command wrappers" {
     & "$Root\scripts\misc\bootstrap.ps1"
 }
 
-Invoke-Step "3. Run real MCP smoke check" {
+Invoke-Step "3. Run real MCP smoke check" -AllowFailure `
+    -FailureWarning "MCP smoke check failed (see reports\misc\mcp-smoke-report.json). Ensure uv and ReverseLabToolsMCP dependencies are installed before relying on MCP tools." {
     if ($uvCommand) {
         & $uvCommand "run" "--project" "tools/skills/mcp/ReverseLabToolsMCP" "python" "scripts/misc/mcp_smoke_check.py" "--write-report"
     } else {
+        Write-Warning "uv not found in PATH; falling back to Python for MCP smoke check."
         & $pythonCommand.Exe @($pythonCommand.Args) "scripts\misc\mcp_smoke_check.py" --write-report
     }
 }
+$mcpSmokeFailed = ($script:LastStepExitCode -ne 0)
 
 Invoke-Step "4. Run lightweight lab health check" {
     & $pythonCommand.Exe @($pythonCommand.Args) "scripts\misc\lab_healthcheck.py"
 }
 
 Write-Host ""
+if ($mcpSmokeFailed) {
+    Write-Host "[WARN] MCP smoke check did not pass — inspect $Root\reports\misc\mcp-smoke-report.json before relying on MCP tools." -ForegroundColor Yellow
+    Write-Host ""
+}
 Write-Host "Next steps" -ForegroundColor Green
 Write-Host "现在可以用 Codex APP 打开这个文件夹，或在 Claude Code 中 cd 到这里。"
 Write-Host ""
+Write-Host "- 1-minute zero-dependency walkthrough: python scripts/misc/demo_walkthrough.py"
+Write-Host "- Optional engine check (IDA/Ghidra/.NET/PCAP/WASM): python scripts/misc/verify_engines.py"
 Write-Host "- Codex APP: open this folder directly: $Root"
 Write-Host "- Claude Code: cd into this folder before starting the session."
 Write-Host "- First-run report: $Root\reports\misc\first-run-report.json"
@@ -129,6 +157,7 @@ Write-Host "- MCP smoke report: $Root\reports\misc\mcp-smoke-report.json"
 Write-Host "- Task guide: $Root\START.md"
 Write-Host "- Optional board tools:"
 Write-Host "  .\scripts\misc\install_tools.ps1 -CTF"
+Write-Host "  .\scripts\misc\install_tools.ps1 -GoTools"
 Write-Host "  .\scripts\misc\install_tools.ps1 -Android"
 Write-Host "  .\scripts\misc\install_tools.ps1 -Windows"
 Write-Host "  .\scripts\misc\install_tools.ps1 -Common"

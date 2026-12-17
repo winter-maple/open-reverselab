@@ -6,8 +6,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point, safe_rmtree
+
 from ..audit import append_audit, audit_log_path
-from ..config import EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, SCRIPTS_DIR
+from ..config import DATA_ROOT, EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, REVERSE_ROOT, SCRIPTS_DIR
 from ..errors import ToolError
 from ..paths import anchor_path, ensure_under, is_junction_path, is_relative_to, is_root_itself
 from ..registry import _tool
@@ -43,14 +45,14 @@ ALLOWED_SCRIPT_OVERRIDE_DIRS = [
 
 
 def _check_script_protection(target: Path, action: str) -> None:
+    resolved_target = target.resolve()
     scripts_root = SCRIPTS_DIR.resolve()
-    if not is_relative_to(target, scripts_root):
+    if not is_relative_to(resolved_target, scripts_root):
         return
+    if is_root_itself(resolved_target, ALLOWED_SCRIPT_OVERRIDE_DIRS):
+        raise ToolError(f"refusing to {action} protected script directory itself: {target}")
     for allowed in ALLOWED_SCRIPT_OVERRIDE_DIRS:
-        allowed_resolved = allowed.resolve()
-        if target == allowed_resolved:
-            raise ToolError(f"refusing to {action} protected script directory itself: {target}")
-        if is_relative_to(target, allowed_resolved):
+        if is_relative_to(resolved_target, allowed.resolve()):
             return
     raise ToolError(f"refusing to {action} protected core script path: {target}")
 TEXT_EXTENSIONS = {
@@ -78,7 +80,7 @@ def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
         resolved = anchor_path(path).resolve(strict=must_exist)
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
-    ensure_under(resolved, TEXT_ROOTS, "workspace text path")
+    resolved = ensure_under(resolved, TEXT_ROOTS, "workspace text path")
     if resolved.suffix.lower() not in TEXT_EXTENSIONS:
         allowed = ", ".join(sorted(TEXT_EXTENSIONS))
         raise ToolError(f"unsupported text extension: {resolved.suffix}; allowed: {allowed}")
@@ -94,7 +96,7 @@ def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
         resolved = anchor_path(path).resolve(strict=must_exist)
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
-    ensure_under(resolved, ARTIFACT_ROOTS, "workspace artifact path")
+    resolved = ensure_under(resolved, ARTIFACT_ROOTS, "workspace artifact path")
     if is_root_itself(resolved, ARTIFACT_ROOTS):
         raise ToolError(f"refusing to operate on artifact root itself: {resolved}")
     if must_exist and not resolved.exists():
@@ -116,8 +118,16 @@ def _atomic_write_text(target: Path, content: str) -> None:
 
 
 def _remove_path(target: Path) -> None:
-    if target.is_dir() and not is_junction_path(target):
-        shutil.rmtree(target)
+    if is_reparse_point(target) or is_junction_path(target):
+        if os.name == "nt":
+            try:
+                os.rmdir(target)
+                return
+            except OSError:
+                pass
+        target.unlink()
+    elif target.is_dir():
+        safe_rmtree(target)
     else:
         target.unlink()
 
@@ -235,9 +245,29 @@ def _check_not_same_or_nested(source: Path, destination: Path, action: str) -> N
         raise ToolError(f"refusing to {action} directory into its own subtree: {destination}")
 
 
+def _stop_at_for_reparse_check(raw_candidate: Path) -> Path | None:
+    cand_norm = os.path.normcase(os.path.normpath(str(raw_candidate)))
+    for boundary in (REVERSE_ROOT, DATA_ROOT):
+        if boundary is None:
+            continue
+        b_norm = os.path.normcase(os.path.normpath(str(boundary)))
+        if cand_norm == b_norm or cand_norm.startswith(b_norm + os.sep):
+            return boundary
+    for root in ARTIFACT_ROOTS:
+        r_norm = os.path.normcase(os.path.normpath(str(root)))
+        if cand_norm == r_norm or cand_norm.startswith(r_norm + os.sep):
+            return root.parent
+    return None
+
+
 def _check_not_junction_mount(raw_path: str, action: str) -> None:
     raw_candidate = anchor_path(raw_path)
-    if is_junction_path(raw_candidate):
+    stop_at = _stop_at_for_reparse_check(raw_candidate)
+    if is_junction_path(raw_candidate) or has_reparse_ancestor(
+        raw_candidate,
+        stop_at=stop_at,
+        check_fn=lambda p: is_junction_path(p) or is_reparse_point(p),
+    ):
         raise ToolError(f"refusing to {action} junction/symlink mount point directly: {raw_candidate}")
 
 
@@ -349,10 +379,7 @@ dry_run=True（默认）只报告将要删除什么，不动任何文件。传 d
     _check_script_protection(target, "delete")
     kind = "directory" if target.is_dir() else "file"
     if not dry_run:
-        if target.is_dir():
-            shutil.rmtree(target)
-        else:
-            target.unlink()
+        _remove_path(target)
 
     audit_record = append_audit(
         {

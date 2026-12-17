@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import uuid
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,14 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest().lower()
 
 
+def _cleanup_temp_files(*paths: Path) -> None:
+    for item in paths:
+        try:
+            item.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 @_tool(audit=True)
 def ghidra_headless_analyze(
     path: str,
@@ -38,12 +47,13 @@ def ghidra_headless_analyze(
     target = resolve_file(path)
     target_sha256 = _sha256_file(target)
     run_id = uuid.uuid4().hex
+    run_tag = run_id[:12]
     check_tool(GHIDRA_HEADLESS_BAT, GHIDRA_HEADLESS_BAT.name)
 
     script_path = GHIDRA_SCRIPT_DIR / "ReverseLabExportSummary.java"
     check_tool(script_path, "ReverseLabExportSummary.java")
 
-    sample_slug = slug(target.stem)
+    sample_slug = slug(target.stem) or "sample"
     project = slug(project_name) if project_name else f"mcp_{sample_slug}"
     if GHIDRA_HEADLESS_BAT.suffix.lower() in {".bat", ".cmd"}:
         rejection = reject_cmd_metachars([str(target), project])
@@ -54,14 +64,27 @@ def ghidra_headless_analyze(
     GHIDRA_PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     GHIDRA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    output_json = ensure_child_path(GHIDRA_EXPORTS_DIR, f"{sample_slug}-ghidra-summary.json", label="ghidra summary")
+    output_json = ensure_child_path(
+        GHIDRA_EXPORTS_DIR,
+        f"{sample_slug}-{run_tag}-ghidra-summary.json",
+        label="ghidra summary",
+    )
     tmp_output_json = ensure_child_path(
         GHIDRA_EXPORTS_DIR,
-        f".{sample_slug}-ghidra-summary.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}.json",
+        f".{sample_slug}-{run_tag}-ghidra-summary.tmp.{os.getpid()}.json",
         label="ghidra summary temp",
     )
-    headless_log = GHIDRA_EXPORTS_DIR / f"{sample_slug}-headless.log"
-    script_log = GHIDRA_EXPORTS_DIR / f"{sample_slug}-script.log"
+    java_tmp_output_json = tmp_output_json.with_name(tmp_output_json.name + ".tmp")
+    headless_log = ensure_child_path(
+        GHIDRA_EXPORTS_DIR,
+        f"{sample_slug}-{run_tag}-headless.log",
+        label="ghidra headless log",
+    )
+    script_log = ensure_child_path(
+        GHIDRA_EXPORTS_DIR,
+        f"{sample_slug}-{run_tag}-script.log",
+        label="ghidra script log",
+    )
 
     args = [
         str(GHIDRA_HEADLESS_BAT),
@@ -93,57 +116,91 @@ def ghidra_headless_analyze(
         ]
     )
 
+    process_timed_out = False
     try:
-        code, stdout, stderr = run(args, timeout=max(1, process_timeout_seconds))
-    except BaseException:
-        tmp_output_json.unlink(missing_ok=True)
-        raise
-
-    headless_log_text = read_text(headless_log)
-    script_log_text = read_text(script_log)
-
-    summary = None
-    if tmp_output_json.exists():
-        raw_text = tmp_output_json.read_text(encoding="utf-8", errors="replace")
         try:
-            summary = json.loads(raw_text)
-        except json.JSONDecodeError as exc:
-            tmp_output_json.unlink(missing_ok=True)
-            raise ToolError(
-                f"ghidra headless failed to produce valid JSON summary (returncode={code}): {exc}; "
-                f"script_log_tail={script_log_text[-800:] or headless_log_text[-800:]}"
-            ) from exc
-        if isinstance(summary, dict):
-            exported_run_id = summary.get("run_id")
-            exported_sha = summary.get("target_sha256")
-            if exported_run_id and exported_run_id != run_id:
-                tmp_output_json.unlink(missing_ok=True)
-                raise ToolError(
-                    f"ghidra summary run_id mismatch (expected {run_id}, got {exported_run_id})"
-                )
-            if exported_sha and str(exported_sha).lower() != target_sha256:
-                tmp_output_json.unlink(missing_ok=True)
-                raise ToolError(
-                    f"ghidra summary target_sha256 mismatch (expected {target_sha256}, got {exported_sha})"
-                )
-        tmp_output_json.replace(output_json)
+            code, stdout, stderr = run(args, timeout=max(1, process_timeout_seconds))
+        except subprocess.TimeoutExpired:
+            code, stdout, stderr = -1, "", "Ghidra analysis exceeded the configured timeout"
+            process_timed_out = True
 
-    return {
+        headless_log_text = read_text(headless_log)
+        script_log_text = read_text(script_log)
+        analysis_timed_out = (
+            process_timed_out
+            or "Analysis timed out" in headless_log_text
+            or "analysis timed out" in stdout.lower()
+        )
+
+        summary: dict[str, Any] | None = None
+        published_summary_path = ""
+        if code == 0 and not process_timed_out and tmp_output_json.is_file():
+            raw_text = tmp_output_json.read_text(encoding="utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                raise ToolError(
+                    f"ghidra headless failed to produce valid JSON summary (returncode={code}): {exc}; "
+                    f"script_log_tail={script_log_text[-800:] or headless_log_text[-800:]}"
+                ) from exc
+            if not isinstance(parsed, dict):
+                raise ToolError(
+                    f"ghidra headless summary JSON root is not an object (returncode={code})"
+                )
+            if "run_id" in parsed and parsed.get("run_id") != run_id:
+                raise ToolError(
+                    f"ghidra summary run_id mismatch (expected {run_id}, got {parsed.get('run_id')})"
+                )
+            if "target_sha256" in parsed and str(parsed.get("target_sha256") or "").lower() != target_sha256:
+                raise ToolError(
+                    f"ghidra summary target_sha256 mismatch (expected {target_sha256}, got {parsed.get('target_sha256')})"
+                )
+            os.replace(tmp_output_json, output_json)
+            summary = parsed
+            published_summary_path = str(output_json)
+    finally:
+        _cleanup_temp_files(tmp_output_json, java_tmp_output_json)
+
+    if published_summary_path and summary is not None:
+        status = (
+            "partial"
+            if (analysis_timed_out or summary.get("analysis_complete") is False)
+            else "ok"
+        )
+        error_text = ""
+    else:
+        status = "timeout" if analysis_timed_out else "failed"
+        error_text = (
+            stderr.strip()
+            or script_log_text[-800:].strip()
+            or headless_log_text[-800:].strip()
+            or (
+                "Ghidra analysis timed out without exporting a summary"
+                if analysis_timed_out
+                else f"Ghidra headless did not produce a valid summary (returncode={code})"
+            )
+        )
+
+    result: dict[str, Any] = {
         "tool": "ghidra_analyzeHeadless",
         "backend": "ghidra",
+        "status": status,
         "run_id": run_id,
         "target_sha256": target_sha256,
         "returncode": code,
         "target": str(target),
         "project_location": str(GHIDRA_PROJECTS_DIR),
         "project_name": project,
-        "summary_path": str(output_json),
+        "summary_path": published_summary_path,
         "headless_log_path": str(headless_log),
         "script_log_path": str(script_log),
         "summary": summary,
-        "analysis_timed_out": "Analysis timed out" in headless_log_text or "analysis timed out" in stdout,
+        "analysis_timed_out": analysis_timed_out,
         "stdout": stdout[-12000:],
         "stderr": stderr[-12000:],
         "headless_log_tail": headless_log_text,
         "script_log_tail": script_log_text,
     }
+    if error_text:
+        result["error"] = error_text
+    return result

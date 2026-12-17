@@ -6,9 +6,20 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.manifest import (  # noqa: E402
+    load_manifest,
+    resolve_manifest_path as _core_resolve_manifest_path,
+    save_manifest,
+)
 
 
 TERMINAL_HYPOTHESIS_STATES = {
@@ -93,8 +104,12 @@ def evaluate_manifest(manifest: dict[str, Any], now: datetime | None = None) -> 
     }
 
 
+def resolve_manifest_path(raw_path: str) -> Path:
+    return _core_resolve_manifest_path(raw_path, ROOT)
+
+
 def load(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return load_manifest(path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -103,12 +118,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write", action="store_true", help="Write loop_status back to the manifest.")
     args = parser.parse_args(argv)
 
-    manifest_path = Path(args.manifest).expanduser().resolve()
+    manifest_path = resolve_manifest_path(args.manifest)
     manifest = load(manifest_path)
     status = evaluate_manifest(manifest)
     if args.write:
         manifest["loop_status"] = status
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        save_manifest(manifest_path, manifest)
     print(json.dumps({"manifest": str(manifest_path), "loop_status": status}, ensure_ascii=False, indent=2))
     return 0
 

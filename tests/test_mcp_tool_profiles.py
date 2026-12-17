@@ -84,8 +84,16 @@ def test_profile_slimming_boundaries_and_ops_isolation():
         leaked = ops_only_sample & domain_set
         assert not leaked, f"运维工具泄漏进 {domain_name} profile: {sorted(leaked)}"
 
-    # android 主力聚焦高层 recipe/Frida/JNI 静态；底层原始 ADB 包装收口进 android-full
-    assert {"android_app_baseline", "android_crypto_unpack_recipe", "android_frida_run_script", "static_headless_analyze"} <= android_tools
+    # android 主力聚焦高层 recipe/Frida/JNI 静态（含 Frida 异步安装状态轮询闭环）；
+    # 底层原始 ADB 包装收口进 android-full
+    assert {
+        "android_app_baseline",
+        "android_crypto_unpack_recipe",
+        "android_frida_ensure_server",
+        "android_frida_install_status",
+        "android_frida_run_script",
+        "static_headless_analyze",
+    } <= android_tools
     assert android_tools < android_full_tools
     raw_adb_sample = {"android_install_apk", "android_push_file", "android_capture_screenshot"}
     assert raw_adb_sample <= android_full_tools
@@ -166,3 +174,22 @@ def test_mcp_tool_graph_filters_by_profile():
         for edge in graph["edges"]:
             assert is_tool_in_profile(edge["from"], prof_name)
             assert is_tool_in_profile(edge["to"], prof_name)
+
+
+def test_async_paired_tools_are_co_located_in_profiles():
+    """异步启动类工具与配套状态轮询/停止工具必须在同一 profile 中同时可达。"""
+    async_pairs = (
+        ("android_frida_ensure_server", "android_frida_install_status"),
+        ("procmon_start_capture", "procmon_stop_capture"),
+        ("procmon_start_capture", "procmon_export_csv"),
+    )
+    for profile_name in VALID_PROFILES:
+        for starter, companion in async_pairs:
+            if is_tool_in_profile(starter, profile_name):
+                assert is_tool_in_profile(companion, profile_name), (
+                    f"profile {profile_name!r} 暴露了 {starter} 却缺少配套工具 {companion}"
+                )
+
+    # 明确锁定 android 精简 profile 闭环
+    assert is_tool_in_profile("android_frida_ensure_server", "android")
+    assert is_tool_in_profile("android_frida_install_status", "android")

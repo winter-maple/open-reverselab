@@ -26,8 +26,10 @@ from reverselab_core.http_safety import (  # noqa: E402
     validate_http_url as _validate_http_url,
 )
 from reverselab_core.manifest import (  # noqa: E402
+    allowed_manifest_roots as _core_allowed_manifest_roots,
     load_manifest,
     resolve_manifest_path as _core_resolve_manifest_path,
+    resolve_workspace_subdir,
     save_manifest,
 )
 from reverselab_core.toolchain import discover_data_root  # noqa: E402, F401
@@ -66,13 +68,33 @@ def utc_ms() -> int:
     return int(time.time() * 1000)
 
 
-def workspace_path(raw_path: str, fallback: Path) -> Path:
-    if not raw_path:
-        return fallback
-    path = Path(raw_path).expanduser()
-    if not path.is_absolute():
-        path = ROOT / path
-    return path.resolve()
+def _allowed_manifest_roots() -> list[Path]:
+    return _core_allowed_manifest_roots(ROOT)
+
+
+def workspace_path(
+    raw_path: str,
+    fallback: Path,
+    *,
+    manifest_path: Path | None = None,
+    allow_manifest_parent: bool = False,
+) -> Path:
+    candidate: str | Path = raw_path.strip() if isinstance(raw_path, str) and raw_path.strip() else fallback
+    roots = _allowed_manifest_roots()
+    for allowed_root in roots:
+        try:
+            return resolve_workspace_subdir(candidate, allowed_root, allow_root=False)
+        except ValueError:
+            continue
+    if manifest_path is not None:
+        resolved_manifest = manifest_path.resolve()
+        if not any(resolved_manifest.is_relative_to(r) for r in roots):
+            return resolve_workspace_subdir(
+                candidate,
+                resolved_manifest.parent,
+                allow_root=allow_manifest_parent,
+            )
+    raise ValueError(f"path escapes workspace root: {candidate}")
 
 
 def display_path(path: Path) -> str:
@@ -172,7 +194,8 @@ def append_query(url: str, params: dict[str, str]) -> str:
 def output_dir(manifest: dict[str, Any], manifest_path: Path, name: str) -> Path:
     paths = manifest.get("paths", {}) or {}
     fallback = ROOT / "exports" / "ctf-website" / str(manifest.get("case") or manifest_path.parent.name)
-    out = workspace_path(str(paths.get("exports") or ""), fallback) / "attack-executor" / name
+    exports_root = workspace_path(str(paths.get("exports") or ""), fallback, manifest_path=manifest_path)
+    out = resolve_workspace_subdir(Path("attack-executor") / name, exports_root)
     out.mkdir(parents=True, exist_ok=True)
     return out
 
@@ -455,6 +478,27 @@ def execute(
     write: bool,
 ) -> dict[str, Any]:
     manifest = load_manifest(manifest_path)
+    paths = manifest.get("paths") or {}
+    case_slug = str(manifest.get("case") or manifest_path.parent.name)
+    if paths.get("case"):
+        workspace_path(
+            str(paths["case"]),
+            manifest_path.parent,
+            manifest_path=manifest_path,
+            allow_manifest_parent=True,
+        )
+    if paths.get("exports"):
+        workspace_path(
+            str(paths["exports"]),
+            ROOT / "exports" / "ctf-website" / case_slug,
+            manifest_path=manifest_path,
+        )
+    if paths.get("reports"):
+        workspace_path(
+            str(paths["reports"]),
+            ROOT / "reports" / "ctf-website" / case_slug,
+            manifest_path=manifest_path,
+        )
     results = []
     for probe in probes:
         if probe == "routes":

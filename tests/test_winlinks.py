@@ -139,3 +139,48 @@ def test_missing_errors_return_false_across_nt_and_posix(monkeypatch: pytest.Mon
     assert core_winlinks._is_missing_error(FileNotFoundError("missing")) is True
     assert core_winlinks._is_missing_error(OSError(errno.ENOENT, "missing")) is True
     assert core_winlinks._is_missing_error(OSError(errno.EINVAL, "einval")) is False
+
+
+def test_has_reparse_ancestor_safe_walk_and_safe_rmtree_with_junction(tmp_path: Path):
+    if sys.platform != "win32":
+        pytest.skip("NTFS junction test requires Windows")
+
+    import _winapi
+
+    external = tmp_path / "external_data"
+    (external / "sub").mkdir(parents=True)
+    precious = external / "sub" / "precious.txt"
+    precious.write_text("do-not-delete", encoding="utf-8")
+
+    ws = tmp_path / "workspace"
+    exports = ws / "exports"
+    (exports / "local_dir").mkdir(parents=True)
+    (exports / "local_dir" / "ok.txt").write_text("local", encoding="utf-8")
+
+    junc = exports / "junc"
+    _winapi.CreateJunction(str(external), str(junc))
+
+    # Unnormalized traversal `exports/junc/sub/..` must detect intermediate `junc`.
+    bypass = junc / "sub" / ".."
+    assert core_winlinks.has_reparse_ancestor(junc, stop_at=ws) is True
+    assert core_winlinks.has_reparse_ancestor(bypass, stop_at=ws) is True
+    assert core_winlinks.has_reparse_ancestor(exports / "local_dir" / "ok.txt", stop_at=ws) is False
+
+    # safe_walk must prune the junction and never see files in external_data.
+    walked_files = [
+        Path(root) / fname
+        for root, _dirs, files in core_winlinks.safe_walk(ws)
+        for fname in files
+    ]
+    assert exports / "local_dir" / "ok.txt" in walked_files
+    assert all("precious.txt" not in str(p) for p in walked_files)
+
+    # safe_rmtree on parent directory must remove the junction link only, leaving external intact.
+    ro_file = exports / "local_dir" / "readonly.txt"
+    ro_file.write_text("ro", encoding="utf-8")
+    os.chmod(ro_file, 0o444)
+
+    core_winlinks.safe_rmtree(exports)
+    assert not exports.exists()
+    assert precious.is_file()
+    assert precious.read_text(encoding="utf-8") == "do-not-delete"

@@ -8,7 +8,10 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Any
+
+from reverselab_core.winlinks import safe_is_file
 
 from ..contracts.envelope import Coverage, component_failure, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
@@ -17,10 +20,24 @@ from ..registry import _tool
 from ..runner import run, run_component
 
 
+def _resolve_executable(raw: str) -> str | None:
+    candidate = raw.strip()
+    if not candidate:
+        return None
+    expanded = Path(candidate).expanduser()
+    if expanded.is_absolute() or "/" in candidate or "\\" in candidate:
+        if safe_is_file(expanded):
+            return str(expanded)
+        found = shutil.which(str(expanded))
+        return found if found and safe_is_file(Path(found)) else None
+    found = shutil.which(candidate)
+    return found if found and safe_is_file(Path(found)) else None
+
+
 def _find_tool(env_name: str, names: list[str]) -> str | None:
     explicit = os.environ.get(env_name, "").strip()
     if explicit:
-        return explicit
+        return _resolve_executable(explicit)
     for name in names:
         found = shutil.which(name)
         if found:
@@ -50,6 +67,17 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
             kind="missing_engine",
             message="tshark was not found.",
             remedy="Install Wireshark 4.x, or set TSHARK_COMMAND to an absolute tshark path.",
+            retryable=False,
+        )
+    capinfos = _capinfos()
+    if not capinfos and os.environ.get("CAPINFOS_COMMAND", "").strip():
+        return fail(
+            "pcap_summary",
+            kind="missing_engine",
+            message=f"capinfos configured via CAPINFOS_COMMAND was not found: {os.environ['CAPINFOS_COMMAND'].strip()}",
+            remedy="Set CAPINFOS_COMMAND to an existing capinfos executable, or unset it to use PATH.",
+            retryable=False,
+            target={"path": str(target), "format": "pcap"},
         )
 
     stats = "io,phs" if not display_filter else f"io,phs,{display_filter}"
@@ -89,7 +117,6 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
         "display_filter": display_filter,
         "protocol_hierarchy": out,
     }
-    capinfos = _capinfos()
     if capinfos:
         retryable = False
         try:
@@ -152,6 +179,7 @@ def pcap_extract_http(
             kind="missing_engine",
             message="tshark was not found.",
             remedy="Install Wireshark 4.x, or set TSHARK_COMMAND to an absolute tshark path.",
+            retryable=False,
         )
 
     normalized = (kind or "request").strip().lower()
@@ -198,13 +226,16 @@ def pcap_extract_http(
         command = [tshark, "-r", str(target), "-Y", display_filter, "-T", "fields"]
         for field in fields:
             command += ["-e", field]
-        command += ["-E", "separator=/t", "-E", "occurrence=f", "-a", f"packets:{limit + 1}"]
+        command += ["-E", "separator=/t", "-E", "occurrence=f"]
         out, failure = run_component(command, timeout=180)
         if failure:
             findings[item] = failure
             continue
         rows: list[dict[str, str]] = []
         for line in out.splitlines():
+            if line.startswith("[truncated by runner:"):
+                truncated = True
+                break
             if len(rows) == limit:
                 truncated = True
                 break

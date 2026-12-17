@@ -16,12 +16,14 @@ if (!caseName || !manifest) throw new Error('ctf-attack-injection requires args.
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
+const execute = args?.execute !== false
 
 phase('KB 路由')
 const kb = await agent(
   `为 injection 攻击读取 KB。必须运行：
 \`\`\`bash
-python scripts/ctf-website/kb_router.py "sqli nosqli ssti graphql hpp crlf prototype pollution grpc" || python3 scripts/ctf-website/kb_router.py "sqli nosqli ssti graphql hpp crlf prototype pollution grpc"
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/kb_router.py "sqli nosqli ssti graphql hpp crlf prototype pollution grpc"
 \`\`\`
 读取 03-injection 与 24-database 相关文件。`,
   { label: 'injection-kb', phase: 'KB 路由' },
@@ -29,9 +31,11 @@ python scripts/ctf-website/kb_router.py "sqli nosqli ssti graphql hpp crlf proto
 
 phase('注入面验证')
 const result = await agent(
-  `对 ${target} 做一轮注入 worker。
+  execute
+    ? `对 ${target} 做一轮注入 worker。
 
 Manifest: ${manifest}
+Execute: ${execute}
 Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
@@ -50,7 +54,22 @@ ${JSON.stringify(focus, null, 2)}
 8. gRPC/protobuf：反射、proto 泄露、字段 fuzz。
 9. 对每项结果标注 evidence_status（hypothesis/observed/reproduced/confirmed/rejected）、confidence、证据来源和复现步骤。区分直接观察与推断，不把单次异常响应作为 confirmed。
 
-输出 JSON: {"findings":[{"claim":"...","evidence_status":"...","confidence":"high|medium|low","source":"...","reproduction":"...","limitations":"..."}],"confirmed":[],"probable":[],"false_positive":[],"saved_requests":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[]}. 每条 next_round_focus 必须包含 trigger、预期证据和停止条件。`,
+输出 JSON: {"findings":[{"claim":"...","evidence_status":"...","confidence":"high|medium|low","source":"...","reproduction":"...","limitations":"..."}],"confirmed":[],"probable":[],"false_positive":[],"saved_requests":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[]}. 每条 next_round_focus 必须包含 trigger、预期证据和停止条件。`
+    : `对 ${target} 生成注入面测试计划与观察提示（execute=false，只规划不执行）。
+
+Manifest: ${manifest}
+Execute: false (DRY-RUN / PLAN-ONLY)
+KB:
+${kb}
+
+Focus（历史焦点/路由假设/dead ends）:
+${JSON.stringify(focus, null, 2)}
+
+硬性约束：
+- 当前 execute=false，严禁向 ${target} 发送任何主动 SQLi/NoSQLi/SSTI/GraphQL/HPP/CRLF/Prototype Pollution/gRPC 探测请求，也不得运行 sqlmap。
+- 仅基于本地 manifest、已有参数/表单证据与 KB，列出待验证注入假设、endpoint/parameter、预期信号和停止条件，写入 next_round_focus。
+
+输出 JSON: {"mode":"plan_only","planned_probes":[],"findings":[],"confirmed":[],"probable":[],"false_positive":[],"saved_requests":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[]}。`,
   { label: 'injection-run', phase: '注入面验证' },
 )
 
@@ -66,4 +85,4 @@ ${result}
   { label: 'injection-writeback', phase: '证据写回' },
 )
 
-return { target, caseName, manifest, kb, result, summary }
+return { target, caseName, manifest, execute, kb, result, summary }

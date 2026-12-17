@@ -10,8 +10,11 @@ pre-commit hook 是隐私门禁的第一道自动闸：`.gitignore` 只能挡已
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 from conftest import load_script_module
 
@@ -35,10 +38,44 @@ def test_hook_body_calls_the_staged_gate():
 
 
 def test_hook_body_fails_closed_on_missing_python():
-    """没有 python 时应放行（不能把仓库锁死），但要给出提示。"""
+    """没有 python 时必须 fail-closed（exit 1 + --no-verify 提示），不得静默放行。"""
     body = hooks_installer.HOOK_BODY
-    assert "exit 0" in body
-    assert "python not found" in body
+    match = re.search(r"elif command -v python3[\s\S]*?else([\s\S]*?)fi", body)
+    assert match is not None, "HOOK_BODY 缺少 python 缺失兜底分支"
+    missing_branch = match.group(1)
+    assert "python not found" in missing_branch
+    assert "--no-verify" in missing_branch
+    assert "exit 1" in missing_branch
+    assert "exit 0" not in missing_branch
+
+
+def test_hook_body_triggers_on_core_mcp_json_and_handles_skip_catalog_and_uv():
+    """pre-commit 元数据门禁必须覆盖 reverselab_core/.mcp.json，无快照时自动 --skip-catalog 且优先 uv。"""
+    body = hooks_installer.HOOK_BODY
+    regex_match = re.search(r"grep -qE '([^']+)'", body)
+    assert regex_match is not None
+    pattern = re.compile(regex_match.group(1))
+
+    for staged in (
+        "tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp/registry.py",
+        "reverselab_core/winlinks.py",
+        "scripts/misc/lab_metadata_check.py",
+        ".mcp.json",
+    ):
+        assert pattern.search(staged), f"触发正则漏掉了 {staged}"
+
+    for ignored in (
+        "README.md",
+        "docs/mcp-metadata-layer.md",
+        ".mcp.json.bak",
+        "scripts/misc/lab_metadata_check.py.bak",
+    ):
+        assert not pattern.search(ignored), f"触发正则误命中了 {ignored}"
+
+    assert '[ ! -d "$REPO_ROOT/mcps/reverse_lab_tools/tools" ]' in body
+    assert "--skip-catalog" in body
+    assert "uv run --project tools/skills/mcp/ReverseLabToolsMCP python" in body
+    assert '"$PY" "$@"' in body
 
 
 def test_hooks_dir_resolves_under_git_dir():
@@ -46,6 +83,23 @@ def test_hooks_dir_resolves_under_git_dir():
     directory = hooks_installer.hooks_dir()
     assert directory.name == "hooks"
     assert directory.parent.exists(), f"{directory} 的父目录不存在"
+
+
+def test_hooks_dir_uses_git_path_for_linked_worktree(tmp_path, monkeypatch):
+    """linked worktree 中优先走 `git rev-parse --git-path hooks`，落在主仓库共用 hooks 目录。"""
+    main_hooks = tmp_path / "main-repo" / ".git" / "hooks"
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmds.append(list(cmd))
+        if "--git-path" in cmd:
+            return SimpleNamespace(returncode=0, stdout=str(main_hooks) + "\n", stderr="")
+        raise AssertionError(f"unexpected fallback command: {cmd}")
+
+    monkeypatch.setattr(hooks_installer.subprocess, "run", fake_run)
+    resolved = hooks_installer.hooks_dir()
+    assert resolved == main_hooks
+    assert seen_cmds and seen_cmds[0][-2:] == ["--git-path", "hooks"]
 
 
 def test_check_reports_status_without_crashing():
@@ -154,9 +208,15 @@ def test_prepush_body_calls_the_full_gate_script():
     assert "exit 1" in body
 
 
-def test_prepush_body_fails_open_on_missing_python():
+def test_prepush_body_fails_closed_on_missing_python():
     body = hooks_installer.PREPUSH_BODY
-    assert "python not found" in body
+    match = re.search(r"elif command -v python3[\s\S]*?else([\s\S]*?)fi", body)
+    assert match is not None
+    missing_branch = match.group(1)
+    assert "python not found" in missing_branch
+    assert "--no-verify" in missing_branch
+    assert "exit 1" in missing_branch
+    assert "exit 0" not in missing_branch
 
 
 def test_install_creates_both_hooks(tmp_path, monkeypatch):
@@ -184,7 +244,7 @@ def test_remove_uninstalls_both_hooks(tmp_path, monkeypatch):
 
 
 def test_prepush_refuses_to_overwrite_foreign_hook(tmp_path, monkeypatch):
-    """pre-push 是用户的 git 配置，不能被静默改写。"""
+    """pre-push 冲突时安装必须原子中止：既不改写 foreign pre-push，也不半安装 pre-commit。"""
     fake_hooks = tmp_path / "hooks"
     fake_hooks.mkdir()
     foreign = fake_hooks / "pre-push"
@@ -193,6 +253,22 @@ def test_prepush_refuses_to_overwrite_foreign_hook(tmp_path, monkeypatch):
 
     assert hooks_installer.install() == 1
     assert foreign.read_text(encoding="utf-8") == "#!/bin/sh\necho custom-push\n"
+    assert not (fake_hooks / "pre-commit").exists(), "冲突预检失败时不得留下半安装的 pre-commit"
+
+
+def test_hook_bodies_pass_posix_sh_syntax(tmp_path):
+    """生成的 pre-commit 与 pre-push 脚本必须通过 POSIX sh -n 语法校验。"""
+    sh_bin = shutil.which("sh")
+    if sh_bin is None:
+        return
+    for name, body in (
+        ("pre-commit", hooks_installer.HOOK_BODY),
+        ("pre-push", hooks_installer.PREPUSH_BODY),
+    ):
+        script = tmp_path / name
+        script.write_text(body.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+        proc = subprocess.run([sh_bin, "-n", str(script)], capture_output=True, text=True)
+        assert proc.returncode == 0, f"{name} sh -n 失败: {proc.stderr}"
 
 
 def test_prepush_check_script_exists_and_lists_site_build():

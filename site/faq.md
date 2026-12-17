@@ -37,24 +37,30 @@ AI Agent 加载项目后沿上下文链（`CLAUDE.md` → `AGENTS.md` → `AI-US
 ```powershell
 git clone https://github.com/LING71671/open-reverselab.git
 cd open-reverselab
+
+# 1 分钟零重依赖全链路体验（无需先装 IDA/Ghidra/MuMu）
+python scripts/misc/demo_walkthrough.py
+
 .\scripts\misc\bootstrap.ps1
-.\scripts\misc\install_tools.ps1 -CTF       # Web 工具
-.\scripts\misc\install_tools.ps1 -Android   # APK 工具
-.\scripts\misc\install_tools.ps1 -Windows   # PE 工具
-.\scripts\misc\install_tools.ps1 -Common    # Ghidra + Maven
+.\scripts\misc\install_tools.ps1 -CTF       # Web 工具（sqlmap/dirsearch/jwt_tool/tplmap/exploitdb；nmap/Burp 引导）
+.\scripts\misc\install_tools.ps1 -GoTools   # Go 工具（ffuf/gobuster/httpx/nuclei/katana）
+.\scripts\misc\install_tools.ps1 -Android   # APK 工具（apktool/jadx/uber-apk-signer）
+.\scripts\misc\install_tools.ps1 -Windows   # PE 工具（Cutter/PE-bear/DiE/Procmon/ProcDump/frida-tools；x64dbg/HxD/Scylla 引导）
+.\scripts\misc\install_tools.ps1 -Common    # Maven（+ Ghidra 手动下载引导）
 
 # 验证
 python scripts/misc/lab_healthcheck.py
-python scripts/misc/ai_toolcheck.py
+python scripts/misc/verify_engines.py
+python scripts/misc/ai_toolcheck.py --board misc
 ```
 
 ## 6. ReverseLab 内置执行拦截吗？
 
 不内置。ReverseLab 提供技术文档、目录约定和自动化工具链；具体请求是否执行由使用者所接入的 AI 大模型提供商、运行平台或组织策略处理。
 
-## 7. ReverseLab 与 Ghidra/x64dbg/Frida 等工具的关系是什么？
+## 7. ReverseLab 与 IDA/Ghidra/x64dbg/Frida 等工具的关系是什么？
 
-ReverseLab 是一个**知识库和自动化编排层**，它集成但不捆绑这些外部工具。支持的工具有：Ghidra（反编译器）、x64dbg（Windows 调试器）、Frida（动态插桩）、JADX（APK 反编译）、sqlmap、Burp Suite、nmap、DirSearch、Cheat Engine、PE-bear、DiE、Procmon、HxD、Cutter/Rizin 以及各种 Python CTF 库。
+ReverseLab 是一个**知识库和自动化编排层**，它集成但不捆绑这些外部工具。无头静态分析采用 **IDA-first + Ghidra fallback** 双后端（自动探测本地 `idat`/`ida` 并优先运行，缺失或失败时自动回落 Ghidra 并输出同构摘要），同时提供 `.NET`（零依赖元数据 + `ilspycmd`）、`PCAP`（`tshark`/`capinfos`）与 `WASM`（`wasm-objdump`/`wasm2wat`）原生格式适配器；其他支持工具还包括 x64dbg（Windows 调试器）、Frida（动态插桩）、JADX/Apktool（APK 逆向）、sqlmap、Burp Suite、nmap、DirSearch、ffuf/nuclei、Cheat Engine、PE-bear、DiE、Procmon、HxD、Cutter/Rizin 以及各类 Python 逆向与 CTF 库。
 
 ## 8. 如何为 ReverseLab 贡献？
 

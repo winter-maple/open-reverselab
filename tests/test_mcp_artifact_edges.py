@@ -33,6 +33,8 @@ sys.path.insert(0, str(MCP_ROOT))
 from reverselab_mcp.effects import registered_tool_defs  # noqa: E402
 from reverselab_mcp.artifact_edges import (  # noqa: E402
     ARTIFACT_EDGES,
+    SUMMARY_ACCEPTED_FORMATS,
+    SUMMARY_CONSUMERS,
     describe_edges,
     edges_from,
     edges_to,
@@ -318,3 +320,48 @@ def test_format_gating_rejects_unknown_schemas():
         "load_summary 没有必需字段校验 —— 缺字段会静默返回空列表，"
         "调用方会把「格式不兼容」误读成「样本没有导入表」"
     )
+
+
+def test_static_and_ida_summary_edges_cover_shared_consumers_and_ida_format():
+    """static_headless_analyze 与 ida_headless_analyze 必须覆盖全部共享摘要消费者，且所有摘要消费边均接受 IDA 格式。"""
+    expected_consumers = {(tool, param) for tool, param, _note in SUMMARY_CONSUMERS}
+    required_consumer_tools = {
+        "inspect_analysis_view",
+        "ghidra_summary_overview",
+        "ghidra_summary_function_detail",
+        "ghidra_summary_functions",
+        "ghidra_summary_imports",
+        "ghidra_summary_strings",
+        "ghidra_summary_call_focus",
+        "extract_iocs_from_summary",
+        "triage_to_notes",
+        "make_yara_stub",
+        "make_sigma_stub",
+        "make_x64dbg_breakpoint_script",
+        "make_procmon_filters",
+        "make_pe_crypto_unpack_plan",
+    }
+    assert required_consumer_tools <= {tool for tool, _param in expected_consumers}
+
+    for producer in ("static_headless_analyze", "ida_headless_analyze", "ghidra_headless_analyze"):
+        actual = {
+            (e.to_tool, e.to_param)
+            for e in edges_from(producer)
+            if e.from_key == "summary_path"
+        }
+        assert actual == expected_consumers, f"{producer} 缺少或多余摘要消费边: {actual ^ expected_consumers}"
+
+    ida_formats = {
+        e.format
+        for e in edges_from("ida_headless_analyze")
+        if e.from_key == "summary_path"
+    }
+    assert ida_formats == {"reverselab-ida-summary-v1"}
+
+    summary_edges = [e for e in ARTIFACT_EDGES if e.from_key == "summary_path"]
+    assert summary_edges
+    for edge in summary_edges:
+        assert "reverselab-ida-summary-v1" in edge.accepted_formats, (
+            f"{edge.from_tool}->{edge.to_tool} 缺少 reverselab-ida-summary-v1 接受格式"
+        )
+        assert edge.accepted_formats == SUMMARY_ACCEPTED_FORMATS

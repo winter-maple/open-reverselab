@@ -44,14 +44,16 @@ PREPUSH_BODY = f"""#!/bin/sh
 
 set -e
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
 
 if command -v python >/dev/null 2>&1; then
     PY=python
 elif command -v python3 >/dev/null 2>&1; then
     PY=python3
 else
-    echo "[pre-push] python not found; skipping gates" >&2
-    exit 0
+    echo "[pre-push] blocked: python not found; cannot run release/CI gates." >&2
+    echo "           Install Python 3.11+, or bypass once with: git push --no-verify" >&2
+    exit 1
 fi
 
 echo "[pre-push] running full gate set (site build included)..." >&2
@@ -68,21 +70,23 @@ HOOK_BODY = f"""#!/bin/sh
 # Installed by scripts/misc/install_git_hooks.py — remove with --remove.
 # Two gates:
 #   1. privacy/leak gate on staged content (always, ~0.2s)
-#   2. MCP metadata gate — only when MCP files are staged (~2.5s)
+#   2. MCP metadata gate — only when MCP / core / config files are staged (~2.5s)
 #      Verifies annotations / output schemas / wiring actually reach the
 #      client. Unit tests can't catch "declared but silently dropped".
 
 set -e
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
 
-# Prefer the project's own interpreter when available.
+# Fail closed when Python is unavailable instead of silently bypassing leak gates.
 if command -v python >/dev/null 2>&1; then
     PY=python
 elif command -v python3 >/dev/null 2>&1; then
     PY=python3
 else
-    echo "[pre-commit] python not found; skipping gates" >&2
-    exit 0
+    echo "[pre-commit] blocked: python not found; cannot run release/metadata gates." >&2
+    echo "             Install Python 3.11+, or bypass once with: git commit --no-verify" >&2
+    exit 1
 fi
 
 if ! "$PY" "$REPO_ROOT/scripts/misc/public_release_check.py" --staged; then
@@ -92,12 +96,24 @@ if ! "$PY" "$REPO_ROOT/scripts/misc/public_release_check.py" --staged; then
     exit 1
 fi
 
-# MCP metadata gate — 只在动了 MCP server / 检查脚本时跑。
+run_metadata_check() {{
+    if command -v uv >/dev/null 2>&1; then
+        uv run --project tools/skills/mcp/ReverseLabToolsMCP python "$@"
+    else
+        "$PY" "$@"
+    fi
+}}
+
+# MCP metadata gate — 只在动了 MCP server / 共享核心 / .mcp.json / 检查脚本时跑。
 # 每次都跑会拖慢无关提交；改了 MCP 却不跑则会放过「声明了但没生效」——
 # 这类缺陷单元测试抓不到（schema 裁剪、序列化别名、快照漂移）。
-if git diff --cached --name-only | grep -qE '^(tools/skills/mcp/ReverseLabToolsMCP/|scripts/misc/lab_metadata_check[.]py)'; then
+if git diff --cached --name-only | grep -qE '^(tools/skills/mcp/ReverseLabToolsMCP/|reverselab_core/|scripts/misc/lab_metadata_check[.]py$|[.]mcp[.]json$)'; then
     echo "[pre-commit] MCP files staged — running metadata gate..." >&2
-    if ! "$PY" "$REPO_ROOT/scripts/misc/lab_metadata_check.py"; then
+    set -- scripts/misc/lab_metadata_check.py
+    if [ ! -d "$REPO_ROOT/mcps/reverse_lab_tools/tools" ]; then
+        set -- "$@" --skip-catalog
+    fi
+    if ! run_metadata_check "$@"; then
         echo "" >&2
         echo "[pre-commit] blocked: MCP metadata check failed." >&2
         echo "             Annotations / schemas / wiring are not reaching the client." >&2
@@ -109,14 +125,25 @@ exit 0
 
 
 def hooks_dir() -> Path:
-    """Resolve .git/hooks, honouring worktrees and core.hooksPath."""
+    """Resolve the active Git hooks directory, honouring worktrees and core.hooksPath."""
+    git_path_proc = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--git-path", "hooks"],
+        capture_output=True,
+        text=True,
+    )
+    resolved_raw = (git_path_proc.stdout or "").strip()
+    if git_path_proc.returncode == 0 and resolved_raw:
+        resolved = Path(resolved_raw).expanduser()
+        return resolved if resolved.is_absolute() else ROOT / resolved
+
     configured = subprocess.run(
         ["git", "-C", str(ROOT), "config", "--get", "core.hooksPath"],
         capture_output=True,
         text=True,
     ).stdout.strip()
     if configured:
-        return Path(configured) if Path(configured).is_absolute() else ROOT / configured
+        cfg_path = Path(configured).expanduser()
+        return cfg_path if cfg_path.is_absolute() else ROOT / cfg_path
 
     git_dir = subprocess.run(
         ["git", "-C", str(ROOT), "rev-parse", "--git-dir"],
@@ -124,7 +151,7 @@ def hooks_dir() -> Path:
         text=True,
         check=True,
     ).stdout.strip()
-    git_path = Path(git_dir)
+    git_path = Path(git_dir).expanduser()
     if not git_path.is_absolute():
         git_path = ROOT / git_path
     return git_path / "hooks"
@@ -137,7 +164,7 @@ def install() -> int:
     hooks = [
         ("pre-commit", HOOK_MARKER, HOOK_BODY,
          ["Gate 1: public_release_check.py --staged (privacy/leak)",
-          "Gate 2: lab_metadata_check.py (only when MCP files are staged)",
+          "Gate 2: lab_metadata_check.py (only when MCP/core/.mcp.json files are staged)",
           "Bypass a single commit with: git commit --no-verify"]),
         ("pre-push", PREPUSH_MARKER, PREPUSH_BODY,
          ["Gate: prepush_check.py — release / kb audit / seo / llms / catalog /",
@@ -145,7 +172,8 @@ def install() -> int:
           "Bypass a single push with: git push --no-verify"]),
     ]
 
-    for name, marker, body, notes in hooks:
+    # Pre-flight conflict validation across ALL hooks before writing any file.
+    for name, marker, _body, _notes in hooks:
         hook = target_dir / name
         if hook.exists():
             existing = hook.read_text(encoding="utf-8", errors="replace")
@@ -153,6 +181,9 @@ def install() -> int:
                 print(f"[!] {hook} already exists and was not created by this script.")
                 print("    Refusing to overwrite. Inspect it, then re-run with --remove first.")
                 return 1
+
+    for name, _marker, body, notes in hooks:
+        hook = target_dir / name
         hook.write_text(body.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
         if os.name != "nt":
             hook.chmod(hook.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
@@ -164,15 +195,21 @@ def install() -> int:
 
 def remove() -> int:
     target_dir = hooks_dir()
-    for name, marker in (("pre-commit", HOOK_MARKER), ("pre-push", PREPUSH_MARKER)):
+    targets = (("pre-commit", HOOK_MARKER), ("pre-push", PREPUSH_MARKER))
+    for name, marker in targets:
         hook = target_dir / name
         if not hook.exists():
-            print(f"[i] no {name} hook to remove")
             continue
         text = hook.read_text(encoding="utf-8", errors="replace")
         if marker not in text:
             print(f"[!] {hook} was not created by this script; leaving it alone.")
             return 1
+
+    for name, _marker in targets:
+        hook = target_dir / name
+        if not hook.exists():
+            print(f"[i] no {name} hook to remove")
+            continue
         hook.unlink()
         print(f"[OK] removed {name} hook: {hook}")
     return 0

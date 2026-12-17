@@ -69,3 +69,62 @@ def test_intake_explicit_case_dir_uses_stable_manifest_path(tmp_path):
     assert manifest["case"] == "fleet-example"
     assert manifest["paths"]["case"] == str(case_dir)
     assert manifest["loop_status"]["status"] == "CONTINUE"
+    # Atomic manifest write leaves no temp files behind
+    assert list(case_dir.glob("*.tmp")) == []
+
+
+def test_loop_status_main_enforces_workspace_boundary_and_atomic_write(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.delenv("REVERSELAB_DATA_ROOT", raising=False)
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    monkeypatch.setattr(ctf_loop_status, "ROOT", workspace)
+
+    outside_manifest = outside / "ai_manifest.json"
+    outside_manifest.write_text(json.dumps({"evidence": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="outside workspace root"):
+        ctf_loop_status.main([str(outside_manifest), "--write"])
+
+    wrong_name = workspace / "cases" / "demo" / "other.json"
+    wrong_name.parent.mkdir(parents=True)
+    wrong_name.write_text(json.dumps({"evidence": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="expected ai_manifest.json"):
+        ctf_loop_status.main([str(wrong_name), "--write"])
+
+    valid_manifest = workspace / "cases" / "demo" / "ai_manifest.json"
+    valid_manifest.write_text(
+        json.dumps({"evidence": [{"type": "flag", "detail": "flag{ok_123}"}]}),
+        encoding="utf-8",
+    )
+    rc = ctf_loop_status.main([str(valid_manifest), "--write"])
+    assert rc == 0
+    saved = json.loads(valid_manifest.read_text(encoding="utf-8"))
+    assert saved["loop_status"]["status"] == "DONE"
+    assert list(valid_manifest.parent.glob("*.tmp")) == []
+
+
+def test_intake_rejects_escaping_case_dir_and_board(tmp_path):
+    import pytest
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    with pytest.raises(ValueError):
+        ctf_intake.main(
+            ["EscapeCase", "--root", str(workspace), "--case-dir", str(tmp_path / "escaped")]
+        )
+    assert not (tmp_path / "escaped").exists()
+
+    with pytest.raises(ValueError):
+        ctf_intake.main(
+            ["EscapeRel", "--root", str(workspace), "--case-dir", "../../escaped-rel"]
+        )
+
+    with pytest.raises(ValueError):
+        ctf_intake.main(
+            ["EscapeBoard", "--root", str(workspace), "--board", "../escaped-board"]
+        )
+    assert not (workspace / "escaped-board").exists()

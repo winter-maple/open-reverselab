@@ -155,6 +155,28 @@ def resolve_generated_artifact(path: str) -> Path:
     return resolved
 
 
+def _collect_summary_candidates(ghidra_dir: Path, ida_dir: Path) -> list[tuple[int, Path]]:
+    discovered: list[tuple[int, Path]] = []
+    for directory, pattern in (
+        (ghidra_dir, "*-ghidra-summary.json"),
+        (ida_dir, "*-ida-summary.json"),
+    ):
+        if not safe_exists(directory):
+            continue
+        try:
+            matches = list(directory.glob(pattern))
+        except OSError:
+            continue
+        for item in matches:
+            try:
+                st = item.stat()
+            except OSError:
+                continue
+            discovered.append((st.st_mtime_ns, item))
+    discovered.sort(key=lambda pair: (pair[0], pair[1].name), reverse=True)
+    return discovered
+
+
 def resolve_summary(summary_path: str = "") -> Path:
     from .static_config import IDA_EXPORTS_DIR
 
@@ -162,20 +184,17 @@ def resolve_summary(summary_path: str = "") -> Path:
     if summary_path:
         resolved = _resolve_existing(summary_path, "summary")
     else:
-        candidates = sorted(
-            GHIDRA_EXPORTS_DIR.glob("*-ghidra-summary.json"),
-            key=lambda item: item.stat().st_mtime,
-            reverse=True,
-        )
-        if not candidates and safe_exists(IDA_EXPORTS_DIR):
-            candidates = sorted(
-                IDA_EXPORTS_DIR.glob("*-ida-summary.json"),
-                key=lambda item: item.stat().st_mtime,
-                reverse=True,
-            )
-        if not candidates:
+        candidates = _collect_summary_candidates(GHIDRA_EXPORTS_DIR, IDA_EXPORTS_DIR)
+        resolved_candidate: Path | None = None
+        for _mtime_ns, candidate in candidates:
+            try:
+                resolved_candidate = candidate.resolve(strict=True)
+                break
+            except OSError:
+                continue
+        if resolved_candidate is None:
             raise ToolError(f"no static summary found under: {GHIDRA_EXPORTS_DIR} or {IDA_EXPORTS_DIR}")
-        resolved = candidates[0].resolve(strict=True)
+        resolved = resolved_candidate
 
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")

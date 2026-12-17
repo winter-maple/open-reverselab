@@ -13,6 +13,11 @@ import struct
 from pathlib import Path
 from typing import Any
 
+from .winlinks import has_reparse_ancestor, is_reparse_point, safe_walk
+
+DEFAULT_MAX_EXTRACT_BYTES = 256 * 1024 * 1024  # 256 MiB
+DEFAULT_MAX_EXTRACT_FILES = 10_000
+
 
 class AsarArchive:
     """Pure-Python read-only ASAR parser."""
@@ -93,9 +98,21 @@ class AsarArchive:
         except OSError:
             return None
 
-    def extract_all(self, dest_dir: str) -> int:
+    def extract_all(
+        self,
+        dest_dir: str,
+        *,
+        max_total_bytes: int = DEFAULT_MAX_EXTRACT_BYTES,
+        max_files: int = DEFAULT_MAX_EXTRACT_FILES,
+    ) -> int:
+        if max_total_bytes < 0:
+            raise ValueError(f"max_total_bytes must be >= 0, got {max_total_bytes}")
+        if max_files < 0:
+            raise ValueError(f"max_files must be >= 0, got {max_files}")
+
         dest_root = Path(dest_dir).resolve()
         count = 0
+        total_bytes = 0
         try:
             handle = open(self.asar_path, "rb")
         except OSError:
@@ -107,9 +124,25 @@ class AsarArchive:
                 start = self._data_offset + offset
                 if start < self._data_offset or start + size > self._file_size:
                     continue
-                out_path = (dest_root / rel.lstrip("/\\")).resolve()
-                if not out_path.is_relative_to(dest_root):
+                cleaned_rel = rel.lstrip("/\\")
+                if not cleaned_rel:
                     continue
+                candidate = dest_root / cleaned_rel
+                if has_reparse_ancestor(candidate, stop_at=dest_root):
+                    continue
+                out_path = candidate.resolve()
+                if out_path == dest_root or not out_path.is_relative_to(dest_root):
+                    continue
+                if out_path.is_dir():
+                    continue
+                if count >= max_files:
+                    raise ValueError(
+                        f"ASAR extraction aborted: file count exceeds max_files limit ({max_files})."
+                    )
+                if total_bytes + size > max_total_bytes:
+                    raise ValueError(
+                        f"ASAR extraction aborted: total extracted bytes would exceed max_total_bytes limit ({max_total_bytes})."
+                    )
                 try:
                     f.seek(start)
                     content = f.read(size)
@@ -117,6 +150,7 @@ class AsarArchive:
                     continue
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 out_path.write_bytes(content)
+                total_bytes += len(content)
                 count += 1
         return count
 
@@ -231,7 +265,10 @@ def inspect_electron_app(
 
         if extract_to:
             os.makedirs(extract_to, exist_ok=True)
-            asar.extract_all(extract_to)
+            try:
+                asar.extract_all(extract_to)
+            except ValueError as e:
+                return {"error": f"Failed to extract ASAR archive: {e}", "is_electron": True}
 
         pkg_bytes = asar.read_file("package.json")
         if pkg_bytes:
@@ -259,16 +296,14 @@ def inspect_electron_app(
         total_files = 0
         scanned_count = 0
         pkg_path = os.path.join(target_path, "package.json")
-        if os.path.isfile(pkg_path):
+        if os.path.isfile(pkg_path) and not is_reparse_point(pkg_path):
             try:
                 with open(pkg_path, encoding="utf-8", errors="replace") as f:
                     package_json = json.load(f)
             except Exception:
                 pass
 
-        for root, dirs, files in os.walk(target_path):
-            if "node_modules" in dirs:
-                dirs.remove("node_modules")
+        for root, _dirs, files in safe_walk(target_path, skip_dirs={"node_modules"}):
             for fname in files:
                 total_files += 1
                 if scanned_count >= max_files:

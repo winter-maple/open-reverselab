@@ -20,6 +20,19 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.http_safety import (  # noqa: E402
+    SafeRedirectHandler,
+    validate_http_url,
+)
+from reverselab_core.manifest import (  # noqa: E402
+    resolve_workspace_subdir,
+    save_manifest,
+)
+
 
 class LinkParser(html.parser.HTMLParser):
     def __init__(self) -> None:
@@ -54,14 +67,18 @@ def slugify(text: str) -> str:
 
 
 def fetch(url: str, timeout: float = 10.0) -> dict:
-    scheme = urllib.parse.urlsplit(url).scheme.lower()
-    if scheme not in {"http", "https"}:
-        raise ValueError(f"unsupported URL scheme: {scheme or '(none)'}; http and https only")
+    url_err = validate_http_url(url)
+    if url_err:
+        raise ValueError(url_err)
     req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-CTF-Intake/1.0"})
     start = time.time()
     ctx = ssl.create_default_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        SafeRedirectHandler(),
+    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             body = resp.read(1024 * 1024)
             return {
                 "url": url,
@@ -101,26 +118,33 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     root = Path(args.root).resolve()
+    board = str(args.board or "").strip()
+    if not board or Path(board).is_absolute() or ".." in Path(board).parts:
+        raise ValueError(f"invalid --board value: {args.board!r}")
+    resolve_workspace_subdir(board, root / "samples")
+
     slug = slugify(args.case_name or args.name)
     if args.case_dir:
-        raw_case_dir = Path(args.case_dir).expanduser()
-        case_dir = raw_case_dir if raw_case_dir.is_absolute() else root / raw_case_dir
+        case_dir = resolve_workspace_subdir(args.case_dir, root)
         case_name = slugify(args.case_name or case_dir.name)
         artifact_slug = case_name
     else:
         case_name = slug if args.no_date_prefix else time.strftime("%Y-%m-") + slug
-        case_dir = root / "cases" / case_name
+        case_dir = resolve_workspace_subdir(Path("cases") / case_name, root)
         artifact_slug = slug
+
     paths = {
         "case": case_dir,
-        "samples": root / "samples" / args.board / artifact_slug,
-        "projects": root / "projects" / args.board / artifact_slug,
-        "exports": root / "exports" / args.board / artifact_slug,
-        "patches": root / "patches" / args.board / artifact_slug,
-        "notes": root / "notes" / args.board / artifact_slug,
-        "reports": root / "reports" / args.board / artifact_slug,
-        "scripts": root / "scripts" / args.board / artifact_slug,
+        "samples": resolve_workspace_subdir(Path(board) / artifact_slug, root / "samples"),
+        "projects": resolve_workspace_subdir(Path(board) / artifact_slug, root / "projects"),
+        "exports": resolve_workspace_subdir(Path(board) / artifact_slug, root / "exports"),
+        "patches": resolve_workspace_subdir(Path(board) / artifact_slug, root / "patches"),
+        "notes": resolve_workspace_subdir(Path(board) / artifact_slug, root / "notes"),
+        "reports": resolve_workspace_subdir(Path(board) / artifact_slug, root / "reports"),
+        "scripts": resolve_workspace_subdir(Path(board) / artifact_slug, root / "scripts"),
     }
+    for p in paths.values():
+        resolve_workspace_subdir(p, root)
     for p in paths.values():
         p.mkdir(parents=True, exist_ok=True)
 
@@ -169,7 +193,7 @@ def main(argv: list[str]) -> int:
     }
 
     manifest_path = paths["case"] / "ai_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    save_manifest(manifest_path, manifest)
     (paths["case"] / "README.md").write_text(
         f"# Case: {case_name}\n\n- Board: {args.board}\n- Target: {args.url}\n- AI Manifest: `ai_manifest.json`\n\n## Next\n\n"
         + "\n".join(f"- {x}" for x in manifest["next_actions"])

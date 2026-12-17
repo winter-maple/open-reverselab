@@ -16,12 +16,14 @@ if (!caseName || !manifest) throw new Error('ctf-attack-client requires args.cas
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
+const execute = args?.execute !== false
 
 phase('KB 路由')
 const kb = await agent(
   `为 client-side 攻击读取 KB。必须运行：
 \`\`\`bash
-python scripts/ctf-website/kb_router.py "xss cors csp csrf postmessage websocket web crypto admin bot" || python3 scripts/ctf-website/kb_router.py "xss cors csp csrf postmessage websocket web crypto admin bot"
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/kb_router.py "xss cors csp csrf postmessage websocket web crypto admin bot"
 \`\`\`
 读取 07-client、18-cors-csp-advanced。`,
   { label: 'client-kb', phase: 'KB 路由' },
@@ -29,9 +31,11 @@ python scripts/ctf-website/kb_router.py "xss cors csp csrf postmessage websocket
 
 phase('客户端攻击验证')
 const result = await agent(
-  `对 ${target} 做一轮 client worker。
+  execute
+    ? `对 ${target} 做一轮 client worker。
 
 Manifest: ${manifest}
+Execute: ${execute}
 Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
@@ -50,7 +54,22 @@ ${JSON.stringify(focus, null, 2)}
 7. Web Crypto：前端签名/加密 key、可重放 nonce、client-side trust。
 8. Admin bot：XSS -> cookie/localStorage/SSRF/RCE 链。
 
-输出 JSON: evidence_added, dead_ends_added, next_round_focus, poc_files, signals_seen。`,
+输出 JSON: evidence_added, dead_ends_added, next_round_focus, poc_files, signals_seen。`
+    : `对 ${target} 生成客户端攻击计划与观察提示（execute=false，只规划不执行）。
+
+Manifest: ${manifest}
+Execute: false (DRY-RUN / PLAN-ONLY)
+KB:
+${kb}
+
+Focus（历史焦点/路由假设/dead ends）:
+${JSON.stringify(focus, null, 2)}
+
+硬性约束：
+- 当前 execute=false，严禁向 ${target} 发送任何主动 XSS/CORS/CSP/CSRF/WebSocket 探测或 payload 请求。
+- 仅基于本地 manifest、已有页面/响应头证据与 KB，生成客户端检查计划、候选 sink 与观察提示，写入 next_round_focus。
+
+输出 JSON: {"mode":"plan_only","planned_probes":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[],"poc_files":[],"signals_seen":[]}。`,
   { label: 'client-run', phase: '客户端攻击验证' },
 )
 
@@ -66,4 +85,4 @@ ${result}
   { label: 'client-writeback', phase: '证据写回' },
 )
 
-return { target, caseName, manifest, kb, result, summary }
+return { target, caseName, manifest, execute, kb, result, summary }

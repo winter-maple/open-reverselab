@@ -16,6 +16,7 @@ if (!caseName || !manifest) throw new Error('ctf-attack-recon requires args.case
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
+const execute = args?.execute !== false
 
 phase('KB 路由')
 const kb = await agent(
@@ -23,7 +24,8 @@ const kb = await agent(
 
 必须运行：
 \`\`\`bash
-python scripts/ctf-website/kb_router.py "recon fingerprint route api subdomain takeover" || python3 scripts/ctf-website/kb_router.py "recon fingerprint route api subdomain takeover"
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/kb_router.py "recon fingerprint route api subdomain takeover"
 \`\`\`
 然后读取 top 技术文档，尤其是 01-recon、17-api-attacks、19-dns-email。`,
   { label: 'recon-kb', phase: 'KB 路由' },
@@ -31,10 +33,12 @@ python scripts/ctf-website/kb_router.py "recon fingerprint route api subdomain t
 
 phase('资产与路由发现')
 const result = await agent(
-  `对 ${target} 做一轮有界 recon。
+  execute
+    ? `对 ${target} 做一轮有界 recon。
 
 Manifest: ${manifest}
 Case: ${caseName}
+Execute: ${execute}
 Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
@@ -51,7 +55,23 @@ ${JSON.stringify(focus, null, 2)}
 5. 版本指纹：写入 cases/<case>/fingerprints.json 或补充 manifest fingerprints。
 
 证据写入 exports/ctf-website/${caseName}/ 和 notes/ctf-website/${caseName}/。
-输出 JSON: evidence_added, dead_ends_added, next_round_focus, signals_seen。`,
+输出 JSON: evidence_added, dead_ends_added, next_round_focus, signals_seen。`
+    : `对 ${target} 生成 recon 计划与观察提示（execute=false，只规划不执行）。
+
+Manifest: ${manifest}
+Case: ${caseName}
+Execute: false (DRY-RUN / PLAN-ONLY)
+KB:
+${kb}
+
+Focus（历史焦点/路由假设/dead ends）:
+${JSON.stringify(focus, null, 2)}
+
+硬性约束：
+- 当前 execute=false，严禁向 ${target} 发送任何主动 HTTP/DNS/TLS 扫描或目录枚举请求。
+- 仅基于本地 manifest、已有 baseline/exports 与 KB，整理路由/JS/子域/指纹观察清单与后续探测计划，写入 next_round_focus。
+
+输出 JSON: {"mode":"plan_only","planned_probes":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[],"signals_seen":[]}。`,
   { label: 'recon-run', phase: '资产与路由发现' },
 )
 
@@ -67,4 +87,4 @@ ${result}
   { label: 'recon-writeback', phase: '证据写回' },
 )
 
-return { target, caseName, manifest, kb, result, summary }
+return { target, caseName, manifest, execute, kb, result, summary }

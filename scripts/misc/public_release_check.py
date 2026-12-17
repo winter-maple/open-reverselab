@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import py_compile
 import re
 import subprocess
 from pathlib import Path
@@ -200,7 +199,7 @@ def private_case_name_failures(
 
 
 def _looks_utf16(head: bytes) -> str | None:
-    """Detect UTF-16 BOM or alternating ASCII/NUL Windows PowerShell UTF-16LE text."""
+    """Detect UTF-16 BOM or alternating ASCII/NUL UTF-16LE / UTF-16BE text."""
     if head.startswith(b"\xff\xfe"):
         return "utf-16"
     if head.startswith(b"\xfe\xff"):
@@ -212,6 +211,10 @@ def _looks_utf16(head: bytes) -> str | None:
             printable = sum(1 for b in even if 0x20 <= b <= 0x7E or b in (0x09, 0x0A, 0x0D))
             if printable >= len(even) * 0.7:
                 return "utf-16-le"
+        if even.count(0) >= len(even) * 0.7 and odd.count(0) <= len(odd) * 0.05:
+            printable = sum(1 for b in odd if 0x20 <= b <= 0x7E or b in (0x09, 0x0A, 0x0D))
+            if printable >= len(odd) * 0.7:
+                return "utf-16-be"
     return None
 
 
@@ -260,7 +263,7 @@ def _read_candidate_bytes(path: Path, rel_posix: str, staged: bool) -> bytes | N
                 ["git", "-C", str(ROOT), "show", f":{rel_posix}"],
                 stderr=subprocess.DEVNULL,
             )
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, OSError):
             return None
     try:
         return path.read_bytes()
@@ -373,24 +376,44 @@ def main() -> int:
     failures: list[str] = []
     advisories: list[str] = []
     if args.paths_from:
-        files = [ROOT / line.strip() for line in args.paths_from.read_text(encoding="utf-8").splitlines()
-                 if line.strip() and (ROOT / line.strip()).is_file()]
+        files = []
+        for raw_line in args.paths_from.read_text(encoding="utf-8").splitlines():
+            entry = raw_line.strip()
+            if not entry:
+                continue
+            raw_candidate = Path(entry)
+            candidate = raw_candidate if raw_candidate.is_absolute() else (ROOT / raw_candidate)
+            try:
+                resolved_candidate = candidate.resolve()
+                resolved_candidate.relative_to(ROOT)
+            except (OSError, ValueError):
+                failures.append(f"path outside repository root: {entry}")
+                continue
+            if resolved_candidate.is_file():
+                files.append(resolved_candidate)
     else:
         files = tracked_files(staged=args.staged)
     scoped = args.staged or args.paths_from is not None
-    if scoped and not files:
+    if scoped and not files and not failures:
         failures.append("release candidate is empty")
     private_roots = [x for x in os.environ.get("REVERSELAB_PRIVATE_ROOTS", "").split(os.pathsep) if x]
     scanned_texts: dict[str, str] = {}
+    scanned_raw: dict[str, bytes] = {}
     for path in files:
-        rel = path.relative_to(ROOT)
+        try:
+            rel = path.relative_to(ROOT)
+        except ValueError:
+            failures.append(f"path outside repository root: {path}")
+            continue
         rel_posix = rel.as_posix()
         if not is_allowed_public_skeleton(rel):
             failures.append(f"local evidence or workspace artifact must not be public: {rel}")
             continue
         raw = _read_candidate_bytes(path, rel_posix, staged=args.staged)
         if raw is None:
+            failures.append(f"failed to read release candidate: {rel_posix}")
             continue
+        scanned_raw[rel_posix] = raw
         # 后缀已知 → 直接扫；否则嗅探内容，是文本才扫。
         # 旧实现只认后缀白名单，导致 .html/.bat/无后缀源码等"看得见却跳过"。
         if path.suffix.lower() not in TEXT_EXTS and path.name not in {"LICENSE", ".env.example"}:
@@ -409,24 +432,24 @@ def main() -> int:
         # token/key patterns enabled everywhere, but apply assignment heuristics
         # only to executable/config content to avoid treating examples as leaks.
         rel_parts = rel.parts
-        if "kb" not in rel_parts and rel_posix not in KB_DERIVED_FILES:
+        if (not rel_parts or rel_parts[0] != "kb") and rel_posix not in KB_DERIVED_FILES:
             if rel.suffix.lower() in CODE_EXTS:
                 # 源码里 `x = y` / `this.apiKey = key` 是常态，裸赋值必然误报
                 # （desktop 的 llmService.ts 就是这样被误判的）。源码只认带引号的
                 # 字符串字面量赋值，真正的硬编码密钥仍会被抓到。
                 credential = re.search(
-                    r"""(?im)^[^#\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*[:=][ \t]*['"]([^'"\n]{8,})['"]""",
+                    r"""(?im)^(?![ \t]*#)[^\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*[:=][ \t]*['"]([^'"\n]{8,})['"]""",
                     text,
                 )
-            elif rel.suffix.lower() in {".json", ".jsonc", ".yaml", ".yml"} and "mcps" not in rel_parts:
+            elif rel.suffix.lower() in {".json", ".jsonc", ".yaml", ".yml"}:
                 credential = re.search(
-                    r"""(?im)^[^#\n]*['"]?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|token|secret)['"]?[ \t]*[:=][ \t]*['"](?![$<\{\s]|(?:string|object|boolean|number|integer|redacted|example|replace|your[_-]))([^'"\n]{12,})['"]""",
+                    r"""(?im)^(?![ \t]*#)[^\n]*['"]?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|token|secret)['"]?[ \t]*[:=][ \t]*['"](?![$<\{\s]|(?:string|object|boolean|number|integer|redacted|example|replace|your[_-]))([^'"\n]{12,})['"]""",
                     text,
                 )
             else:
                 # 配置文件（.env/.toml/.ini…）的值通常不带引号，保持原判定
                 credential = re.search(
-                    r"(?im)^[^#\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*=[ \t]*[^\s#]+",
+                    r"(?im)^(?![ \t]*#)[^\n]*(?:password|passwd|api[_-]?key|token|secret)[ \t]*=[ \t]*[^\s#]+",
                     text,
                 )
             if credential:
@@ -446,32 +469,50 @@ def main() -> int:
                     failures.append(f"stub marker in {rel}: {marker}")
 
     for path in files:
-        rel_posix = path.relative_to(ROOT).as_posix()
+        try:
+            rel = path.relative_to(ROOT)
+        except ValueError:
+            continue
+        rel_posix = rel.as_posix()
         if path.suffix == ".py":
             try:
-                if args.staged:
-                    src = scanned_texts.get(rel_posix)
-                    if src is not None:
-                        compile(src, rel_posix, "exec")
-                else:
-                    py_compile.compile(str(path), doraise=True)
+                src = scanned_raw.get(rel_posix)
+                if src is not None:
+                    compile(src, rel_posix, "exec")
             except Exception as exc:
-                failures.append(f"python syntax: {path.relative_to(ROOT)}: {exc}")
+                failures.append(f"python syntax: {rel}: {exc}")
         if path.suffix == ".json":
             try:
                 raw_json = scanned_texts.get(rel_posix)
-                parsed = json.loads(raw_json if raw_json is not None else path.read_text(encoding="utf-8"))
+                if raw_json is None:
+                    if rel_posix not in scanned_raw:
+                        continue
+                    raw_json = decode_text_bytes(scanned_raw[rel_posix])
+                parsed = json.loads(raw_json)
             except Exception as exc:
-                failures.append(f"json parse: {path.relative_to(ROOT)}: {exc}")
+                failures.append(f"json parse: {rel}: {exc}")
                 continue
             failures.extend(junction_manifest_failures(path, parsed))
 
     if not scoped:
-        mcp = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
-        for name, entry in mcp.get("mcpServers", {}).items():
-            for arg in entry.get("args", []):
-                if isinstance(arg, str) and arg.endswith((".py", ".js")) and not (ROOT / arg).is_file():
-                    failures.append(f"MCP {name} missing local entry: {arg}")
+        mcp_path = ROOT / ".mcp.json"
+        if not mcp_path.is_file():
+            failures.append("missing .mcp.json")
+        else:
+            try:
+                mcp = json.loads(mcp_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                failures.append(f"invalid .mcp.json: {exc}")
+            else:
+                if not isinstance(mcp, dict):
+                    failures.append("invalid .mcp.json: root must be a JSON object")
+                else:
+                    for name, entry in (mcp.get("mcpServers") or {}).items():
+                        if not isinstance(entry, dict):
+                            continue
+                        for arg in entry.get("args", []):
+                            if isinstance(arg, str) and arg.endswith((".py", ".js")) and not (ROOT / arg).is_file():
+                                failures.append(f"MCP {name} missing local entry: {arg}")
 
     failures.extend(private_case_name_failures(files, text_by_rel=scanned_texts))
 

@@ -9,7 +9,9 @@
 
 1. Windows 双击 `START_HERE.bat`；macOS / Linux 在仓库根目录运行 `./START_HERE.sh`。
 2. 确认最后显示 `现在可以用 Codex APP 打开这个文件夹，或在 Claude Code 中 cd 到这里。`
-3. 需要机器可读结果时看 `reports/misc/first-run-report.json` 和 `reports/misc/mcp-smoke-report.json`。
+3. 跑 1 分钟零重依赖合成演练（无需先装 IDA / Ghidra / MuMu）：`python scripts/misc/demo_walkthrough.py`。
+4. 查看可选静态分析与格式引擎就绪状态（IDA / Ghidra / `.NET` / `PCAP` / `WASM`）：`python scripts/misc/verify_engines.py`。
+5. 需要机器可读结果时看 `reports/misc/first-run-report.json` 和 `reports/misc/mcp-smoke-report.json`。
 
 ## 我要让 AI 帮我安装
 
@@ -33,10 +35,10 @@
 
 1. 读 `boards/windows/AI-USAGE.md`。
 2. 创建本地任务：`python scripts/misc/new_task.py --board windows --name <name>`。
-3. 先做 triage，再推进 Ghidra、动态验证、IOC/YARA/Sigma。
+3. 先做 triage，再推进静态分析（`static_headless_analyze`，默认 IDA 优先、自动回落 Ghidra）、动态验证、IOC/YARA/Sigma。
 
 ## 我要检查 MCP
 
 1. 跑 `uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report`。
-2. 确认工具数、`kb_router`、`kb_read_file`、`project_skills_status` 都是 PASS。
+2. 确认工具数、`kb_router`、`kb_read_file`、`project_skills_status` 都是 PASS（注：日常按领域裁剪 profile 时，`project_skills_status` 归属 `ops` / `all`；烟测脚本会自动按 `all` 校验）。
 3. 如果失败，先修 `.mcp.json`、Python、uv，再重新打开 Codex APP 或 Claude Code。

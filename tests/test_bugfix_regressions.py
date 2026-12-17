@@ -93,6 +93,8 @@ def test_workspace_allows_debug_scripts_override():
 def test_frida_run_script_defines_destination(tmp_path, monkeypatch):
     captured_source = {}
     patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", tmp_path)
+    patch_android_everywhere(monkeypatch, "_serial", lambda serial="": serial.strip() or "127.0.0.1:16384")
+    patch_android_everywhere(monkeypatch, "append_audit", lambda payload: {"operation_id": "test"})
 
     def fake_host_frida_json(source: str):
         captured_source["source"] = source
@@ -153,12 +155,32 @@ def test_transfer_chunk_size():
 # ── 6. Subprocess timeout deadlock guard in runner.py ──
 
 def test_runner_deadlock_guard():
-    # Verify communicate(timeout=3) is in runner._terminate_proc and invoked by runner.run
+    # Verify _terminate_proc uses proc.wait(timeout=3) (never racing communicate() against reader threads)
+    # and a real noisy child process times out cleanly without deadlocking.
     import inspect
+    import subprocess
+    import time
+
     run_src = inspect.getsource(runner.run)
     term_src = inspect.getsource(runner._terminate_proc)
     assert "_terminate_proc(" in run_src
-    assert "proc.communicate(timeout=3)" in term_src
+    assert "proc.wait(timeout=3)" in term_src
+    assert "proc.communicate(" not in term_src
+
+    child_code = (
+        "import sys, time\n"
+        "for _ in range(50):\n"
+        "    sys.stdout.write('O' * 4096 + '\\n')\n"
+        "    sys.stderr.write('E' * 4096 + '\\n')\n"
+        "    sys.stdout.flush()\n"
+        "    sys.stderr.flush()\n"
+        "time.sleep(30)\n"
+    )
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        runner.run([sys.executable, "-c", child_code], timeout=1, input_text="ping\n")
+    elapsed = time.monotonic() - started
+    assert elapsed < 8.0, f"runner.run timeout cleanup took too long ({elapsed:.2f}s)"
 
 
 # ── 7. Web CTF kb_read_file & _split_args ──

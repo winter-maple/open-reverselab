@@ -22,6 +22,15 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.http_safety import (  # noqa: E402
+    SafeRedirectHandler,
+    validate_http_url,
+)
+
 
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EPSS_URL = "https://api.first.org/data/v1/epss"
@@ -32,11 +41,12 @@ MAX_JSON_BYTES = 32 * 1024 * 1024
 
 
 def fetch_json(url: str, timeout: float = 20.0) -> dict:
-    scheme = urllib.parse.urlsplit(url).scheme.lower()
-    if scheme not in {"http", "https"}:
-        raise ValueError(f"unsupported URL scheme: {scheme or '(none)'}; http and https only")
+    url_err = validate_http_url(url)
+    if url_err:
+        raise ValueError(url_err)
     req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-CTF-CVE/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    opener = urllib.request.build_opener(SafeRedirectHandler())
+    with opener.open(req, timeout=timeout) as resp:
         raw = resp.read(MAX_JSON_BYTES + 1)
         if len(raw) > MAX_JSON_BYTES:
             raise ValueError(f"response from {url} exceeded {MAX_JSON_BYTES} bytes")

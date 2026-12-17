@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import shutil
@@ -10,7 +11,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .winlinks import safe_exists, safe_is_dir, safe_is_file
+from .winlinks import safe_exists, safe_is_dir, safe_is_file, safe_walk
+
+_REGISTRY_GLOB_MAX_DEPTH = 8
 
 
 def discover_data_root(reverse_root: Path) -> Path | None:
@@ -93,34 +96,79 @@ def find_tool_entry(tool_id: str, root: Path) -> dict[str, Any] | None:
     return None
 
 
+def _glob_parts_match(rel_parts: tuple[str, ...], pattern_parts: list[str]) -> bool:
+    """Match relative path segments against glob segments where `**` matches 0+ segments."""
+    n = len(rel_parts)
+    m = len(pattern_parts)
+    dp = [False] * (m + 1)
+    dp[0] = True
+    for j in range(1, m + 1):
+        if pattern_parts[j - 1] == "**":
+            dp[j] = dp[j - 1]
+    for i in range(1, n + 1):
+        next_dp = [False] * (m + 1)
+        part = rel_parts[i - 1]
+        for j in range(1, m + 1):
+            pat = pattern_parts[j - 1]
+            if pat == "**":
+                next_dp[j] = next_dp[j - 1] or dp[j]
+            elif dp[j - 1] and fnmatch.fnmatch(part, pat):
+                next_dp[j] = True
+        dp = next_dp
+    return dp[m]
+
+
 def resolve_registry_path(value: str, root: Path) -> Path:
     """Resolve a registry path or version-agnostic glob relative to `root`.
 
     Supports `*`, `?`, and `**` globs under a non-wildcard prefix directory so
     version upgrades (e.g. Cutter, Burp JAR, frida-server) never break registry
     entries. Picks the newest matching file when multiple versions exist.
+    Uses `safe_walk` (bounded depth) for `**` globs so NTFS junctions are never traversed.
     """
     normalized = value.replace("\\", "/")
     if not normalized:
         return Path("")
     if any(ch in normalized for ch in "*?["):
-        parts = [part for part in normalized.split("/") if part]
+        raw_path = Path(normalized)
         prefix_parts: list[str] = []
         pattern_parts: list[str] = []
         in_pattern = False
-        for part in parts:
+        for part in raw_path.parts:
             if not in_pattern and not any(ch in part for ch in "*?["):
                 prefix_parts.append(part)
             else:
                 in_pattern = True
                 pattern_parts.append(part)
-        base_dir = (root / Path(*prefix_parts)) if prefix_parts else root
-        pattern = "/".join(pattern_parts)
-        if pattern and safe_is_dir(base_dir):
-            try:
-                matches = [p for p in base_dir.glob(pattern) if safe_is_file(p)]
-            except OSError:
-                matches = []
+
+        is_anchored = raw_path.is_absolute() or bool(raw_path.anchor)
+        if is_anchored:
+            base_dir = Path(*prefix_parts) if prefix_parts else Path(raw_path.anchor)
+        else:
+            base_dir = (root / Path(*prefix_parts)) if prefix_parts else root
+
+        if pattern_parts and safe_is_dir(base_dir):
+            matches: list[Path] = []
+            if "**" in pattern_parts:
+                for current, _dirnames, filenames in safe_walk(
+                    base_dir, max_depth=_REGISTRY_GLOB_MAX_DEPTH
+                ):
+                    current_path = Path(current)
+                    try:
+                        rel_dir_parts = current_path.relative_to(base_dir).parts
+                    except ValueError:
+                        continue
+                    for fname in filenames:
+                        if _glob_parts_match((*rel_dir_parts, fname), pattern_parts):
+                            candidate = current_path / fname
+                            if safe_is_file(candidate):
+                                matches.append(candidate)
+            else:
+                pattern = "/".join(pattern_parts)
+                try:
+                    matches = [p for p in base_dir.glob(pattern) if safe_is_file(p)]
+                except OSError:
+                    matches = []
             if matches:
                 def _sort_key(p: Path) -> tuple[float, str]:
                     try:
@@ -130,7 +178,7 @@ def resolve_registry_path(value: str, root: Path) -> Path:
 
                 matches.sort(key=_sort_key, reverse=True)
                 return matches[0].resolve()
-        return (root / Path(normalized))
+        return raw_path if is_anchored else (root / raw_path)
 
     path = Path(normalized)
     if not path.is_absolute() and "/" in normalized:

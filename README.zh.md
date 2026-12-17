@@ -123,10 +123,11 @@ python scripts/misc/demo_walkthrough.py --keep-dir work/demo-walkthrough
 ```powershell
 # 按需选择 —— 实验室是模块化的，不要全装
 .\scripts\misc\bootstrap.ps1                # 生成核心脚本 wrappers（无下载）
-.\scripts\misc\install_tools.ps1 -CTF       # Web 工具（sqlmap、nuclei、ffuf、jwt_tool …）
-.\scripts\misc\install_tools.ps1 -Android   # APK 工具（apktool、jadx、frida、uber-apk-signer …）
-.\scripts\misc\install_tools.ps1 -Windows   # PE 工具（cutter、pe-bear、procmon …）
-.\scripts\misc\install_tools.ps1 -Common    # Ghidra + Maven
+.\scripts\misc\install_tools.ps1 -CTF       # Web 工具（sqlmap、dirsearch、jwt_tool、tplmap、exploitdb；nmap/Burp 引导）
+.\scripts\misc\install_tools.ps1 -GoTools   # Go 探测/模糊测试工具（ffuf、gobuster、httpx、nuclei、katana）
+.\scripts\misc\install_tools.ps1 -Android   # APK 工具（apktool、jadx、uber-apk-signer）
+.\scripts\misc\install_tools.ps1 -Windows   # PE 工具（Cutter、PE-bear、DiE、Procmon、ProcDump、frida-tools；x64dbg/HxD/Scylla 引导）
+.\scripts\misc\install_tools.ps1 -Common    # Maven（+ Ghidra 手动下载引导）
 ```
 
 macOS / Linux 等价命令：

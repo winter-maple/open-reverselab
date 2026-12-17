@@ -28,6 +28,13 @@ from typing import Any
 import ssl
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.http_safety import (  # noqa: E402
+    SafeRedirectHandler,
+    validate_http_url,
+)
 
 # ---------------------------------------------------------------------------
 # Data models
@@ -116,8 +123,9 @@ def fetch_api_source(source: dict[str, Any]) -> list[Proxy]:
     """Fetch proxies from an API source."""
     proxies: list[Proxy] = []
     url = str(source["url"]).strip()
-    if urllib.parse.urlsplit(url).scheme.lower() not in {"http", "https"}:
-        print(f"[warn] source {source.get('id', '?')}: unsupported URL scheme in {url}", file=sys.stderr)
+    url_err = validate_http_url(url)
+    if url_err:
+        print(f"[warn] source {source.get('id', '?')}: {url_err} ({url})", file=sys.stderr)
         return proxies
     fmt = source.get("format", "raw")
     timeout = source.get("timeout_sec", 15.0)
@@ -131,7 +139,7 @@ def fetch_api_source(source: dict[str, Any]) -> list[Proxy]:
             },
         )
         https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=True))
-        opener = urllib.request.build_opener(https_handler)
+        opener = urllib.request.build_opener(https_handler, SafeRedirectHandler())
         with opener.open(req, timeout=timeout) as resp:
             raw_text = resp.read().decode("utf-8", errors="replace")
 
@@ -200,17 +208,29 @@ def fetch_inline_source(source: dict[str, Any]) -> list[Proxy]:
 
 def _validate_socks_proxy(proxy: Proxy, test_url: str, timeout: float) -> None:
     """Validate a SOCKS4/SOCKS5 proxy without leaking direct host connections."""
+    url_err = validate_http_url(test_url)
+    if url_err:
+        raise ValueError(url_err)
     try:
         import httpx
     except ImportError as exc:
         raise RuntimeError("SOCKS proxy validation requires httpx[socks] (not installed)") from exc
-    with httpx.Client(proxy=proxy.url, verify=False, timeout=timeout, follow_redirects=True) as client:
+    with httpx.Client(
+        proxy=proxy.url,
+        verify=False,
+        timeout=timeout,
+        follow_redirects=True,
+        trust_env=False,
+    ) as client:
         resp = client.get(test_url, headers={"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"})
         resp.raise_for_status()
 
 
 def validate_proxy(proxy: Proxy, test_url: str, timeout: float = 8.0) -> Proxy:
     """Test a single proxy against test_url. Updates latency_ms on success."""
+    url_err = validate_http_url(test_url)
+    if url_err:
+        raise ValueError(url_err)
     start = time.time()
     try:
         if proxy.is_socks:
@@ -218,7 +238,7 @@ def validate_proxy(proxy: Proxy, test_url: str, timeout: float = 8.0) -> Proxy:
         else:
             proxy_handler = _urllib_proxy_handler(proxy)
             https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=False))
-            opener = urllib.request.build_opener(proxy_handler, https_handler)
+            opener = urllib.request.build_opener(proxy_handler, https_handler, SafeRedirectHandler())
             req = urllib.request.Request(
                 test_url,
                 headers={"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"},

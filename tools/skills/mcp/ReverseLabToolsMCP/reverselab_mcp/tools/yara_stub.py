@@ -8,7 +8,7 @@ from typing import Any
 
 from ..config import IOC_EXPORTS_DIR, YARA_EXPORTS_DIR
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, resolve_existing_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, is_root_itself, resolve_existing_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .debug_scripts import PRESET_APIS
@@ -63,15 +63,26 @@ def _default_output_base(sample_name: str, rule_name: str) -> Path:
     return YARA_EXPORTS_DIR / f"{base_name}-yara-{stamp}"
 
 
+def _resolve_output_pair(output_path: str, sample_name: str, rule_name: str) -> tuple[Path, Path]:
+    if output_path:
+        resolved_input = ensure_under(anchor_path(output_path), [YARA_EXPORTS_DIR], "yara output path")
+        if is_root_itself(resolved_input, [YARA_EXPORTS_DIR]):
+            raise ToolError(f"refusing to write yara output to root directory itself: {resolved_input}")
+        stem = resolved_input.with_suffix("") if resolved_input.suffix else resolved_input
+    else:
+        stem = _default_output_base(sample_name, rule_name)
+
+    rule_path = ensure_under(stem.with_suffix(".yar"), [YARA_EXPORTS_DIR], "yara output path")
+    manifest_path = ensure_under(stem.with_suffix(".json"), [YARA_EXPORTS_DIR], "yara output path")
+    if is_root_itself(rule_path, [YARA_EXPORTS_DIR]) or is_root_itself(manifest_path, [YARA_EXPORTS_DIR]):
+        raise ToolError(f"refusing to write yara output to root directory itself: {YARA_EXPORTS_DIR}")
+    rule_path.parent.mkdir(parents=True, exist_ok=True)
+    return rule_path, manifest_path
+
+
 def _resolve_output_base(output_path: str, sample_name: str, rule_name: str) -> Path:
-    if not output_path:
-        return _default_output_base(sample_name, rule_name)
-    path = anchor_path(output_path).resolve()
-    ensure_under(path, [YARA_EXPORTS_DIR], "yara output path")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.suffix:
-        return path.with_suffix("")
-    return path
+    rule_path, _manifest_path = _resolve_output_pair(output_path, sample_name, rule_name)
+    return rule_path.with_suffix("")
 
 
 def _resolve_ioc_path(ioc_json_path: str) -> Path:
@@ -441,7 +452,7 @@ def make_yara_stub(
         hashes = triage_result.get("hashes", {})
 
     sample_name = _sample_name(resolved_sample, summary_data, ioc_data)
-    output_base = _resolve_output_base(output_path, sample_name, rule_name)
+    rule_path, manifest_path = _resolve_output_pair(output_path, sample_name, rule_name)
     selected_strings = _pick_strings(ioc_data, summary_data, triage_result, max_strings)
     selected_imports = _pick_imports(summary_data, triage_result, max_imports)
     behavior_tags = ioc_data.get("behavior_tags", []) if isinstance(ioc_data.get("behavior_tags"), list) else []
@@ -461,8 +472,6 @@ def make_yara_stub(
         "import_count": len(selected_imports),
     }
 
-    rule_path = output_base.with_suffix(".yar")
-    manifest_path = output_base.with_suffix(".json")
     _write_rule(rule_path, payload)
     _write_manifest(manifest_path, payload)
 

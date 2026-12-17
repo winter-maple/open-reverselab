@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from ..config import DEBUG_SCRIPTS_DIR, EXPORTS_ROOT, SCRIPTS_DIR
-from ..paths import anchor_path, ensure_under, resolve_file
+from ..errors import ToolError
+from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ..utils import slug
 from . import ghidra_summary, triage
 from ..registry import _tool
-
 
 CRYPTO_APIS = [
     "CryptAcquireContextA",
@@ -375,13 +375,18 @@ for (const api of apis) hookAny(api);
 
 def _plan_path(sample_name: str, mode: str, output_path: str) -> Path:
     base = EXPORTS_ROOT / "unpack"
-    base.mkdir(parents=True, exist_ok=True)
     if output_path.strip():
-        path = anchor_path(output_path)
-        ensure_under(path, [base], "crypto/unpack plan output")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return path
-    return base / f"{slug(Path(sample_name).stem)}-{mode}-crypto-unpack-plan-{_stamp()}.json"
+        resolved = ensure_under(anchor_path(output_path), [base], "crypto/unpack plan output")
+        if is_root_itself(resolved, [base]):
+            raise ToolError(f"refusing to write crypto/unpack plan to directory root itself: {resolved}")
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        return resolved
+    base.mkdir(parents=True, exist_ok=True)
+    return ensure_under(
+        base / f"{slug(Path(sample_name).stem)}-{mode}-crypto-unpack-plan-{_stamp()}.json",
+        [base],
+        "crypto/unpack plan output",
+    )
 
 
 @_tool(audit=True)
@@ -420,10 +425,10 @@ def make_pe_crypto_unpack_plan(
         if any(hint in lowered for hint in CRYPTO_STRING_HINTS):
             string_hits.append(item)
 
+    destination = _plan_path(sample.name, normalized_mode, output_path)
     focus_functions = _summary_focus(summary_path, normalized_mode, max(1, focus_limit))
     x64dbg_path = _x64dbg_script(sample.name, normalized_mode, selected_apis, focus_functions, summary_path=summary_path)
     frida_path = _frida_script(sample.name, normalized_mode, selected_apis) if include_frida else None
-    destination = _plan_path(sample.name, normalized_mode, output_path)
 
     plan = {
         "sample_path": str(sample),

@@ -29,6 +29,13 @@ import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.http_safety import (  # noqa: E402
+    SafeRedirectHandler,
+    validate_http_url,
+)
 
 ADDON_TEMPLATE = r'''
 """Auto-generated capture addon — do not hand-edit."""
@@ -433,6 +440,10 @@ def _replay_direct(flows: list[dict], args: argparse.Namespace) -> int:
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        SafeRedirectHandler(),
+    )
 
     results = []
     for i, flow in enumerate(flows):
@@ -441,6 +452,10 @@ def _replay_direct(flows: list[dict], args: argparse.Namespace) -> int:
             url = _build_replay_url(args.target or "", flow)
         except ValueError as exc:
             results.append({"i": i, "method": method, "error": str(exc)})
+            continue
+        url_err = validate_http_url(url)
+        if url_err:
+            results.append({"i": i, "url": url, "method": method, "error": url_err})
             continue
 
         headers = {
@@ -456,7 +471,7 @@ def _replay_direct(flows: list[dict], args: argparse.Namespace) -> int:
         start = time.time()
         try:
             req = urllib.request.Request(url, data=data, headers=headers, method=method)
-            with urllib.request.urlopen(req, context=ctx, timeout=args.timeout or 15) as resp:
+            with opener.open(req, timeout=args.timeout or 15) as resp:
                 status = resp.status
                 resp_body = resp.read(args.max_body if hasattr(args, "max_body") else 102400).decode("utf-8", errors="replace")
             elapsed = round((time.time() - start) * 1000, 1)
@@ -510,6 +525,10 @@ def cmd_craft(args: argparse.Namespace) -> int:
     ctx_ssl = ssl.create_default_context()
     ctx_ssl.check_hostname = not args.no_verify
     ctx_ssl.verify_mode = ssl.CERT_NONE if args.no_verify else ssl.CERT_REQUIRED
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx_ssl),
+        SafeRedirectHandler(),
+    )
 
     results = []
     for i, req in enumerate(requests_list):
@@ -521,9 +540,9 @@ def cmd_craft(args: argparse.Namespace) -> int:
         if not url:
             results.append({"i": i, "error": "missing url"})
             continue
-        scheme = urllib.parse.urlsplit(url).scheme.lower()
-        if scheme not in {"http", "https"}:
-            results.append({"i": i, "url": url, "method": method, "error": f"unsupported URL scheme: {scheme or '(none)'}"})
+        url_err = validate_http_url(url)
+        if url_err:
+            results.append({"i": i, "url": url, "method": method, "error": url_err})
             continue
 
         headers = dict(req.get("headers") or {})
@@ -540,7 +559,7 @@ def cmd_craft(args: argparse.Namespace) -> int:
         start = time.time()
         try:
             r = urllib.request.Request(url, data=data, headers=headers, method=method)
-            with urllib.request.urlopen(r, context=ctx_ssl, timeout=args.timeout or 15) as resp:
+            with opener.open(r, timeout=args.timeout or 15) as resp:
                 status = resp.status
                 resp_headers = dict(resp.headers)
                 resp_body = resp.read(args.max_body).decode("utf-8", errors="replace")

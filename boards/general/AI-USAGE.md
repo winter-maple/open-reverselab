@@ -18,6 +18,8 @@
 
 ## MCP 工具
 
+> **Profile 归属**：推荐 `general` profile（47 个工具，覆盖跨平台 IDA/Ghidra 静态后端、`.NET`/`PCAP`/`WASM`/Go/Electron 适配器、密码学求解与二进制补丁）；`python_re_tool_*`、工作区写删与样本库运维归属 `ops` profile（30 个工具），装库或运维时可切 `ops` 或 `all`。
+
 通用板块使用以下 MCP 工具：
 
 | MCP 工具 | 用途 |
@@ -26,9 +28,12 @@
 | `kb_read_file` | 读取通用技术文件 |
 | `kb_catalog` | 查看通用知识库目录 |
 | `die_scan` / `rizin_*` / `inspect_go_binary` / `analyze_electron_app` | 跨架构/跨语言二进制初筛与解包检查 |
-| `ghidra_headless_analyze` | 多架构反编译分析 |
+| `static_backend_status` / `static_headless_analyze` / `ida_headless_analyze` / `ghidra_headless_analyze` | IDA-first + Ghidra fallback 多架构无头反编译与同构摘要 |
+| `dotnet_metadata` / `dotnet_list_types` / `dotnet_decompile_type` | `.NET` 托管程序集零依赖元数据解析与 `ilspycmd` 反编译 |
+| `pcap_summary` / `pcap_extract_http` | PCAP/PCAPNG 协议层次统计与 HTTP 流量提取（`tshark`/`capinfos`） |
+| `wasm_info` | WebAssembly 模块节区/导入导出解析与 WAT 预览（`wasm-objdump`/`wasm2wat`） |
 | `solve_crypto_from_evidence` / `make_crypto_replay_scaffold` | 密码学证据自动求解与复现脚手架 |
-| `python_re_tool_install` | 安装 Python 逆向库（angr/z3/pycryptodome） |
+| `python_re_tool_install` | 安装 Python 逆向库（angr/z3/pycryptodome；归属 `ops` / `all` profile） |
 | `hash_file` | 文件哈希计算 |
 
 ## 分析流程

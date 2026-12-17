@@ -43,11 +43,109 @@ class ArtifactEdge(NamedTuple):
     accepted_formats: frozenset[str] = frozenset()
 
 
+SUMMARY_ACCEPTED_FORMATS: frozenset[str] = frozenset(
+    {
+        "reverselab-ghidra-summary-v1",
+        "reverselab-ghidra-summary-v2",
+        "reverselab-ida-summary-v1",
+        "legacy",
+    }
+)
+
+# 静态分析摘要（IDA / Ghidra 同构）的共享下游消费者：(to_tool, to_param, note)
+SUMMARY_CONSUMERS: tuple[tuple[str, str, str], ...] = (
+    (
+        "inspect_analysis_view",
+        "source_ref",
+        "把静态分析导出的 summary 路径直接喂给切片工具分页读取，避免一次性加载过大 JSON",
+    ),
+    (
+        "ghidra_summary_overview",
+        "summary_path",
+        "静态分析摘要（IDA/Ghidra 同构）→ 总体概览读取",
+    ),
+    (
+        "ghidra_summary_function_detail",
+        "summary_path",
+        "静态分析摘要 → 按函数名/地址查单函数细节与反编译预览",
+    ),
+    (
+        "ghidra_summary_functions",
+        "summary_path",
+        "静态分析摘要 → 按函数名/签名/地址过滤函数列表",
+    ),
+    (
+        "ghidra_summary_imports",
+        "summary_path",
+        "静态分析摘要 → 按 API/库/引用数过滤导入表",
+    ),
+    (
+        "ghidra_summary_strings",
+        "summary_path",
+        "静态分析摘要 → 按内容/地址/长度过滤字符串",
+    ),
+    (
+        "ghidra_summary_call_focus",
+        "summary_path",
+        "静态分析摘要 → 基于 xrefs/calls/decompile 排序重点函数",
+    ),
+    (
+        "extract_iocs_from_summary",
+        "summary_path",
+        "IOC 提取的主输入",
+    ),
+    (
+        "triage_to_notes",
+        "summary_path",
+        "将静态摘要与 triage 合并写入标准分析笔记",
+    ),
+    (
+        "make_yara_stub",
+        "summary_path",
+        "可选，用于补充字符串/导入特征",
+    ),
+    (
+        "make_sigma_stub",
+        "summary_path",
+        "可选，用于补充行为与检测线索",
+    ),
+    (
+        "make_x64dbg_breakpoint_script",
+        "summary_path",
+        "summary_path 可选；省略则只按样本导入表选断点",
+    ),
+    (
+        "make_procmon_filters",
+        "summary_path",
+        "可选，结合导入与字符串证据细化 Procmon 过滤计划",
+    ),
+    (
+        "make_pe_crypto_unpack_plan",
+        "summary_path",
+        "结合静态函数与导入交叉引用生成加解密/脱壳计划",
+    ),
+)
+
+
+def _summary_edges(from_tool: str, *, fmt: str = "") -> tuple[ArtifactEdge, ...]:
+    return tuple(
+        ArtifactEdge(
+            from_tool,
+            "summary_path",
+            to_tool,
+            to_param,
+            note,
+            format=fmt,
+            accepted_formats=SUMMARY_ACCEPTED_FORMATS,
+        )
+        for to_tool, to_param, note in SUMMARY_CONSUMERS
+    )
+
+
 # 只声明**已验证可用**的边：producer 确实返回该键，consumer 确实接受该参数。
 # 新增边时先在真实链路里跑通，再写进来 —— 测试会校验两端存在，但校验不了
 # 「语义上真的匹配」（比如 summary 的 v1 和 v2 格式差异）。
 ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
-    # ── Ghidra summary 主线 ──
     # ── Evidence Ledger & View Slicing 接线 ──
     ArtifactEdge(
         "inspect_go_binary", "evidence_id",
@@ -59,95 +157,11 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "inspect_analysis_view", "source_ref",
         "通过 evidence_id 对 Electron 架构分析（如 ipc_channels）进行分页切片读取",
     ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "inspect_analysis_view", "source_ref",
-        "把 Ghidra 导出的 summary 路径直接喂给切片工具分页读取，避免一次性加载过大 JSON",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "reverselab-ida-summary-v1", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ida_headless_analyze", "summary_path",
-        "inspect_analysis_view", "source_ref",
-        "把 IDA 导出的同构 summary 路径喂给切片工具分页读取",
-        format="reverselab-ida-summary-v1",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "reverselab-ida-summary-v1", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ida_headless_analyze", "summary_path",
-        "ghidra_summary_overview", "summary_path",
-        "IDA 摘要与 Ghidra 同构，可直接复用全部 ghidra_summary_* 与 IOC/规则生成工具",
-        format="reverselab-ida-summary-v1",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "reverselab-ida-summary-v1", "legacy"}),
-    ),
-    ArtifactEdge(
-        "static_headless_analyze", "summary_path",
-        "ghidra_summary_overview", "summary_path",
-        "IDA-first / Ghidra-fallback 统一静态分析产出 → 摘要读取与下游 IOC/YARA/Sigma 工具",
-    ),
-    ArtifactEdge(
-        "static_headless_analyze", "summary_path",
-        "extract_iocs_from_summary", "summary_path",
-        "统一静态分析产出 → IOC 提取",
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "ghidra_summary_overview", "summary_path",
-        "Ghidra 分析产出 → 所有 ghidra_summary_* 读取工具",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "ghidra_summary_call_focus", "summary_path",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "make_x64dbg_breakpoint_script", "summary_path",
-        "summary_path 可选；省略则只按样本导入表选断点",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "make_procmon_filters", "summary_path",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "triage_to_notes", "summary_path",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "extract_iocs_from_summary", "summary_path",
-        "IOC 提取的主输入",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "make_pe_crypto_unpack_plan", "summary_path",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "make_yara_stub", "summary_path",
-        "可选，用于补充字符串/导入特征",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
-    ArtifactEdge(
-        "ghidra_headless_analyze", "summary_path",
-        "make_sigma_stub", "summary_path",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
-    ),
+
+    # ── 静态分析摘要主线（IDA-first / Ghidra 同构摘要 → 全套下游消费者）──
+    *_summary_edges("static_headless_analyze", fmt=""),
+    *_summary_edges("ida_headless_analyze", fmt="reverselab-ida-summary-v1"),
+    *_summary_edges("ghidra_headless_analyze", fmt="reverselab-ghidra-summary-v2"),
 
     # ── IOC 线 ──
     ArtifactEdge(
@@ -221,9 +235,9 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
     ArtifactEdge(
         "sample_full_workup", "summary_path",
         "make_x64dbg_breakpoint_script", "summary_path",
-        "工作流内部已产 summary，可直接复用而不重跑 Ghidra",
-        format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
+        "工作流内部已产 IDA/Ghidra 同构 summary，可直接复用而不重跑静态分析",
+        format="",
+        accepted_formats=SUMMARY_ACCEPTED_FORMATS,
     ),
 
     # ── CTF 线 ──

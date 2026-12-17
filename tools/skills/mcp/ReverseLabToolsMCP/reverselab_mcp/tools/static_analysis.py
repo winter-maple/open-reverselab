@@ -19,12 +19,17 @@ from ..static_config import find_ida_executable
 from . import ghidra_headless, ida_headless
 
 
+def _resolve_requested_backend(backend: str = "") -> str:
+    raw = backend.strip() or os.environ.get("REVERSELAB_STATIC_BACKEND", "").strip()
+    return raw.lower() if raw else "auto"
+
+
 @_tool()
 def static_backend_status() -> dict[str, Any]:
     """只读检查本地静态分析后端（IDA Pro / Ghidra）路径可用性与默认路由策略。"""
     ida = find_ida_executable()
     return {
-        "default_backend": os.environ.get("REVERSELAB_STATIC_BACKEND", "auto"),
+        "default_backend": _resolve_requested_backend(),
         "auto_order": ["ida", "ghidra"],
         "ida": {
             "available": bool(ida and safe_is_file(ida)),
@@ -73,7 +78,7 @@ def static_headless_analyze(
     import_limit: int = 300,
 ) -> dict[str, Any]:
     """统一无头静态分析入口（默认 auto：优先 IDA Pro，不可用时显式回落 Ghidra），校验 run_id 与目标 SHA-256。"""
-    requested = (backend or os.environ.get("REVERSELAB_STATIC_BACKEND", "auto")).strip().lower()
+    requested = _resolve_requested_backend(backend)
     if requested not in {"auto", "ida", "ghidra"}:
         raise ToolError("backend must be auto, ida or ghidra")
 
@@ -101,21 +106,24 @@ def static_headless_analyze(
                 string_limit,
                 import_limit,
             )
-            if result.get("error") or result.get("status") == "error":
+            if result.get("error") or result.get("status") in {"error", "failed", "timeout"}:
                 raise ToolError(str(result.get("error") or result.get("stderr") or f"{selected} failed"))
             if result.get("returncode") != 0 and result.get("status") != "partial":
                 raise ToolError(str(result.get("stderr") or f"{selected} exited {result.get('returncode')}"))
             if result.get("analysis_timed_out") and result.get("status") != "partial":
                 raise ToolError(str(result.get("stderr") or f"{selected} timed out"))
 
-            summary_path = Path(str(result.get("summary_path", "")))
+            summary_path_raw = str(result.get("summary_path", "")).strip()
             summary = result.get("summary")
+            if not summary_path_raw:
+                raise ToolError(f"{selected} did not export a fresh summary")
+            summary_path = Path(summary_path_raw)
             if not summary_path.is_file() or not isinstance(summary, dict):
                 raise ToolError(f"{selected} did not export a fresh summary")
             if not _valid_summary(summary, run_id=str(result.get("run_id", "")), target_sha256=target_sha256):
                 raise ToolError(f"{selected} returned a summary that does not match this run and target")
 
-            on_disk = json.loads(summary_path.read_text(encoding="utf-8"))
+            on_disk = json.loads(summary_path.read_text(encoding="utf-8", errors="replace"))
             if not _valid_summary(on_disk, run_id=str(result.get("run_id", "")), target_sha256=target_sha256):
                 raise ToolError(f"{selected} published a summary that does not match this run and target")
             if on_disk != summary:

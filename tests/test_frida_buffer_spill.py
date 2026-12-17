@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 sys.path.insert(0, str(MCP_ROOT))
 
+from reverselab_mcp import config as mcp_config, paths as mcp_paths  # noqa: E402
 from reverselab_mcp.tools import unpack_intake  # noqa: E402
 
 
@@ -99,6 +100,8 @@ def test_extract_frida_buffers_uses_side_file(tmp_path, monkeypatch):
     result_path.write_text(json.dumps(result), encoding="utf-8")
 
     out_dir = tmp_path / "out"
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [*mcp_paths.ALLOWED_ROOTS, tmp_path])
+    monkeypatch.setattr(mcp_config, "ALLOWED_ROOTS", [*mcp_config.ALLOWED_ROOTS, tmp_path])
     monkeypatch.setattr(unpack_intake, "UNPACK_EXPORTS_DIR", out_dir)
 
     report = unpack_intake.extract_frida_buffers(str(result_path), carve=False)

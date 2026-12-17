@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -174,3 +175,35 @@ def test_homepage_agent_commands_do_not_expose_unattended_dangerous_runner() -> 
     assert "python scripts/misc/demo_walkthrough.py" in homepage
     assert "python scripts/misc/configure_codex_model_instructions.py" in homepage
     assert "python scripts/misc/mcp_smoke_check.py" in homepage
+
+
+def test_github_workflows_pin_actions_by_sha_set_timeouts_and_scope_permissions() -> None:
+    """All GitHub Actions in CI/deploy workflows must be 40-hex SHA pinned with job timeouts."""
+    sha_pin_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+    for rel in (".github/workflows/deploy-site.yml", ".github/workflows/release-check.yml"):
+        data = yaml.safe_load((ROOT / rel).read_text(encoding="utf-8"))
+        jobs = data.get("jobs", {})
+        assert jobs, f"{rel} has no jobs"
+        for job_name, job in jobs.items():
+            timeout = job.get("timeout-minutes")
+            assert isinstance(timeout, int) and 1 <= timeout <= 60, (
+                f"{rel}:{job_name} missing valid timeout-minutes: {timeout!r}"
+            )
+            for step in job.get("steps", []):
+                uses = step.get("uses")
+                if uses:
+                    assert sha_pin_re.match(uses), f"{rel}:{job_name} action not 40-hex SHA pinned: {uses!r}"
+
+    deploy = yaml.safe_load((ROOT / ".github" / "workflows" / "deploy-site.yml").read_text(encoding="utf-8"))
+    gh_build = deploy["jobs"]["github-pages-build"]
+    assert "github.event_name != 'pull_request'" in str(gh_build.get("if", "")), (
+        "github-pages-build holds pages:write/id-token:write and must not run on pull_request"
+    )
+    assert "github.event_name == 'pull_request'" in str(deploy.get("concurrency", {}).get("group", ""))
+
+    release = yaml.safe_load((ROOT / ".github" / "workflows" / "release-check.yml").read_text(encoding="utf-8"))
+    for job_name in ("windows-smoke", "linux-smoke"):
+        steps_text = "\n".join(str(s.get("run", "")) for s in release["jobs"][job_name]["steps"])
+        assert "pytest -rs" in steps_text, f"{job_name} must pass -rs to pytest"
+        assert "tests/test_mcp_core_behavior.py" in steps_text, f"{job_name} must run test_mcp_core_behavior.py in uv"
+        assert "tests/test_demo_walkthrough.py" in steps_text, f"{job_name} must run test_demo_walkthrough.py in uv"

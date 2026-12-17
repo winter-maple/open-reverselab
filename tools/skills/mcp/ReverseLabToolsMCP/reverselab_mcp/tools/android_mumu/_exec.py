@@ -79,10 +79,39 @@ def _is_adb_transport_error(stderr: str) -> bool:
     ) or ("device " in text and " not found" in text)
 
 
+_ADB_GLOBAL_COMMANDS: frozenset[str] = frozenset(
+    {
+        "devices",
+        "start-server",
+        "kill-server",
+        "connect",
+        "disconnect",
+        "version",
+        "help",
+        "reconnect",
+        "pair",
+        "mdns",
+        "keygen",
+        "host-features",
+    }
+)
+
+
+def _needs_device_serial(args: list[str]) -> bool:
+    if not args:
+        return False
+    first = args[0].strip().lower()
+    if not first or first in _ADB_GLOBAL_COMMANDS:
+        return False
+    if first in {"-s", "-d", "-e", "-t"}:
+        return False
+    return True
+
+
 def _adb(args: list[str], serial: str = "", timeout: int = 60, check: bool = True) -> tuple[int, str, str]:
     check_tool(ADB_EXE, "adb")
     cmd = [str(ADB_EXE)]
-    if serial.strip():
+    if _needs_device_serial(args):
         cmd.extend(["-s", _serial(serial)])
     cmd.extend(args)
     code, stdout, stderr = run(cmd, timeout=max(5, timeout))
@@ -155,7 +184,7 @@ def android_mumu_instance_info(serial: str = "") -> dict[str, Any]:
     candidates = _candidate_serials(serial, mumu_info=info)
     candidate_status = [{"serial": item, "tcp_open": _tcp_open(item)} for item in candidates]
     explicit = serial.strip()
-    if explicit and ":" not in explicit:
+    if explicit:
         resolved = explicit
     else:
         resolved = next((row["serial"] for row in candidate_status if row["tcp_open"]), candidates[0])
@@ -194,7 +223,8 @@ def android_adb_connect(serial: str = "") -> dict[str, Any]:
             "online_devices": online,
             "mumu_info": _mumu_info(),
         }
-    for candidate in _candidate_serials(serial):
+    targets = [explicit] if explicit else _candidate_serials("")
+    for candidate in targets:
         tcp_open = _tcp_open(candidate)
         attempt: dict[str, Any] = {"serial": candidate, "tcp_open": tcp_open}
         if not tcp_open:

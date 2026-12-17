@@ -48,6 +48,9 @@ function toNonNegInt(value) {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0
 }
+function shellQuote(value) {
+  return "'" + String(value ?? '').replace(/'/g, "'\\''") + "'"
+}
 const maxActions = typeof args === 'object' && args?.maxActions ? toNonNegInt(args.maxActions) : 0
 const maxWorkflows = typeof args === 'object' && args?.maxWorkflows ? toNonNegInt(args.maxWorkflows) : 0
 const innerIterations = typeof args === 'object' && args?.innerIterations ? toNonNegInt(args.innerIterations) : 0
@@ -88,7 +91,8 @@ const checkpoint = await agent(
 如果 \`${manifest}\` 不存在：
 
 \`\`\`bash
-python scripts/ctf-website/ctf_intake.py "${caseName}" --url "${target}" --root . --case-dir "${caseDir}" --case-name "${caseName}" || python3 scripts/ctf-website/ctf_intake.py "${caseName}" --url "${target}" --root . --case-dir "${caseDir}" --case-name "${caseName}"
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/ctf_intake.py ${shellQuote(caseName)} --url ${shellQuote(target)} --root . --case-dir ${shellQuote(caseDir)} --case-name ${shellQuote(caseName)}
 \`\`\`
 
 该命令确保 manifest 固定为 \`${manifest}\`。如果旧 case 已存在且路径不同，以现有 manifest 为准，并在本轮报告中说明。
@@ -159,7 +163,8 @@ const autopilot = await agent(
 ## 优先命令
 
 \`\`\`bash
-python scripts/ctf-website/ctf_autopilot.py "${effectiveManifest}" --max-actions ${maxActions} ${execute ? '--execute' : ''} || python3 scripts/ctf-website/ctf_autopilot.py "${effectiveManifest}" --max-actions ${maxActions} ${execute ? '--execute' : ''}
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/ctf_autopilot.py ${shellQuote(effectiveManifest)} --max-actions ${maxActions}${execute ? ' --execute' : ''}
 \`\`\`
 
 如果 manifest 路径与 checkpoint 输出不同，改用 checkpoint 中的实际路径。
@@ -241,9 +246,10 @@ ${JSON.stringify(attackRound, null, 2)}
 3. 新发现必须记录稳定 finding_id（由 target、类别、endpoint、parameter、claim 规范化生成），以及 evidence_status（hypothesis/observed/reproduced/confirmed/rejected）、confidence、evidence_refs、reproduction 和 limitations。明确区分直接观察与推断。
 4. 每个 next_round_focus 必须包含 trigger、预期证据、优先级和停止条件；合并时移除本轮已被覆盖或证伪的旧 focus 条目；已有 dead_end 只有在输入或上下文发生变化时才能重开，并记录 reopen_reason。
 5. 在 case 或 reports 目录写一份本轮摘要，例如 \`${reportRoot}/<case>/loop-round-<timestamp>.md\`。
-6. 写回后运行程序化状态判定：
+6. 写回后运行程序化状态判定（如实际 manifest 路径与默认不同，请用单引号安全包裹替换）：
    \`\`\`bash
-   python scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write || python3 scripts/ctf-website/ctf_loop_status.py <实际 manifest 路径> --write
+   PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+   "$PY" scripts/ctf-website/ctf_loop_status.py ${shellQuote(effectiveManifest)} --write
    \`\`\`
 7. 如果 Attack round 含 \`error\` 字段（路由计划无效或全部 worker 失败），把错误写入 manifest 的 errors[]（不存在则创建）和本轮报告；路由失败不得静默丢弃，也不得据此返回 DONE 或 EXHAUSTED（除非已有证据证明目标不可达）。
 8. 输出状态：

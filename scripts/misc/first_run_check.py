@@ -282,6 +282,13 @@ def print_human(checks: list[Check]) -> None:
         print("Result: PASS")
         print("现在可以用 Codex APP 打开这个文件夹，或在 Claude Code 中 cd 到这里。")
 
+    next_steps = payload.get("next_steps") or []
+    if not failures and next_steps:
+        print("")
+        print("Next steps:")
+        for step in next_steps:
+            print(f"  - {step}")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

@@ -532,3 +532,130 @@ def test_unpushed_commits_detects_personal_committer_email(tmp_path, monkeypatch
     monkeypatch.setattr(public_release_check, "ROOT", repo)
     found = public_release_check._unpushed_commits()
     assert any("committer@gmail.com" in email for _, email in found), found
+
+
+def test_inline_hash_does_not_bypass_credential_regex(tmp_path):
+    """行内 `#`（如 JSON 颜色值 `#fff`）不得绕过凭据赋值拦截，整行注释仍放行。"""
+    cfg = tmp_path / "settings.json"
+    key_name = "api_" + "key"
+    secret_val = "real_secret_" + "123456"
+    cfg.write_text(json.dumps({"color": "#fff", key_name: secret_val}) + "\n", encoding="utf-8")
+
+    code = tmp_path / "app.py"
+    code.write_text(
+        f'COLOR = "#fff"; {key_name} = "{secret_val}"\n',
+        encoding="utf-8",
+    )
+
+    commented = tmp_path / "comment_only.py"
+    commented.write_text(
+        f'  # {key_name} = "{secret_val}"\nprint("ok")\n',
+        encoding="utf-8",
+    )
+
+    paths_file = tmp_path / "paths.txt"
+    paths_file.write_text("settings.json\napp.py\ncomment_only.py\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(paths_file)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 1, proc.stdout
+    failures = json.loads(proc.stdout)["failures"]
+    joined = "\n".join(failures).replace("\\", "/")
+    assert "settings.json" in joined, failures
+    assert "app.py" in joined, failures
+    assert "comment_only.py" not in joined, failures
+
+
+def test_utf16be_without_bom_is_detected_and_scanned(tmp_path):
+    leak_file = tmp_path / "be_output.log"
+    leak_file.write_bytes(("path=C:/" + "Users/alice/secret.txt\n").encode("utf-16-be"))
+    assert public_release_check._looks_utf16(leak_file.read_bytes()) == "utf-16-be"
+    assert public_release_check.sniff_text(leak_file) is True
+
+    paths_file = tmp_path / "paths.txt"
+    paths_file.write_text("be_output.log\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(paths_file)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 1, proc.stdout
+    failures = json.loads(proc.stdout)["failures"]
+    assert any("forward-slash Windows user path" in f for f in failures), failures
+
+
+def test_no_pycache_written_and_fail_closed_edge_cases(tmp_path, monkeypatch):
+    # 1. Non-staged python syntax check must use in-memory compile() with zero __pycache__ writes
+    py_file = tmp_path / "clean_mod.py"
+    py_file.write_text("x = 1 + 2\n", encoding="utf-8")
+    paths_file = tmp_path / "paths.txt"
+    paths_file.write_text("clean_mod.py\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(paths_file)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout
+    assert not (tmp_path / "__pycache__").exists()
+
+    # 2. --paths-from with path outside repo records failure instead of crashing with ValueError
+    outside = tmp_path.parent / f"outside_probe_{tmp_path.name}.txt"
+    outside.write_text("hello\n", encoding="utf-8")
+    try:
+        bad_paths = tmp_path / "bad_paths.txt"
+        bad_paths.write_text(f"../{outside.name}\n", encoding="utf-8")
+        proc_out = subprocess.run(
+            [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(bad_paths)],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        assert proc_out.returncode == 1, proc_out.stdout
+        report = json.loads(proc_out.stdout)
+        assert any("path outside repository root" in f for f in report["failures"]), report
+    finally:
+        outside.unlink(missing_ok=True)
+
+    # 3. Missing .mcp.json in --root records failure instead of raising FileNotFoundError
+    empty_repo = tmp_path / "empty_repo"
+    _init_repo(empty_repo)
+    _commit_as(empty_repo, "123+bot@users.noreply.github.com", "init", "hello.txt")
+    proc_mcp = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(empty_repo)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc_mcp.returncode == 1, proc_mcp.stdout
+    report_mcp = json.loads(proc_mcp.stdout)
+    assert any("missing .mcp.json" in f for f in report_mcp["failures"]), report_mcp
+
+    # 4. Staged read failure (git show returning None) fails closed instead of silently skipping
+    repo = tmp_path / "fail_read_repo"
+    _init_repo(repo)
+    (repo / "a.txt").write_text("ok\n", encoding="utf-8")
+    _git(repo, "add", "a.txt")
+    monkeypatch.setattr(public_release_check, "_read_candidate_bytes", lambda *_a, **_kw: None)
+    monkeypatch.setattr(sys, "argv", ["public_release_check.py", "--root", str(repo), "--staged"])
+    rc = public_release_check.main()
+    assert rc == 1

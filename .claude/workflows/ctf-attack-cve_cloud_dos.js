@@ -16,12 +16,14 @@ if (!caseName || !manifest) throw new Error('ctf-attack-cve_cloud_dos requires a
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
+const execute = args?.execute !== false
 
 phase('KB 路由')
 const kb = await agent(
   `为 CVE/cloud/supply/DoS/database 攻击读取 KB。必须运行：
 \`\`\`bash
-python scripts/ctf-website/kb_router.py "cve cloud kubernetes lambda ci cd dependency confusion dos database backup config" || python3 scripts/ctf-website/kb_router.py "cve cloud kubernetes lambda ci cd dependency confusion dos database backup config"
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/kb_router.py "cve cloud kubernetes lambda ci cd dependency confusion dos database backup config"
 \`\`\`
 读取 09-cve、10-cloud、11-supply-chain、22-dos、24-database。`,
   { label: 'cve-cloud-dos-kb', phase: 'KB 路由' },
@@ -29,9 +31,11 @@ python scripts/ctf-website/kb_router.py "cve cloud kubernetes lambda ci cd depen
 
 phase('CVE/Cloud/DoS/Database 验证')
 const result = await agent(
-  `对 ${target} 做一轮 CVE/cloud/DoS/database worker。
+  execute
+    ? `对 ${target} 做一轮 CVE/cloud/DoS/database worker。
 
 Manifest: ${manifest}
+Execute: ${execute}
 Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
@@ -48,7 +52,22 @@ ${JSON.stringify(focus, null, 2)}
 5. DoS：按 workflow 参数执行应用层/协议/资源耗尽验证，记录可利用条件和防护缺口。
 6. Database：SQLi 深入、NoSQLi、配置泄露、备份/log 泄露、发卡/卡密/数据清洗链。
 
-输出 JSON: evidence_added, dead_ends_added, next_round_focus, cve_candidates, attack_chains。`,
+输出 JSON: evidence_added, dead_ends_added, next_round_focus, cve_candidates, attack_chains。`
+    : `对 ${target} 生成 CVE/cloud/DoS/database 计划与观察提示（execute=false，只规划不执行）。
+
+Manifest: ${manifest}
+Execute: false (DRY-RUN / PLAN-ONLY)
+KB:
+${kb}
+
+Focus（历史焦点/路由假设/dead ends）:
+${JSON.stringify(focus, null, 2)}
+
+硬性约束：
+- 当前 execute=false，严禁向 ${target} 发送任何主动 CVE PoC、云元数据、DoS 或数据库探测请求（可仅读取本地 fingerprints.json 与缓存）。
+- 仅基于本地 manifest、已有指纹证据与 KB，列出待验证 CVE 候选、Cloud/Supply-chain/DoS/Database 检查计划与观察提示，写入 next_round_focus。
+
+输出 JSON: {"mode":"plan_only","planned_probes":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[],"cve_candidates":[],"attack_chains":[]}。`,
   { label: 'cve-cloud-dos-run', phase: 'CVE/Cloud/DoS/Database 验证' },
 )
 
@@ -64,4 +83,4 @@ ${result}
   { label: 'cve-cloud-dos-writeback', phase: '证据写回' },
 )
 
-return { target, caseName, manifest, kb, result, summary }
+return { target, caseName, manifest, execute, kb, result, summary }

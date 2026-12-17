@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 # Windows filesystem attributes and reparse tags
@@ -119,3 +121,194 @@ def is_link_or_junction(path: str | Path | os.DirEntry) -> bool:
         return p.is_symlink() or is_junction(p)
     except OSError as exc:
         return False if _is_missing_error(exc) else True
+
+
+def _prefixes_for_reparse_check(
+    raw: Path,
+    stop_norm_parts: tuple[str, ...] | None,
+    stop_norm_str: str | None,
+) -> list[Path]:
+    parts = raw.parts
+    if not parts:
+        return []
+
+    if (
+        stop_norm_parts is not None
+        and len(parts) >= len(stop_norm_parts)
+        and tuple(os.path.normcase(p) for p in parts[: len(stop_norm_parts)]) == stop_norm_parts
+    ):
+        start_idx = len(stop_norm_parts)
+    else:
+        start_idx = 1 if (raw.is_absolute() or raw.anchor) else 0
+
+    candidates: list[Path] = []
+    for idx in range(start_idx, len(parts)):
+        prefix = Path(*parts[: idx + 1])
+        if stop_norm_str is not None:
+            if os.path.normcase(os.path.normpath(str(prefix))) == stop_norm_str:
+                continue
+        candidates.append(prefix)
+    return candidates
+
+
+def has_reparse_ancestor(
+    path: str | Path,
+    stop_at: str | Path | None = None,
+    *,
+    check_fn: Callable[[Path], bool] | None = None,
+) -> bool:
+    """Return True if `path` or any intermediate parent up to `stop_at` is a reparse point/link.
+
+    Walks the unresolved path component-by-component without calling `resolve()` or
+    collapsing `..` first, so unnormalized bypasses like `exports/junc/sub/..` still
+    inspect the intermediate `exports/junc` segment. Also checks the lexically normalized
+    path (without dereferencing links) when `..` is present to catch `<missing>/../junc`.
+    """
+    raw_text = os.fspath(path)
+    if not raw_text:
+        return False
+    raw = Path(raw_text)
+    probe = is_reparse_point if check_fn is None else check_fn
+
+    stop_norm_parts: tuple[str, ...] | None = None
+    stop_norm_str: str | None = None
+    if stop_at is not None:
+        stop_clean = os.path.normpath(os.fspath(stop_at))
+        stop_norm_str = os.path.normcase(stop_clean)
+        stop_norm_parts = tuple(os.path.normcase(p) for p in Path(stop_clean).parts)
+
+    seen: set[str] = set()
+    to_check = _prefixes_for_reparse_check(raw, stop_norm_parts, stop_norm_str)
+    if ".." in raw.parts:
+        norm_path = Path(os.path.normpath(str(raw)))
+        to_check.extend(_prefixes_for_reparse_check(norm_path, stop_norm_parts, stop_norm_str))
+
+    for candidate in to_check:
+        key = os.path.normcase(str(candidate))
+        if key in seen:
+            continue
+        seen.add(key)
+        if probe(candidate):
+            return True
+    return False
+
+
+def safe_walk(
+    root: str | Path,
+    *,
+    skip_dirs: set[str] | frozenset[str] | None = None,
+    max_depth: int | None = None,
+) -> Iterator[tuple[str, list[str], list[str]]]:
+    """`os.walk`-compatible top-down directory walker that never traverses reparse points.
+
+    Actively prunes `is_reparse_point(entry)` (NTFS junctions, directory/file symlinks,
+    and WinError 448 fail-closed entries) and `skip_dirs`, ensuring Python 3.11 on Windows
+    cannot traverse out of the workspace through NTFS junctions.
+    """
+    if max_depth is not None and max_depth < 0:
+        return
+
+    skip = skip_dirs or ()
+    stack: list[tuple[str, int]] = [(os.fspath(root), 0)]
+    while stack:
+        current, depth = stack.pop()
+        dirnames: list[str] = []
+        filenames: list[str] = []
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if is_reparse_point(entry):
+                            continue
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if entry.name in skip:
+                            continue
+                        dirnames.append(entry.name)
+                    else:
+                        filenames.append(entry.name)
+        except OSError:
+            continue
+
+        dirnames.sort()
+        filenames.sort()
+        if max_depth is not None and depth >= max_depth:
+            dirnames[:] = []
+
+        yield current, dirnames, filenames
+
+        if max_depth is None or depth < max_depth:
+            for name in reversed(dirnames):
+                stack.append((os.path.join(current, name), depth + 1))
+
+
+def _remove_reparse_point(target: Path) -> None:
+    """Remove a symlink or NTFS junction itself without descending into its target."""
+    if os.name == "nt":
+        try:
+            os.rmdir(target)
+            return
+        except OSError:
+            pass
+    os.unlink(target)
+
+
+def _unlink_regular_file(target: Path) -> None:
+    """Unlink a regular (non-reparse) file, clearing Windows read-only bit on PermissionError."""
+    try:
+        os.unlink(target)
+    except PermissionError:
+        if os.name == "nt":
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            os.unlink(target)
+        else:
+            raise
+
+
+def _rmdir_regular_dir(target: Path) -> None:
+    """Remove an empty regular (non-reparse) directory, clearing Windows read-only bit if needed."""
+    try:
+        os.rmdir(target)
+    except PermissionError:
+        if os.name == "nt":
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            os.rmdir(target)
+        else:
+            raise
+
+
+def safe_rmtree(path: str | Path) -> None:
+    """Safely delete a directory tree without ever entering reparse points or NTFS junctions.
+
+    When encountering a child `is_reparse_point`, removes only the link/junction entry
+    (using `os.rmdir` with `os.unlink` fallback on Windows) and leaves the external target
+    untouched.
+    """
+    target = Path(path)
+    if is_reparse_point(target):
+        _remove_reparse_point(target)
+        return
+
+    st = target.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(st.st_mode):
+        raise NotADirectoryError(errno.ENOTDIR, "Not a directory", str(target))
+
+    stack: list[tuple[Path, bool]] = [(target, False)]
+    while stack:
+        current, visited = stack.pop()
+        if visited:
+            _rmdir_regular_dir(current)
+            continue
+        stack.append((current, True))
+        with os.scandir(current) as it:
+            for entry in it:
+                entry_path = Path(entry.path)
+                if is_reparse_point(entry):
+                    _remove_reparse_point(entry_path)
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry_path, False))
+                else:
+                    _unlink_regular_file(entry_path)

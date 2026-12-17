@@ -12,7 +12,9 @@
 
 ## 默认工具路径
 
-- Ghidra: `tools/common/ghidra_*/`
+- IDA Pro（优先无头静态后端，可选）：通过 `REVERSELAB_IDA_EXE` / `IDA_HOME` / PATH 自动探测 `idat`/`ida`（见 `docs/static-analysis-backends.md`）
+- Ghidra（自动回落静态后端）：`tools/common/ghidra_*/`
+- `.NET` / `PCAP` / `WASM` 可选引擎：`ilspycmd` / `tshark` / `capinfos` / `wasm-objdump`（用 `python scripts/misc/verify_engines.py` 检查）
 - Cutter: `tools/windows/Cutter/`
 - PE-bear: `tools/windows/PE-bear/`
 - DiE: `tools/windows/die/`
@@ -23,8 +25,8 @@
 
 ## 分析流程
 
-1. 先做文件识别 (DiE/PE-bear)
-2. Ghidra 静态分析，命名函数，标注关键逻辑
+1. 先做文件识别 (DiE/PE-bear)；若为 `.NET` 托管程序集先走 `dotnet_metadata` / `dotnet_decompile_type`
+2. 原生 PE/DLL 通过 `static_headless_analyze`（默认 IDA-first，缺失或失败自动回落 Ghidra）导出同构摘要，命名函数并标注关键逻辑
 3. 需要动态验证时用 x64dbg 或 Frida
 4. Procmon 采集行为日志 → `exports/windows/procmon/`
 5. IOC 提取 → `exports/windows/iocs/`
@@ -34,6 +36,8 @@
 
 分析 Windows PE 样本时，优先用 MCP 工具自动完成机械步骤。工具路径和清单以 `tools/skills/mcp/ReverseLabToolsMCP/` 为准。
 
+> **Profile 归属**：日常 PE 逆向推荐使用 `pe` profile（60 个工具，涵盖初筛、IDA/Ghidra 静态后端、`.NET`/Go/Electron 适配器、Procmon、IOC/YARA/Sigma、补丁与 workup）；通用工作区写删、样本库整理、`toolbox_list`/`toolbox_launch` 及 `python_re_tool_*` 归属 `ops` profile（30 个工具），需要时可切至 `ops` 或 `all`。
+
 ### 初筛与静态分析
 
 | MCP 工具 | 作用 |
@@ -42,10 +46,14 @@
 | `hash_file` | 计算 MD5/SHA1/SHA256 |
 | `die_scan` | 文件类型/编译器/packer 识别 |
 | `rizin_bin_info` / `rizin_sections` / `rizin_imports` / `rizin_strings` | PE 结构/节表/导入表/字符串提取 |
-| `ghidra_headless_analyze` | 无头 Ghidra 导入+自动分析，导出 JSON summary |
-| `ghidra_summary_functions` / `ghidra_summary_imports` / `ghidra_summary_strings` | 按条件过滤 Ghidra 分析结果 |
-| `ghidra_summary_function_detail` | 读取单函数 callers/callees/decompile 证据 |
+| `static_backend_status` | 只读检查本机 IDA Pro 与 Ghidra 可执行文件就绪状态 |
+| `static_headless_analyze` | **默认静态入口**：IDA-first + Ghidra fallback 无头分析，导出同构 JSON 摘要 |
+| `ida_headless_analyze` / `ghidra_headless_analyze` | 直接指定 IDA Pro 或 Ghidra 后台分析并导出同构摘要 |
+| `ghidra_summary_functions` / `ghidra_summary_imports` / `ghidra_summary_strings` | 按条件过滤 IDA / Ghidra 同构分析摘要 |
+| `ghidra_summary_function_detail` | 读取单函数 callers/callees/decompile 证据（兼容 IDA 与 Ghidra 摘要） |
 | `ghidra_summary_call_focus` | 按行为（network/file/crypto/antidebug）推荐函数阅读优先级 |
+| `dotnet_metadata` / `dotnet_list_types` / `dotnet_decompile_type` | `.NET` 托管程序集零依赖元数据解析与 `ilspycmd` 反编译 |
+| `inspect_go_binary` / `analyze_electron_app` | Go 二进制符号初筛与 Electron ASAR / IPC 静态扫描 |
 
 ### 动态分析计划
 
@@ -77,10 +85,10 @@
 
 | MCP 工具 | 作用 |
 |---|---|
-| `triage_to_notes` | 根据 triage + Ghidra summary 自动生成 13 节分析笔记骨架 |
-| `sample_full_workup` | **一键全流程**：triage → Ghidra → 重点函数 → x64dbg/Procmon 计划 → IOC → YARA/Sigma |
+| `triage_to_notes` | 根据 triage + IDA/Ghidra 摘要自动生成 13 节分析笔记骨架 |
+| `sample_full_workup` | **一键全流程**：triage → IDA-first / Ghidra fallback 静态分析 → 重点函数 → x64dbg/Procmon 计划 → IOC → YARA/Sigma |
 | `sample_autopilot_round` | 从 battleplan manifest 规划/执行下一轮逆向动作 |
-| `toolbox_list` / `toolbox_launch` | 列出/启动 allowlist 中的 GUI 工具 |
+| `toolbox_list` / `toolbox_launch` | 列出/启动 allowlist 中的 GUI 工具（归属 `ops` / `all` profile） |
 | `procmon_start_capture` / `procmon_stop_capture` / `procmon_export_csv` | Procmon 采集控制 |
 | `pe_address_to_offset` | PE file offset / RVA / VA 互转 |
 

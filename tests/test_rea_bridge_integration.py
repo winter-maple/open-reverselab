@@ -9,8 +9,17 @@ MCP_ROOT = Path(__file__).resolve().parents[1] / "tools" / "skills" / "mcp" / "R
 if str(MCP_ROOT) not in sys.path:
     sys.path.insert(0, str(MCP_ROOT))
 
+from reverselab_mcp import config as mcp_config, evidence_ledger, paths as mcp_paths  # noqa: E402
 from reverselab_mcp.tools import rea_bridge  # noqa: E402
 from conftest import go_command  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _allow_external_tmp_path_and_isolate_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allow pytest's external system tmp_path and keep test evidence out of repo exports/."""
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [*mcp_paths.ALLOWED_ROOTS, tmp_path])
+    monkeypatch.setattr(mcp_config, "ALLOWED_ROOTS", [*mcp_config.ALLOWED_ROOTS, tmp_path])
+    monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", tmp_path / "evidence")
 
 
 def _make_asar(dest: Path, files: dict[str, str]) -> Path:

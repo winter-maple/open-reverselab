@@ -20,9 +20,76 @@ MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
 sys.path.insert(0, str(MCP_ROOT))
 
-from reverselab_mcp.effects import registered_tool_defs  # noqa: E402
+from reverselab_mcp.effects import EFFECTS, registered_tool_defs  # noqa: E402
 
 TOOL_DEFS = registered_tool_defs(TOOLS_DIR)
+
+AUDIT_REQUIRED_EFFECTS = ("writes_filesystem", "destroys_device_state", "may_discard_data")
+
+# Strictly non-growing legacy allowlist for tools declaring writes_filesystem /
+# destroys_device_state / may_discard_data that do not yet pass @_tool(audit=True).
+# Any newly added write/destructive tool without audit=True fails CI immediately;
+# whenever an allowlisted tool gains audit=True or is removed, tighten this list.
+EXPLICIT_UNAUDITED_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        # Tools writing domain-specific audit records directly via append_audit()
+        "copy_sample",
+        "copy_sample_to_patches",
+        "delete_generated_artifact",
+        "delete_sample",
+        "import_sample",
+        "move_sample",
+        "patch_bytes",
+        "patch_pattern",
+        "patch_pe_bytes",
+        "quarantine_sample",
+        "rename_sample",
+        "rizin_assemble_patch",
+        "rizin_write_bytes",
+        "workspace_copy_artifact",
+        "workspace_delete_artifact",
+        "workspace_move_artifact",
+        "workspace_write_text",
+        # Tracked legacy unaudited tools (must never grow)
+        "android_app_baseline",
+        "android_capture_screenshot",
+        "android_clear_logcat",
+        "android_crypto_unpack_recipe",
+        "android_force_stop",
+        "android_frida_ensure_server",
+        "android_frida_run_script",
+        "android_http_observation_recipe",
+        "android_install_apk",
+        "android_logcat_dump",
+        "android_package_fs_recipe",
+        "android_package_info",
+        "android_pull_artifact_recipe",
+        "android_pull_file",
+        "android_pull_package_apk",
+        "android_push_file",
+        "android_runtime_file_watch_recipe",
+        "android_uninstall_package",
+        "mcp_update_audit",
+        "procmon_export_csv",
+        "procmon_start_capture",
+        "python_re_tool_install",
+    }
+)
+
+
+def _tool_audit_flags(node: ast.FunctionDef) -> list[object]:
+    flags: list[object] = []
+    for dec in node.decorator_list:
+        if not (isinstance(dec, ast.Call) and getattr(dec.func, "id", "") == "_tool"):
+            continue
+        for kw in dec.keywords:
+            if kw.arg == "audit":
+                flags.append(kw.value.value if isinstance(kw.value, ast.Constant) else None)
+    return flags
+
+
+def _has_audit_true(node: ast.FunctionDef) -> bool:
+    return any(flag is True for flag in _tool_audit_flags(node))
 
 
 def _load_registry():
@@ -91,55 +158,53 @@ def test_tool_count_matches_readme_claim():
     assert str(count) in readme, f"README does not mention the actual tool count ({count})"
 
 
+def test_audit_flag_extractor_rejects_audit_false():
+    """@_tool(audit=False) 绝不能因 audit_flags 非空而误判为已开启审计。"""
+    tree = ast.parse(
+        "@_tool(audit=True)\ndef ok(): pass\n"
+        "@_tool(audit=False)\ndef explicitly_false(): pass\n"
+        "@_tool(audit=1)\ndef non_bool(): pass\n"
+        "@_tool()\ndef omitted(): pass\n"
+    )
+    funcs = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    assert _has_audit_true(funcs["ok"]) is True
+    assert _has_audit_true(funcs["explicitly_false"]) is False
+    assert _has_audit_true(funcs["non_bool"]) is False
+    assert _has_audit_true(funcs["omitted"]) is False
+
+
 def test_file_producing_tools_request_audit():
-    """Tools that write artifacts must pass audit=True so the trail covers
-    'what was generated', not just 'what was destroyed'."""
-    expected = {
-        "triage_pe",
-        "ghidra_headless_analyze",
-        "extract_iocs_from_summary",
-        "make_yara_stub",
-        "make_sigma_stub",
-        "triage_to_notes",
-        "carve_payloads_from_dump",
-        "extract_frida_buffers",
-        "sample_full_workup",
-        "sample_autopilot_round",
-        "make_x64dbg_breakpoint_script",
-        "make_procmon_filters",
-        "make_pe_crypto_unpack_plan",
-        "make_crypto_replay_scaffold",
-        "solve_crypto_from_evidence",
-        "postprocess_frida_crypto_result",
-        "parse_android_crypto_unpack_result",
-        "generate_patch_report",
-        "refine_ioc_sources",
-        "ctf_new_challenge",
-        "ctf_save_request",
-        "ctf_autopilot_round",
-        "run_sqlmap_request",
-        "inspect_go_binary",
-        "analyze_electron_app",
+    """Every tool declaring writes_filesystem / destroys_device_state / may_discard_data
+    in EFFECTS must pass @_tool(audit=True), unless explicitly grandfathered in the
+    strictly non-growing EXPLICIT_UNAUDITED_ALLOWLIST."""
+    by_name = {tool_name: node for tool_name, _mod, _fn, node in TOOL_DEFS}
+    required_tools = {
+        name
+        for name, eff in EFFECTS.items()
+        if any(eff.get(flag) for flag in AUDIT_REQUIRED_EFFECTS)
     }
-    by_name = {node.name: node for node in _tool_functions()}
 
-    missing = []
-    for name in sorted(expected):
-        node = by_name.get(name)
-        if node is None:
-            missing.append(f"{name} (tool not found)")
-            continue
-        audit_flags = [
-            kw.value.value
-            for d in node.decorator_list
-            if isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"
-            for kw in d.keywords
-            if kw.arg == "audit"
-        ]
-        if not audit_flags:
-            missing.append(name)
+    # New IDA-first static backends must be dynamically covered and strictly audited.
+    for static_tool in ("ida_headless_analyze", "static_headless_analyze", "ghidra_headless_analyze"):
+        assert static_tool in required_tools
+        assert static_tool not in EXPLICIT_UNAUDITED_ALLOWLIST
 
-    assert not missing, f"file-producing tools without audit=True: {missing}"
+    missing_from_ast = sorted(required_tools - set(by_name))
+    assert not missing_from_ast, f"EFFECTS mutating tools missing from AST: {missing_from_ast}"
+
+    audited = {name for name in required_tools if _has_audit_true(by_name[name])}
+    unaudited = required_tools - audited
+
+    unexpected_unaudited = sorted(unaudited - EXPLICIT_UNAUDITED_ALLOWLIST)
+    assert not unexpected_unaudited, (
+        f"mutating/file-writing tools without @_tool(audit=True): {unexpected_unaudited}"
+    )
+
+    stale_allowlist = sorted(EXPLICIT_UNAUDITED_ALLOWLIST - unaudited)
+    assert not stale_allowlist, (
+        "EXPLICIT_UNAUDITED_ALLOWLIST has stale/now-audited entries; tighten it: "
+        f"{stale_allowlist}"
+    )
 
 
 def test_audit_helper_records_artifacts_and_never_raises(tmp_path, monkeypatch):

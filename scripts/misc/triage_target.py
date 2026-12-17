@@ -24,6 +24,11 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.http_safety import SafeRedirectHandler, validate_http_url  # noqa: E402
+from reverselab_core.winlinks import safe_walk  # noqa: E402
 
 SAMPLE_SUFFIXES = {".exe", ".dll", ".sys", ".apk", ".dex", ".so", ".elf", ".bin", ".scr"}
 MAX_SCAN_FILES = 500
@@ -279,9 +284,14 @@ def triage_web(url: str) -> dict[str, Any]:
         "fileType": "Web Endpoint",
         "targetUrl": url,
     }
+    scheme_err = validate_http_url(url)
+    if scheme_err:
+        res["httpError"] = scheme_err
+        return res
     try:
+        opener = urllib.request.build_opener(SafeRedirectHandler())
         req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab/0.1.0 (Security Scanner)"})
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with opener.open(req, timeout=5) as resp:
             res["httpStatus"] = resp.status
             res["headers"] = {
                 k: v
@@ -338,11 +348,7 @@ def classify_file(file_path: Path) -> dict[str, Any]:
 def discover_samples(directory: Path) -> list[dict[str, Any]]:
     """Inventory supported samples up to a bounded depth and count."""
     found: list[dict[str, Any]] = []
-    base_depth = len(directory.parts)
-    for current, dirnames, filenames in os.walk(directory):
-        depth = len(Path(current).parts) - base_depth
-        if depth >= MAX_SCAN_DEPTH:
-            dirnames[:] = []
+    for current, _dirnames, filenames in safe_walk(directory, max_depth=MAX_SCAN_DEPTH):
         for name in filenames:
             suffix = Path(name).suffix.lower()
             if suffix not in SAMPLE_SUFFIXES:

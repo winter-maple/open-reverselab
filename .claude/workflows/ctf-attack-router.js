@@ -136,21 +136,32 @@ const routes = maxWorkflows > 0 ? routeCandidates.slice(0, maxWorkflows) : route
 const routeDetails = routes
   .map(route => routeEntries.find(entry => entry.worker === route))
   .filter(Boolean)
-const workers = routes.map(route => () => workflow(`ctf-attack-${route}`, {
-  target,
-  caseName,
-  manifest,
-  signals,
-  focus: [...focus, { route: routeDetails.find(entry => entry.worker === route) }],
-  reportRoot,
-  testOrigin,
-  redirectProbeHost,
-  ssrfProbeTargets,
-  credentialPairs,
-  forwardedIp,
-  innerIterations,
-  execute,
-}))
+const workers = routes.map(route => async () => {
+  try {
+    const output = await workflow(`ctf-attack-${route}`, {
+      target,
+      caseName,
+      manifest,
+      signals,
+      focus: [...focus, { route: routeDetails.find(entry => entry.worker === route) }],
+      reportRoot,
+      testOrigin,
+      redirectProbeHost,
+      ssrfProbeTargets,
+      credentialPairs,
+      forwardedIp,
+      innerIterations,
+      execute,
+    })
+    return { worker: route, ok: true, output }
+  } catch (error) {
+    return {
+      worker: route,
+      ok: false,
+      error: String((error && error.message) || error),
+    }
+  }
+})
 
 const workerResults = workers.length ? await parallel(workers) : []
 
@@ -175,7 +186,8 @@ ${JSON.stringify(workerResults, null, 2)}
 3. 将失败但有价值的路径合并到 \`dead_ends[]\`，保留 reopen_reason 字段。
 4. 将下一轮建议合并到 \`next_round_focus[]\`，每条保留 trigger/expected_evidence/priority/stop_condition。
 5. 如果本轮未执行任何 worker（routes 为空），把 Route plan 的 deferred 条目转成 next_round_focus，并返回 CONTINUE。
-6. 写 \`${reportRoot}/${caseName}/attack-router-round-<timestamp>.md\`。
+6. 若个别 worker 失败（\`ok: false\`），将其 \`error\` 记录到报告与 \`next_round_focus\`，不丢弃其他成功 worker 的证据。
+7. 写 \`${reportRoot}/${caseName}/attack-router-round-<timestamp>.md\`。
 
 ## 输出 JSON
 

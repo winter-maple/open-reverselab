@@ -212,14 +212,15 @@ def test_explicit_non_tcp_serial_is_not_replaced_by_reachable_tcp_candidate(monk
     assert android_mumu._serial("emulator-5554") == "emulator-5554"
 
 
-def test_unreachable_tcp_serial_still_falls_through_to_open_candidate(monkeypatch):
+def test_explicit_tcp_serial_is_not_replaced_when_offline_while_empty_discovers_open_candidate(monkeypatch):
     patch_android_everywhere(monkeypatch, "_mumu_info", lambda: {})
     patch_android_everywhere(
         monkeypatch, "_tcp_open", lambda serial, timeout_seconds=0.5: serial == "127.0.0.1:5555"
     )
 
-    # 显式 TCP 端点不可达时仍须退回可达候选，否则 MuMu 的自动发现会失效
-    assert android_mumu._serial("127.0.0.1:16384") == "127.0.0.1:5555"
+    # 显式传入的 TCP serial（即使当前离线）绝不可静默切换到本机其他开放模拟器
+    assert android_mumu._serial("127.0.0.1:16384") == "127.0.0.1:16384"
+    # 仅在 serial 为空时执行自动发现，回落到可达候选
     assert android_mumu._serial("") == "127.0.0.1:5555"
 
 

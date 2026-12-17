@@ -7,7 +7,7 @@ from typing import Any
 
 from ..config import PROCMON_FILTERS_DIR
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from ..registry import _tool
@@ -180,13 +180,26 @@ def _default_output_path(sample_name: str) -> Path:
     return PROCMON_FILTERS_DIR / f"{slug(sample_name)}-procmon-filters-{stamp}.md"
 
 
+def _csv_candidate(path: Path) -> Path:
+    return (
+        path.with_name(f"{path.stem}.filters.csv")
+        if path.suffix.lower() == ".csv"
+        else path.with_suffix(".csv")
+    )
+
+
 def _resolve_output_path(output_path: str, sample_name: str) -> Path:
     if not output_path:
-        return _default_output_path(sample_name)
-    path = anchor_path(output_path)
-    ensure_under(path, [PROCMON_FILTERS_DIR], "procmon filter output")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+        resolved = ensure_under(_default_output_path(sample_name), [PROCMON_FILTERS_DIR], "procmon filter output")
+    else:
+        resolved = ensure_under(anchor_path(output_path), [PROCMON_FILTERS_DIR], "procmon filter output")
+    if is_root_itself(resolved, [PROCMON_FILTERS_DIR]):
+        raise ToolError(f"refusing to write procmon filter output to directory root itself: {resolved}")
+    csv_resolved = ensure_under(_csv_candidate(resolved), [PROCMON_FILTERS_DIR], "procmon filter csv output")
+    if is_root_itself(csv_resolved, [PROCMON_FILTERS_DIR]):
+        raise ToolError(f"refusing to write procmon filter csv to directory root itself: {csv_resolved}")
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def _load_import_names(sample_path: str = "", summary_path: str = "") -> tuple[set[str], str]:
@@ -375,11 +388,9 @@ def _build_observation_points(presets: list[str], path_hints: list[str]) -> list
 
 
 def _write_csv(path: Path, rows: list[dict[str, str]]) -> Path:
-    csv_path = (
-        path.with_name(f"{path.stem}.filters.csv")
-        if path.suffix.lower() == ".csv"
-        else path.with_suffix(".csv")
-    )
+    csv_path = ensure_under(_csv_candidate(path), [PROCMON_FILTERS_DIR], "procmon filter csv output")
+    if is_root_itself(csv_path, [PROCMON_FILTERS_DIR]):
+        raise ToolError(f"refusing to write procmon filter csv to directory root itself: {csv_path}")
     with csv_path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["view", "column", "relation", "value", "action", "reason"])
         writer.writeheader()

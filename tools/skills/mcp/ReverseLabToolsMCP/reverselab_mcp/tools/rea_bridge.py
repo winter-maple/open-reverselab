@@ -15,12 +15,13 @@ from reverselab_core.electron_inspect import inspect_electron_app
 from reverselab_core.go_inspect import inspect_go_binary as inspect_go_binary_core
 
 from ..config import REVERSE_ROOT
+from ..errors import ToolError
 from ..evidence_ledger import (
     inspect_analysis_view as inspect_analysis_view_impl,
     list_evidence,
     record_evidence,
 )
-from ..paths import ensure_under, resolve_file, resolve_target
+from ..paths import ensure_under, is_root_itself, resolve_file, resolve_target
 from ..registry import _tool
 
 
@@ -51,7 +52,13 @@ def inspect_go_binary(path: str, max_user_funcs: int = 100) -> dict[str, Any]:
 def analyze_electron_app(path: str, extract_to: str = "") -> dict[str, Any]:
     """静态分析 Electron ASAR 包或解包应用目录，提取配置、安全项与 IPC 映射。"""
     resolved = resolve_target(path)
-    extract_dest = str(ensure_under(Path(extract_to), [REVERSE_ROOT / "exports"], "extract_to")) if extract_to else None
+    extract_dest: str | None = None
+    if extract_to:
+        exports_root = REVERSE_ROOT / "exports"
+        resolved_extract = ensure_under(Path(extract_to), [exports_root], "extract_to")
+        if is_root_itself(resolved_extract, [exports_root]):
+            raise ToolError(f"refusing to extract into exports root directory itself: {resolved_extract}")
+        extract_dest = str(resolved_extract)
     res = inspect_electron_app(str(resolved), extract_to=extract_dest)
 
     if res.get("is_electron"):

@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from ..config import IOC_EXPORTS_DIR, NOTES_DIR
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, resolve_existing_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, is_root_itself, resolve_existing_under, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .procmon_filters import PRESET_FILTERS
@@ -36,15 +36,30 @@ def _default_base_path(sample_name: str) -> Path:
     return IOC_EXPORTS_DIR / f"{slug(stem)}-iocs-{stamp}"
 
 
+def _resolve_output_pair(
+    output_path: str,
+    sample_name: str,
+    default_base: Path | None = None,
+) -> tuple[Path, Path]:
+    if output_path:
+        resolved_input = ensure_under(anchor_path(output_path), [IOC_EXPORTS_DIR], "ioc output path")
+        if is_root_itself(resolved_input, [IOC_EXPORTS_DIR]):
+            raise ToolError(f"refusing to write ioc output to root directory itself: {resolved_input}")
+        stem = resolved_input.with_suffix("") if resolved_input.suffix else resolved_input
+    else:
+        stem = default_base if default_base is not None else _default_base_path(sample_name)
+
+    json_path = ensure_under(stem.with_suffix(".json"), [IOC_EXPORTS_DIR], "ioc output path")
+    md_path = ensure_under(stem.with_suffix(".md"), [IOC_EXPORTS_DIR], "ioc output path")
+    if is_root_itself(json_path, [IOC_EXPORTS_DIR]) or is_root_itself(md_path, [IOC_EXPORTS_DIR]):
+        raise ToolError(f"refusing to write ioc output to root directory itself: {IOC_EXPORTS_DIR}")
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    return json_path, md_path
+
+
 def _resolve_output_base(output_path: str, sample_name: str) -> Path:
-    if not output_path:
-        return _default_base_path(sample_name)
-    path = anchor_path(output_path)
-    ensure_under(path, [IOC_EXPORTS_DIR], "ioc output path")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.suffix:
-        return path.with_suffix("")
-    return path
+    json_path, _md_path = _resolve_output_pair(output_path, sample_name)
+    return json_path.with_suffix("")
 
 
 def _resolve_text_path(path: str) -> Path:
@@ -360,7 +375,7 @@ def extract_iocs_from_summary(
         raise ToolError("at least one of summary_path, sample_path, note_path is required")
 
     sample_name = _sample_name(resolved_sample, summary_data)
-    output_base = _resolve_output_base(output_path, sample_name)
+    json_path, md_path = _resolve_output_pair(output_path, sample_name)
 
     text_sources = _collect_text_sources(summary_data, triage_result, note_text)
     found = _extract_from_texts(text_sources)
@@ -385,8 +400,6 @@ def extract_iocs_from_summary(
         "top_imports": import_entries[:30],
     }
 
-    json_path = output_base.with_suffix(".json")
-    md_path = output_base.with_suffix(".md")
     _write_json(json_path, payload)
     _write_markdown(md_path, payload)
 
@@ -410,10 +423,11 @@ def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, A
     if not isinstance(data, dict):
         raise ToolError(f"ioc json root is not an object: {source_path}")
 
-    if output_path:
-        output_base = _resolve_output_base(output_path, str(data.get("sample_name", "sample")))
-    else:
-        output_base = _default_refined_base(source_path)
+    json_path, md_path = _resolve_output_pair(
+        output_path,
+        str(data.get("sample_name", "sample")),
+        default_base=_default_refined_base(source_path),
+    )
 
     refined_categories: dict[str, list[dict[str, Any]]] = {}
     counts = {
@@ -455,8 +469,6 @@ def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, A
         "refined_categories": refined_categories,
     }
 
-    json_path = output_base.with_suffix(".json")
-    md_path = output_base.with_suffix(".md")
     _write_json(json_path, payload)
     _write_refined_markdown(md_path, payload)
 

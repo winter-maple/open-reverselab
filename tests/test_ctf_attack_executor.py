@@ -66,3 +66,40 @@ def test_probe_open_redirect_detects_location(tmp_path, monkeypatch):
     updated = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert result["results"][0]["finding_count"] >= 1
     assert updated["evidence"][0]["type"] == "open_redirect"
+
+
+def test_attack_executor_rejects_escaping_manifest_paths(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.delenv("REVERSELAB_DATA_ROOT", raising=False)
+    workspace = tmp_path / "workspace"
+    case_dir = workspace / "cases" / "exec-escape"
+    case_dir.mkdir(parents=True)
+    monkeypatch.setattr(ctf_attack_executor, "ROOT", workspace)
+
+    outside_exports = tmp_path / "escaped-exports"
+    manifest_path = case_dir / "ai_manifest.json"
+    write_manifest(
+        manifest_path,
+        {
+            "case": "exec-escape",
+            "target": {"url": "http://target.invalid/"},
+            "paths": {"exports": str(outside_exports)},
+            "parsed": {"links": [], "scripts": [], "forms": []},
+            "evidence": [],
+            "next_round_focus": [],
+        },
+    )
+
+    with pytest.raises(ValueError, match="escapes workspace root"):
+        ctf_attack_executor.execute(
+            manifest_path,
+            ["routes"],
+            limit=1,
+            origin="https://origin.invalid",
+            ssrf_targets=[],
+            redirect_host="redirect.invalid",
+            lfi_payloads=[],
+            write=False,
+        )
+    assert not outside_exports.exists()

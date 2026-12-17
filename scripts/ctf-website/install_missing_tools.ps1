@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Plan or install missing CTF-website tools for ReverseLab.
 
@@ -89,20 +89,32 @@ function New-PythonWrapper {
         return
     }
 
-    # 启动器按目标类型选：.jar 走 java -jar，其余按首两字节 shebang 判 bash，
-    # 都没有才落到 python。此前一律写 `python `，对 jar / shell 脚本是错的。
-    $launcher = "python "
-    if ($ScriptPath -match "\.jar$") {
-        $launcher = "java -jar "
-    } else {
+    # 启动器按扩展名优先：.py 走 python，.jar 走 java -jar；
+    # 仅对无扩展名或 .sh 文件检查首两字节 #! shebang，避免带 #!/usr/bin/env python3 的 .py 被错判为 bash。
+    $ext = [System.IO.Path]::GetExtension($relScriptPath).ToLowerInvariant()
+    $isShebang = $false
+    if (-not $ext -or $ext -eq ".sh") {
         try {
-            $head = [System.IO.File]::ReadAllBytes($ScriptPath)[0..1]
-            if ($head.Length -ge 2 -and $head[0] -eq 0x23 -and $head[1] -eq 0x21) {
-                $launcher = "bash "
+            $stream = [System.IO.File]::OpenRead($ScriptPath)
+            try {
+                $isShebang = ($stream.ReadByte() -eq 0x23 -and $stream.ReadByte() -eq 0x21)
+            } finally {
+                $stream.Close()
             }
         } catch {
-            # 读不到就按默认 python 处理
+            $isShebang = $false
         }
+    }
+    if ($ext -eq ".py") {
+        $launcher = "python "
+    } elseif ($ext -eq ".jar") {
+        $launcher = "java -jar "
+    } elseif ($ext -eq ".sh" -or $isShebang) {
+        $launcher = "bash "
+    } elseif ($ext -in @(".exe", ".bat", ".cmd")) {
+        $launcher = ""
+    } else {
+        $launcher = "python "
     }
 
     $content = "@echo off`r`n$launcher`"%~dp0$relScriptPath`" %*"

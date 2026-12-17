@@ -7,7 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ...paths import anchor_path, ensure_under
+from ...errors import ToolError
+from ...paths import anchor_path, ensure_under, is_root_itself
 from ...registry import _tool
 from ...utils import slug
 from ._buffers import _buffer_bytes
@@ -174,12 +175,14 @@ def parse_android_crypto_unpack_result(result_json_path: str, output_path: str =
         ],
     }
     unpack_dir = _unpack_exports_dir()
-    destination = (
+    raw_destination = (
         anchor_path(output_path)
         if output_path.strip()
         else unpack_dir / f"{slug(source.stem)}-android-crypto-unpack-parse-{_stamp()}.json"
     )
-    ensure_under(destination, [unpack_dir], "android crypto/unpack parse output")
+    destination = ensure_under(raw_destination, [unpack_dir], "android crypto/unpack parse output")
+    if is_root_itself(destination, [unpack_dir]):
+        raise ToolError(f"refusing to write android crypto/unpack parse output to directory root itself: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
     parsed["output_path"] = str(destination)

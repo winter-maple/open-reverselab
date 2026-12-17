@@ -123,10 +123,11 @@ python scripts/misc/demo_walkthrough.py --keep-dir work/demo-walkthrough
 ```powershell
 # Pick the boards you actually need — the lab is modular.
 .\scripts\misc\bootstrap.ps1                # core script wrappers (no downloads)
-.\scripts\misc\install_tools.ps1 -CTF       # Web tools (sqlmap, nuclei, ffuf, jwt_tool, …)
-.\scripts\misc\install_tools.ps1 -Android   # APK tools (apktool, jadx, frida, uber-apk-signer, …)
-.\scripts\misc\install_tools.ps1 -Windows   # PE tools (cutter, pe-bear, procmon, …)
-.\scripts\misc\install_tools.ps1 -Common    # Ghidra + Maven
+.\scripts\misc\install_tools.ps1 -CTF       # Web tools (sqlmap, dirsearch, jwt_tool, tplmap, exploitdb; nmap/Burp hints)
+.\scripts\misc\install_tools.ps1 -GoTools   # Go recon/fuzz tools (ffuf, gobuster, httpx, nuclei, katana)
+.\scripts\misc\install_tools.ps1 -Android   # APK tools (apktool, jadx, uber-apk-signer)
+.\scripts\misc\install_tools.ps1 -Windows   # PE tools (Cutter, PE-bear, DiE, Procmon, ProcDump, frida-tools; x64dbg/HxD/Scylla hints)
+.\scripts\misc\install_tools.ps1 -Common    # Maven (+ Ghidra manual download hint)
 ```
 
 macOS / Linux equivalent:

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import atexit
+import getpass
 import importlib.util
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -9,6 +14,50 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+
+
+def _default_pytest_root_inaccessible() -> bool:
+    """Detect broken Windows %TEMP%/pytest-of-<user> ACLs (WinError 5) without touching REVERSE_ROOT."""
+    if os.environ.get("PYTEST_DEBUG_TEMPROOT"):
+        return False
+    try:
+        user = getpass.getuser() or "unknown"
+    except Exception:
+        user = "unknown"
+    default_root = Path(tempfile.gettempdir()).resolve() / f"pytest-of-{user}"
+    if not default_root.exists():
+        return False
+    try:
+        with os.scandir(default_root):
+            pass
+        return False
+    except OSError:
+        return True
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Fall back to a per-process external temp root if %TEMP%/pytest-of-<user> is inaccessible.
+
+    Keeps tmp_path outside REVERSE_ROOT (so ALLOWED_ROOTS isolation bugs are never masked)
+    and isolated per process (so concurrent pytest runs never collide).
+    """
+    if getattr(config.option, "basetemp", None):
+        return
+    if not _default_pytest_root_inaccessible():
+        return
+    fallback = Path(tempfile.mkdtemp(prefix="reverselab-pytest-"))
+    os.environ["PYTEST_DEBUG_TEMPROOT"] = str(fallback)
+
+    def _cleanup_fallback() -> None:
+        try:
+            from reverselab_core.winlinks import safe_rmtree
+
+            safe_rmtree(fallback)
+        except Exception:
+            shutil.rmtree(fallback, ignore_errors=True)
+
+    atexit.register(_cleanup_fallback)
+    config.add_cleanup(_cleanup_fallback)
 
 
 @pytest.fixture(autouse=True)

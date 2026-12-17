@@ -8,7 +8,7 @@
    python scripts/misc/switch_mcp_profile.py --list
    python scripts/misc/switch_mcp_profile.py --profile <core|ctf|ops|general|android|pe|android-full|all>
    ```
-   - `core`（10）/ `ctf`（22）/ `ops`（30）/ `general`（47）/ `android`（49）/ `pe`（60）/ `android-full`（71）/ `all`（124）。
+   - `core`（10）/ `ctf`（22）/ `ops`（30）/ `general`（47）/ `android`（50）/ `pe`（60）/ `android-full`（71）/ `all`（124）。
    - 配置写入本地 gitignore 的 `.reverselab-local/mcp-profile`，不污染 `.mcp.json`，重启 MCP 会话即生效。
 
 这是给 AI/Agent 的全局操作入口。任何任务先判断所属板块，再沿 board、case、tools、kb、reports 的链路推进；不要只在当前目录里孤立工作。

@@ -11,65 +11,274 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
+import ipaddress
 import json
 import select
 import socket
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+
+MAX_CONNECT_HEADER_BYTES = 16 * 1024
+MAX_RELAY_BUFFER = 256 * 1024
+_DEFAULT_PROXY_PORTS = {
+    "http": 8080,
+    "https": 443,
+    "socks5": 1080,
+    "socks5h": 1080,
+    "socks4": 1080,
+    "socks4a": 1080,
+}
+
+
+class _BufferedSocket:
+    """Thin socket wrapper that replays leftover bytes read past HTTP CONNECT headers."""
+
+    def __init__(self, sock: socket.socket, initial: bytes) -> None:
+        self._sock = sock
+        self._buf = bytearray(initial)
+
+    def pop_buffered(self) -> bytes:
+        data = bytes(self._buf)
+        self._buf.clear()
+        return data
+
+    def has_buffered(self) -> bool:
+        return bool(self._buf)
+
+    def recv(self, bufsize: int, flags: int = 0) -> bytes:
+        if self._buf and flags == 0:
+            out = bytes(self._buf[:bufsize])
+            del self._buf[:bufsize]
+            return out
+        return self._sock.recv(bufsize, flags)
+
+    def close(self) -> None:
+        self._sock.close()
+
+    def __enter__(self) -> _BufferedSocket:
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        self.close()
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sock, name)
+
+
+# ---------------------------------------------------------------------------
+# Protocol parsing & validation helpers
+# ---------------------------------------------------------------------------
+
+def _parse_proxy_url(proxy_url: str) -> tuple[str, str, int, str | None, str | None]:
+    """Parse proxy URL with urllib.parse.urlsplit (supports user:pass and IPv6)."""
+    raw = str(proxy_url or "").strip()
+    if not raw:
+        raise ValueError("Proxy URL must not be empty")
+    parse_target = raw if "://" in raw else f"http://{raw}"
+    parsed = urllib.parse.urlsplit(parse_target)
+    protocol = (parsed.scheme or "http").lower()
+    host = parsed.hostname
+    if not host:
+        raise ValueError(f"Invalid proxy URL (missing host): {proxy_url!r}")
+    port = parsed.port if parsed.port is not None else _DEFAULT_PROXY_PORTS.get(protocol, 8080)
+    if not (1 <= port <= 65535):
+        raise ValueError(f"Invalid proxy port: {port}")
+    username = urllib.parse.unquote(parsed.username) if parsed.username is not None else None
+    password = urllib.parse.unquote(parsed.password) if parsed.password is not None else None
+    return protocol, host, port, username, password
+
+
+def _validate_target(target_host: str, target_port: int) -> tuple[str, int, str]:
+    """Validate tunnel target host/port (reject CRLF/whitespace/control chars) and format authority."""
+    if not isinstance(target_host, str) or not target_host:
+        raise ValueError("Target host must be a non-empty string")
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in target_host):
+        raise ValueError(f"Invalid target host (forbidden whitespace/control char): {target_host!r}")
+    if isinstance(target_port, bool):
+        raise ValueError(f"Invalid target port: {target_port!r}")
+    port = int(target_port)
+    if not (1 <= port <= 65535):
+        raise ValueError(f"Invalid target port: {port}")
+
+    clean_host = target_host
+    if clean_host.startswith("[") and clean_host.endswith("]"):
+        inner = clean_host[1:-1]
+        try:
+            ipaddress.IPv6Address(inner)
+        except ValueError as exc:
+            raise ValueError(f"Invalid bracketed IPv6 target host: {target_host!r}") from exc
+        clean_host = inner
+        authority = f"[{clean_host}]:{port}"
+    elif ":" in clean_host:
+        try:
+            ipaddress.IPv6Address(clean_host)
+        except ValueError as exc:
+            raise ValueError(f"Invalid target host (unexpected ':'): {target_host!r}") from exc
+        authority = f"[{clean_host}]:{port}"
+    else:
+        if any(ch in clean_host for ch in ("/", "\\", "@", "?", "#")):
+            raise ValueError(f"Invalid target host: {target_host!r}")
+        authority = f"{clean_host}:{port}"
+
+    return clean_host, port, authority
+
+
+def _parse_host_port(authority: str, default_port: int) -> tuple[str, int]:
+    """Parse host[:port] or [ipv6][:port] safely via urlsplit."""
+    raw = str(authority or "").strip()
+    if not raw or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ValueError(f"Invalid host/authority: {authority!r}")
+    parsed = urllib.parse.urlsplit(f"http://{raw}")
+    host = parsed.hostname
+    if not host:
+        raise ValueError(f"Missing host in authority: {authority!r}")
+    port = parsed.port if parsed.port is not None else default_port
+    clean_host, valid_port, _ = _validate_target(host, port)
+    return clean_host, valid_port
+
+
+def _recv_exact(sock: socket.socket, n: int) -> bytes:
+    """Read exactly `n` bytes from a blocking socket, handling TCP fragmentation."""
+    if n < 0:
+        raise ValueError(f"Expected non-negative byte count, got {n}")
+    if n == 0:
+        return b""
+    chunks: list[bytes] = []
+    remaining = n
+    while remaining > 0:
+        chunk = sock.recv(remaining)
+        if not chunk:
+            raise ConnectionError(f"Peer closed connection after {n - remaining}/{n} bytes")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _read_http_headers(sock: socket.socket, max_bytes: int = MAX_CONNECT_HEADER_BYTES) -> tuple[bytes, bytes]:
+    """Read HTTP header block up to CRLFCRLF (bounded by `max_bytes`), returning (header_bytes, leftover)."""
+    buf = bytearray()
+    while True:
+        sep = buf.find(b"\r\n\r\n")
+        if sep != -1:
+            if sep > max_bytes:
+                raise ConnectionError(f"HTTP headers exceeded {max_bytes} bytes")
+            return bytes(buf[:sep]), bytes(buf[sep + 4:])
+        if len(buf) >= max_bytes + 4:
+            raise ConnectionError(f"HTTP headers exceeded {max_bytes} bytes")
+        to_read = min(4096, max_bytes + 4 - len(buf))
+        chunk = sock.recv(to_read)
+        if not chunk:
+            raise ConnectionError("Connection closed before HTTP headers completed")
+        buf.extend(chunk)
+
 
 # ---------------------------------------------------------------------------
 # CONNECT tunnel through a chain of proxies
 # ---------------------------------------------------------------------------
 
 def _connect_via_proxy(target_host: str, target_port: int, proxy_url: str, timeout: float = 10.0) -> socket.socket:
-    """Establish a TCP connection to target through a single HTTP/SOCKS proxy."""
-    parsed = proxy_url.split("://", 1)
-    protocol = parsed[0] if len(parsed) == 2 else "http"
-    hostport = parsed[1] if len(parsed) == 2 else proxy_url
-    host, port_str = hostport.rsplit(":", 1) if ":" in hostport else (hostport, "8080")
-    port = int(port_str)
+    """Establish a TCP connection to target through a single HTTP/SOCKS5 proxy."""
+    clean_host, port_num, authority = _validate_target(target_host, target_port)
+    protocol, proxy_host, proxy_port, username, password = _parse_proxy_url(proxy_url)
 
-    sock = socket.create_connection((host, port), timeout=timeout)
-
-    if protocol in ("http", "https"):
-        # HTTP CONNECT tunnel
-        connect_req = f"CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n\r\n"
-        sock.sendall(connect_req.encode())
-        response = b""
-        while b"\r\n\r\n" not in response:
-            chunk = sock.recv(4096)
-            if not chunk:
-                raise ConnectionError("Proxy closed connection during CONNECT")
-            response += chunk
-        status_line = response.split(b"\r\n")[0].decode(errors="replace")
-        status_parts = status_line.split()
-        if len(status_parts) < 2 or status_parts[1] != "200":
-            raise ConnectionError(f"Proxy CONNECT failed: {status_line}")
-
-    elif protocol in ("socks5", "socks4"):
-        # SOCKS5 handshake
-        # Greeting
-        sock.sendall(b"\x05\x01\x00")  # SOCKS5, 1 method, no auth
-        greeting = sock.recv(2)
-        if greeting != b"\x05\x00":
-            raise ConnectionError(f"SOCKS5 greeting failed: {greeting.hex()}")
-
-        # CONNECT request
-        host_bytes = target_host.encode()
-        req = b"\x05\x01\x00\x03" + bytes([len(host_bytes)]) + host_bytes + target_port.to_bytes(2, "big")
-        sock.sendall(req)
-        resp = sock.recv(10)
-        if len(resp) < 2 or resp[1] != 0x00:
-            raise ConnectionError(f"SOCKS5 connect failed: {resp.hex()}")
-
-    else:
+    if protocol in ("socks4", "socks4a"):
+        raise ValueError("socks4 is not supported; use socks5 or http")
+    if protocol not in ("http", "https", "socks5", "socks5h"):
         raise ValueError(f"Unsupported proxy protocol: {protocol}")
 
-    return sock
+    sock = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
+    try:
+        if protocol in ("http", "https"):
+            # HTTP CONNECT tunnel
+            lines = [
+                f"CONNECT {authority} HTTP/1.1",
+                f"Host: {authority}",
+            ]
+            if username is not None:
+                token = base64.b64encode(f"{username}:{password or ''}".encode()).decode("ascii")
+                lines.append(f"Proxy-Authorization: Basic {token}")
+            connect_req = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
+            sock.sendall(connect_req)
+
+            header_bytes, leftover = _read_http_headers(sock, MAX_CONNECT_HEADER_BYTES)
+            status_line = header_bytes.split(b"\r\n", 1)[0].decode("latin-1", errors="replace")
+            status_parts = status_line.split()
+            if len(status_parts) < 2 or status_parts[1] != "200":
+                raise ConnectionError(f"Proxy CONNECT failed: {status_line}")
+            if leftover:
+                return _BufferedSocket(sock, leftover)  # type: ignore[return-value]
+            return sock
+
+        # SOCKS5 handshake (RFC 1928 + optional RFC 1929 user/pass auth)
+        if username is not None:
+            sock.sendall(b"\x05\x02\x00\x02")
+        else:
+            sock.sendall(b"\x05\x01\x00")
+        greeting = _recv_exact(sock, 2)
+        if greeting[0] != 0x05:
+            raise ConnectionError(f"SOCKS5 greeting failed: {greeting.hex()}")
+        chosen_method = greeting[1]
+        if chosen_method == 0x02:
+            if username is None:
+                raise ConnectionError("SOCKS5 proxy requested username/password auth but none configured")
+            u_bytes = username.encode("utf-8")
+            p_bytes = (password or "").encode("utf-8")
+            if len(u_bytes) > 255 or len(p_bytes) > 255:
+                raise ValueError("SOCKS5 credentials exceed 255 bytes")
+            sock.sendall(b"\x01" + bytes([len(u_bytes)]) + u_bytes + bytes([len(p_bytes)]) + p_bytes)
+            auth_resp = _recv_exact(sock, 2)
+            if auth_resp[1] != 0x00:
+                raise ConnectionError(f"SOCKS5 auth failed: {auth_resp.hex()}")
+        elif chosen_method != 0x00:
+            raise ConnectionError(f"SOCKS5 auth method rejected: 0x{chosen_method:02x}")
+
+        # Build SOCKS5 CONNECT request
+        addr_part: bytes
+        try:
+            ip_obj = ipaddress.ip_address(clean_host)
+            if isinstance(ip_obj, ipaddress.IPv4Address):
+                addr_part = b"\x01" + ip_obj.packed
+            else:
+                addr_part = b"\x04" + ip_obj.packed
+        except ValueError:
+            host_bytes = clean_host.encode("utf-8")
+            if not (1 <= len(host_bytes) <= 255):
+                raise ValueError(f"SOCKS5 domain length out of range: {len(host_bytes)}") from None
+            addr_part = b"\x03" + bytes([len(host_bytes)]) + host_bytes
+
+        req = b"\x05\x01\x00" + addr_part + port_num.to_bytes(2, "big")
+        sock.sendall(req)
+
+        # Read SOCKS5 CONNECT reply header (VER, REP, RSV, ATYP) and exact BND.ADDR + BND.PORT
+        reply_hdr = _recv_exact(sock, 4)
+        ver, rep, _rsv, atyp = reply_hdr[0], reply_hdr[1], reply_hdr[2], reply_hdr[3]
+        if ver != 0x05 or rep != 0x00:
+            raise ConnectionError(f"SOCKS5 connect failed: {reply_hdr.hex()}")
+        if atyp == 0x01:
+            _recv_exact(sock, 4)
+        elif atyp == 0x03:
+            domain_len = _recv_exact(sock, 1)[0]
+            _recv_exact(sock, domain_len)
+        elif atyp == 0x04:
+            _recv_exact(sock, 16)
+        else:
+            raise ConnectionError(f"Unsupported SOCKS5 reply ATYP: 0x{atyp:02x}")
+        _recv_exact(sock, 2)  # BND.PORT
+        return sock
+    except BaseException:
+        try:
+            sock.close()
+        except OSError:
+            pass
+        raise
 
 
 def connect_chain(target_host: str, target_port: int, hops: list[str], timeout: float = 10.0) -> socket.socket:
@@ -100,10 +309,16 @@ def forward_server(listen_host: str, listen_port: int, upstream_proxy: str, time
 
     def handle_client(client_sock: socket.socket) -> None:
         try:
-            # Read the first request line to determine the target
-            data = client_sock.recv(4096)
-            lines = data.split(b"\r\n")
-            first_line = lines[0].decode(errors="replace")
+            client_sock.settimeout(timeout)
+            try:
+                header_bytes, client_leftover = _read_http_headers(client_sock, MAX_CONNECT_HEADER_BYTES)
+            except ConnectionError:
+                client_sock.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                client_sock.close()
+                return
+
+            lines = header_bytes.split(b"\r\n")
+            first_line = lines[0].decode("latin-1", errors="replace")
             parts = first_line.split()
             if len(parts) < 3:
                 client_sock.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
@@ -112,10 +327,12 @@ def forward_server(listen_host: str, listen_port: int, upstream_proxy: str, time
 
             method, target, _ = parts
             if method.upper() == "CONNECT":
-                # HTTPS: parse host:port and tunnel
-                hostport = target.rsplit(":", 1) if ":" in target else (target, "443")
-                target_host, target_port_str = hostport
-                target_port = int(target_port_str)
+                try:
+                    target_host, target_port = _parse_host_port(target, 443)
+                except ValueError:
+                    client_sock.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                    client_sock.close()
+                    return
 
                 try:
                     upstream = _connect_via_proxy(target_host, target_port, upstream_proxy, timeout)
@@ -125,34 +342,36 @@ def forward_server(listen_host: str, listen_port: int, upstream_proxy: str, time
                     client_sock.close()
                     return
 
-                # Bidirectional relay
-                _relay(client_sock, upstream)
+                # Bidirectional relay (preserve any pipelined client bytes or upstream banner bytes)
+                client_peer: Any = _BufferedSocket(client_sock, client_leftover) if client_leftover else client_sock
+                _relay(client_peer, upstream)
             else:
                 # HTTP: extract host from headers, forward request
                 host = None
                 for line in lines[1:]:
                     if line.lower().startswith(b"host:"):
-                        host = line.split(b":", 1)[1].strip().decode()
+                        host = line.split(b":", 1)[1].strip().decode("latin-1", errors="replace")
                         break
                 if not host:
-                    # Try to parse from URL
                     if target.startswith("http://") or target.startswith("https://"):
-                        from urllib.parse import urlparse
-                        parsed = urlparse(target)
+                        parsed = urllib.parse.urlsplit(target)
                         host = parsed.netloc
                     else:
                         client_sock.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
                         client_sock.close()
                         return
 
-                hostport = host.rsplit(":", 1) if ":" in host else (host, "80")
-                target_host, target_port_str = hostport
-                target_port = int(target_port_str)
+                try:
+                    target_host, target_port = _parse_host_port(host, 80)
+                except ValueError:
+                    client_sock.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                    client_sock.close()
+                    return
 
+                raw_request = header_bytes + b"\r\n\r\n" + client_leftover
                 try:
                     upstream = _connect_via_proxy(target_host, target_port, upstream_proxy, timeout)
-                    # Send the original request
-                    upstream.sendall(data)
+                    upstream.sendall(raw_request)
                 except Exception as exc:
                     client_sock.sendall(f"HTTP/1.1 502 Bad Gateway\r\n\r\n{exc}".encode())
                     client_sock.close()
@@ -180,35 +399,117 @@ def forward_server(listen_host: str, listen_port: int, upstream_proxy: str, time
     server.close()
 
 
-def _relay(a: socket.socket, b: socket.socket) -> None:
-    """Bidirectional relay between two sockets."""
-    a.setblocking(False)
-    b.setblocking(False)
+def _unwrap_socket(sock: Any) -> tuple[socket.socket, bytes]:
+    if isinstance(sock, _BufferedSocket):
+        return sock._sock, sock.pop_buffered()
+    return sock, b""
+
+
+def _relay(a: Any, b: Any, *, idle_timeout: float = 30.0) -> None:
+    """Non-blocking buffered bidirectional relay supporting backpressure and half-close."""
+    sock_a, init_from_a = _unwrap_socket(a)
+    sock_b, init_from_b = _unwrap_socket(b)
+    buf_to_b = bytearray(init_from_a)
+    buf_to_a = bytearray(init_from_b)
+    eof_a = False
+    eof_b = False
+    shut_wr_a = False
+    shut_wr_b = False
+
+    sock_a.setblocking(False)
+    sock_b.setblocking(False)
     try:
         while True:
-            rlist, _, xlist = select.select([a, b], [], [a, b], 30)
-            if not rlist and not xlist:
-                break  # timeout
-            if xlist:
-                break
-            for sock in rlist:
-                other = b if sock is a else a
+            if eof_a and not buf_to_b and not shut_wr_b:
                 try:
-                    data = sock.recv(8192)
-                    if not data:
-                        return
-                    other.sendall(data)
-                except (BlockingIOError, ConnectionError, OSError):
-                    return
+                    sock_b.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                shut_wr_b = True
+            if eof_b and not buf_to_a and not shut_wr_a:
+                try:
+                    sock_a.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                shut_wr_a = True
+            if eof_a and eof_b and not buf_to_b and not buf_to_a:
+                break
+
+            rlist: list[socket.socket] = []
+            wlist: list[socket.socket] = []
+            if not eof_a and len(buf_to_b) < MAX_RELAY_BUFFER:
+                rlist.append(sock_a)
+            if not eof_b and len(buf_to_a) < MAX_RELAY_BUFFER:
+                rlist.append(sock_b)
+            if buf_to_b:
+                wlist.append(sock_b)
+            if buf_to_a:
+                wlist.append(sock_a)
+            if not rlist and not wlist:
+                break
+
+            xlist_in = list(dict.fromkeys(rlist + wlist))
+            readable, writable, exceptional = select.select(rlist, wlist, xlist_in, idle_timeout)
+            if not readable and not writable and not exceptional:
+                break  # idle timeout
+            if exceptional:
+                break
+
+            # Drain send buffers first so reads can resume under backpressure
+            for sock in writable:
+                buf = buf_to_b if sock is sock_b else buf_to_a
+                if not buf:
+                    continue
+                try:
+                    sent = sock.send(buf)
+                    if sent == 0:
+                        buf.clear()
+                        if sock is sock_b:
+                            eof_a = True
+                            shut_wr_b = True
+                        else:
+                            eof_b = True
+                            shut_wr_a = True
+                    else:
+                        del buf[:sent]
+                except BlockingIOError:
+                    continue
+                except (ConnectionError, OSError):
+                    buf.clear()
+                    if sock is sock_b:
+                        eof_a = True
+                        shut_wr_b = True
+                    else:
+                        eof_b = True
+                        shut_wr_a = True
+
+            for sock in readable:
+                buf = buf_to_b if sock is sock_a else buf_to_a
+                budget = MAX_RELAY_BUFFER - len(buf)
+                if budget <= 0:
+                    continue
+                try:
+                    data = sock.recv(min(16384, budget))
+                except BlockingIOError:
+                    continue
+                except (ConnectionError, OSError):
+                    data = b""
+                if not data:
+                    if sock is sock_a:
+                        eof_a = True
+                    else:
+                        eof_b = True
+                else:
+                    buf.extend(data)
     except Exception:
         pass
     finally:
         try:
-            a.close()
+            sock_a.close()
         except Exception:
             pass
         try:
-            b.close()
+            sock_b.close()
         except Exception:
             pass
 

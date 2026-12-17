@@ -16,12 +16,14 @@ if (!caseName || !manifest) throw new Error('ctf-attack-auth requires args.caseN
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
+const execute = args?.execute !== false
 
 phase('KB 路由')
 const kb = await agent(
   `为 auth 攻击读取 KB。必须运行：
 \`\`\`bash
-python scripts/ctf-website/kb_router.py "jwt oauth saml host header ldap session cookie" || python3 scripts/ctf-website/kb_router.py "jwt oauth saml host header ldap session cookie"
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/kb_router.py "jwt oauth saml host header ldap session cookie"
 \`\`\`
 读取 JWT 子库、OAuth/OIDC、SAML、Host Header、LDAP、session/cookie 技术文件。`,
   { label: 'auth-kb', phase: 'KB 路由' },
@@ -29,9 +31,11 @@ python scripts/ctf-website/kb_router.py "jwt oauth saml host header ldap session
 
 phase('认证攻击验证')
 const result = await agent(
-  `对 ${target} 做一轮认证攻击 worker。
+  execute
+    ? `对 ${target} 做一轮认证攻击 worker。
 
 Manifest: ${manifest}
+Execute: ${execute}
 Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
@@ -49,7 +53,22 @@ ${JSON.stringify(focus, null, 2)}
 6. Session/cookie：HttpOnly/Secure/SameSite、Domain/Path、session fixation、logout replay。
 
 不等待人工；需要凭据的路径记录到 next_round_focus 或 dead_ends，然后切换到可自动验证路径。
-输出 JSON: evidence_added, dead_ends_added, next_round_focus, signals_seen。`,
+输出 JSON: evidence_added, dead_ends_added, next_round_focus, signals_seen。`
+    : `对 ${target} 生成认证攻击计划与观察提示（execute=false，只规划不执行）。
+
+Manifest: ${manifest}
+Execute: false (DRY-RUN / PLAN-ONLY)
+KB:
+${kb}
+
+Focus（历史焦点/路由假设/dead ends）:
+${JSON.stringify(focus, null, 2)}
+
+硬性约束：
+- 当前 execute=false，严禁向 ${target} 发送任何主动登录、JWT/OAuth/SAML 探测或认证爆破请求。
+- 仅基于本地 manifest、已有证据与 KB，列出认证端点、JWT/OAuth/OIDC/SAML/Host Header/Session 检查计划与观察提示，写入 next_round_focus。
+
+输出 JSON: {"mode":"plan_only","planned_probes":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[],"signals_seen":[]}。`,
   { label: 'auth-run', phase: '认证攻击验证' },
 )
 
@@ -65,4 +84,4 @@ ${result}
   { label: 'auth-writeback', phase: '证据写回' },
 )
 
-return { target, caseName, manifest, kb, result, summary }
+return { target, caseName, manifest, execute, kb, result, summary }

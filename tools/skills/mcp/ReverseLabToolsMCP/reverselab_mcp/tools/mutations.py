@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point, safe_rmtree, safe_walk
+
 from ..audit import append_audit, audit_log_path, read_audit_tail
-from ..config import GENERATED_ROOTS, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR
+from ..config import DATA_ROOT, GENERATED_ROOTS, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, REVERSE_ROOT
 from ..errors import ToolError
 from ..paths import anchor_path, is_junction_path, resolve_file, resolve_generated_artifact, resolve_patch_output
 from ..pe import address_to_offset
@@ -404,8 +407,16 @@ def list_generated_artifacts(root: str = "patches", limit: int = 100) -> dict[st
         except OSError:
             return 0.0
 
+    discovered: list[Path] = []
+    for current, dirnames, filenames in safe_walk(base):
+        current_path = Path(current)
+        for name in dirnames:
+            discovered.append(current_path / name)
+        for name in filenames:
+            discovered.append(current_path / name)
+
     items = []
-    for path in sorted(base.rglob("*"), key=_safe_mtime, reverse=True):
+    for path in sorted(discovered, key=_safe_mtime, reverse=True):
         if len(items) >= max(0, limit):
             break
         try:
@@ -428,6 +439,21 @@ def list_generated_artifacts(root: str = "patches", limit: int = 100) -> dict[st
     }
 
 
+def _stop_at_for_generated(raw_candidate: Path) -> Path | None:
+    cand_norm = os.path.normcase(os.path.normpath(str(raw_candidate)))
+    for boundary in (REVERSE_ROOT, DATA_ROOT):
+        if boundary is None:
+            continue
+        b_norm = os.path.normcase(os.path.normpath(str(boundary)))
+        if cand_norm == b_norm or cand_norm.startswith(b_norm + os.sep):
+            return boundary
+    for root in GENERATED_ROOTS:
+        r_norm = os.path.normcase(os.path.normpath(str(root)))
+        if cand_norm == r_norm or cand_norm.startswith(r_norm + os.sep):
+            return root.parent
+    return None
+
+
 @_tool()
 def delete_generated_artifact(path: str, dry_run: bool = True) -> dict[str, Any]:
     """删除工具生成目录内的文件/目录；默认 dry_run=True。
@@ -437,7 +463,12 @@ dry_run=True（默认）只报告将要删除什么。传 dry_run=False 才真�
 只允许删除工具生成目录内的路径，越界拒绝。删除动作写入 audit log。
 若要保留某次分析的产物，先复制到 notes/ 或别处再删。"""
     raw_candidate = anchor_path(path)
-    if is_junction_path(raw_candidate):
+    stop_at = _stop_at_for_generated(raw_candidate)
+    if is_junction_path(raw_candidate) or has_reparse_ancestor(
+        raw_candidate,
+        stop_at=stop_at,
+        check_fn=lambda p: is_junction_path(p) or is_reparse_point(p),
+    ):
         raise ToolError(f"refusing to delete junction/symlink mount point directly: {raw_candidate}")
     target = resolve_generated_artifact(path)
     before_hashes = _hash_or_none(target)
@@ -445,7 +476,7 @@ dry_run=True（默认）只报告将要删除什么。传 dry_run=False 才真�
 
     if not dry_run:
         if target.is_dir():
-            shutil.rmtree(target)
+            safe_rmtree(target)
         else:
             target.unlink()
 

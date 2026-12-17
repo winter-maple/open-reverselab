@@ -16,12 +16,14 @@ if (!caseName || !manifest) throw new Error('ctf-attack-api_business requires ar
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
+const execute = args?.execute !== false
 
 phase('KB 路由')
 const kb = await agent(
   `为 API/business 攻击读取 KB。必须运行：
 \`\`\`bash
-python scripts/ctf-website/kb_router.py "api idor bac mass assignment rate limit payment signature replay nonce" || python3 scripts/ctf-website/kb_router.py "api idor bac mass assignment rate limit payment signature replay nonce"
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/kb_router.py "api idor bac mass assignment rate limit payment signature replay nonce"
 \`\`\`
 读取 14-idor、15-mass-assignment、16-rate-limit、17-api-attacks、12-payment、13-signature。`,
   { label: 'api-business-kb', phase: 'KB 路由' },
@@ -29,9 +31,11 @@ python scripts/ctf-website/kb_router.py "api idor bac mass assignment rate limit
 
 phase('API 与业务逻辑验证')
 const result = await agent(
-  `对 ${target} 做一轮 API/business worker。
+  execute
+    ? `对 ${target} 做一轮 API/business worker。
 
 Manifest: ${manifest}
+Execute: ${execute}
 Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
@@ -49,7 +53,22 @@ ${JSON.stringify(focus, null, 2)}
 6. Signature：canonicalization、alg downgrade、key leak、length extension、nonce/replay。
 
 所有状态变更类测试要先保存 request，并用最小差异验证；证据写入 exports/notes/reports。
-输出 JSON: evidence_added, dead_ends_added, next_round_focus, saved_requests, attack_chains。`,
+输出 JSON: evidence_added, dead_ends_added, next_round_focus, saved_requests, attack_chains。`
+    : `对 ${target} 生成 API/business 计划与观察提示（execute=false，只规划不执行）。
+
+Manifest: ${manifest}
+Execute: false (DRY-RUN / PLAN-ONLY)
+KB:
+${kb}
+
+Focus（历史焦点/路由假设/dead ends）:
+${JSON.stringify(focus, null, 2)}
+
+硬性约束：
+- 当前 execute=false，严禁向 ${target} 发送任何主动攻击、fuzz、重放或状态变更请求。
+- 仅基于本地 manifest、已有证据与 KB，列出 API discovery、IDOR/BAC、Mass assignment、Rate limit、Payment、Signature 的待验证假设、观察检查点、请求构造草案与停止条件，并写入 next_round_focus。
+
+输出 JSON: {"mode":"plan_only","planned_probes":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[],"saved_requests":[],"attack_chains":[]}。`,
   { label: 'api-business-run', phase: 'API 与业务逻辑验证' },
 )
 
@@ -65,4 +84,4 @@ ${result}
   { label: 'api-business-writeback', phase: '证据写回' },
 )
 
-return { target, caseName, manifest, kb, result, summary }
+return { target, caseName, manifest, execute, kb, result, summary }

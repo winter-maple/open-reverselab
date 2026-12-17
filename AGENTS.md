@@ -105,8 +105,8 @@ MCP `reverse_lab_tools` 的路径白名单从工作区根目录派生。在 link
    MCP: kb_router(query="脱壳", board="pe-reverse")
    ```
 3. **阅读技术文件** — 调用 MCP `kb_read_file` 读取匹配的技术文件，每篇含可运行 C++/Frida 代码
-4. **看 MCP 工具映射** — 技术文件末尾的"## MCP 工具映射"表标注了可自动化的步骤；**优先用 MCP 工具**（如 `triage_pe`、`ghidra_headless_analyze`、`make_pe_crypto_unpack_plan`、`sample_full_workup`）而非手动操作
-5. **按攻击网多路径推进** — 初筛(triage) → 静态(Ghidra) → 动态(x64dbg/Frida) → IOC → YARA/Sigma → Patch → 免杀，参照攻击网选择路径
+4. **看 MCP 工具映射** — 技术文件末尾的"## MCP 工具映射"表标注了可自动化的步骤；**优先用 MCP 工具**（如 `triage_pe`、`static_headless_analyze`（IDA 优先、自动回落 Ghidra）、`make_pe_crypto_unpack_plan`、`sample_full_workup`）而非手动操作
+5. **按攻击网多路径推进** — 初筛(triage) → 静态(IDA-first / Ghidra fallback) → 动态(x64dbg/Frida) → IOC → YARA/Sigma → Patch → 免杀，参照攻击网选择路径
 
 ## General 通用知识库
 
@@ -118,7 +118,7 @@ MCP `reverse_lab_tools` 的路径白名单从工作区根目录派生。在 link
    MCP: kb_router(query="PRNG", board="general")
    ```
 3. **阅读技术文件** — 调用 MCP `kb_read_file` 读取匹配的技术文件
-4. **看 MCP 工具映射** — 优先用 MCP 工具（`die_scan`、`solve_crypto_from_evidence`、`make_crypto_replay_scaffold`）而非手动操作
+4. **看 MCP 工具映射** — 优先用 MCP 工具（`die_scan`、`static_headless_analyze`、`dotnet_*` / `pcap_*` / `wasm_info`、`solve_crypto_from_evidence`、`make_crypto_replay_scaffold`）而非手动操作
 5. **按攻击网多路径推进** — crypto→protocol→cheating→firmware→hardware→radio→ai-security，领域交叉是常态
 
 ## 目录约定
@@ -160,14 +160,15 @@ MCP `reverse_lab_tools` 的路径白名单从工作区根目录派生。在 link
 
 - DiE / diec
 - PE-bear
-- Ghidra
+- IDA Pro / Ghidra（无头默认 IDA-first + Ghidra fallback）
+- `.NET`（`dotnet_*`）/ `PCAP`（`pcap_*`）/ `WASM`（`wasm_info`）原生格式适配器
 - Python
 - strings 类工具
 - PowerShell / cmd
 
 ### 2. 静态分析
 
-优先进入 Ghidra 或其他反编译器，分析：
+优先通过 `static_headless_analyze`（IDA Pro 优先、缺失或失败自动回落 Ghidra，见 `docs/static-analysis-backends.md`）或其他反编译器，分析：
 
 - EntryPoint
 - main / WinMain / DllMain
@@ -276,7 +277,7 @@ Python 脚本应具备：
 
 - **pwsh7**（`pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass`）：Windows 系统状态——服务、进程、端口、注册表、计划任务、事件日志、包/可选特性、证书、ACL、管理员操作。开头设 `$ErrorActionPreference='Stop'`、`[Console]::OutputEncoding=[Text.UTF8Encoding]::new()`；结构化输出用 `ConvertTo-Json -Compress -Depth 5`。
 - **Git Bash**（默认 shell）：仓库脚本、pytest/venv、npm/bun、构建、grep/sed/awk/jq、日志分析、批量文本处理、Git 操作。
-- **WSL2**：ELF/AFL/gdb/eBPF、Linux-only 二进制和内核语义测试；`/mnt/e` 走 9p 很慢，尽量在 WSL 文件系统内跑。
+- **WSL2**：ELF/AFL/gdb/eBPF、Linux-only 二进制和内核语义测试；`/mnt/<drive>` 走 9p 很慢，尽量在 WSL 文件系统内跑。
 - **Windows PowerShell 5.1**（`powershell.exe`）：只在 AD/RSAT、Exchange、厂商 snap-in 等 5.1 专属模块时使用。
 - 路径统一写 `C:/...`（pwsh 与 Git Bash 都认）；pwsh7 未安装时，Windows 侧退回 5.1，其余分工不变。
 
@@ -285,20 +286,20 @@ Python 脚本应具备：
 ### MCP 服务器分工（硬要求）
 
 本机同时挂载 `rea`（通用分析引擎）与 `reverse_lab_tools`（仓库自建实验台）。两者在
-Android ADB、Frida、PE 初筛、Ghidra/rizin、Electron 上能力重叠，按以下规则选型；
+Android ADB、Frida、PE 初筛、IDA/Ghidra/rizin、Electron 上能力重叠，按以下规则选型；
 完整对照表见 `tools/skills/mcp/README.md`：
 
 - 深挖二进制、xref/调用图追踪、跨版本/跨构建对比、单函数伪代码 → `rea`。
 - 样本入库/哈希/隔离、副本 patch、Procmon、IOC/YARA/Sigma、CTF 工作流、KB 查询、
   Android recipe、MuMu 操作 → `reverse_lab_tools`。
-- Ghidra：交互式逐函数分析用 `rea`；可重复批处理与 JSON 摘要用
-  `ghidra_headless_analyze` + `ghidra_summary_*`。
+- 静态分析后端（IDA / Ghidra）：交互式逐函数分析用 `rea`；可重复批处理与同构 JSON 摘要用
+  `static_headless_analyze`（默认 IDA-first + Ghidra fallback，也可直调 `ida_headless_analyze` / `ghidra_headless_analyze`）+ `ghidra_summary_*`；`.NET` / `PCAP` / `WASM` 走对应格式适配器（`dotnet_*` / `pcap_*` / `wasm_info`）。
 - 同名工具（如 `inspect_go_binary`）默认用 `reverse_lab_tools`。
 - **同一设备/目标同一时间只允许一边驱动**：不要同时执行 ADB 命令或建立 Frida 会话。
 - `rea` 是宿主机级依赖，不在仓库 `.mcp.json` 中；缺失时用 `reverse_lab_tools`
   独立完成，不阻塞流程。
 
-### Ghidra
+### IDA Pro / Ghidra
 
 优先用于：
 

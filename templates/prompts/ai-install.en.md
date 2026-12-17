@@ -26,7 +26,11 @@ Goals:
 6. Check that Python, Git, and uv are available. If anything is missing, give clear install advice and do not claim success.
 7. Generate or inspect reports/misc/first-run-report.json and report overall, warn, and fail counts.
 8. Generate or inspect reports/misc/mcp-smoke-report.json and confirm kb_router, kb_read_file, and project_skills_status are PASS.
-9. End with this clear next step:
+   (Note: when using a trimmed MCP profile, project_skills_status / python_re_tool_* / toolbox_* and workspace mutations belong to the `ops` / `all` profile; `android` is the 50-tool slim daily profile while raw ADB wrappers & binary patching belong to `android-full` (71 tools). mcp_smoke_check.py automatically verifies under `all`.)
+9. Optional 1-minute zero-dependency walkthrough and engine check (IDA/Ghidra/.NET/PCAP/WASM):
+   python scripts/misc/demo_walkthrough.py
+   python scripts/misc/verify_engines.py
+10. End with this clear next step:
    You can now open this folder in Codex APP, or cd here before starting Claude Code.
 
 Safety and public-repository boundary:
@@ -39,10 +43,11 @@ Safety and public-repository boundary:
    - Windows: ask me for my install preference first:
        - One-click full install (convenient): .\scripts\misc\install_tools.ps1 -All
        - On-demand install (precise): tell me the direction, then run only the matching one
-           .\scripts\misc\install_tools.ps1 -CTF
-           .\scripts\misc\install_tools.ps1 -Android
-           .\scripts\misc\install_tools.ps1 -Windows
-           .\scripts\misc\install_tools.ps1 -Common
+           .\scripts\misc\install_tools.ps1 -CTF       # sqlmap/dirsearch/jwt_tool/tplmap/exploitdb; nmap/Burp hints
+           .\scripts\misc\install_tools.ps1 -GoTools   # ffuf/gobuster/httpx/nuclei/katana
+           .\scripts\misc\install_tools.ps1 -Android   # apktool/jadx/uber-apk-signer
+           .\scripts\misc\install_tools.ps1 -Windows   # Cutter/PE-bear/DiE/Procmon/ProcDump/frida-tools; x64dbg/HxD/Scylla hints
+           .\scripts\misc\install_tools.ps1 -Common    # Maven (+ Ghidra manual download hint)
    - macOS / Linux: no one-click install script; install manually per tools/<board>/README.md
      (Ghidra/Cutter/jadx/apktool/DiE all have mac/Linux builds; download and extract into the
      matching tools/ directory, then create a launcher under tools/bin/ or add to PATH)
@@ -54,9 +59,9 @@ Safety and public-repository boundary:
    Both modes share these rules (explain the purpose first; verify each item after install;
    report failures honestly instead of claiming success; mark any tool not verified as
    "unverified" and do not treat it as usable):
-   5.0 First check what is already present; install only missing items (do not reinstall):
-       - MCP python_re_tool_status for installed Python libraries
-       - MCP toolbox_list / inspect existing directories under tools/
+   5.0 First check what is already present; install only missing items (do not reinstall; if a trimmed MCP profile is active, switch to `ops` or `all` first for python_re_tool_* / toolbox_list):
+       - MCP python_re_tool_status for installed Python libraries (ops / all profile)
+       - MCP toolbox_list / inspect existing directories under tools/ (ops / all profile)
        - Skip anything already installed with a satisfying version
    5.1 Tool inventory:
        a. Common Python RE libraries (prefer MCP python_re_tool_install, or pip install --user;

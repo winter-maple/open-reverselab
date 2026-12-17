@@ -7,12 +7,17 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.winlinks import is_link_or_junction, safe_exists, safe_walk  # noqa: E402
 ARTIFACT_ROOTS = (
     "cases",
     "exports",
@@ -68,7 +73,7 @@ def git_tracked_root_names(root: Path) -> tuple[set[str], str | None]:
 
 def directory_usage(root: Path) -> list[dict[str, int | float | str]]:
     buckets: dict[str, dict[str, int]] = {}
-    for directory, dirnames, filenames in os.walk(root, followlinks=False):
+    for directory, dirnames, filenames in safe_walk(root):
         directory_path = Path(directory)
         relative = directory_path.relative_to(root)
         if relative == Path("."):
@@ -80,7 +85,7 @@ def directory_usage(root: Path) -> list[dict[str, int | float | str]]:
         stats = buckets.setdefault(bucket, {"files": 0, "bytes": 0})
         for filename in filenames:
             try:
-                stats["bytes"] += (directory_path / filename).stat().st_size
+                stats["bytes"] += (directory_path / filename).stat(follow_symlinks=False).st_size
                 stats["files"] += 1
             except OSError:
                 continue
@@ -148,16 +153,13 @@ def find_legacy_aliases(root: Path) -> list[dict[str, str]]:
     for artifact_root in ARTIFACT_ROOTS:
         for legacy, canonical in BOARD_ALIASES.items():
             legacy_path = root / artifact_root / legacy
-            if legacy_path.exists():
+            linked = is_link_or_junction(legacy_path)
+            if linked or safe_exists(legacy_path):
                 aliases.append(
                     {
                         "path": legacy_path.relative_to(root).as_posix(),
                         "canonical_path": f"{artifact_root}/{canonical}",
-                        "kind": (
-                            "junction"
-                            if getattr(legacy_path, "is_junction", lambda: False)()
-                            else "directory"
-                        ),
+                        "kind": "junction" if linked else "directory",
                     }
                 )
     return aliases

@@ -53,3 +53,52 @@ def test_container_directory_discovers_primary_binary(tmp_path: Path) -> None:
     assert len(data["discoveredSamples"]) == 2
     primary = [s for s in data["discoveredSamples"] if s.get("isPrimary")]
     assert [s["name"] for s in primary] == ["a.exe"]
+
+
+def test_triage_web_blocks_file_redirect_and_discover_skips_junction(tmp_path: Path) -> None:
+    import http.server
+    import threading
+    from conftest import load_script_module
+
+    mod = load_script_module("scripts/misc/triage_target.py", "triage_target_sec_test")
+
+    # 1. Direct non-http scheme rejected
+    bad_scheme = mod.triage_web("file:///etc/passwd")
+    assert "unsupported URL scheme" in bad_scheme.get("httpError", "")
+
+    # 2. HTTP -> ftp:// redirect (allowed by stdlib HTTPRedirectHandler) blocked by SafeRedirectHandler
+    class RedirectHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", "ftp://127.0.0.1/secret")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), RedirectHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        res = mod.triage_web(f"http://127.0.0.1:{port}/start")
+        assert "unsupported scheme" in res.get("httpError", "")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # 3. discover_samples must not traverse NTFS junctions on Windows
+    if sys.platform == "win32":
+        import _winapi
+
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.exe").write_bytes(b"MZ" + b"\x00" * 64)
+        container = tmp_path / "box"
+        container.mkdir()
+        (container / "local.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        _winapi.CreateJunction(str(outside), str(container / "junc"))
+
+        discovered = mod.discover_samples(container)
+        names = [item["name"] for item in discovered]
+        assert names == ["local.exe"]

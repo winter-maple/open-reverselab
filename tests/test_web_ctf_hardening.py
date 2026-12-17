@@ -153,3 +153,64 @@ def test_ctf_new_challenge_rejects_pure_traversal(monkeypatch, tmp_path):
     # `..` slugs to nothing, _safe_case_name falls back to "default"
     assert "error" not in result
     assert (tmp_path / "cases" / "default").is_dir()
+
+
+# ── SafeRedirectHandler across CTF & proxy HTTP scripts ──
+
+def test_ctf_http_scripts_reject_file_scheme_and_block_non_http_redirects(tmp_path):
+    import http.server
+    import threading
+    import urllib.error
+    import pytest
+    from conftest import load_script_module
+
+    ctf_intake_mod = load_script_module("scripts/ctf-website/ctf_intake.py", "ctf_intake_hardening")
+    cve_lookup_mod = load_script_module("scripts/ctf-website/cve_lookup.py", "cve_lookup_hardening")
+    fp_mod = load_script_module(
+        "scripts/ctf-website/fingerprint_cve_pipeline.py", "fp_pipeline_hardening"
+    )
+    proxy_pool_mod = load_script_module("tools/proxy_pool/proxy_pool.py", "proxy_pool_hardening")
+
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET_DATA", encoding="utf-8")
+    file_uri = secret.as_uri()
+
+    class _RedirectHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(302)
+            target = "ftp://127.0.0.1/secret.txt" if self.path == "/ftp" else file_uri
+            self.send_header("Location", target)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    ftp_url = f"http://127.0.0.1:{port}/ftp"
+    file_url = f"http://127.0.0.1:{port}/file"
+    try:
+        # ftp:// redirect is allowed by stdlib urllib but MUST be blocked by SafeRedirectHandler
+        with pytest.raises(urllib.error.URLError, match="unsupported scheme"):
+            ctf_intake_mod.fetch(ftp_url, timeout=5.0)
+        with pytest.raises(urllib.error.URLError, match="unsupported scheme"):
+            cve_lookup_mod.fetch_json(ftp_url, timeout=5.0)
+        with pytest.raises(urllib.error.URLError, match="unsupported scheme"):
+            fp_mod.fetch_json(ftp_url, timeout=5.0)
+
+        # file:// redirect must not leak local file contents
+        intake_res = ctf_intake_mod.fetch(file_url, timeout=5.0)
+        assert "TOP_SECRET_DATA" not in intake_res.get("body_text", "")
+        assert "not allowed" in intake_res.get("http_error", "").lower()
+
+        assert proxy_pool_mod.fetch_api_source({"id": "t1", "url": ftp_url, "format": "raw"}) == []
+        assert proxy_pool_mod.fetch_api_source({"id": "t2", "url": file_url, "format": "raw"}) == []
+        with pytest.raises(ValueError, match="unsupported URL scheme"):
+            proxy_pool_mod.validate_proxy(
+                proxy_pool_mod.Proxy(url="http://127.0.0.1:8080"), file_uri
+            )
+    finally:
+        server.shutdown()
+        server.server_close()

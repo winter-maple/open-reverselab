@@ -252,10 +252,17 @@ def test_pcap_and_wasm_adapters_and_partial_evidence(
     assert partial["error"]["kind"] == "partial"
     assert "eth:ip:tcp:http" in partial["findings"]["protocol_hierarchy"]
 
-    monkeypatch.setattr(pcap, "run_component", lambda args, timeout=180: ("1\t10.0.0.1\t10.0.0.2\t0\texample.com\tGET\t/flag\tcurl\n", {}))
+    seen_http_cmd: list[list[str]] = []
+
+    def fake_http_component(args: list[str], timeout: int = 180) -> tuple[str, dict[str, str]]:
+        seen_http_cmd.append(list(args))
+        return "1\t10.0.0.1\t10.0.0.2\t0\texample.com\tGET\t/flag\tcurl\n", {}
+
+    monkeypatch.setattr(pcap, "run_component", fake_http_component)
     http_res = pcap.pcap_extract_http(str(cap), kind="request", max_rows=10)
     assert http_res["ok"] is True
     assert http_res["findings"]["request"]["rows"][0]["http.request.uri"] == "/flag"
+    assert seen_http_cmd and "-a" not in seen_http_cmd[0]
 
     # WASM missing vs ok
     monkeypatch.setattr(wasm, "_find", lambda _env, _names: None)

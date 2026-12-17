@@ -198,7 +198,7 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     # yara_stub
     "make_yara_stub": PE_ONLY,
 
-    # ── ANDROID_CORE (18): android + android-full（高层 recipe、MuMu、Frida 核心）──
+    # ── ANDROID_CORE (19): android + android-full（高层 recipe、MuMu、Frida 核心）──
     # MuMu / ADB 连接就绪
     "android_mumu_instance_info": ANDROID_CORE,
     "android_adb_connect": ANDROID_CORE,
@@ -210,8 +210,9 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     "android_runtime_file_watch_recipe": ANDROID_CORE,
     "android_http_observation_recipe": ANDROID_CORE,
     "android_crypto_unpack_recipe": ANDROID_CORE,
-    # Frida 运行时与模板库
+    # Frida 运行时与模板库（含异步安装状态轮询闭环）
     "android_frida_ensure_server": ANDROID_CORE,
+    "android_frida_install_status": ANDROID_CORE,
     "android_frida_status": ANDROID_CORE,
     "android_frida_processes": ANDROID_CORE,
     "android_frida_run_script": ANDROID_CORE,
@@ -223,7 +224,7 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     # unpack_intake (Android 专项解析)
     "parse_android_crypto_unpack_result": ANDROID_CORE,
 
-    # ── ANDROID_FULL_ONLY (14): android-full（底层原始 ADB 原子包装）──
+    # ── ANDROID_FULL_ONLY (13): android-full（底层原始 ADB 原子包装）──
     "android_device_info": ANDROID_FULL_ONLY,
     "android_list_packages": ANDROID_FULL_ONLY,
     "android_install_apk": ANDROID_FULL_ONLY,
@@ -237,7 +238,6 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     "android_package_paths": ANDROID_FULL_ONLY,
     "android_capture_screenshot": ANDROID_FULL_ONLY,
     "android_package_info": ANDROID_FULL_ONLY,
-    "android_frida_install_status": ANDROID_FULL_ONLY,
 
     # ── CTF_ONLY (9): ctf ──
     "http_probe": CTF_ONLY,

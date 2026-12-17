@@ -21,6 +21,9 @@ from ._paths import _android_output_path
 from ._serial import _is_default_mumu_serial, _serial
 
 
+_RUNNER_TRUNCATION_MARKER = "[truncated by runner:"
+
+
 def _pull_via_mumu_shell(remote_path: str, destination: Path, timeout: int = 300) -> None:
     code, stdout, stderr = _mumu_cli(
         ["sh", "--vmindex", _mumu_vmindex(), "--cmd", _su_cmd(f"base64 {_sh_quote(remote_path)}")],
@@ -29,11 +32,19 @@ def _pull_via_mumu_shell(remote_path: str, destination: Path, timeout: int = 300
     )
     if code != 0:
         raise ToolError(f"mumu shell pull failed: {stderr or stdout}")
+    if _RUNNER_TRUNCATION_MARKER in stdout:
+        raise ToolError(
+            "mumu shell pull output was truncated by runner output limit; "
+            "use adb pull or chunked transfer instead of single-shot base64"
+        )
     compact = "".join(stdout.split())
     try:
-        data = base64.b64decode(compact, validate=False)
+        data = base64.b64decode(compact, validate=True)
     except Exception as exc:
-        raise ToolError("failed to decode base64 data from MuMu shell") from exc
+        raise ToolError(
+            "failed to validate/decode base64 data from MuMu shell "
+            "(output may be truncated or polluted); use adb pull or chunked transfer instead"
+        ) from exc
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(data)
 

@@ -6,6 +6,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.winlinks import safe_walk
+
 from ..audit import append_audit, audit_log_path
 from ..config import ALLOWED_ROOTS, DATA_ROOT, SAMPLES_DIR, SAMPLE_QUARANTINE_DIR
 from ..errors import ToolError
@@ -38,8 +40,7 @@ def _sample_destination(name: str, subdir: str = "") -> Path:
     parts = [segment for segment in subdir.replace("\\", "/").split("/") if segment.strip()]
     safe_parts = [slug(segment) for segment in parts]
     destination = SAMPLES_DIR.joinpath(*safe_parts, slug(name))
-    ensure_under(destination, [SAMPLES_DIR], "sample destination")
-    return destination
+    return ensure_under(destination, [SAMPLES_DIR], "sample destination")
 
 
 def _copy_or_move(source: Path, destination: Path, overwrite: bool, move: bool) -> None:
@@ -132,7 +133,7 @@ def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     base = SAMPLES_DIR
     if subdir.strip():
         base = SAMPLES_DIR.joinpath(*[slug(part) for part in subdir.replace("\\", "/").split("/") if part.strip()])
-    ensure_under(base, [SAMPLES_DIR], "samples subdir")
+    base = ensure_under(base, [SAMPLES_DIR], "samples subdir")
     if not base.exists():
         return {
             "root": str(base),
@@ -146,17 +147,23 @@ def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
         except OSError:
             return 0.0
 
+    discovered: list[Path] = []
+    for current, _dirnames, filenames in safe_walk(base, skip_dirs={".git"}):
+        current_path = Path(current)
+        for name in filenames:
+            discovered.append(current_path / name)
+
     items = []
-    for path in sorted(base.rglob("*"), key=_safe_mtime, reverse=True):
+    for path in sorted(discovered, key=_safe_mtime, reverse=True):
         if len(items) >= max(0, limit):
             break
-        if path.is_dir() or ".git" in path.parts:
+        if ".git" in path.parts:
             continue
         try:
             stat = path.stat()
-        except OSError:
+            rel_path = _relative_to_samples(path)
+        except (OSError, ToolError):
             continue
-        rel_path = _relative_to_samples(path)
         items.append(
             {
                 "path": str(path),
@@ -178,8 +185,7 @@ def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
 def rename_sample(path: str, new_name: str, overwrite: bool = False) -> dict[str, Any]:
     """重命名 samples 下的样本文件。"""
     source = _resolve_sample_path(path)
-    destination = source.with_name(slug(new_name))
-    ensure_under(destination, [SAMPLES_DIR], "renamed sample")
+    destination = ensure_under(source.with_name(slug(new_name)), [SAMPLES_DIR], "renamed sample")
     if source.resolve() == destination.resolve():
         raise ToolError("new_name resolves to the same path")
     _copy_or_move(source, destination, overwrite=overwrite, move=True)
@@ -262,8 +268,11 @@ def quarantine_sample(path: str, overwrite: bool = False) -> dict[str, Any]:
     if is_relative_to(source, SAMPLE_QUARANTINE_DIR.resolve()):
         raise ToolError("sample is already in quarantine")
     relative_parent = _relative_to_samples(source.parent)
-    destination = (SAMPLE_QUARANTINE_DIR / relative_parent / source.name).resolve()
-    ensure_under(destination, [SAMPLES_DIR], "quarantine path")
+    destination = ensure_under(
+        (SAMPLE_QUARANTINE_DIR / relative_parent / source.name).resolve(),
+        [SAMPLES_DIR],
+        "quarantine path",
+    )
     _copy_or_move(source, destination, overwrite=overwrite, move=True)
     audit_record = append_audit(
         {

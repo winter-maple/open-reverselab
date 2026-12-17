@@ -6,7 +6,7 @@ from typing import Any
 
 from ..config import DEBUG_SCRIPTS_DIR
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file, resolve_summary
 from ..utils import match_any, slug
 from . import ghidra_summary, triage
 from ..registry import _tool
@@ -182,10 +182,11 @@ def _default_output_path(sample_name: str, variant: str = "") -> Path:
 def _resolve_output_path(output_path: str, sample_name: str, variant: str = "") -> Path:
     if not output_path:
         return _default_output_path(sample_name, variant)
-    path = anchor_path(output_path)
-    ensure_under(path, [DEBUG_SCRIPTS_DIR], "debug script output")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+    resolved = ensure_under(anchor_path(output_path), [DEBUG_SCRIPTS_DIR], "debug script output")
+    if is_root_itself(resolved, [DEBUG_SCRIPTS_DIR]):
+        raise ToolError(f"refusing to write debug script to directory root itself: {resolved}")
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def _script_variant(requested_presets: list[str], api_names: str, function_query: str, function_addresses: str) -> str:

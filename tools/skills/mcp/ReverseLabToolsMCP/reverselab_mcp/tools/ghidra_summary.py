@@ -4,6 +4,8 @@ import json
 import threading
 from typing import Any
 
+from reverselab_core.winlinks import safe_exists
+
 from ..config import GHIDRA_EXPORTS_DIR
 from ..errors import ToolError
 from ..paths import resolve_summary
@@ -95,18 +97,49 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
 
 @_tool()
 def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
-    """列出 exports\\windows\\ghidra 下已导出的 Ghidra summary JSON。"""
-    GHIDRA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    items: list[Any] = []
-    for path in sorted(GHIDRA_EXPORTS_DIR.glob("*-ghidra-summary.json"), key=lambda item: item.stat().st_mtime, reverse=True):
-        items.append(
-            {
-                "path": str(path),
-                "name": path.name,
-                "size": path.stat().st_size,
-                "mtime": path.stat().st_mtime,
-            }
-        )
+    """列出 exports\\windows\\ghidra 与 exports\\windows\\ida 下已导出的静态分析 summary JSON（按 mtime 降序）。"""
+    from ..static_config import IDA_EXPORTS_DIR
+
+    try:
+        GHIDRA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+
+    discovered: list[tuple[int, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for backend, directory, pattern in (
+        ("ghidra", GHIDRA_EXPORTS_DIR, "*-ghidra-summary.json"),
+        ("ida", IDA_EXPORTS_DIR, "*-ida-summary.json"),
+    ):
+        if not safe_exists(directory):
+            continue
+        try:
+            matches = list(directory.glob(pattern))
+        except OSError:
+            continue
+        for path in matches:
+            try:
+                st = path.stat()
+                key = str(path.resolve())
+            except OSError:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            discovered.append(
+                (
+                    st.st_mtime_ns,
+                    {
+                        "path": str(path),
+                        "name": path.name,
+                        "backend": backend,
+                        "size": st.st_size,
+                        "mtime": st.st_mtime,
+                    },
+                )
+            )
+    discovered.sort(key=lambda pair: (pair[0], pair[1]["name"]), reverse=True)
+    items: list[Any] = [entry for _, entry in discovered]
     return {
         "summaries": items[: max(0, limit)],
         "summaries_total": len(items),

@@ -129,7 +129,8 @@ python scripts/misc/public_release_check.py
 python scripts/misc/lab_healthcheck.py                   # 环境健康
 python scripts/misc/ai_toolcheck.py --board misc         # 工具状态（轻量）
 python scripts/misc/ai_toolcheck.py                      # 全量（装了各板块后）
-python scripts/misc/mcp_smoke_check.py --write-report    # MCP 连通性
+python scripts/misc/verify_engines.py                    # 可选静态/格式引擎（IDA/Ghidra/.NET/PCAP/WASM）
+uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report    # MCP 连通性
 python scripts/misc/public_release_check.py              # 发布前隐私扫描
 ```
 
@@ -309,7 +310,7 @@ Playwright         判断是否新增       kb/ 技术文档      git commit
 
 | 症状 | 原因 | 修法 |
 |---|---|---|
-| MCP 工具不可用 | `.mcp.json` / Python / uv 问题 | `python scripts/misc/mcp_smoke_check.py --write-report` 看详情；重开 Agent |
+| MCP 工具不可用 | `.mcp.json` / Python / uv 问题 | `uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report` 看详情；重开 Agent |
 | `python3` 找不到 | Windows 上是 Store stub | 用 `python`（脚本已做 `python \|\| python3` 兼容） |
 | kb_router 输出乱码 | 管道下编码 | 脚本已强制 UTF-8；用 `--json` 最稳 |
 | 生成物过期告警 | 改了 `kb/` 没重生成 | 跑对应生成器（见 §4） |

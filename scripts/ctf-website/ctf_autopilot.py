@@ -34,6 +34,7 @@ from reverselab_core.manifest import (  # noqa: E402
     allowed_manifest_roots as _core_allowed_manifest_roots,
     load_manifest,
     resolve_manifest_path as _core_resolve_manifest_path,
+    resolve_workspace_subdir,
     save_manifest,
 )
 from reverselab_core.toolchain import discover_data_root  # noqa: E402, F401
@@ -54,13 +55,29 @@ def resolve_manifest_path(raw_path: str) -> Path:
     return _core_resolve_manifest_path(raw_path, ROOT)
 
 
-def resolve_workspace_path(raw_path: str, fallback: Path) -> Path:
-    if not raw_path:
-        return fallback
-    path = Path(raw_path).expanduser()
-    if not path.is_absolute():
-        path = ROOT / path
-    return path.resolve()
+def resolve_workspace_path(
+    raw_path: str,
+    fallback: Path,
+    *,
+    manifest_path: Path | None = None,
+    allow_manifest_parent: bool = False,
+) -> Path:
+    candidate: str | Path = raw_path.strip() if isinstance(raw_path, str) and raw_path.strip() else fallback
+    roots = _allowed_manifest_roots()
+    for allowed_root in roots:
+        try:
+            return resolve_workspace_subdir(candidate, allowed_root, allow_root=False)
+        except ValueError:
+            continue
+    if manifest_path is not None:
+        resolved_manifest = manifest_path.resolve()
+        if not any(resolved_manifest.is_relative_to(r) for r in roots):
+            return resolve_workspace_subdir(
+                candidate,
+                resolved_manifest.parent,
+                allow_root=allow_manifest_parent,
+            )
+    raise ValueError(f"path escapes workspace root: {candidate}")
 
 
 def display_path(path: Path) -> str:
@@ -91,6 +108,22 @@ def ensure_manifest_shape(manifest: dict[str, Any], manifest_path: Path) -> None
     case_slug = str(manifest.get("case") or manifest_path.parent.name)
     paths.setdefault("exports", str(ROOT / "exports" / "ctf-website" / case_slug))
     paths.setdefault("reports", str(ROOT / "reports" / "ctf-website" / case_slug))
+    resolve_workspace_path(
+        str(paths.get("case") or ""),
+        manifest_path.parent,
+        manifest_path=manifest_path,
+        allow_manifest_parent=True,
+    )
+    resolve_workspace_path(
+        str(paths.get("exports") or ""),
+        ROOT / "exports" / "ctf-website" / case_slug,
+        manifest_path=manifest_path,
+    )
+    resolve_workspace_path(
+        str(paths.get("reports") or ""),
+        ROOT / "reports" / "ctf-website" / case_slug,
+        manifest_path=manifest_path,
+    )
 
 
 def append_evidence(manifest: dict[str, Any], evidence: dict[str, Any]) -> None:
@@ -104,12 +137,21 @@ def append_evidence(manifest: dict[str, Any], evidence: dict[str, Any]) -> None:
 
 
 def case_path(manifest: dict[str, Any], manifest_path: Path) -> Path:
-    return resolve_workspace_path(str(manifest.get("paths", {}).get("case", "")), manifest_path.parent)
+    return resolve_workspace_path(
+        str(manifest.get("paths", {}).get("case", "")),
+        manifest_path.parent,
+        manifest_path=manifest_path,
+        allow_manifest_parent=True,
+    )
 
 
 def reports_path(manifest: dict[str, Any], manifest_path: Path) -> Path:
     fallback = ROOT / "reports" / "ctf-website" / str(manifest.get("case") or manifest_path.parent.name)
-    path = resolve_workspace_path(str(manifest.get("paths", {}).get("reports", "")), fallback)
+    path = resolve_workspace_path(
+        str(manifest.get("paths", {}).get("reports", "")),
+        fallback,
+        manifest_path=manifest_path,
+    )
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -134,6 +176,7 @@ def collect_http_baseline(manifest: dict[str, Any], manifest_path: Path) -> dict
     exports_dir = resolve_workspace_path(
         str(manifest.get("paths", {}).get("exports", "")),
         ROOT / "exports" / "ctf-website" / str(manifest.get("case") or manifest_path.parent.name),
+        manifest_path=manifest_path,
     )
     exports_dir.mkdir(parents=True, exist_ok=True)
     body_path = exports_dir / "baseline_body.html"
@@ -296,6 +339,11 @@ def rebuild_cve_graph_chain(manifest: dict[str, Any], manifest_path: Path, *, ti
         return {"status": "skipped", "handler": "rebuild_cve_graph_chain", "reason": "cve_reports path is missing"}
 
     report_dir = reports_path(manifest, manifest_path)
+    cve_reports_dir = resolve_workspace_path(
+        cve_reports,
+        report_dir / "cve",
+        manifest_path=manifest_path,
+    )
     graph_out = report_dir / "cve-graph"
     chain_out = report_dir / "cve-chain"
     graph = run_command(
@@ -303,7 +351,7 @@ def rebuild_cve_graph_chain(manifest: dict[str, Any], manifest_path: Path, *, ti
             sys.executable,
             str(ROOT / "scripts" / "ctf-website" / "cve_graph.py"),
             "--from-dir",
-            cve_reports,
+            str(cve_reports_dir),
             "--out",
             str(graph_out),
         ],
@@ -314,7 +362,7 @@ def rebuild_cve_graph_chain(manifest: dict[str, Any], manifest_path: Path, *, ti
             sys.executable,
             str(ROOT / "scripts" / "ctf-website" / "cve_chain_planner.py"),
             "--from-dir",
-            cve_reports,
+            str(cve_reports_dir),
             "--out",
             str(chain_out),
         ],

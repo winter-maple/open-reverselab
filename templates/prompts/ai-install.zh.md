@@ -26,7 +26,11 @@
 6. 必须检查 Python、Git、uv 是否可用；缺失时给我明确安装建议，不要假装已经成功。
 7. 必须生成或检查 reports/misc/first-run-report.json，并告诉我 overall、warn、fail 数量。
 8. 必须生成或检查 reports/misc/mcp-smoke-report.json，并确认 kb_router、kb_read_file、project_skills_status 是 PASS。
-9. 最后明确告诉我下一步：
+   （说明：日常按领域裁剪 MCP profile 时，project_skills_status / python_re_tool_* / toolbox_* 与工作区写删归属 ops / all；android 为 50 工具精简主力，底层原始 ADB 与补丁归属 android-full 71 工具；mcp_smoke_check.py 会自动按 all profile 校验。）
+9. 可选零依赖端到端体验与可选引擎体检：
+   python scripts/misc/demo_walkthrough.py
+   python scripts/misc/verify_engines.py
+10. 最后明确告诉我下一步：
    现在可以用 Codex APP 打开这个文件夹，或在 Claude Code 中 cd 到这里。
 
 安全和公开仓库边界：
@@ -39,10 +43,11 @@
    - Windows：先问我安装偏好：
        - 一键全装（省事）：.\scripts\misc\install_tools.ps1 -All
        - 按需安装（精准）：告诉我需要哪个方向再执行
-           .\scripts\misc\install_tools.ps1 -CTF
-           .\scripts\misc\install_tools.ps1 -Android
-           .\scripts\misc\install_tools.ps1 -Windows
-           .\scripts\misc\install_tools.ps1 -Common
+           .\scripts\misc\install_tools.ps1 -CTF       # sqlmap/dirsearch/jwt_tool/tplmap/exploitdb; nmap/Burp 引导
+           .\scripts\misc\install_tools.ps1 -GoTools   # ffuf/gobuster/httpx/nuclei/katana
+           .\scripts\misc\install_tools.ps1 -Android   # apktool/jadx/uber-apk-signer
+           .\scripts\misc\install_tools.ps1 -Windows   # Cutter/PE-bear/DiE/Procmon/ProcDump/frida-tools; x64dbg/HxD/Scylla 引导
+           .\scripts\misc\install_tools.ps1 -Common    # Maven (+ Ghidra 手动下载引导)
    - macOS / Linux：没有一键安装脚本；按 tools/<board>/README.md 手动安装
      （Ghidra/Cutter/jadx/apktool/DiE 均有 mac/Linux 版，下载解压到 tools/ 对应目录并
      在 tools/bin/ 创建启动脚本或加入 PATH）
@@ -51,9 +56,9 @@
    [B] 按需安装：只装当前样本需要的组（按形态判定），最小集
    两种模式共同遵守（先说明用途再装；装完逐项验证；失败明确报告，不假装成功；
    未验证成功的工具标注"未验证"，不要当作已可用）：
-   5.0 先查现状，只装缺失项（不要重复安装）：
-       - MCP python_re_tool_status 查看已装 Python 库
-       - MCP toolbox_list / 检查 tools/ 下已有目录
+   5.0 先查现状，只装缺失项（不要重复安装；若已切换至裁剪 profile，请先切到 ops 或 all 以访问 python_re_tool_* / toolbox_list）：
+       - MCP python_re_tool_status 查看已装 Python 库（ops / all profile）
+       - MCP toolbox_list / 检查 tools/ 下已有目录（ops / all profile）
        - 已装且版本满足的直接跳过
    5.1 工具清单：
        a. 公共 Python 逆向库（优先 MCP python_re_tool_install，或 pip install --user；

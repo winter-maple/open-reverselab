@@ -30,17 +30,20 @@ echo ""
 echo "== 2. Create core POSIX command wrappers =="
 sh ./scripts/misc/bootstrap.sh
 
+MCP_SMOKE_FAILED=0
 echo ""
 echo "== 3. Run real MCP smoke check =="
 if command -v uv >/dev/null 2>&1; then
-  uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report || {
-    echo "MCP smoke check reported warnings or failures; see reports/misc/mcp-smoke-report.json for details." >&2
-  }
+  if ! uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smoke_check.py --write-report; then
+    MCP_SMOKE_FAILED=1
+    echo "[WARN] MCP smoke check failed; see reports/misc/mcp-smoke-report.json for details." >&2
+  fi
 else
-  echo "uv not found; falling back to $PYTHON_BIN for MCP smoke check."
-  "$PYTHON_BIN" scripts/misc/mcp_smoke_check.py --write-report || {
-    echo "MCP smoke check failed without uv. Install uv or run with the ReverseLabToolsMCP Python environment." >&2
-  }
+  echo "[WARN] uv not found; falling back to $PYTHON_BIN for MCP smoke check." >&2
+  if ! "$PYTHON_BIN" scripts/misc/mcp_smoke_check.py --write-report; then
+    MCP_SMOKE_FAILED=1
+    echo "[WARN] MCP smoke check failed without uv. Install uv or run with the ReverseLabToolsMCP Python environment." >&2
+  fi
 fi
 
 echo ""
@@ -48,9 +51,15 @@ echo "== 4. Run lightweight lab health check =="
 "$PYTHON_BIN" scripts/misc/lab_healthcheck.py
 
 echo ""
+if [ "$MCP_SMOKE_FAILED" -ne 0 ]; then
+  echo "[WARN] MCP smoke check did not pass — review $SCRIPT_DIR/reports/misc/mcp-smoke-report.json before relying on MCP tools." >&2
+  echo ""
+fi
 echo "Next steps"
 echo "现在可以用 Codex APP 打开这个文件夹，或在 Claude Code 中 cd 到这里。"
 echo ""
+echo "- 1-minute zero-dependency walkthrough: python scripts/misc/demo_walkthrough.py"
+echo "- Optional engine check (IDA/Ghidra/.NET/PCAP/WASM): python scripts/misc/verify_engines.py"
 echo "- Codex APP: open this folder directly: $SCRIPT_DIR"
 echo "- Claude Code: cd into this folder before starting the session."
 echo "- First-run report: $SCRIPT_DIR/reports/misc/first-run-report.json"

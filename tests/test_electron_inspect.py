@@ -125,3 +125,45 @@ def test_inspect_electron_asar(tmp_path):
     assert report["metadata"]["name"] == "packaged-app"
     channels = {c["channel"] for c in report["ipc_channels"]}
     assert "ping" in channels
+
+
+def test_asar_extract_all_blocks_root_overwrite_and_disk_bomb(tmp_path):
+    import pytest
+
+    payload = b"X" * 1024
+    # Reuse the same (offset=0, size=1024) across 5 entries plus root-targeting `.` and empty name.
+    header_files = {
+        ".": {"size": 4, "offset": "0"},
+        "": {"size": 4, "offset": "0"},
+        "../escape.js": {"size": 4, "offset": "0"},
+        "f1.js": {"size": len(payload), "offset": "0"},
+        "f2.js": {"size": len(payload), "offset": "0"},
+        "f3.js": {"size": len(payload), "offset": "0"},
+        "f4.js": {"size": len(payload), "offset": "0"},
+    }
+    header_json = json.dumps({"files": header_files}).encode("utf-8")
+    json_len = len(header_json)
+    asar_bytes = struct.pack("<IIII", 4, json_len + 8, json_len + 4, json_len) + header_json + payload
+    asar_file = tmp_path / "bomb.asar"
+    asar_file.write_bytes(asar_bytes)
+
+    archive = AsarArchive(str(asar_file))
+    archive.load()
+
+    # Byte-cap enforcement stops shared-offset disk bombs
+    dest_bytes = tmp_path / "out_bytes"
+    with pytest.raises(ValueError, match="max_total_bytes"):
+        archive.extract_all(str(dest_bytes), max_total_bytes=2048, max_files=100)
+    assert not (tmp_path / "escape.js").exists()
+
+    # File-count cap enforcement
+    dest_files = tmp_path / "out_files"
+    with pytest.raises(ValueError, match="max_files"):
+        archive.extract_all(str(dest_files), max_total_bytes=1024 * 1024, max_files=2)
+
+    # Normal extraction skips `.`, empty name, and `../escape.js`
+    dest_ok = tmp_path / "out_ok"
+    extracted = archive.extract_all(str(dest_ok), max_total_bytes=1024 * 1024, max_files=10)
+    assert extracted == 4
+    assert dest_ok.is_dir()
+    assert not (tmp_path / "escape.js").exists()

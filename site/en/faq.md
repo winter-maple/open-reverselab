@@ -37,24 +37,30 @@ After loading the project, the agent walks the context chain (`CLAUDE.md` → `A
 ```powershell
 git clone https://github.com/LING71671/open-reverselab.git
 cd open-reverselab
+
+# 1-minute zero-dependency walkthrough (no IDA/Ghidra/MuMu required)
+python scripts/misc/demo_walkthrough.py
+
 .\scripts\misc\bootstrap.ps1
-.\scripts\misc\install_tools.ps1 -CTF       # Web tools
-.\scripts\misc\install_tools.ps1 -Android   # APK tools
-.\scripts\misc\install_tools.ps1 -Windows   # PE tools
-.\scripts\misc\install_tools.ps1 -Common    # Ghidra + Maven
+.\scripts\misc\install_tools.ps1 -CTF       # Web tools (sqlmap, dirsearch, jwt_tool, tplmap, exploitdb; nmap/Burp hints)
+.\scripts\misc\install_tools.ps1 -GoTools   # Go tools (ffuf, gobuster, httpx, nuclei, katana)
+.\scripts\misc\install_tools.ps1 -Android   # APK tools (apktool, jadx, uber-apk-signer)
+.\scripts\misc\install_tools.ps1 -Windows   # PE tools (Cutter, PE-bear, DiE, Procmon, ProcDump, frida-tools; x64dbg/HxD/Scylla hints)
+.\scripts\misc\install_tools.ps1 -Common    # Maven (+ Ghidra manual download hint)
 
 # Verify
 python scripts/misc/lab_healthcheck.py
-python scripts/misc/ai_toolcheck.py
+python scripts/misc/verify_engines.py
+python scripts/misc/ai_toolcheck.py --board misc
 ```
 
 ## 6. Does ReverseLab execute requests on its own?
 
 No. ReverseLab provides technical documentation, directory conventions, and an automated toolchain; whether a given request is executed is handled by the AI model provider, hosting platform, or organizational policy you connect to.
 
-## 7. How does ReverseLab relate to Ghidra / x64dbg / Frida and similar tools?
+## 7. How does ReverseLab relate to IDA / Ghidra / x64dbg / Frida and similar tools?
 
-ReverseLab is a **knowledge base and automation orchestration layer** — it integrates, but does not bundle, these external tools. Supported tooling includes Ghidra (decompiler), x64dbg (Windows debugger), Frida (dynamic instrumentation), JADX (APK decompiler), sqlmap, Burp Suite, nmap, DirSearch, Cheat Engine, PE-bear, DiE, Procmon, HxD, Cutter/Rizin, and various Python CTF libraries.
+ReverseLab is a **knowledge base and automation orchestration layer** — it integrates, but does not bundle, these external tools. Headless static analysis follows an **IDA-first + Ghidra fallback** architecture (auto-detecting local IDA Pro `idat`/`ida` first and falling back cleanly to Ghidra with an isomorphic summary contract), complemented by native format adapters for `.NET` (zero-dep metadata + `ilspycmd`), `PCAP` (`tshark`/`capinfos`), and `WASM` (`wasm-objdump`/`wasm2wat`). Other supported tooling includes x64dbg (Windows debugger), Frida (dynamic instrumentation), JADX/Apktool (APK reversing), sqlmap, Burp Suite, nmap, DirSearch, ffuf/nuclei, Cheat Engine, PE-bear, DiE, Procmon, HxD, Cutter/Rizin, and Python reverse-engineering/CTF libraries.
 
 ## 8. How can I contribute to ReverseLab?
 

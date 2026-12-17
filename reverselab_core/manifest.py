@@ -47,6 +47,32 @@ def allowed_manifest_roots(root: Path) -> list[Path]:
     return roots
 
 
+def resolve_workspace_subdir(
+    raw_path: str | Path,
+    root: Path,
+    *,
+    allow_root: bool = False,
+) -> Path:
+    """Resolve a relative or absolute path and enforce that it stays inside `root`."""
+    text = str(raw_path).strip()
+    if not text:
+        raise ValueError("workspace path must not be empty")
+    if "\x00" in text:
+        raise ValueError("workspace path must not contain NUL bytes")
+    resolved_root = root.resolve()
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = resolved_root / path
+    resolved = path.resolve()
+    if not resolved.is_relative_to(resolved_root):
+        raise ValueError(f"path escapes workspace root ({resolved_root}): {resolved}")
+    if not allow_root and resolved == resolved_root:
+        raise ValueError(
+            f"path must be a subdirectory of workspace root ({resolved_root}): {resolved}"
+        )
+    return resolved
+
+
 def resolve_manifest_path(
     raw_path: str,
     root: Path,

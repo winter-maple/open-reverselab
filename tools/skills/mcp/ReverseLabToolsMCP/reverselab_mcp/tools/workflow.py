@@ -15,11 +15,11 @@ from . import (
     analysis_notes,
     crypto_unpack,
     debug_scripts,
-    ghidra_headless,
     ghidra_summary,
     ioc_extract,
     procmon_filters,
     sigma_stub,
+    static_analysis,
     triage,
     yara_stub,
 )
@@ -36,11 +36,41 @@ CRYPTO_AUTOPILOT_APIS = tuple(api.lower() for api in crypto_unpack.CRYPTO_APIS +
 UNPACK_AUTOPILOT_APIS = tuple(api.lower() for api in crypto_unpack.UNPACK_APIS)
 
 
+def _extract_step_error(result: dict[str, Any]) -> str:
+    raw_err = result.get("error")
+    if isinstance(raw_err, dict):
+        message = str(raw_err.get("message") or "").strip()
+        if message:
+            return message
+        return json.dumps(raw_err, ensure_ascii=False)
+    if raw_err:
+        return str(raw_err).strip()
+    stderr = str(result.get("stderr") or "").strip()
+    if stderr:
+        return stderr
+    if "returncode" in result and result.get("returncode") not in (None, 0):
+        return f"step exited with returncode={result.get('returncode')}"
+    raw_status = str(result.get("status") or "").strip()
+    if raw_status and raw_status != "ok":
+        return f"step failed with status={raw_status}"
+    return "step failed"
+
+
 def _safe_step(name: str, func: Callable[..., dict[str, Any]], *args: Any, **kwargs: Any) -> dict[str, Any]:
     try:
         result = func(*args, **kwargs)
         if not isinstance(result, dict):
             return {"status": "ok", "result": result}
+        raw_status = str(result.get("status") or "").strip().lower()
+        has_error = bool(result.get("error"))
+        envelope_failed = "ok" in result and result.get("ok") is not True
+        nonzero_rc = "returncode" in result and result.get("returncode") not in (None, 0)
+        explicit_failure = raw_status in {"error", "failed", "timeout"}
+        if has_error or envelope_failed or explicit_failure or (nonzero_rc and raw_status != "partial"):
+            merged = {**result, "status": "error"}
+            if not merged.get("error"):
+                merged["error"] = _extract_step_error(result)
+            return merged
         return {"status": "ok", **result}
     except Exception as exc:
         return {"status": "error", "error": str(exc)}
@@ -104,10 +134,28 @@ def _triage_highlights(triage_result: dict[str, Any]) -> dict[str, Any]:
 
 
 def _summary_path_from_step(step: dict[str, Any], fallback: str) -> str:
-    if step.get("status") != "ok":
+    if not isinstance(step, dict):
+        return fallback
+    if step.get("status") not in {"ok", "partial"}:
+        return fallback
+    if step.get("error"):
+        return fallback
+    if "ok" in step and step.get("ok") is not True:
+        return fallback
+    if "returncode" in step and step.get("returncode") != 0:
+        return fallback
+    summary = step.get("summary")
+    if not isinstance(summary, dict) or not summary:
         return fallback
     value = str(step.get("summary_path", "")).strip()
-    return value or fallback
+    if not value:
+        return fallback
+    try:
+        if not Path(value).is_file():
+            return fallback
+    except OSError:
+        return fallback
+    return value
 
 
 def _write_battleplan_report(
@@ -169,7 +217,7 @@ def _write_battleplan_report(
                 f"| {index} | `{item.get('entry', '')}` | `{item.get('name', '')}` | `{reasons}` | `{item.get('score', '')}` |"
             )
     else:
-        lines.append("- 没有 Ghidra focus queue。可运行 `ghidra_headless_analyze` 后重跑此工作流。")
+        lines.append("- 没有静态分析 focus queue。可运行 `static_headless_analyze` 或 `ghidra_headless_analyze` 后重跑此工作流。")
 
     lines.extend(["", "## 4. Dynamic Plan", ""])
     debug_step = steps.get("x64dbg_breakpoints", {})
@@ -216,13 +264,15 @@ def sample_full_workup(
     overwrite_note: bool = True,
     report_path: str = "",
     ghidra_timeout_seconds: int = 1800,
+    backend: str = "",
 ) -> dict[str, Any]:
-    """一键自动逆向工作流：triage、可选 Ghidra、重点函数队列、x64dbg/Procmon 计划、IOC、YARA/Sigma 草案和总控 manifest。
+    """一键自动逆向工作流：triage、可选 IDA-first/Ghidra 静态分析、重点函数队列、x64dbg/Procmon 计划、IOC、YARA/Sigma 草案和总控 manifest。
 
 一次调用串起多个阶段，**在 exports/ 和 notes/ 下写出多份产物**，并在总控 manifest 里
-记录各阶段结果与路径。run_ghidra=True 会真的拉起 Ghidra headless 分析（耗时以分钟计，
-大样本可能超过默认超时）。overwrite_note=True（默认）会**覆盖同名的既有分析笔记** ——
-对已有手工补充的笔记，先改成 False 或换样本名。任一步失败不中止整体，失败原因记进 manifest。"""
+记录各阶段结果与路径。run_ghidra=True 会通过 static_headless_analyze（默认 backend='' 走 auto：
+IDA Pro 优先、不可用时回落 Ghidra）执行无头静态分析（耗时以分钟计，大样本可能超过默认超时）。
+overwrite_note=True（默认）会**覆盖同名的既有分析笔记** —— 对已有手工补充的笔记，先改成 False
+或换样本名。任一步失败不中止整体，失败原因记进 manifest。"""
     sample = str(resolve_file(sample_path))
     steps: dict[str, dict[str, Any]] = {}
 
@@ -232,15 +282,16 @@ def sample_full_workup(
     if run_ghidra:
         steps["ghidra_headless"] = _safe_step(
             "ghidra_headless",
-            ghidra_headless.ghidra_headless_analyze,
+            static_analysis.static_headless_analyze,
             sample,
-            "",
-            True,
-            600,
-            ghidra_timeout_seconds,
-            500,
-            600,
-            500,
+            backend=backend,
+            project_name="",
+            overwrite=True,
+            analysis_timeout_seconds=600,
+            process_timeout_seconds=ghidra_timeout_seconds,
+            function_limit=500,
+            string_limit=600,
+            import_limit=500,
         )
         effective_summary = _summary_path_from_step(steps["ghidra_headless"], effective_summary)
 
@@ -248,7 +299,12 @@ def sample_full_workup(
         steps["ghidra_overview"] = _safe_step("ghidra_overview", ghidra_summary.ghidra_summary_overview, effective_summary)
         steps["ghidra_call_focus"] = _safe_step("ghidra_call_focus", ghidra_summary.ghidra_summary_call_focus, effective_summary, "", "", 32, 40)
     else:
-        steps["ghidra_call_focus"] = {"status": "skipped", "reason": "no summary_path and run_ghidra=False"}
+        reason = (
+            "static_headless_analyze did not produce a valid summary"
+            if run_ghidra
+            else "no summary_path and run_ghidra=False"
+        )
+        steps["ghidra_call_focus"] = {"status": "skipped", "reason": reason}
 
     steps["analysis_note"] = _safe_step(
         "analysis_note",

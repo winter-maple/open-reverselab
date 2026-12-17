@@ -5,7 +5,7 @@ import signal
 import subprocess
 import threading
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, IO
 
 from reverselab_core.shell_safety import (
     CMD_METACHARS as CMD_METACHARS,
@@ -18,25 +18,6 @@ from .errors import ToolError
 
 DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024  # 8 MiB per stdout/stderr stream
 
-
-def _terminate_proc(proc: subprocess.Popen[Any] | None, job: Any) -> None:
-    if proc is None:
-        return
-    if os.name == "nt":
-        if job:
-            _k32.TerminateJobObject(wintypes.HANDLE(job), 1)
-        if proc.poll() is None:
-            proc.kill()
-    else:
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except OSError:
-            if proc.poll() is None:
-                proc.kill()
-    try:
-        proc.communicate(timeout=3)
-    except Exception:
-        pass
 
 # Windows Job Object support for killing entire process trees on timeout or exit
 if os.name == "nt":
@@ -117,6 +98,10 @@ if os.name == "nt":
         if job and hasattr(proc, "_handle"):
             _k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(int(proc._handle)))
 
+    def _terminate_job(job):
+        if job:
+            _k32.TerminateJobObject(wintypes.HANDLE(job), 1)
+
     def _close_job(job):
         if job:
             _k32.CloseHandle(wintypes.HANDLE(job))
@@ -127,7 +112,44 @@ else:
     def _assign_to_job(job, proc):
         pass
 
+    def _terminate_job(job):
+        pass
+
     def _close_job(job):
+        pass
+
+
+def _terminate_proc(proc: subprocess.Popen[Any] | None, job: Any) -> None:
+    if proc is None:
+        return
+    if os.name == "nt":
+        _terminate_job(job)
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except OSError:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except Exception:
+            pass
+    except Exception:
         pass
 
 
@@ -150,7 +172,19 @@ def _decode_pipe(raw: bytes | str | None) -> str:
         return raw.decode("utf-8", errors="replace").strip()
 
 
-def _read_bounded_stream(stream: BinaryIO | None, max_bytes: int, sink: list[bytes], truncated: list[bool]) -> None:
+def _safe_close_stream(stream: IO[bytes] | None, owner: threading.Thread | None) -> None:
+    if stream is None:
+        return
+    if owner is not None and owner.is_alive():
+        return
+    try:
+        if not stream.closed:
+            stream.close()
+    except (OSError, ValueError):
+        pass
+
+
+def _read_bounded_stream(stream: IO[bytes] | None, max_bytes: int, sink: list[bytes], truncated: list[bool]) -> None:
     if stream is None:
         return
     buf = bytearray()
@@ -170,12 +204,12 @@ def _read_bounded_stream(stream: BinaryIO | None, max_bytes: int, sink: list[byt
                     was_truncated = True
             else:
                 was_truncated = True
-    except OSError:
+    except (OSError, ValueError):
         pass
     finally:
         try:
             stream.close()
-        except OSError:
+        except (OSError, ValueError):
             pass
     sink.append(bytes(buf))
     truncated.append(was_truncated)
@@ -248,18 +282,18 @@ def run(
     err_thread: threading.Thread | None = None
     in_thread: threading.Thread | None = None
 
-    def _write_stdin(stream: BinaryIO | None, payload: bytes) -> None:
+    def _write_stdin(stream: IO[bytes] | None, payload: bytes) -> None:
         if stream is None:
             return
         try:
             stream.write(payload)
             stream.flush()
-        except OSError:
+        except (OSError, ValueError):
             pass
         finally:
             try:
                 stream.close()
-            except OSError:
+            except (OSError, ValueError):
                 pass
 
     try:
@@ -305,6 +339,13 @@ def run(
         raise
     finally:
         _close_job(job)
+        for thread, wait_s in ((out_thread, 5.0), (err_thread, 5.0), (in_thread, 2.0)):
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=wait_s)
+        if proc is not None:
+            _safe_close_stream(proc.stdin, in_thread)
+            _safe_close_stream(proc.stdout, out_thread)
+            _safe_close_stream(proc.stderr, err_thread)
 
 
 def run_component(args: list[str], timeout: int = 120) -> tuple[str, dict[str, Any]]:
@@ -320,11 +361,67 @@ def run_component(args: list[str], timeout: int = 120) -> tuple[str, dict[str, A
     return out, {}
 
 
+_LAUNCHED_LOCK = threading.Lock()
+_LAUNCHED_PROCS: list[subprocess.Popen[bytes]] = []
+_REAPER_WAKE = threading.Event()
+_REAPER_THREAD: threading.Thread | None = None
+_REAPER_POLL_INTERVAL = 0.2
+
+
+def _reap_launched_once() -> int:
+    """Poll tracked fire-and-forget Popen handles and reap any that have exited."""
+    with _LAUNCHED_LOCK:
+        pending = list(_LAUNCHED_PROCS)
+    still_running: list[subprocess.Popen[bytes]] = []
+    for proc in pending:
+        try:
+            rc = proc.poll()
+        except Exception:
+            continue
+        if rc is None:
+            still_running.append(proc)
+        else:
+            try:
+                proc.wait(timeout=0)
+            except Exception:
+                pass
+    with _LAUNCHED_LOCK:
+        pending_ids = {id(p) for p in pending}
+        newly_added = [p for p in _LAUNCHED_PROCS if id(p) not in pending_ids]
+        _LAUNCHED_PROCS[:] = still_running + newly_added
+        return len(_LAUNCHED_PROCS)
+
+
+def _reaper_loop() -> None:
+    while True:
+        _REAPER_WAKE.clear()
+        remaining = _reap_launched_once()
+        if remaining == 0:
+            _REAPER_WAKE.wait()
+        else:
+            _REAPER_WAKE.wait(timeout=_REAPER_POLL_INTERVAL)
+
+
+def _track_launched_proc(proc: subprocess.Popen[bytes]) -> None:
+    global _REAPER_THREAD
+    with _LAUNCHED_LOCK:
+        _LAUNCHED_PROCS.append(proc)
+        if _REAPER_THREAD is None or not _REAPER_THREAD.is_alive():
+            _REAPER_THREAD = threading.Thread(
+                target=_reaper_loop,
+                name="reverselab-launch-reaper",
+                daemon=True,
+            )
+            _REAPER_THREAD.start()
+    _REAPER_WAKE.set()
+
+
 def spawn(
     args: list[str],
     visible: bool = False,
     cwd: Path | None = None,
     close_fds: bool = True,
+    start_new_session: bool = False,
 ) -> subprocess.Popen[bytes]:
     if args:
         _check_windows_cmd_safety(args, cwd=cwd, verb="launch")
@@ -336,17 +433,26 @@ def spawn(
         startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         creationflags = subprocess.CREATE_NO_WINDOW
 
-    return subprocess.Popen(
-        args,
-        cwd=str(cwd or REVERSE_ROOT),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        startupinfo=startupinfo,
-        creationflags=creationflags,
-        close_fds=close_fds,
-    )
+    popen_kwargs: dict[str, Any] = {
+        "cwd": str(cwd or REVERSE_ROOT),
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "startupinfo": startupinfo,
+        "creationflags": creationflags,
+        "close_fds": close_fds,
+    }
+    if start_new_session and os.name != "nt":
+        popen_kwargs["start_new_session"] = True
+    return subprocess.Popen(args, **popen_kwargs)
 
 
 def launch(args: list[str], visible: bool = True, cwd: Path | None = None) -> int:
-    return spawn(args, visible=visible, cwd=cwd).pid
+    proc = spawn(
+        args,
+        visible=visible,
+        cwd=cwd,
+        start_new_session=(os.name != "nt"),
+    )
+    _track_launched_proc(proc)
+    return proc.pid

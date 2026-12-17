@@ -12,8 +12,8 @@
   `emulator -avd reverselab -no-window -no-boot-anim -gpu swiftshader_indirect`
   数据分区跨实例保留，frida-server 二进制通常不用重推。
 - frida-tools: 桌面端通过 `pip install frida-tools` 安装，版本须与目标端 frida-server 兼容
-- Ghidra + 兼容 Java: Native SO 静态分析首选，需可运行 `analyzeHeadless`
-- IDA Pro / Hex-Rays: 可选的人工复核工具；不属于本项目 MCP 或 CI 依赖
+- 静态分析后端（Native SO）：通过 `static_headless_analyze` 默认走 **IDA-first + Ghidra fallback**（优先探测 `REVERSELAB_IDA_EXE` / `IDA_HOME` / PATH 中的 `idat`/`ida`，未安装或执行失败时自动回落 `ghidra_headless_analyze` 并产出同构摘要；详见 `docs/static-analysis-backends.md`）
+- Ghidra + 兼容 Java：免费跨平台自动回落后端，需可运行 `analyzeHeadless`（无 IDA 许可时自动接管）
 
 ### frida 版本约束
 
@@ -47,7 +47,7 @@ Frida 17 有两处破坏性变更，MCP 已内置兼容层：
 1. 先用 apktool 解包 APK
 2. 用 jadx 打开 DEX 反编译
 3. 关注 AndroidManifest.xml、入口 Activity、native 库
-4. Native SO 优先用 Ghidra headless 分析，再用 Frida 运行时证据验证；IDA Pro 仅作为可选人工复核
+4. Native SO 优先用 `static_headless_analyze`（默认 IDA-first、自动回落 Ghidra）生成同构摘要，再用 Frida 运行时证据验证
 5. Frida 动态 hook 时脚本保存到 `scripts/android/`
 6. 重打包产物放入 `patches/android/apk-builds/`
 
@@ -55,14 +55,19 @@ Frida 17 有两处破坏性变更，MCP 已内置兼容层：
 
 分析 Android APK 时，优先用 MCP 工具自动完成设备连接、基线收集、动态插桩等步骤。
 
+> **Profile 归属**：
+> - `android`（50 个工具，日常精简主力）：包含 `core` 底座 + MuMu/ADB 连接 + 6 个高层 recipe + 完整 Frida 运行时（含 `android_frida_ensure_server` 与异步轮询 `android_frida_install_status`）+ Native SO 静态分析（`static_headless_analyze` / `ida_headless_analyze` / `ghidra_headless_analyze` / `ghidra_summary_*`）与加密后处理；
+> - `android-full`（71 个工具）：在 `android` 基础上补齐底层原始 ADB 原子命令（包管理 `android_install_apk` / `android_list_packages` 等、`android_push_file` / `android_pull_file` / `android_capture_screenshot`）与二进制补丁工具（`patch_bytes` / `patch_pattern` / `copy_sample_to_patches` / `rizin_write_bytes` 等）；
+> - `ops`（30 个工具）：工作区写删、样本库运维、Python 逆向库安装与 GUI 工具箱。按需使用 `python scripts/misc/switch_mcp_profile.py --profile <android|android-full|ops|all>` 切换。
+
 ### 设备与连接
 
-| MCP 工具 | 作用 |
-|---|---|
-| `android_mumu_instance_info` | 读取 MuMu 当前实例状态和 adb 可达性（MuMu 未安装时返回空 `mumu_info`，不影响 adb 路径） |
-| `android_adb_connect` | 连接 MuMu/Android ADB 端点 |
-| `android_adb_devices` | 列出当前 adb devices |
-| `android_device_info` | 读取设备 model/sdk/abi/fingerprint/root 状态 |
+| MCP 工具 | Profile | 作用 |
+|---|---|---|
+| `android_mumu_instance_info` | `android` | 读取 MuMu 当前实例状态和 adb 可达性（MuMu 未安装时返回空 `mumu_info`，不影响 adb 路径） |
+| `android_adb_connect` | `android` | 连接 MuMu/Android ADB 端点 |
+| `android_adb_devices` | `android` | 列出当前 adb devices |
+| `android_device_info` | `android-full` | 读取设备 model/sdk/abi/fingerprint/root 状态 |
 
 设备可以是 MuMu 实例、真机、或 AOSP/Google APIs AVD。serial 解析顺序：显式传入 → `mumu-cli` 上报的 `adb_port` → `MUMU_SERIAL`（默认 `127.0.0.1:16384`）→ `127.0.0.1:5555`。用 AVD 时先 `adb connect 127.0.0.1:5555` 注册 transport，工具即可自动选中；MuMu 未安装时所有走 `mumu-cli` 的降级路径会自动跳过，不会中断 adb 流程。
 
@@ -80,7 +85,7 @@ adb root                        # adbd 提权，后续 shell 直通 root
 ```
 
 
-### 包管理
+### 包管理（`android-full`）
 
 | MCP 工具 | 作用 |
 |---|---|
@@ -95,14 +100,14 @@ adb root                        # adbd 提权，后续 shell 直通 root
 
 ### 信息收集
 
-| MCP 工具 | 作用 |
-|---|---|
-| `android_app_baseline` | **一键基线**：安装/启动 + Activity + APK 路径 + package info + logcat + Frida 进程列表 |
-| `android_pull_artifact_recipe` | 按包名回拉 APK + 截图 + package info + logcat，写出 manifest |
-| `android_pull_package_apk` | 从设备拉取 APK → `exports/android/packages/` |
-| `android_capture_screenshot` | 抓取当前屏幕截图 |
-| `android_logcat_dump` / `android_clear_logcat` | logcat 导出/清空 |
-| `android_push_file` / `android_pull_file` | 文件推送到设备 / 从设备拉取 |
+| MCP 工具 | Profile | 作用 |
+|---|---|---|
+| `android_app_baseline` | `android` | **一键基线**：安装/启动 + Activity + APK 路径 + package info + logcat + Frida 进程列表 |
+| `android_pull_artifact_recipe` | `android` | 按包名回拉 APK + 截图 + package info + logcat，写出 manifest |
+| `android_pull_package_apk` | `android` | 从设备拉取 APK → `exports/android/packages/` |
+| `android_logcat_dump` | `android` | logcat 导出（`android_clear_logcat` 属 `android-full`） |
+| `android_capture_screenshot` | `android-full` | 抓取当前屏幕截图 |
+| `android_push_file` / `android_pull_file` | `android-full` | 文件推送到设备 / 从设备拉取 |
 
 ### 文件系统取证
 
@@ -141,7 +146,16 @@ adb root                        # adbd 提权，后续 shell 直通 root
 | `extract_frida_buffers` | 从 Frida JSON data_hex 落盘二进制 buffer |
 | `carve_payloads_from_dump` | 从 dump/decrypted buffer 自动 carve PE/DEX → `samples/unpacked/` |
 
-### APK Patch
+### Native SO 静态分析（`android`）
+
+| MCP 工具 | 作用 |
+|---|---|
+| `static_backend_status` | 查看本机 IDA Pro / Ghidra 静态后端可用状态 |
+| `static_headless_analyze` | **推荐入口**：IDA-first + Ghidra fallback 无头分析 `.so`，导出同构 JSON 摘要 |
+| `ida_headless_analyze` / `ghidra_headless_analyze` | 直接调用指定静态分析后端 |
+| `ghidra_summary_*` | 查询 IDA / Ghidra 同构摘要（函数列表、单函数反编译、导入表、字符串、调用焦点） |
+
+### APK Patch（`android-full`）
 
 | MCP 工具 | 作用 |
 |---|---|

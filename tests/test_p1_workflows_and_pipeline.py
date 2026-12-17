@@ -1,0 +1,788 @@
+"""P1 regression tests for workflows, manifest/HTTP boundaries, proxy pipeline, and PS1 wrappers."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http.server
+import ipaddress
+import json
+import select
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from conftest import load_script_module
+from reverselab_core.manifest import resolve_workspace_subdir
+
+ROOT = Path(__file__).resolve().parents[1]
+NODE_BIN = shutil.which("node")
+PWSH_BIN = shutil.which("pwsh") or shutil.which("powershell")
+
+pipeline_mod = load_script_module("tools/proxy-pipeline/pipeline.py", "pipeline_p1_test")
+mitm_mod = load_script_module("tools/mitmproxy_capture/mitmproxy_capture.py", "mitm_p1_test")
+proxy_pool_mod = load_script_module("tools/proxy_pool/proxy_pool.py", "proxy_pool_p1_test")
+ctf_intake_mod = load_script_module("scripts/ctf-website/ctf_intake.py", "ctf_intake_p1_test")
+cve_lookup_mod = load_script_module("scripts/ctf-website/cve_lookup.py", "cve_lookup_p1_test")
+fp_pipeline_mod = load_script_module(
+    "scripts/ctf-website/fingerprint_cve_pipeline.py", "fp_pipeline_p1_test"
+)
+
+
+# ---------------------------------------------------------------------------
+# 1. reverselab_core.manifest.resolve_workspace_subdir
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_workspace_subdir_accepts_subpaths_and_rejects_escapes(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    sibling = tmp_path / "workspace_evil"
+    sibling.mkdir()
+
+    # Valid relative & absolute subdirectories
+    rel = resolve_workspace_subdir("cases/demo", workspace)
+    assert rel == (workspace / "cases" / "demo").resolve()
+
+    abs_sub = resolve_workspace_subdir(workspace / "exports" / "run1", workspace)
+    assert abs_sub == (workspace / "exports" / "run1").resolve()
+
+    # Root itself: rejected by default, allowed when allow_root=True
+    with pytest.raises(ValueError, match="subdirectory"):
+        resolve_workspace_subdir(".", workspace)
+    with pytest.raises(ValueError, match="subdirectory"):
+        resolve_workspace_subdir(workspace, workspace)
+    assert resolve_workspace_subdir(".", workspace, allow_root=True) == workspace.resolve()
+    assert resolve_workspace_subdir(workspace, workspace, allow_root=True) == workspace.resolve()
+
+    # Traversal, absolute escape, prefix collision, empty, NUL
+    for bad in [
+        "../outside",
+        "cases/../../outside",
+        str(tmp_path / "outside"),
+        str(sibling / "secret"),
+        "",
+        "   ",
+        "cases/a\x00b",
+    ]:
+        with pytest.raises(ValueError):
+            resolve_workspace_subdir(bad, workspace)
+
+
+# ---------------------------------------------------------------------------
+# 2. HTTP SafeRedirectHandler across mitmproxy_capture & proxy_pool & CTF scripts
+# ---------------------------------------------------------------------------
+
+
+def test_mitmproxy_capture_and_proxy_pool_block_non_http_redirects(tmp_path: Path, capsys) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET_SHOULD_NOT_LEAK", encoding="utf-8")
+    file_uri = secret.as_uri()
+    ftp_uri = "ftp://127.0.0.1/secret.txt"
+
+    class _RedirectHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(302)
+            if self.path == "/ftp":
+                self.send_header("Location", ftp_uri)
+            else:
+                self.send_header("Location", file_uri)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    ftp_redirect_url = f"http://127.0.0.1:{port}/ftp"
+    file_redirect_url = f"http://127.0.0.1:{port}/file"
+    try:
+        # SafeRedirectHandler blocks ftp:// redirects that stdlib urllib.request.urlopen allows
+        for fn in (ctf_intake_mod.fetch, cve_lookup_mod.fetch_json, fp_pipeline_mod.fetch_json):
+            with pytest.raises(urllib.error.URLError, match="unsupported scheme"):
+                fn(ftp_redirect_url, timeout=5.0)
+
+        # file:// redirect must never leak local file contents
+        intake_file_res = ctf_intake_mod.fetch(file_redirect_url, timeout=5.0)
+        assert "SECRET_SHOULD_NOT_LEAK" not in intake_file_res.get("body_text", "")
+        assert "not allowed" in intake_file_res.get("http_error", "").lower()
+        for fn in (cve_lookup_mod.fetch_json, fp_pipeline_mod.fetch_json):
+            with pytest.raises(urllib.error.URLError):
+                fn(file_redirect_url, timeout=5.0)
+
+        # mitmproxy_capture cmd_craft blocks ftp:// and file:// redirects
+        craft_args = argparse.Namespace(
+            data=json.dumps([{"url": ftp_redirect_url, "method": "GET"}, {"url": file_redirect_url, "method": "GET"}]),
+            file="",
+            timeout=5.0,
+            no_verify=True,
+            max_body=4096,
+        )
+        assert mitm_mod.cmd_craft(craft_args) == 0
+        craft_out = json.loads(capsys.readouterr().out)
+        assert craft_out["failed"] == 2
+        assert "unsupported scheme" in craft_out["results"][0]["error"]
+        assert "SECRET_SHOULD_NOT_LEAK" not in json.dumps(craft_out)
+
+        # mitmproxy_capture _replay_direct blocks ftp:// and file:// redirects
+        replay_args = argparse.Namespace(target="", timeout=5.0, max_body=4096)
+        flows = [
+            {"method": "GET", "url": ftp_redirect_url, "path": "/ftp"},
+            {"method": "GET", "url": file_redirect_url, "path": "/file"},
+        ]
+        assert mitm_mod._replay_direct(flows, replay_args) == 0
+        replay_out = json.loads(capsys.readouterr().out)
+        assert replay_out["failed"] == 2
+        assert "unsupported scheme" in replay_out["results"][0]["error"]
+        assert "SECRET_SHOULD_NOT_LEAK" not in json.dumps(replay_out)
+
+        # proxy_pool fetch_api_source blocks non-HTTP redirects without leaking file content
+        assert proxy_pool_mod.fetch_api_source({"id": "r1", "url": ftp_redirect_url, "format": "raw"}) == []
+        assert proxy_pool_mod.fetch_api_source({"id": "r2", "url": file_redirect_url, "format": "raw"}) == []
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# ---------------------------------------------------------------------------
+# 3. tools/proxy-pipeline/pipeline.py — URL parsing, SOCKS4/5, HTTP CONNECT, _relay
+# ---------------------------------------------------------------------------
+
+
+def test_pipeline_parse_proxy_url_supports_auth_and_ipv6() -> None:
+    proto, host, port, user, pwd = pipeline_mod._parse_proxy_url("socks5://alice:s%40cret@127.0.0.1:1080")
+    assert (proto, host, port, user, pwd) == ("socks5", "127.0.0.1", 1080, "alice", "s@cret")
+
+    proto, host, port, user, pwd = pipeline_mod._parse_proxy_url("socks5://[::1]:1080")
+    assert (proto, host, port, user, pwd) == ("socks5", "::1", 1080, None, None)
+
+    proto, host, port, user, pwd = pipeline_mod._parse_proxy_url("http://u:p@[::1]:8080")
+    assert (proto, host, port, user, pwd) == ("http", "::1", 8080, "u", "p")
+
+    proto, host, port, user, pwd = pipeline_mod._parse_proxy_url("127.0.0.1:8888")
+    assert (proto, host, port, user, pwd) == ("http", "127.0.0.1", 8888, None, None)
+
+    with pytest.raises(ValueError):
+        pipeline_mod._parse_proxy_url("socks5://")
+
+
+def test_pipeline_socks4_raises_explicit_value_error_without_connecting(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _forbid_connect(*args: object, **kwargs: object) -> None:
+        raise AssertionError("socks4 must fail before opening a socket or sending SOCKS5 greeting")
+
+    monkeypatch.setattr(socket, "create_connection", _forbid_connect)
+    with pytest.raises(ValueError, match="socks4 is not supported; use socks5 or http"):
+        pipeline_mod._connect_via_proxy("example.com", 443, "socks4://127.0.0.1:1080")
+
+
+def test_pipeline_http_connect_rejects_crlf_and_control_host_injection(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _forbid_connect(*args: object, **kwargs: object) -> None:
+        raise AssertionError("malformed target_host must be rejected before connecting")
+
+    monkeypatch.setattr(socket, "create_connection", _forbid_connect)
+    for bad_host in [
+        "example.com\r\nX-Injected: yes",
+        "example.com\nEvil: 1",
+        "example.com evil.com",
+        "example.com\x00.invalid",
+        "example.com:80",
+        "",
+    ]:
+        with pytest.raises(ValueError):
+            pipeline_mod._connect_via_proxy(bad_host, 443, "http://127.0.0.1:8080")
+
+
+def _run_one_shot_tcp_server(handler_fn) -> tuple[int, threading.Thread, list[Exception]]:
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    errors: list[Exception] = []
+
+    def _worker() -> None:
+        try:
+            srv.settimeout(5.0)
+            conn, _ = srv.accept()
+            conn.settimeout(5.0)
+            try:
+                handler_fn(conn)
+            finally:
+                conn.close()
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            srv.close()
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    return port, t, errors
+
+
+@pytest.mark.parametrize(
+    ("atyp", "bnd_addr", "payload"),
+    [
+        (0x01, ipaddress.IPv4Address("127.0.0.1").packed, b"TUNNEL_PAYLOAD_IPV4"),
+        (0x03, bytes([len(b"proxy.internal.test")]) + b"proxy.internal.test", b"TUNNEL_PAYLOAD_DOMAIN"),
+        (0x04, ipaddress.IPv6Address("2001:db8::1").packed, b"TUNNEL_PAYLOAD_IPV6"),
+    ],
+)
+def test_pipeline_socks5_consumes_exact_atyp_reply_with_fragmentation(
+    atyp: int, bnd_addr: bytes, payload: bytes
+) -> None:
+    """SOCKS5 reply must read exact BND.ADDR+BND.PORT for IPv4/Domain/IPv6 even when TCP-fragmented."""
+    reply = b"\x05\x00\x00" + bytes([atyp]) + bnd_addr + (1080).to_bytes(2, "big")
+
+    def _mock_socks5(conn: socket.socket) -> None:
+        greet = conn.recv(16)
+        assert greet == b"\x05\x01\x00"
+        conn.sendall(b"\x05\x00")
+        req = conn.recv(256)
+        assert req[:3] == b"\x05\x01\x00"
+        # Send reply byte-by-byte to exercise _recv_exact under fragmentation
+        for b in reply:
+            conn.sendall(bytes([b]))
+            time.sleep(0.001)
+        # Immediately write application tunnel data after the reply
+        conn.sendall(payload)
+        conn.shutdown(socket.SHUT_WR)
+
+    port, thread, errors = _run_one_shot_tcp_server(_mock_socks5)
+    sock = pipeline_mod._connect_via_proxy("target.example", 443, f"socks5://127.0.0.1:{port}", timeout=5.0)
+    try:
+        received = bytearray()
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            received.extend(chunk)
+        assert bytes(received) == payload
+    finally:
+        sock.close()
+        thread.join(timeout=5.0)
+    assert not errors
+
+
+def test_pipeline_socks5_username_password_auth() -> None:
+    def _mock_socks5_auth(conn: socket.socket) -> None:
+        greet = conn.recv(16)
+        assert greet == b"\x05\x02\x00\x02"
+        conn.sendall(b"\x05\x02")
+        auth = conn.recv(128)
+        assert auth == b"\x01\x04user\x04pass"
+        conn.sendall(b"\x01\x00")
+        req = conn.recv(256)
+        assert req[:4] == b"\x05\x01\x00\x04"  # IPv6 target "::1"
+        conn.sendall(b"\x05\x00\x00\x04" + ipaddress.IPv6Address("::1").packed + b"\x04\x38" + b"AUTH_OK")
+        conn.shutdown(socket.SHUT_WR)
+
+    port, thread, errors = _run_one_shot_tcp_server(_mock_socks5_auth)
+    sock = pipeline_mod._connect_via_proxy("[::1]", 443, f"socks5://user:pass@127.0.0.1:{port}", timeout=5.0)
+    try:
+        assert pipeline_mod._recv_exact(sock, 7) == b"AUTH_OK"
+    finally:
+        sock.close()
+        thread.join(timeout=5.0)
+    assert not errors
+
+
+def test_pipeline_http_connect_preserves_leftover_bytes_and_enforces_header_cap() -> None:
+    leftover_banner = b"SSH-2.0-OpenSSH_9.6\r\n"
+
+    def _mock_connect_with_banner(conn: socket.socket) -> None:
+        req = conn.recv(4096)
+        assert b"CONNECT example.com:22 HTTP/1.1\r\n" in req
+        assert b"Proxy-Authorization: Basic dTpw\r\n" in req
+        # Coalesce 200 header and first tunneled server bytes into one send
+        conn.sendall(b"HTTP/1.1 200 Connection Established\r\nProxy-Agent: test\r\n\r\n" + leftover_banner)
+        conn.sendall(b"EXTRA_DATA")
+        conn.shutdown(socket.SHUT_WR)
+
+    port, thread, errors = _run_one_shot_tcp_server(_mock_connect_with_banner)
+    sock = pipeline_mod._connect_via_proxy("example.com", 22, f"http://u:p@127.0.0.1:{port}", timeout=5.0)
+    try:
+        received = bytearray()
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            received.extend(chunk)
+        assert bytes(received) == leftover_banner + b"EXTRA_DATA"
+    finally:
+        sock.close()
+        thread.join(timeout=5.0)
+    assert not errors
+
+    # Verify _relay also flushes leftover bytes from _BufferedSocket immediately to client
+    def _mock_connect_banner_only(conn: socket.socket) -> None:
+        conn.recv(4096)
+        conn.sendall(b"HTTP/1.1 200 OK\r\n\r\n" + leftover_banner)
+        conn.shutdown(socket.SHUT_WR)
+
+    port2, thread2, errors2 = _run_one_shot_tcp_server(_mock_connect_banner_only)
+    upstream = pipeline_mod._connect_via_proxy("example.com", 22, f"http://127.0.0.1:{port2}", timeout=5.0)
+    c_app, c_relay = socket.socketpair()
+    c_app.settimeout(5.0)
+    relay_thread = threading.Thread(target=pipeline_mod._relay, args=(c_relay, upstream), daemon=True)
+    relay_thread.start()
+    try:
+        c_app.shutdown(socket.SHUT_WR)
+        got = bytearray()
+        while True:
+            chunk = c_app.recv(4096)
+            if not chunk:
+                break
+            got.extend(chunk)
+        assert bytes(got) == leftover_banner
+    finally:
+        c_app.close()
+        relay_thread.join(timeout=5.0)
+        thread2.join(timeout=5.0)
+    assert not errors2
+
+    # Oversized response headers (> 16 KiB without CRLFCRLF) must fail closed
+    def _mock_oversized_headers(conn: socket.socket) -> None:
+        conn.recv(4096)
+        try:
+            conn.sendall(b"HTTP/1.1 200 OK\r\n" + b"X-Pad: " + b"A" * (pipeline_mod.MAX_CONNECT_HEADER_BYTES + 2048))
+        except OSError:
+            pass
+
+    port3, thread3, _ = _run_one_shot_tcp_server(_mock_oversized_headers)
+    with pytest.raises(ConnectionError, match="exceeded"):
+        pipeline_mod._connect_via_proxy("example.com", 443, f"http://127.0.0.1:{port3}", timeout=5.0)
+    thread3.join(timeout=5.0)
+
+
+def test_pipeline_relay_high_volume_bidirectional_and_blocking_io_resilience() -> None:
+    """_relay must transfer large bidirectional payloads under backpressure without dropping on BlockingIOError."""
+    # Part A: Real high-volume full-duplex TCP socketpair relay (>512 KiB each way)
+    payload_a_to_b = (b"A2B-CHUNK-" * 64 + b"\n") * 1024  # ~656 KiB
+    payload_b_to_a = (b"B2A-CHUNK-" * 64 + b"\n") * 1024  # ~656 KiB
+
+    a_end, a_relay = socket.socketpair()
+    b_relay, b_end = socket.socketpair()
+    for s in (a_end, a_relay, b_relay, b_end):
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
+        except OSError:
+            pass
+
+    relay_thread = threading.Thread(target=pipeline_mod._relay, args=(a_relay, b_relay), daemon=True)
+    relay_thread.start()
+
+    recv_at_a = bytearray()
+    recv_at_b = bytearray()
+    errs: list[Exception] = []
+
+    def _sender(sock: socket.socket, data: bytes) -> None:
+        try:
+            sock.sendall(data)
+            sock.shutdown(socket.SHUT_WR)
+        except Exception as exc:
+            errs.append(exc)
+
+    def _receiver(sock: socket.socket, out: bytearray, delay_every: int = 0) -> None:
+        try:
+            sock.settimeout(15.0)
+            i = 0
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                out.extend(chunk)
+                i += 1
+                if delay_every and (i % delay_every == 0):
+                    time.sleep(0.001)  # Slow consumer to force real backpressure
+        except Exception as exc:
+            errs.append(exc)
+
+    threads = [
+        threading.Thread(target=_sender, args=(a_end, payload_a_to_b), daemon=True),
+        threading.Thread(target=_sender, args=(b_end, payload_b_to_a), daemon=True),
+        threading.Thread(target=_receiver, args=(b_end, recv_at_b, 8), daemon=True),
+        threading.Thread(target=_receiver, args=(a_end, recv_at_a, 16), daemon=True),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20.0)
+    relay_thread.join(timeout=10.0)
+    a_end.close()
+    b_end.close()
+
+    assert not errs
+    assert hashlib.sha256(recv_at_b).hexdigest() == hashlib.sha256(payload_a_to_b).hexdigest()
+    assert hashlib.sha256(recv_at_a).hexdigest() == hashlib.sha256(payload_b_to_a).hexdigest()
+
+    # Part B: Deterministic BlockingIOError & partial-write resilience unit test
+    class _FlakySendSocket:
+        def __init__(self, incoming: bytes, fail_sends: int) -> None:
+            self._in = bytearray(incoming)
+            self._out = bytearray()
+            self._fail_sends = fail_sends
+            self.closed = False
+            self.shut_wr = False
+
+        def setblocking(self, flag: bool) -> None:
+            pass
+
+        def recv(self, n: int) -> bytes:
+            if not self._in:
+                return b""
+            chunk = bytes(self._in[: min(n, 256)])
+            del self._in[: len(chunk)]
+            return chunk
+
+        def send(self, data: bytes | bytearray) -> int:
+            if self._fail_sends > 0:
+                self._fail_sends -= 1
+                raise BlockingIOError("simulated EWOULDBLOCK")
+            n = min(len(data), 111)  # partial write
+            self._out.extend(data[:n])
+            return n
+
+        def shutdown(self, how: int) -> None:
+            self.shut_wr = True
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_a = _FlakySendSocket(b"HELLO_FROM_A" * 50, fail_sends=3)
+    fake_b = _FlakySendSocket(b"WORLD_FROM_B" * 50, fail_sends=4)
+
+    orig_select = select.select
+
+    def _fake_select(rlist, wlist, xlist, timeout=None):
+        return list(rlist), list(wlist), []
+
+    select.select = _fake_select
+    try:
+        pipeline_mod._relay(fake_a, fake_b, idle_timeout=2.0)
+    finally:
+        select.select = orig_select
+
+    assert bytes(fake_b._out) == b"HELLO_FROM_A" * 50
+    assert bytes(fake_a._out) == b"WORLD_FROM_B" * 50
+    assert fake_a.shut_wr and fake_b.shut_wr
+    assert fake_a.closed and fake_b.closed
+
+
+# ---------------------------------------------------------------------------
+# 4. .claude/workflows/*.js — syntax, fleet mixed terminal states, round quoting,
+#    router fault isolation, and 7 attack workers execute:false compliance
+# ---------------------------------------------------------------------------
+
+MODIFIED_WORKFLOWS = [
+    "ctf-24h-fleet.js",
+    "ctf-24h-round.js",
+    "ctf-attack-router.js",
+    "ctf-attack-api_business.js",
+    "ctf-attack-auth.js",
+    "ctf-attack-client.js",
+    "ctf-attack-cve_cloud_dos.js",
+    "ctf-attack-file_ssrf.js",
+    "ctf-attack-injection.js",
+    "ctf-attack-recon.js",
+]
+
+
+@pytest.mark.skipif(NODE_BIN is None, reason="node executable not available")
+def test_modified_claude_workflows_syntax_and_runtime_contracts() -> None:
+    wf_dir = ROOT / ".claude" / "workflows"
+    for name in MODIFIED_WORKFLOWS:
+        assert (wf_dir / name).is_file(), f"missing workflow: {name}"
+
+    node_script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const wfDir = process.argv[1];
+const files = process.argv.slice(2);
+
+function compileWorkflow(file) {
+  const raw = fs.readFileSync(path.join(wfDir, file), 'utf8');
+  const body = raw.replace(/^export\s+(const|let|var|function|async\s+function)\b/gm, '$1');
+  const script = new vm.Script('(async function __wf__(args, context) {\n' + body + '\n})', { filename: file });
+  return { raw, script };
+}
+
+async function runWorkflow(file, args, mocks) {
+  const { script } = compileWorkflow(file);
+  const sandbox = {
+    console,
+    phase: mocks.phase || (() => {}),
+    agent: mocks.agent || (async () => '{}'),
+    parallel: mocks.parallel || (async fns => Promise.all(fns.map(fn => fn()))),
+    workflow: mocks.workflow || (async () => ({})),
+  };
+  const fn = script.runInNewContext(sandbox);
+  return await fn(args, {});
+}
+
+(async () => {
+  // 1) Syntax check all modified workflow scripts
+  for (const f of files) {
+    compileWorkflow(f);
+  }
+
+  // 2) ctf-24h-fleet.js: mixed terminal state (DONE + EXHAUSTED) MUST terminate as DONE,
+  //    unauthorized target from LLM drift MUST be rejected, and parallel failure MUST be isolated.
+  {
+    const launched = [];
+    const res = await runWorkflow(
+      'ctf-24h-fleet.js',
+      { targets: ['http://a.test', 'http://b.test', 'http://c.test'] },
+      {
+        agent: async (prompt, opts) => {
+          if (opts.label === 'fleet-plan') {
+            return JSON.stringify({
+              fleet: 'test',
+              targets: [
+                { target: 'http://a.test', caseName: 'c-a', enabled: true },
+                { target: 'http://b.test', caseName: 'c-b', enabled: true },
+                { target: 'http://c.test', caseName: 'c-c', enabled: true },
+                { target: 'http://unauthorized-drift.evil', caseName: 'c-evil', enabled: true },
+              ],
+            });
+          }
+          assert.ok(prompt.includes('STATUS: DONE'), 'Phase 3 prompt must enforce STATUS: DONE');
+          return 'STATUS: DONE\nFLEET: test\nTARGETS: 3\nREPORT: r.md\nNEXT: none';
+        },
+        workflow: async (name, wArgs) => {
+          launched.push(wArgs.target);
+          if (wArgs.target === 'http://a.test') return { final: 'STATUS: DONE\nCASE: c-a' };
+          if (wArgs.target === 'http://b.test') return { final: 'STATUS: EXHAUSTED\nCASE: c-b' };
+          throw new Error('simulated worker crash');
+        },
+      },
+    );
+    assert.deepStrictEqual(launched, ['http://a.test', 'http://b.test', 'http://c.test']);
+    assert.strictEqual(res.fleetSummary.status, 'DONE');
+    assert.strictEqual(res.fleetSummary.counts.DONE, 1);
+    assert.strictEqual(res.fleetSummary.counts.EXHAUSTED, 1);
+    assert.strictEqual(res.fleetSummary.counts.ERROR, 1);
+    assert.strictEqual(res.batchResults[0].results[2].ok, false);
+    assert.ok(res.batchResults[0].results[2].error.includes('simulated worker crash'));
+  }
+
+  // 2b) ctf-24h-fleet.js: all EXHAUSTED/ERROR -> EXHAUSTED
+  {
+    const res = await runWorkflow(
+      'ctf-24h-fleet.js',
+      { targets: ['http://a.test', 'http://b.test'] },
+      {
+        agent: async (prompt, opts) => (opts.label === 'fleet-plan' ? '{}' : 'STATUS: EXHAUSTED'),
+        workflow: async (name, wArgs) => {
+          if (wArgs.target === 'http://a.test') return { final: 'STATUS: EXHAUSTED' };
+          throw new Error('boom');
+        },
+      },
+    );
+    assert.strictEqual(res.fleetSummary.status, 'EXHAUSTED');
+  }
+
+  // 2c) ctf-24h-fleet.js: DONE + CONTINUE -> CONTINUE
+  {
+    const res = await runWorkflow(
+      'ctf-24h-fleet.js',
+      { targets: ['http://a.test', 'http://b.test'] },
+      {
+        agent: async (prompt, opts) => (opts.label === 'fleet-plan' ? '{}' : 'STATUS: CONTINUE'),
+        workflow: async (name, wArgs) => {
+          if (wArgs.target === 'http://a.test') return { final: 'STATUS: DONE' };
+          return { final: 'STATUS: CONTINUE' };
+        },
+      },
+    );
+    assert.strictEqual(res.fleetSummary.status, 'CONTINUE');
+  }
+
+  // 3) ctf-24h-round.js: no `|| python3` double-run, and shell metacharacters in target are single-quoted
+  {
+    const prompts = [];
+    const hostileTarget = "http://x.test/?a=$(id)&b='quoted'";
+    await runWorkflow(
+      'ctf-24h-round.js',
+      { target: hostileTarget, caseName: 'demo', execute: false },
+      {
+        agent: async (prompt, opts) => {
+          prompts.push({ label: opts.label, prompt });
+          if (opts.label === 'checkpoint') {
+            return JSON.stringify({ manifest: 'cases/demo/ai_manifest.json', loop_status: 'CONTINUE' });
+          }
+          return '{}';
+        },
+        workflow: async () => ({ routes: [], workerResults: [] }),
+      },
+    );
+    const roundRaw = fs.readFileSync(path.join(wfDir, 'ctf-24h-round.js'), 'utf8');
+    assert.ok(!roundRaw.includes('|| python3'), 'ctf-24h-round.js must not double-run via || python3');
+    assert.ok(roundRaw.includes('PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)'));
+    const ckptPrompt = prompts.find(p => p.label === 'checkpoint').prompt;
+    assert.ok(
+      ckptPrompt.includes("--url 'http://x.test/?a=$(id)&b='\\''quoted'\\'''"),
+      'target must be safely single-quoted, got: ' + ckptPrompt,
+    );
+  }
+
+  // 4) ctf-attack-router.js: parallel worker failure isolated via try/catch
+  {
+    const res = await runWorkflow(
+      'ctf-attack-router.js',
+      { target: 'http://a.test', caseName: 'demo', manifest: 'cases/demo/ai_manifest.json', execute: false },
+      {
+        agent: async (prompt, opts) => {
+          if (opts.label === 'attack-router') {
+            return JSON.stringify({
+              routes: [
+                { worker: 'recon', trigger: 'init', priority: 1 },
+                { worker: 'auth', trigger: 'cookie', priority: 2 },
+              ],
+            });
+          }
+          return '{"status":"CONTINUE"}';
+        },
+        workflow: async (name) => {
+          if (name === 'ctf-attack-auth') throw new Error('auth worker blew up');
+          return { ok: true, worker: name };
+        },
+      },
+    );
+    assert.strictEqual(res.workerResults.length, 2);
+    assert.strictEqual(res.workerResults[0].ok, true);
+    assert.strictEqual(res.workerResults[1].ok, false);
+    assert.ok(res.workerResults[1].error.includes('auth worker blew up'));
+  }
+
+  // 5) All 7 ctf-attack-*.js workers honor execute: false without active probing
+  const attackWorkers = files.filter(f => f.startsWith('ctf-attack-') && f !== 'ctf-attack-router.js');
+  assert.strictEqual(attackWorkers.length, 7);
+  for (const wf of attackWorkers) {
+    const raw = fs.readFileSync(path.join(wfDir, wf), 'utf8');
+    assert.ok(!raw.includes('|| python3'), `${wf} must not use || python3 double-run`);
+    assert.ok(raw.includes('不要直接修改 ${manifest}'), `${wf} must keep manifest race guard`);
+
+    const dryPrompts = [];
+    const dryRes = await runWorkflow(
+      wf,
+      { target: 'http://a.test', caseName: 'demo', manifest: 'cases/demo/ai_manifest.json', execute: false },
+      {
+        agent: async (prompt, opts) => {
+          dryPrompts.push({ label: opts.label, prompt });
+          return '{}';
+        },
+      },
+    );
+    assert.strictEqual(dryRes.execute, false, `${wf} must return execute:false`);
+    const runPrompt = dryPrompts[1].prompt;
+    assert.ok(runPrompt.includes('execute=false') && runPrompt.includes('严禁向'), `${wf} execute=false prompt missing dry-run guard`);
+
+    const liveRes = await runWorkflow(
+      wf,
+      { target: 'http://a.test', caseName: 'demo', manifest: 'cases/demo/ai_manifest.json', execute: true },
+      { agent: async () => '{}' },
+    );
+    assert.strictEqual(liveRes.execute, true, `${wf} must return execute:true`);
+  }
+
+  console.log('ALL_WORKFLOW_CHECKS_PASSED');
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", node_script, str(wf_dir), *MODIFIED_WORKFLOWS],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert "ALL_WORKFLOW_CHECKS_PASSED" in proc.stdout
+
+
+# ---------------------------------------------------------------------------
+# 5. scripts/ctf-website/install_missing_tools.ps1 — AST & .py shebang wrapper
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(PWSH_BIN is None, reason="pwsh / powershell not available")
+def test_install_missing_tools_ps1_ast_and_py_shebang_wrapper(tmp_path: Path) -> None:
+    ps1_path = ROOT / "scripts" / "ctf-website" / "install_missing_tools.ps1"
+    tools_dir = tmp_path / "tools" / "ctf-website"
+    bin_dir = tools_dir / "bin"
+    (tools_dir / "sqlmap").mkdir(parents=True)
+    bin_dir.mkdir(parents=True)
+
+    # .py with Unix shebang MUST use python, NOT bash!
+    py_with_shebang = tools_dir / "sqlmap" / "sqlmap.py"
+    py_with_shebang.write_bytes(b"#!/usr/bin/env python3\nprint('ok')\n")
+
+    jar_file = tools_dir / "tool.jar"
+    jar_file.write_bytes(b"PK\x03\x04")
+
+    sh_file = tools_dir / "helper.sh"
+    sh_file.write_bytes(b"#!/bin/sh\necho hi\n")
+
+    noext_shebang = tools_dir / "searchsploit"
+    noext_shebang.write_bytes(b"#!/usr/bin/env bash\necho hi\n")
+
+    runner = tmp_path / "check_ps1.ps1"
+    runner.write_text(
+        "\n".join(
+            [
+                "$ErrorActionPreference = 'Stop'",
+                "$tokens = $null",
+                "$errors = $null",
+                f"[System.Management.Automation.Language.Parser]::ParseFile('{ps1_path}', [ref]$tokens, [ref]$errors) | Out-Null",
+                "if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }",
+                f"$src = Get-Content -LiteralPath '{ps1_path}' -Raw",
+                "$m = [regex]::Match($src, '(?s)function New-PythonWrapper \\{.*?\\r?\\n\\}')",
+                "if (-not $m.Success) { throw 'New-PythonWrapper not found' }",
+                "Invoke-Expression $m.Value",
+                f"New-PythonWrapper -CmdName 'sqlmap' -ScriptPath '{py_with_shebang}' -BinDir '{bin_dir}' -Overwrite",
+                f"New-PythonWrapper -CmdName 'tool' -ScriptPath '{jar_file}' -BinDir '{bin_dir}' -Overwrite",
+                f"New-PythonWrapper -CmdName 'helper' -ScriptPath '{sh_file}' -BinDir '{bin_dir}' -Overwrite",
+                f"New-PythonWrapper -CmdName 'searchsploit' -ScriptPath '{noext_shebang}' -BinDir '{bin_dir}' -Overwrite",
+                "Write-Output 'PS1_OK'",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [PWSH_BIN, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(runner)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert "PS1_OK" in proc.stdout
+
+    sqlmap_bat = (bin_dir / "sqlmap.bat").read_text(encoding="ascii")
+    tool_bat = (bin_dir / "tool.bat").read_text(encoding="ascii")
+    helper_bat = (bin_dir / "helper.bat").read_text(encoding="ascii")
+    searchsploit_bat = (bin_dir / "searchsploit.bat").read_text(encoding="ascii")
+
+    assert 'python "%~dp0' in sqlmap_bat, sqlmap_bat
+    assert "bash " not in sqlmap_bat, sqlmap_bat
+    assert 'java -jar "%~dp0' in tool_bat, tool_bat
+    assert 'bash "%~dp0' in helper_bat, helper_bat
+    assert 'bash "%~dp0' in searchsploit_bat, searchsploit_bat

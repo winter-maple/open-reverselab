@@ -63,13 +63,12 @@ def _tcp_open(serial: str, timeout_seconds: float = 0.5) -> bool:
 
 def _serial(serial: str = "", candidates: list[str] | None = None) -> str:
     explicit = serial.strip()
-    # 非 TCP 端点（emulator-5554、真机 serial）在 _tcp_open 下恒为 False，
-    # 旧逻辑会在任何 TCP 候选端口可达时把它静默替换掉——AVD 场景被换成
-    # 127.0.0.1:5555，frida 的 matched_device 就永远是 null，报 frida_server_running=false
-    # 而实际服务端在跑。显式传入即优先，与 boards/android/AI-USAGE.md 的说明一致。
-    if explicit and ":" not in explicit:
+    # 只要调用方显式指定了 serial（无论是 emulator-5554、USB 真机，还是 127.0.0.1:16384 等
+    # host:port TCP 端点），必须原样返回；绝不能在该目标暂时离线时静默切换到本机其他
+    # 开放端口的模拟器，否则会把命令/卸载/推送误打到错误设备上。
+    if explicit:
         return explicit
-    cands = candidates if candidates is not None else _candidate_serials(serial)
+    cands = candidates if candidates is not None else _candidate_serials("")
     for candidate in cands:
         if _tcp_open(candidate):
             return candidate

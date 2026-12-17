@@ -1,6 +1,6 @@
 # ReverseLabToolsMCP
 
-逆向实验室通用工具 MCP 服务器。为 AI Agent 提供文件分析、哈希计算、PE/DEX 解析、字符串提取、Procmon 过滤、Ghidra 集成等能力。
+逆向实验室通用工具 MCP 服务器。为 AI Agent 提供文件分析、哈希计算、PE/DEX 解析、字符串提取、Procmon 过滤、IDA-first / Ghidra 静态分析与 `.NET`/`PCAP`/`WASM` 格式适配器等能力。
 
 ## 安装
 
@@ -57,7 +57,7 @@ uv sync
 | | `make_yara_stub` / `make_sigma_stub` | YARA / Sigma 草案生成 |
 | **Procmon** | `make_procmon_filters` | 生成过滤计划 |
 | | `procmon_start_capture` / `procmon_stop_capture` / `procmon_export_csv` | 捕获生命周期与导出 |
-| **工作流** | `sample_full_workup` | 一键全流程（triage→Ghidra→IOC→YARA/Sigma） |
+| **工作流** | `sample_full_workup` | 一键全流程（triage→IDA/Ghidra 静态分析→IOC→YARA/Sigma） |
 | | `sample_autopilot_round` | 从 battleplan manifest 规划/执行下一轮 |
 | | `triage_to_notes` | 生成分析笔记骨架 |
 | | `make_x64dbg_breakpoint_script` / `make_pe_crypto_unpack_plan` | 断点脚本 / 脱壳计划 |
@@ -65,7 +65,7 @@ uv sync
 | **Android** | `android_app_baseline` | 安装/启动 + 基线收集 |
 | | `android_adb_connect` / `android_adb_devices` / `android_mumu_instance_info` | ADB / MuMu 端点 |
 | | `android_device_info` / `android_list_packages` / `android_current_activity` | 设备信息、包名枚举、前台 Activity |
-| | `android_frida_ensure_server` / `android_frida_status` / `android_frida_processes` | frida-server 部署、状态与进程枚举 |
+| | `android_frida_ensure_server` / `android_frida_install_status` / `android_frida_status` / `android_frida_processes` | frida-server 部署、异步轮询、状态与进程枚举 |
 | | `android_frida_run_script` / `android_frida_template_library` / `android_frida_render_template` | Frida 脚本运行与模板库 |
 | | `android_crypto_unpack_recipe` | 解密/去壳 runtime recipe |
 | | `android_http_observation_recipe` / `android_runtime_file_watch_recipe` | HTTP 观察 / 文件快照 |
@@ -141,7 +141,7 @@ agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事
 }}
 ```
 
-124 个工具里 27 个有接线。`tests/test_mcp_artifact_edges.py` 三重校验每条边：
+124 个工具里 31 个有接线。`tests/test_mcp_artifact_edges.py` 三重校验每条边：
 两端工具存在、producer 真返回那个键、consumer 真有那个参数 —— 写接线图最容易
 犯的错就是字段名记混，这条测试抓过两次。
 
@@ -169,7 +169,7 @@ agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事
 |---|---|
 | `REVERSELAB_ROOT` | 覆盖仓库根目录（如在 git linked worktree 中指向主检出根目录） |
 | `REVERSELAB_DATA_ROOT` | 覆盖外部数据目录根（NTFS Junction/软链挂载的 `samples`/`exports`/`projects` 等） |
-| `REVERSELAB_MCP_PROFILE` | 覆盖加载的工具集 profile（`core` 10 / `ctf` 22 / `ops` 30 / `general` 47 / `android` 49 / `pe` 60 / `android-full` 71 / `all` 124） |
+| `REVERSELAB_MCP_PROFILE` | 覆盖加载的工具集 profile（`core` 10 / `ctf` 22 / `ops` 30 / `general` 47 / `android` 50 / `pe` 60 / `android-full` 71 / `all` 124） |
 | `REVERSELAB_STATIC_BACKEND` | 静态分析默认路由：`auto`（IDA 优先、回落 Ghidra）/ `ida` / `ghidra` |
 | `REVERSELAB_IDA_EXE` / `IDA_HOME` | 显式指定 IDA Pro (`idat`/`ida`) 路径或安装目录 |
 | `ILSPYCMD_COMMAND` / `TSHARK_COMMAND` / `CAPINFOS_COMMAND` / `WASM_OBJDUMP` / `WASM2WAT` | 可选 .NET / PCAP / WASM 外部引擎绝对路径覆盖 |

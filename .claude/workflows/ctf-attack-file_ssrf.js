@@ -16,6 +16,7 @@ if (!caseName || !manifest) throw new Error('ctf-attack-file_ssrf requires args.
 const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
+const execute = args?.execute !== false
 const ssrfProbeTargets = typeof args === 'object' && args?.ssrfProbeTargets ? args.ssrfProbeTargets : [
   'http://127.0.0.1/',
   'http://localhost/',
@@ -26,7 +27,8 @@ phase('KB 路由')
 const kb = await agent(
   `为 file/SSRF 攻击读取 KB。必须运行：
 \`\`\`bash
-python scripts/ctf-website/kb_router.py "lfi path traversal file upload xxe ssrf open redirect" || python3 scripts/ctf-website/kb_router.py "lfi path traversal file upload xxe ssrf open redirect"
+PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
+"$PY" scripts/ctf-website/kb_router.py "lfi path traversal file upload xxe ssrf open redirect"
 \`\`\`
 读取 04-ssrf、06-file-attacks、08-infra 相关文件。`,
   { label: 'file-ssrf-kb', phase: 'KB 路由' },
@@ -34,9 +36,11 @@ python scripts/ctf-website/kb_router.py "lfi path traversal file upload xxe ssrf
 
 phase('文件与 SSRF 验证')
 const result = await agent(
-  `对 ${target} 做一轮 file/SSRF worker。
+  execute
+    ? `对 ${target} 做一轮 file/SSRF worker。
 
 Manifest: ${manifest}
+Execute: ${execute}
 Inner iterations: ${innerIterations || 'until convergence/status change'}
 KB:
 ${kb}
@@ -53,7 +57,23 @@ ${JSON.stringify(focus, null, 2)}
 5. SSRF 目标使用 args.ssrfProbeTargets；当前配置：${ssrfProbeTargets.join(', ')}，优先 timing/response 差异。
 6. Open Redirect：OAuth/CAS service/redirect_uri 链接到凭据/SSRF。
 
-输出 JSON: evidence_added, dead_ends_added, next_round_focus, payloads_tested, saved_requests。`,
+输出 JSON: evidence_added, dead_ends_added, next_round_focus, payloads_tested, saved_requests。`
+    : `对 ${target} 生成文件与 SSRF 攻击计划与观察提示（execute=false，只规划不执行）。
+
+Manifest: ${manifest}
+Execute: false (DRY-RUN / PLAN-ONLY)
+Configured SSRF probe targets (plan only): ${ssrfProbeTargets.join(', ')}
+KB:
+${kb}
+
+Focus（历史焦点/路由假设/dead ends）:
+${JSON.stringify(focus, null, 2)}
+
+硬性约束：
+- 当前 execute=false，严禁向 ${target} 发送任何主动 LFI/上传/XXE/SSRF/Open Redirect 探测请求。
+- 仅基于本地 manifest、已有参数/表单证据与 KB，生成文件读取/上传/XXE/SSRF/重定向测试计划与观察提示，写入 next_round_focus。
+
+输出 JSON: {"mode":"plan_only","planned_probes":[],"evidence_added":[],"dead_ends_added":[],"next_round_focus":[],"payloads_tested":[],"saved_requests":[]}。`,
   { label: 'file-ssrf-run', phase: '文件与 SSRF 验证' },
 )
 
@@ -69,4 +89,4 @@ ${result}
   { label: 'file-ssrf-writeback', phase: '证据写回' },
 )
 
-return { target, caseName, manifest, kb, result, summary }
+return { target, caseName, manifest, execute, kb, result, summary }

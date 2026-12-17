@@ -24,8 +24,9 @@ def test_directory_usage_groups_files_by_top_level(tmp_path):
 
 def test_find_legacy_aliases_distinguishes_migrations_from_junctions(tmp_path, monkeypatch):
     (tmp_path / "exports" / "apk-reverse").mkdir(parents=True)
-    (tmp_path / "projects" / "pe-reverse").mkdir(parents=True)
-    monkeypatch.setattr(Path, "is_junction", lambda path: path.name == "pe-reverse", raising=False)
+    pe_alias = tmp_path / "projects" / "pe-reverse"
+    pe_alias.mkdir(parents=True)
+    monkeypatch.setattr(workspace_audit, "is_link_or_junction", lambda path: Path(path) == pe_alias)
 
     aliases = workspace_audit.find_legacy_aliases(tmp_path)
 
@@ -42,6 +43,38 @@ def test_find_legacy_aliases_distinguishes_migrations_from_junctions(tmp_path, m
             "path": "exports/apk-reverse",
             "canonical_path": "exports/android",
             "kind": "directory",
+        }
+    ]
+
+
+def test_directory_usage_and_legacy_aliases_handle_real_junction(tmp_path):
+    import sys
+
+    if sys.platform != "win32":
+        return
+
+    import _winapi
+
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "huge.bin").write_bytes(b"Z" * 4096)
+
+    ws = tmp_path / "ws"
+    (ws / "exports" / "android").mkdir(parents=True)
+    (ws / "exports" / "local.bin").write_bytes(b"a" * 10)
+    _winapi.CreateJunction(str(external), str(ws / "exports" / "ext_mount"))
+    _winapi.CreateJunction(str(ws / "exports" / "android"), str(ws / "exports" / "apk-reverse"))
+
+    rows = {row["path"]: row for row in workspace_audit.directory_usage(ws)}
+    assert rows["exports"]["bytes"] == 10
+    assert rows["exports"]["files"] == 1
+
+    aliases = workspace_audit.find_legacy_aliases(ws)
+    assert aliases == [
+        {
+            "path": "exports/apk-reverse",
+            "canonical_path": "exports/android",
+            "kind": "junction",
         }
     ]
 
