@@ -1,4 +1,4 @@
-"""声明式 MCP profile 表必须与注册工具严格一致。"""
+"""声明式 MCP profile 表必须与注册工具严格一致，并守住瘦身边界。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import pytest
 
 from reverselab_mcp.effects import registered_tool_defs
 from reverselab_mcp.profiles import (
+    PROFILE_DESCRIPTIONS,
     TOOL_PROFILES,
     VALID_PROFILES,
     is_tool_in_profile,
@@ -48,20 +49,79 @@ def test_unknown_tool_raises_instead_of_leaking_into_core():
         is_tool_in_profile("undeclared_tool_xyz", "all")
 
 
-def test_profile_aliases_and_counts():
+def test_profile_slimming_boundaries_and_ops_isolation():
+    """核心底座保持精简，运维/写删工具收口进 ops，Android 主力与底层 ADB 分层。"""
+    all_tools = set(TOOL_PROFILES)
+    core_tools = {t for t in all_tools if is_tool_in_profile(t, "core")}
+    ops_tools = {t for t in all_tools if is_tool_in_profile(t, "ops")}
+    ctf_tools = {t for t in all_tools if is_tool_in_profile(t, "ctf")}
+    general_tools = {t for t in all_tools if is_tool_in_profile(t, "general")}
+    android_tools = {t for t in all_tools if is_tool_in_profile(t, "android")}
+    android_full_tools = {t for t in all_tools if is_tool_in_profile(t, "android-full")}
+    pe_tools = {t for t in all_tools if is_tool_in_profile(t, "pe")}
+
+    # core 保留 60k spill 续读入口与通用路由/取证底座，但绝不再混入运维写删
+    assert len(core_tools) <= 12
+    assert {"kb_router", "hash_file", "import_sample", "list_samples", "workspace_read_text", "mcp_tool_graph"} <= core_tools
+
+    ops_only_sample = {
+        "workspace_write_text",
+        "workspace_delete_artifact",
+        "delete_sample",
+        "rename_sample",
+        "python_re_tool_install",
+        "toolbox_launch",
+        "mcp_update_audit",
+    }
+    assert ops_only_sample <= ops_tools
+    for domain_name, domain_set in (
+        ("core", core_tools),
+        ("ctf", ctf_tools),
+        ("general", general_tools),
+        ("android", android_tools),
+        ("pe", pe_tools),
+    ):
+        leaked = ops_only_sample & domain_set
+        assert not leaked, f"运维工具泄漏进 {domain_name} profile: {sorted(leaked)}"
+
+    # android 主力聚焦高层 recipe/Frida/JNI 静态；底层原始 ADB 包装收口进 android-full
+    assert {"android_app_baseline", "android_crypto_unpack_recipe", "android_frida_run_script", "static_headless_analyze"} <= android_tools
+    assert android_tools < android_full_tools
+    raw_adb_sample = {"android_install_apk", "android_push_file", "android_capture_screenshot"}
+    assert raw_adb_sample <= android_full_tools
+    assert not (raw_adb_sample & android_tools)
+
+
+def test_profile_aliases_descriptions_and_counts():
     summary = profile_summary()
     profiles = summary["profiles"]
+
+    for name in (*VALID_PROFILES, "all"):
+        assert name in profiles
+        assert PROFILE_DESCRIPTIONS.get(name), f"{name} missing description"
+        assert profiles[name]["description"] == PROFILE_DESCRIPTIONS[name]
+
     assert profiles["core"]["tool_count"] < profiles["ctf"]["tool_count"]
-    assert profiles["ctf"]["tool_count"] < profiles["general"]["tool_count"]
-    assert profiles["general"]["tool_count"] < profiles["pe"]["tool_count"]
-    assert profiles["pe"]["tool_count"] < profiles["android"]["tool_count"]
-    assert profiles["android"]["tool_count"] < profiles["all"]["tool_count"]
+    assert profiles["ctf"]["tool_count"] < profiles["ops"]["tool_count"]
+    assert profiles["ops"]["tool_count"] < profiles["general"]["tool_count"]
+    assert profiles["general"]["tool_count"] < profiles["android"]["tool_count"]
+    assert profiles["android"]["tool_count"] < profiles["pe"]["tool_count"]
+    assert profiles["pe"]["tool_count"] < profiles["android-full"]["tool_count"]
+    assert profiles["android-full"]["tool_count"] < profiles["all"]["tool_count"]
+
+    # 每个日常领域 profile 相比 all 至少裁剪一半以上工具面
+    for slim in ("core", "ctf", "ops", "general", "android", "pe"):
+        assert profiles[slim]["reduction_pct"] >= 50.0, f"{slim} reduction_pct too low: {profiles[slim]}"
 
     all_tools = set(TOOL_PROFILES)
     alias_pairs = [
         ("minimal", "core"),
+        ("admin", "ops"),
+        ("housekeeping", "ops"),
+        ("maintenance", "ops"),
         ("apk", "android"),
         ("apk-reverse", "android"),
+        ("apk-full", "android-full"),
         ("windows", "pe"),
         ("pe-reverse", "pe"),
         ("web", "ctf"),
@@ -81,13 +141,15 @@ def test_build_mcp_filters_dynamically_by_profile():
     from reverselab_mcp.registry import build_mcp
 
     core_srv = build_mcp(profile="core")
+    ops_srv = build_mcp(profile="ops")
     all_srv = build_mcp(profile="all")
 
     core_tools = set(core_srv._tool_manager._tools)
+    ops_tools = set(ops_srv._tool_manager._tools)
     all_tools = set(all_srv._tool_manager._tools)
 
-    expected_core = {t for t in TOOL_PROFILES if is_tool_in_profile(t, "core")}
-    assert core_tools == expected_core
+    assert core_tools == {t for t in TOOL_PROFILES if is_tool_in_profile(t, "core")}
+    assert ops_tools == {t for t in TOOL_PROFILES if is_tool_in_profile(t, "ops")}
     assert all_tools == set(TOOL_PROFILES)
 
 
@@ -97,8 +159,10 @@ def test_mcp_tool_graph_filters_by_profile():
     full = mcp_tool_graph()
     core = mcp_tool_graph(profile="core")
     pe = mcp_tool_graph(profile="pe")
+    android = mcp_tool_graph(profile="android")
 
     assert full["counts"]["edges"] >= pe["counts"]["edges"] >= core["counts"]["edges"]
-    for edge in core["edges"]:
-        assert is_tool_in_profile(edge["from"], "core")
-        assert is_tool_in_profile(edge["to"], "core")
+    for prof_name, graph in (("core", core), ("pe", pe), ("android", android)):
+        for edge in graph["edges"]:
+            assert is_tool_in_profile(edge["from"], prof_name)
+            assert is_tool_in_profile(edge["to"], prof_name)

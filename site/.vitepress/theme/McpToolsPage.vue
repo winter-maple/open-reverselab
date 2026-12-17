@@ -41,7 +41,7 @@ const activeProfile = ref<string>('all')
 const activeSafety = ref<'all' | 'readonly' | 'mutating' | 'destructive'>('all')
 const searchQuery = ref<string>('')
 
-const profileOrder = ['all', 'core', 'ctf', 'android', 'pe', 'general']
+const profileOrder = ['all', 'core', 'ctf', 'ops', 'general', 'android', 'pe', 'android-full']
 
 const boardNames: Record<string, Record<string, string>> = {
   'ctf-website': { zh: 'CTF / Web', en: 'CTF / Web' },
@@ -169,13 +169,13 @@ const resetFilters = () => {
       <h1>{{ t.title }}</h1>
       <p v-if="isEn">
         The <code>reverse_lab_tools</code> MCP server exposes <strong>{{ totalServerTools }}</strong>
-        callable tools across 6 profiles (verified by <code>mcp_smoke_check.py</code> &amp;
+        callable tools across {{ profileOrder.length }} profiles (verified by <code>mcp_smoke_check.py</code> &amp;
         <code>lab_metadata_check.py</code>), paired with <strong>{{ totalRegistry }}</strong>
         managed external tools ({{ aiCallable }} AI-callable) in <code>tools/ai-tool-registry.json</code>.
       </p>
       <p v-else>
         <code>reverse_lab_tools</code> MCP 服务器共注册 <strong>{{ totalServerTools }}</strong> 个
-        可调用工具，支持按 6 套 profile 裁剪（由 <code>mcp_smoke_check.py</code> 与
+        可调用工具，支持按 {{ profileOrder.length }} 套 profile 裁剪（由 <code>mcp_smoke_check.py</code> 与
         <code>lab_metadata_check.py</code> 验证）；配套 <strong>{{ totalRegistry }}</strong> 个受管外部工具
         （其中 {{ aiCallable }} 个支持 AI 路由调用，配置见 <code>tools/ai-tool-registry.json</code>）。
       </p>

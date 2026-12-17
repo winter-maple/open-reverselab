@@ -169,7 +169,7 @@ agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事
 |---|---|
 | `REVERSELAB_ROOT` | 覆盖仓库根目录（如在 git linked worktree 中指向主检出根目录） |
 | `REVERSELAB_DATA_ROOT` | 覆盖外部数据目录根（NTFS Junction/软链挂载的 `samples`/`exports`/`projects` 等） |
-| `REVERSELAB_MCP_PROFILE` | 覆盖加载的工具集 profile（`core` / `ctf` / `pe` / `android` / `general` / `all`） |
+| `REVERSELAB_MCP_PROFILE` | 覆盖加载的工具集 profile（`core` 10 / `ctf` 22 / `ops` 30 / `general` 47 / `android` 49 / `pe` 60 / `android-full` 71 / `all` 124） |
 | `REVERSELAB_STATIC_BACKEND` | 静态分析默认路由：`auto`（IDA 优先、回落 Ghidra）/ `ida` / `ghidra` |
 | `REVERSELAB_IDA_EXE` / `IDA_HOME` | 显式指定 IDA Pro (`idat`/`ida`) 路径或安装目录 |
 | `ILSPYCMD_COMMAND` / `TSHARK_COMMAND` / `CAPINFOS_COMMAND` / `WASM_OBJDUMP` / `WASM2WAT` | 可选 .NET / PCAP / WASM 外部引擎绝对路径覆盖 |

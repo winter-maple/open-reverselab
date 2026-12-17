@@ -36,11 +36,11 @@ from .config import REVERSE_ROOT, SERVER_NAME
 from .effects import annotations_for
 from .errors import enrich_error_dict, error_response
 from .input_guard import make_structured_error_tool_manager
-from .profiles import VALID_PROFILES, is_tool_in_profile
+from .profiles import PROFILE_DESCRIPTIONS, VALID_PROFILES, is_tool_in_profile
 from .utils import clip_response
 
 LOCAL_PROFILE_FILE = REVERSE_ROOT / ".reverselab-local" / "mcp-profile"
-_PROFILE_DISPLAY_ORDER = ("core", "ctf", "general", "pe", "android", "all")
+_PROFILE_DISPLAY_ORDER = ("core", "ctf", "ops", "general", "android", "pe", "android-full", "all")
 
 
 def _active_profile(explicit: str | None = None) -> str:
@@ -173,6 +173,7 @@ def profile_summary(profile: str | None = None) -> dict[str, Any]:
         summary["profiles"][p] = {
             "tool_count": len(matched),
             "reduction_pct": round((1 - len(matched) / max(1, total)) * 100, 1),
+            "description": PROFILE_DESCRIPTIONS.get(p, ""),
             "tools": matched,
         }
     return summary

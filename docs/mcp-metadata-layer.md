@@ -17,7 +17,7 @@
 | 模块 | 职责 |
 |---|---|
 | `reverselab_mcp/registry.py` | 注册落账唯一入口：FastMCP 实例化、profile 过滤、`_safe_call` 包装 |
-| `reverselab_mcp/profiles.py` | 声明式 `TOOL_PROFILES` 归属表与 profile 别名归一化 |
+| `reverselab_mcp/profiles.py` | 声明式 `TOOL_PROFILES` 归属表、精简分层（`core`/`ops`/`ctf`/`general`/`android`/`pe`/`android-full`）与别名归一化 |
 | `reverselab_mcp/effects.py` | 效应表 + MCP 注解派生 + AST 工具名解析与注册清单扫描 |
 | `reverselab_mcp/schemas.py` | 高频工具的返回结构（TypedDict） |
 | `reverselab_mcp/artifact_edges.py` | 工具接线图 + `mcp_tool_graph()` |

@@ -7,11 +7,13 @@ Pass `--write-mcp-json` only if you explicitly want to mutate `.mcp.json` env va
 
 Usage:
     python scripts/misc/switch_mcp_profile.py --list
-    python scripts/misc/switch_mcp_profile.py --profile pe
-    python scripts/misc/switch_mcp_profile.py --profile android
-    python scripts/misc/switch_mcp_profile.py --profile general
-    python scripts/misc/switch_mcp_profile.py --profile ctf
     python scripts/misc/switch_mcp_profile.py --profile core
+    python scripts/misc/switch_mcp_profile.py --profile ctf
+    python scripts/misc/switch_mcp_profile.py --profile ops
+    python scripts/misc/switch_mcp_profile.py --profile general
+    python scripts/misc/switch_mcp_profile.py --profile android
+    python scripts/misc/switch_mcp_profile.py --profile pe
+    python scripts/misc/switch_mcp_profile.py --profile android-full
     python scripts/misc/switch_mcp_profile.py --profile all
 """
 
@@ -57,7 +59,7 @@ def main() -> int:
     parser.add_argument(
         "--profile",
         default="",
-        help="set active reverse_lab_tools profile (core|pe|android|general|ctf|all)",
+        help="set active reverse_lab_tools profile (core|ctf|ops|general|android|pe|android-full|all)",
     )
     parser.add_argument(
         "--write-mcp-json",
@@ -74,7 +76,11 @@ def main() -> int:
             "active_profile": active,
             "total_tool_count": summary["total_tool_count"],
             "profiles": {
-                k: {"tool_count": v["tool_count"], "reduction_pct": v["reduction_pct"]}
+                k: {
+                    "tool_count": v["tool_count"],
+                    "reduction_pct": v["reduction_pct"],
+                    "description": v.get("description", ""),
+                }
                 for k, v in summary["profiles"].items()
             },
         }
