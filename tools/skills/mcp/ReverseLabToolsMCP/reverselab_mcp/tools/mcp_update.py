@@ -407,7 +407,7 @@ def mcp_update_report(output_path: str = "", include_global: bool = True, includ
 def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
     """返回工具之间的产物接线图：哪个工具产出的键可以喂给哪个工具的哪个参数。
 
-    只读，不执行任何工具。不传 tool 时返回全图（28 条边）；传 tool 时只返回
+    只读，不执行任何工具。不传 tool 时返回全图（32 条边）；传 tool 时只返回
     与该工具相关的边（上游 + 下游）；传 profile（如 core/pe/android/ctf/general/active）
     时仅保留两端都在该 profile 内的边。
 

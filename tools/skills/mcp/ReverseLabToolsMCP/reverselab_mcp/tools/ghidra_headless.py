@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import uuid
+from pathlib import Path
 from typing import Any
 
 from ..config import GHIDRA_EXPORTS_DIR, GHIDRA_HEADLESS_BAT, GHIDRA_PROJECTS_DIR, GHIDRA_SCRIPT_DIR
@@ -11,6 +13,14 @@ from ..paths import check_tool, ensure_child_path, resolve_file
 from ..runner import reject_cmd_metachars, run
 from ..utils import read_text, slug
 from ..registry import _tool
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().lower()
 
 
 @_tool(audit=True)
@@ -26,6 +36,8 @@ def ghidra_headless_analyze(
 ) -> dict[str, Any]:
     """调用 Ghidra analyzeHeadless 导入并自动分析样本，导出 JSON 摘要；不执行样本。"""
     target = resolve_file(path)
+    target_sha256 = _sha256_file(target)
+    run_id = uuid.uuid4().hex
     check_tool(GHIDRA_HEADLESS_BAT, GHIDRA_HEADLESS_BAT.name)
 
     script_path = GHIDRA_SCRIPT_DIR / "ReverseLabExportSummary.java"
@@ -76,6 +88,8 @@ def ghidra_headless_analyze(
             str(max(0, function_limit)),
             str(max(0, string_limit)),
             str(max(0, import_limit)),
+            run_id,
+            target_sha256,
         ]
     )
 
@@ -99,10 +113,26 @@ def ghidra_headless_analyze(
                 f"ghidra headless failed to produce valid JSON summary (returncode={code}): {exc}; "
                 f"script_log_tail={script_log_text[-800:] or headless_log_text[-800:]}"
             ) from exc
+        if isinstance(summary, dict):
+            exported_run_id = summary.get("run_id")
+            exported_sha = summary.get("target_sha256")
+            if exported_run_id and exported_run_id != run_id:
+                tmp_output_json.unlink(missing_ok=True)
+                raise ToolError(
+                    f"ghidra summary run_id mismatch (expected {run_id}, got {exported_run_id})"
+                )
+            if exported_sha and str(exported_sha).lower() != target_sha256:
+                tmp_output_json.unlink(missing_ok=True)
+                raise ToolError(
+                    f"ghidra summary target_sha256 mismatch (expected {target_sha256}, got {exported_sha})"
+                )
         tmp_output_json.replace(output_json)
 
     return {
         "tool": "ghidra_analyzeHeadless",
+        "backend": "ghidra",
+        "run_id": run_id,
+        "target_sha256": target_sha256,
         "returncode": code,
         "target": str(target),
         "project_location": str(GHIDRA_PROJECTS_DIR),

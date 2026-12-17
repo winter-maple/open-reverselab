@@ -4,7 +4,7 @@
 `refine_ioc_sources` 接受 `ioc_json_path`，agent 把前者填进后者就能跑。但两边
 的描述都不提对方，agent 只能靠字段名猜"这两个是不是一回事"。
 
-早期初版实测（2026-10-13，110 个工具，现已扩至 115 个工具）里**没有一个**描述提到上下游。猜错的代价是
+早期初版实测（2026-10-13，110 个工具，现已扩至 124 个工具）里**没有一个**描述提到上下游。猜错的代价是
 一次失败的调用 + 一轮排查。
 
 **做法**：在这里声明每条边的两端。测试强制每条声明的边都真实存在 ——
@@ -64,7 +64,31 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "inspect_analysis_view", "source_ref",
         "把 Ghidra 导出的 summary 路径直接喂给切片工具分页读取，避免一次性加载过大 JSON",
         format="reverselab-ghidra-summary-v2",
-        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "legacy"}),
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "reverselab-ida-summary-v1", "legacy"}),
+    ),
+    ArtifactEdge(
+        "ida_headless_analyze", "summary_path",
+        "inspect_analysis_view", "source_ref",
+        "把 IDA 导出的同构 summary 路径喂给切片工具分页读取",
+        format="reverselab-ida-summary-v1",
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "reverselab-ida-summary-v1", "legacy"}),
+    ),
+    ArtifactEdge(
+        "ida_headless_analyze", "summary_path",
+        "ghidra_summary_overview", "summary_path",
+        "IDA 摘要与 Ghidra 同构，可直接复用全部 ghidra_summary_* 与 IOC/规则生成工具",
+        format="reverselab-ida-summary-v1",
+        accepted_formats=frozenset({"reverselab-ghidra-summary-v1", "reverselab-ghidra-summary-v2", "reverselab-ida-summary-v1", "legacy"}),
+    ),
+    ArtifactEdge(
+        "static_headless_analyze", "summary_path",
+        "ghidra_summary_overview", "summary_path",
+        "IDA-first / Ghidra-fallback 统一静态分析产出 → 摘要读取与下游 IOC/YARA/Sigma 工具",
+    ),
+    ArtifactEdge(
+        "static_headless_analyze", "summary_path",
+        "extract_iocs_from_summary", "summary_path",
+        "统一静态分析产出 → IOC 提取",
     ),
     ArtifactEdge(
         "ghidra_headless_analyze", "summary_path",
@@ -224,7 +248,7 @@ def edges_to(tool: str) -> tuple[ArtifactEdge, ...]:
 def describe_edges(tool: str) -> str:
     """生成一段可拼进工具描述的单行说明；没有接线时返回空串。
 
-    直接拼进 docstring 会在 115 个工具上重复同一句话，所以只在
+    直接拼进 docstring 会在 124 个工具上重复同一句话，所以只在
     `sample_full_workup` 这类编排工具上用；其余场景由 catalog 快照承载。
     """
     upstream = edges_to(tool)

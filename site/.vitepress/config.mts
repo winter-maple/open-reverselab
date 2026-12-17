@@ -262,7 +262,9 @@ export default defineConfig({
   ],
 
   sitemap: {
-    hostname: 'https://reverselab.int0.cc',
+    // Trailing slash ensures relative URLs retain any sub-path deployment prefix.
+    hostname: `${(process.env.VITEPRESS_SITE_URL || 'https://reverselab.int0.cc').replace(/\/$/, '')}/`,
+    transformItems: (items) => items.filter((item) => item.url !== '404.html' && item.url !== 'en/404.html'),
   },
 
   vite: {

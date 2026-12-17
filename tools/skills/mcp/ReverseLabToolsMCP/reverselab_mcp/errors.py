@@ -49,14 +49,23 @@ def error_response(exc: BaseException) -> dict[str, Any]:
 
 
 def enrich_error_dict(payload: dict[str, Any]) -> dict[str, Any]:
-    """为工具直接返回的裸 `{"error": ...}` 字典补齐结构化 `error_detail` 与 worktree 提示。
+    """为工具直接返回的裸 `{"error": ...}` 字典或 `reverselab.envelope.v1` 失败信封补齐结构化 `error_detail`。
 
-    保留调用方附带的上下文键（如 `url`、`status`、`tool`、`args`），确保所有
-    115 个工具经 `_safe_call` 返回给 MCP 客户端时都具备一致的错误投影。
+    保留调用方附带的上下文键（如 `url`、`status`、`tool`、`args` 或 envelope 字段），
+    确保所有工具经 `_safe_call` 返回给 MCP 客户端时都具备一致的错误投影。
     """
     raw_error = payload.get("error")
     if not raw_error or "error_detail" in payload:
         return payload
+    if isinstance(raw_error, dict):
+        err_text = str(raw_error.get("message") or raw_error.get("kind") or raw_error)
+        exc = ToolError(err_text)
+        message = describe_error(exc)
+        enriched = dict(payload)
+        enriched["error_detail"] = _project_error(exc, message)
+        if raw_error.get("remedy") and isinstance(enriched["error_detail"], dict):
+            enriched["error_detail"].setdefault("remediation", str(raw_error["remedy"]))
+        return enriched
     exc = ToolError(str(raw_error))
     message = describe_error(exc)
     enriched = dict(payload)

@@ -18,12 +18,14 @@ import locale
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -263,41 +265,144 @@ def check_file(tool: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _kill_tree(proc: subprocess.Popen[Any]) -> str:
+    if os.name == "nt":
+        cleanup_error = ""
+        try:
+            result = subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+            )
+            if result.returncode == 0:
+                return ""
+            cleanup_error = f"taskkill exited {result.returncode}: {one_line(result.stderr or result.stdout, 240)}"
+        except subprocess.TimeoutExpired:
+            cleanup_error = "taskkill exceeded its 5 second cleanup deadline"
+        except OSError as exc:
+            cleanup_error = f"taskkill failed to start: {exc}"
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError as exc:
+                cleanup_error += f"; direct process kill failed: {exc}"
+        return cleanup_error
+
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError) as exc:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError as kill_exc:
+                    return f"process-group kill failed: {exc}; direct process kill failed: {kill_exc}"
+            return f"process-group kill failed; used direct process fallback: {exc}"
+    return ""
+
+
+def _probe_output(sink: TextIO, required: str, rejected: str) -> tuple[str, str]:
+    """Match the entire merged stream while retaining only a bounded diagnostic tail."""
+    tail = overlap = ""
+    found = not required
+    forbidden = False
+    width = max(len(required), len(rejected))
+    sink.seek(0)
+    while chunk := sink.read(65536):
+        tail = (tail + chunk)[-65536:]
+        if width:
+            window = re.sub(r"\s+", " ", overlap + chunk)
+            found = found or required in window
+            forbidden = forbidden or bool(rejected and rejected in window)
+            overlap = window[-width:]
+    output = one_line(tail, limit=1500)
+    if not found:
+        return output, f"expected output missing: {required}"
+    if forbidden:
+        return output, f"rejected output found: {rejected}"
+    return output, ""
+
+
 def check_command(tool: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]:
     command = str(tool["command"])
     command_path = repo_path(command)
-    args = list(tool.get("args") or [])
-    timeout = int(probe.get("timeout_ms") or 10000) / 1000.0
+    args = probe.get("args", tool.get("args") or [])
+    codes = probe.get("expected_exit_codes", [0])
+
+    def invalid(field: str) -> dict[str, Any]:
+        return {"status": "FAIL", "detail": f"invalid safe_probe.{field}", "path": str(command_path)}
+
+    if not isinstance(args, list) or any(not isinstance(arg, str) or "\0" in arg for arg in args):
+        return invalid("args")
+    if not isinstance(codes, list) or not codes or any(type(code) is not int for code in codes):
+        return invalid("expected_exit_codes")
+    for field in ("output_contains", "output_not_contains"):
+        if not isinstance(probe.get(field, ""), str):
+            return invalid(field)
+    required = " ".join(probe.get("output_contains", "").split())
+    rejected = " ".join(probe.get("output_not_contains", "").split())
+    try:
+        timeout = int(probe.get("timeout_ms") or 10000) / 1000.0
+    except (ValueError, TypeError, OverflowError):
+        return invalid("timeout_ms")
+    if timeout <= 0:
+        return invalid("timeout_ms")
     allow_nonzero = bool(probe.get("allow_nonzero"))
     env = os.environ.copy()
     env["PATH"] = str(ROOT / "tools" / "bin") + os.pathsep + str(ROOT / "tools" / "ctf-website" / "bin") + os.pathsep + env.get("PATH", "")
-    try:
-        argv = command_argv(command, args)
-        proc = subprocess.run(
-            argv,
-            cwd=str(ROOT),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-            shell=False,
-        )
-    except FileNotFoundError as exc:
-        return {"status": "MISSING", "detail": str(exc), "path": str(command_path)}
-    except PermissionError as exc:
-        return {"status": "FAIL", "detail": str(exc), "path": str(command_path)}
-    except subprocess.TimeoutExpired:
-        return {"status": "TIMEOUT", "detail": f"probe timed out after {timeout:.1f}s", "path": str(command_path)}
-    output = one_line(decode_process_output(proc.stdout) + " " + decode_process_output(proc.stderr))
-    if proc.returncode != 0 and not allow_nonzero:
-        return {"status": "FAIL", "detail": f"exit={proc.returncode} {output}", "path": str(command_path)}
-    if proc.returncode != 0 and allow_nonzero:
+
+    popen_kwargs: dict[str, Any] = {
+        "cwd": str(ROOT),
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "shell": False,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as sink:
+        try:
+            argv = command_argv(command, args)
+            proc = subprocess.Popen(
+                argv,
+                stdout=sink,
+                stderr=subprocess.STDOUT,
+                **popen_kwargs,
+            )
+        except FileNotFoundError as exc:
+            return {"status": "MISSING", "detail": str(exc), "path": str(command_path)}
+        except (OSError, ValueError) as exc:
+            return {"status": "FAIL", "detail": str(exc), "path": str(command_path)}
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            cleanup_error = _kill_tree(proc)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            detail = f"probe timed out after {timeout:.1f}s"
+            if cleanup_error:
+                detail += f"; cleanup: {cleanup_error}"
+            return {"status": "TIMEOUT", "detail": detail, "path": str(command_path)}
+        output, mismatch = _probe_output(sink, required, rejected)
+
+    if mismatch:
+        return {"status": "FAIL", "detail": f"{mismatch}; exit={returncode} {output}", "path": str(command_path)}
+    if returncode not in codes and allow_nonzero and returncode != 0:
         return {
             "status": "FOUND_WITH_WARN",
-            "detail": f"exit={proc.returncode} (nonzero allowed) {output}",
+            "detail": f"exit={returncode} (nonzero allowed) {output}",
             "path": str(command_path),
         }
-    return {"status": "FOUND", "detail": f"exit={proc.returncode} {output}", "path": str(command_path)}
+    if returncode not in codes:
+        return {"status": "FAIL", "detail": f"exit={returncode} {output}", "path": str(command_path)}
+    return {"status": "FOUND", "detail": f"exit={returncode} {output}", "path": str(command_path)}
 
 
 def check_tool(tool: dict[str, Any]) -> dict[str, Any]:

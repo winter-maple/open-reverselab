@@ -146,6 +146,7 @@ PROCESS_CALLS = {
     "call",
     "check_output",
     "spawn",
+    "run_component",
 }
 
 # 会写文件的调用名。

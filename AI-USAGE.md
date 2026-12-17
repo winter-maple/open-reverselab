@@ -3,7 +3,7 @@
 ## 0. 环境快照与 MCP Profile（每次会话开始先执行）
 
 1. **本机环境快照**：运行 `python scripts/misc/env_snapshot.py`，随后直接 Read 输出的 `~/.open-reverselab/env/env.md`（若距今 ≤ 7 天且 `protocol_version: 1` 匹配会自动秒级跳过重探；禁止将 `env.md` 提交进仓库）。
-2. **按需裁剪 MCP 工具集（推荐）**：默认 `all` 加载全部 115 个工具；单领域任务可运行：
+2. **按需裁剪 MCP 工具集（推荐）**：默认 `all` 加载全部 124 个工具；单领域任务可运行：
    ```bash
    python scripts/misc/switch_mcp_profile.py --profile <core|ctf|android|pe|general|all>
    ```

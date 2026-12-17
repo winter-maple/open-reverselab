@@ -397,6 +397,17 @@ EFFECTS: dict[str, dict[str, bool]] = {
         "idempotent": False,
     },
 
+    # ── 静态后端（IDA-first / Ghidra fallback）与原生格式适配器（.NET / PCAP / WASM）──
+    "static_backend_status": READ_ONLY,
+    "ida_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,
+    "static_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,
+    "dotnet_metadata": READ_ONLY,
+    "dotnet_list_types": READS_WITH_IDEMPOTENT_PROCESS,
+    "dotnet_decompile_type": READS_WITH_IDEMPOTENT_PROCESS,
+    "pcap_summary": READS_WITH_IDEMPOTENT_PROCESS,
+    "pcap_extract_http": READS_WITH_IDEMPOTENT_PROCESS,
+    "wasm_info": READS_WITH_IDEMPOTENT_PROCESS,
+
     # ── skills / 自省 ──
     "project_skills_status": READ_ONLY,
     "mcp_tool_graph": READ_ONLY,  # 只读接线图常量，不执行任何工具

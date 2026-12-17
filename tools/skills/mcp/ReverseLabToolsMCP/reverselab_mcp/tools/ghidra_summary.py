@@ -17,6 +17,7 @@ from ..schemas import GhidraSummaryListResult
 KNOWN_EXPORT_SCHEMAS = {
     "reverselab-ghidra-summary-v1",
     "reverselab-ghidra-summary-v2",
+    "reverselab-ida-summary-v1",
 }
 LEGACY_SCHEMA = "legacy"
 

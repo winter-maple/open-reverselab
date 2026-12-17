@@ -282,6 +282,19 @@ def run(
         _close_job(job)
 
 
+def run_component(args: list[str], timeout: int = 120) -> tuple[str, dict[str, Any]]:
+    """Run one optional external analyzer step, returning `(stdout, failure_dict)`."""
+    try:
+        code, out, err = run(args, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "", {"kind": "timeout", "error": f"exceeded {timeout}s"}
+    except (OSError, ValueError, ToolError) as exc:
+        return "", {"kind": "internal", "error": str(exc)}
+    if code:
+        return "", {"kind": "unsupported", "exit": code, "error": (err or out).strip()[:500] or f"exit {code}"}
+    return out, {}
+
+
 def spawn(
     args: list[str],
     visible: bool = False,

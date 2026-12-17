@@ -1,0 +1,284 @@
+"""Tests for IDA-first static analysis backend, .NET/PCAP/WASM adapters, verify_engines, and evasion detector."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import load_script_module
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+if str(MCP_ROOT) not in sys.path:
+    sys.path.insert(0, str(MCP_ROOT))
+
+from reverselab_mcp import config, paths, static_config  # noqa: E402
+from reverselab_mcp.tools import (  # noqa: E402
+    dotnet,
+    ghidra_headless,
+    ghidra_summary,
+    ida_headless,
+    pcap,
+    static_analysis,
+    wasm,
+)
+
+
+def _build_pe(*, managed: bool = False, runtime_version: bytes = b"v4.0.30319\x00") -> bytes:
+    """Build a minimal valid 64-bit PE, optionally with a CLI header + BSJB metadata root."""
+    e_lfanew = 0x80
+    buf = bytearray(0x600)
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, e_lfanew)
+    buf[e_lfanew : e_lfanew + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, e_lfanew + 4, 0x8664, 1, 0, 0, 0, 0xF0, 0x22)
+    opt = e_lfanew + 24
+    struct.pack_into("<H", buf, opt, 0x20B)  # PE32+
+    struct.pack_into("<I", buf, opt + 56, 0x2000)  # SizeOfImage
+    struct.pack_into("<I", buf, opt + 60, 0x200)  # SizeOfHeaders
+    struct.pack_into("<I", buf, opt + 108, 16)  # NumberOfRvaAndSizes
+    if managed:
+        # COM descriptor directory (index 14) -> RVA 0x1000 (file offset 0x200), size 0x48
+        struct.pack_into("<II", buf, opt + 112 + 14 * 8, 0x1000, 0x48)
+    sec = opt + 0xF0
+    buf[sec : sec + 5] = b".text"
+    struct.pack_into("<IIII", buf, sec + 8, 0x400, 0x1000, 0x400, 0x200)
+    if managed:
+        # CLI header at file offset 0x200 (RVA 0x1000)
+        struct.pack_into("<I", buf, 0x200, 0x48)  # cb
+        struct.pack_into("<II", buf, 0x208, 0x1100, 0x80)  # MetaData RVA/size
+        struct.pack_into("<I", buf, 0x214, 0x06000001)  # EntryPointToken
+        # BSJB metadata root at file offset 0x300 (RVA 0x1100)
+        buf[0x300:0x304] = b"BSJB"
+        struct.pack_into("<I", buf, 0x30C, len(runtime_version))
+        buf[0x310 : 0x310 + len(runtime_version)] = runtime_version
+    return bytes(buf)
+
+
+@pytest.fixture
+def isolated_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    samples = tmp_path / "samples"
+    ghidra_exp = tmp_path / "exports" / "windows" / "ghidra"
+    ghidra_proj = tmp_path / "projects" / "windows" / "ghidra"
+    ida_exp = tmp_path / "exports" / "windows" / "ida"
+    ida_proj = tmp_path / "projects" / "windows" / "ida-headless"
+    for d in (samples, ghidra_exp, ghidra_proj, ida_exp, ida_proj):
+        d.mkdir(parents=True, exist_ok=True)
+    allowed = (tmp_path.resolve(),)
+    monkeypatch.setattr(config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(config, "ALLOWED_ROOTS", allowed)
+    monkeypatch.setattr(paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(paths, "ALLOWED_ROOTS", allowed)
+    monkeypatch.setattr(paths, "GHIDRA_EXPORTS_DIR", ghidra_exp)
+    monkeypatch.setattr(static_config, "IDA_EXPORTS_DIR", ida_exp)
+    monkeypatch.setattr(static_config, "IDA_PROJECTS_DIR", ida_proj)
+    monkeypatch.setattr(ida_headless, "IDA_EXPORTS_DIR", ida_exp)
+    monkeypatch.setattr(ida_headless, "IDA_PROJECTS_DIR", ida_proj)
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_EXPORTS_DIR", ghidra_exp)
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_PROJECTS_DIR", ghidra_proj)
+    monkeypatch.setattr(ghidra_summary, "GHIDRA_EXPORTS_DIR", ghidra_exp)
+    return {
+        "root": tmp_path,
+        "samples": samples,
+        "ghidra_exp": ghidra_exp,
+        "ida_exp": ida_exp,
+        "ida_proj": ida_proj,
+    }
+
+
+def test_static_backend_status_and_ida_first_fallback(
+    isolated_roots: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sample = isolated_roots["samples"] / "target.exe"
+    sample.write_bytes(_build_pe(managed=False))
+    sha = hashlib.sha256(sample.read_bytes()).hexdigest().lower()
+
+    # 1. Both missing -> structured missing_engine envelope
+    monkeypatch.setattr(static_analysis, "find_ida_executable", lambda: None)
+    monkeypatch.setattr(ida_headless, "find_ida_executable", lambda: None)
+    monkeypatch.setattr(static_analysis, "GHIDRA_HEADLESS_BAT", isolated_roots["root"] / "missing_ghidra.bat")
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_HEADLESS_BAT", isolated_roots["root"] / "missing_ghidra.bat")
+    status = static_analysis.static_backend_status()
+    assert status["ida"]["available"] is False
+    assert status["ghidra"]["available"] is False
+
+    both_fail = static_analysis.static_headless_analyze(str(sample))
+    assert both_fail["ok"] is False
+    assert both_fail["error"]["kind"] == "missing_engine"
+    assert len(both_fail["attempts"]) == 2
+
+    # 2. IDA missing, Ghidra available -> automatic fallback succeeds and validates run_id + target_sha256
+    fake_ghidra = isolated_roots["root"] / "analyzeHeadless.bat"
+    fake_ghidra.write_text("@echo off\n", encoding="utf-8")
+    fake_script_dir = isolated_roots["root"] / "gscripts"
+    fake_script_dir.mkdir()
+    (fake_script_dir / "ReverseLabExportSummary.java").write_text("// stub\n", encoding="utf-8")
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_HEADLESS_BAT", fake_ghidra)
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_SCRIPT_DIR", fake_script_dir)
+
+    def fake_ghidra_run(args: list[str], timeout: int = 1800) -> tuple[int, str, str]:
+        idx = args.index("ReverseLabExportSummary.java")
+        out_path = Path(args[idx + 1])
+        run_id = args[idx + 5]
+        target_sha = args[idx + 6]
+        out_path.write_text(
+            json.dumps(
+                {
+                    "export_schema": "reverselab-ghidra-summary-v2",
+                    "run_id": run_id,
+                    "target_sha256": target_sha,
+                    "analysis_complete": True,
+                    "program": {"name": sample.name, "sha256": target_sha},
+                    "functions": [],
+                    "imports": [],
+                    "strings": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return 0, "ok", ""
+
+    monkeypatch.setattr(ghidra_headless, "run", fake_ghidra_run)
+    fb = static_analysis.static_headless_analyze(str(sample), backend="auto")
+    assert fb["status"] == "ok"
+    assert fb["backend"] == "ghidra"
+    assert fb["fallback_used"] is True
+    assert fb["target_sha256"] == sha
+
+    # 3. IDA available -> IDA-first succeeds & ghidra_summary_overview reads IDA summary seamlessly
+    fake_ida = isolated_roots["root"] / "idat64.exe"
+    fake_ida.write_bytes(b"MZ")
+    fake_ida_script = isolated_roots["root"] / "export_summary.py"
+    fake_ida_script.write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(ida_headless, "find_ida_executable", lambda: fake_ida)
+    monkeypatch.setattr(ida_headless, "IDA_SCRIPT", fake_ida_script)
+
+    def fake_ida_run(args: list[str], timeout: int = 1800) -> tuple[int, str, str]:
+        script_arg = next(a for a in args if a.startswith("-S"))
+        opt_path = Path(script_arg.split('"')[3])
+        opts = json.loads(opt_path.read_text(encoding="utf-8"))
+        summary = {
+            "export_schema": "reverselab-ida-summary-v1",
+            "backend": "ida",
+            "run_id": opts["run_id"],
+            "summary_sha256": opts["sha256"],
+            "target_sha256": opts["sha256"],
+            "analysis_complete": True,
+            "program": {"name": sample.name, "sha256": opts["sha256"]},
+            "functions": [{"name": "main", "entry": "0x140001000"}],
+            "imports": [],
+            "strings": [],
+        }
+        Path(opts["output"]).write_text(json.dumps(summary), encoding="utf-8")
+        return 0, "ida ok", ""
+
+    monkeypatch.setattr(ida_headless, "run", fake_ida_run)
+    ida_res = static_analysis.static_headless_analyze(str(sample), backend="auto")
+    assert ida_res["status"] == "ok"
+    assert ida_res["backend"] == "ida"
+    assert ida_res["fallback_used"] is False
+    assert Path(ida_res["summary_path"]).is_file()
+
+    overview = ghidra_summary.ghidra_summary_overview(ida_res["summary_path"])
+    assert overview["program"]["name"] == sample.name
+
+
+def test_dotnet_metadata_and_ilspy_fallbacks(
+    isolated_roots: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    managed_pe = isolated_roots["samples"] / "managed.exe"
+    managed_pe.write_bytes(_build_pe(managed=True))
+    native_pe = isolated_roots["samples"] / "native.exe"
+    native_pe.write_bytes(_build_pe(managed=False))
+
+    res_managed = dotnet.dotnet_metadata(str(managed_pe))
+    assert res_managed["ok"] is True
+    assert res_managed["findings"]["is_managed"] is True
+    assert res_managed["findings"]["metadata_root"]["runtime_version"] == "v4.0.30319"
+
+    res_native = dotnet.dotnet_metadata(str(native_pe))
+    assert res_native["ok"] is True
+    assert res_native["findings"]["is_managed"] is False
+
+    monkeypatch.setattr(dotnet, "_ilspycmd", lambda: None)
+    missing = dotnet.dotnet_list_types(str(managed_pe))
+    assert missing["ok"] is False and missing["error"]["kind"] == "missing_engine"
+
+    monkeypatch.setattr(dotnet, "_ilspycmd", lambda: "ilspycmd")
+    monkeypatch.setattr(dotnet, "run", lambda args, timeout=300: (0, "Demo.App\nDemo.Crypto\n", ""))
+    listed = dotnet.dotnet_list_types(str(managed_pe), kind="classes")
+    assert listed["ok"] is True and "Demo.Crypto" in listed["findings"]["output"]
+
+    bad_kind = dotnet.dotnet_list_types(str(managed_pe), kind="invalid")
+    assert bad_kind["ok"] is False and bad_kind["error"]["kind"] == "invalid_argument"
+
+    decompiled = dotnet.dotnet_decompile_type(str(managed_pe), "Demo.Crypto")
+    assert decompiled["ok"] is True
+
+
+def test_pcap_and_wasm_adapters_and_partial_evidence(
+    isolated_roots: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = isolated_roots["samples"] / "demo.pcap"
+    cap.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 64)
+    mod = isolated_roots["samples"] / "demo.wasm"
+    mod.write_bytes(b"\x00asm\x01\x00\x00\x00")
+
+    monkeypatch.setattr(pcap, "_tshark", lambda: None)
+    assert pcap.pcap_summary(str(cap))["error"]["kind"] == "missing_engine"
+    assert pcap.pcap_extract_http(str(cap))["error"]["kind"] == "missing_engine"
+
+    # Partial evidence preserved when capinfos times out
+    monkeypatch.setattr(pcap, "_tshark", lambda: "tshark")
+    monkeypatch.setattr(pcap, "_capinfos", lambda: "capinfos")
+
+    def fake_pcap_run(args: list[str], timeout: int = 180) -> tuple[int, str, str]:
+        if args[0] == "capinfos":
+            raise subprocess.TimeoutExpired(args, timeout)
+        return 0, "eth:ip:tcp:http frames:3\n", ""
+
+    monkeypatch.setattr(pcap, "run", fake_pcap_run)
+    partial = pcap.pcap_summary(str(cap), display_filter="http")
+    assert partial["ok"] is False
+    assert partial["error"]["kind"] == "partial"
+    assert "eth:ip:tcp:http" in partial["findings"]["protocol_hierarchy"]
+
+    monkeypatch.setattr(pcap, "run_component", lambda args, timeout=180: ("1\t10.0.0.1\t10.0.0.2\t0\texample.com\tGET\t/flag\tcurl\n", {}))
+    http_res = pcap.pcap_extract_http(str(cap), kind="request", max_rows=10)
+    assert http_res["ok"] is True
+    assert http_res["findings"]["request"]["rows"][0]["http.request.uri"] == "/flag"
+
+    # WASM missing vs ok
+    monkeypatch.setattr(wasm, "_find", lambda _env, _names: None)
+    assert wasm.wasm_info(str(mod))["error"]["kind"] == "missing_engine"
+
+    monkeypatch.setattr(wasm, "_find", lambda env, _names: "wasm-objdump" if env == "WASM_OBJDUMP" else "wasm2wat")
+    monkeypatch.setattr(wasm, "run_component", lambda args, timeout=120: ("(module)", {}))
+    wasm_res = wasm.wasm_info(str(mod), wat_bytes=64)
+    assert wasm_res["ok"] is True
+    assert wasm_res["findings"]["wat"]["preview"] == "(module)"
+
+
+def test_verify_engines_and_evasion_detector() -> None:
+    verify = load_script_module("scripts/misc/verify_engines.py", "verify_engines_test")
+    report = verify.collect_report()
+    assert report["total_count"] == 7
+    assert {"ida", "ghidra", "ilspycmd", "tshark", "capinfos", "wasm_objdump", "wasm2wat"} == set(report["engines"])
+
+    evasion = load_script_module("scripts/windows/detect_evasion_indicators.py", "detect_evasion_test")
+    blob = (
+        b"IsDebuggerPresent\x00VirtualAlloc\x00VirtualProtect\x00"
+        + b"\x4c\x8b\xd1\xb8\x18\x00\x00\x00\x0f\x05"
+    )
+    res = evasion.scan_bytes(blob)
+    assert any(i.startswith("anti_analysis_or_alloc_apis:") for i in res["indicators"])
+    assert any(i.startswith("x64_direct_syscall_stubs:") for i in res["indicators"])

@@ -3,7 +3,7 @@
 > `reverse_lab_tools` 的元数据设计：效应表、输出 schema、接线图、错误投影、
 > 验证门禁。面向改这块代码的人（含 AI Agent）。
 
-**背景**：这个 MCP server 的 115 个工具原本只广告 `inputSchema`。宿主 agent
+**背景**：这个 MCP server 的 124 个工具原本只广告 `inputSchema`。宿主 agent
 拿到工具后无从判断副作用、返回结构、上下游、错误含义。2026-10 参照
 `morluto/rea` 的契约层设计补了这层元数据，并经过两轮独立审查加固。
 
@@ -345,7 +345,7 @@ Gate 2  lab_metadata_check.py               只在动了 MCP 文件时跑，~2.5
 4. **非 Ghidra 产物无格式版本** —— IOC json、battleplan manifest 等没有版本语义。
 5. **第三方 MCP server 无接线图** —— github/gmail/git 等是外部 server。
 6. **`spill` 淘汰是有损的** —— 见 §6。
-7. **`mcp_tool_graph()` 返回静态接线声明**（28 条边，支持按 `tool` 或 `profile` / `"active"` 过滤）—— 不反映目标主机上外部二进制的运行时可用性。
+7. **`mcp_tool_graph()` 返回静态接线声明**（32 条边，支持按 `tool` 或 `profile` / `"active"` 过滤）—— 不反映目标主机上外部二进制的运行时可用性。
 
 ---
 

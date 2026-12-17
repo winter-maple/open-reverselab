@@ -20,6 +20,8 @@ VALID_PROFILES: frozenset[str] = frozenset({"core", "pe", "android", "ctf", "gen
 # ── profile 组合预设 ────────────────────────────────────────────────
 COMMON: frozenset[str] = VALID_PROFILES
 SHARED_BINARY_CRYPTO: frozenset[str] = frozenset({"pe", "android", "general"})
+PE_AND_GENERAL: frozenset[str] = frozenset({"pe", "general"})
+CTF_AND_GENERAL: frozenset[str] = frozenset({"ctf", "general"})
 PE_ONLY: frozenset[str] = frozenset({"pe"})
 ANDROID_ONLY: frozenset[str] = frozenset({"android"})
 CTF_ONLY: frozenset[str] = frozenset({"ctf"})
@@ -198,6 +200,19 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     "run_sqlmap_request": CTF_ONLY,
     "burp_status": CTF_ONLY,
     "burp_launch": CTF_ONLY,
+
+    # ── PE_AND_GENERAL (6): IDA-first 静态分析与 .NET 适配器 ──
+    "static_backend_status": PE_AND_GENERAL,
+    "ida_headless_analyze": PE_AND_GENERAL,
+    "static_headless_analyze": PE_AND_GENERAL,
+    "dotnet_metadata": PE_AND_GENERAL,
+    "dotnet_list_types": PE_AND_GENERAL,
+    "dotnet_decompile_type": PE_AND_GENERAL,
+
+    # ── CTF_AND_GENERAL (3): PCAP 与 WASM 原生适配器 ──
+    "pcap_summary": CTF_AND_GENERAL,
+    "pcap_extract_http": CTF_AND_GENERAL,
+    "wasm_info": CTF_AND_GENERAL,
 }
 
 

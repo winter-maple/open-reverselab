@@ -156,6 +156,9 @@ def resolve_generated_artifact(path: str) -> Path:
 
 
 def resolve_summary(summary_path: str = "") -> Path:
+    from .static_config import IDA_EXPORTS_DIR
+
+    allowed_summary_roots = [GHIDRA_EXPORTS_DIR.resolve(), IDA_EXPORTS_DIR.resolve()]
     if summary_path:
         resolved = _resolve_existing(summary_path, "summary")
     else:
@@ -164,14 +167,22 @@ def resolve_summary(summary_path: str = "") -> Path:
             key=lambda item: item.stat().st_mtime,
             reverse=True,
         )
+        if not candidates and safe_exists(IDA_EXPORTS_DIR):
+            candidates = sorted(
+                IDA_EXPORTS_DIR.glob("*-ida-summary.json"),
+                key=lambda item: item.stat().st_mtime,
+                reverse=True,
+            )
         if not candidates:
-            raise ToolError(f"no Ghidra summary found under: {GHIDRA_EXPORTS_DIR}")
+            raise ToolError(f"no static summary found under: {GHIDRA_EXPORTS_DIR} or {IDA_EXPORTS_DIR}")
         resolved = candidates[0].resolve(strict=True)
 
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")
     if resolved.suffix.lower() != ".json":
         raise ToolError(f"not a JSON summary: {resolved}")
-    if not is_relative_to(resolved, GHIDRA_EXPORTS_DIR.resolve()):
-        raise ToolError(f"summary path is outside exports\\windows\\ghidra: {resolved}")
+    if not any(is_relative_to(resolved, root) for root in allowed_summary_roots):
+        raise ToolError(
+            f"summary path is outside exports\\windows\\ghidra or exports\\windows\\ida: {resolved}"
+        )
     return resolved

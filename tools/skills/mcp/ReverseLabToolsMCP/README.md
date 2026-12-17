@@ -26,7 +26,7 @@ uv sync
 
 ## 工具列表
 
-完整工具以服务器实际注册为准（`@_tool()` 共 115 个）。下表按类别列出主要工具：
+完整工具以服务器实际注册为准（`@_tool()` 共 124 个）。下表按类别列出主要工具：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
@@ -89,6 +89,10 @@ uv sync
 | **运维** | `mcp_update_audit` | MCP 依赖上游更新/弃用审计 |
 | | `mcp_tool_graph` | 工具产物接线图查询（支持按工具名与 `profile` / `active` 过滤） |
 | | `project_skills_status` | 项目级本地 MCP（`GhidraMCP`/`JSHookLocal`/`ReverseLabToolsMCP`）状态 |
+| **静态后端与多格式** | `static_backend_status` / `ida_headless_analyze` / `static_headless_analyze` | IDA-first 静态分析后端与自动 Ghidra 回落（见 `docs/static-analysis-backends.md`） |
+| | `dotnet_metadata` / `dotnet_list_types` / `dotnet_decompile_type` | .NET 托管程序集零依赖元数据解析与 `ilspycmd` 反编译 |
+| | `pcap_summary` / `pcap_extract_http` | PCAP/PCAPNG 协议层次统计与 HTTP 流量提取（`tshark`/`capinfos`） |
+| | `wasm_info` | WebAssembly 模块节区/导入导出与 WAT 预览（WABT） |
 
 ## 效应与注解
 
@@ -137,7 +141,7 @@ agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事
 }}
 ```
 
-115 个工具里 25 个有接线。`tests/test_mcp_artifact_edges.py` 三重校验每条边：
+124 个工具里 27 个有接线。`tests/test_mcp_artifact_edges.py` 三重校验每条边：
 两端工具存在、producer 真返回那个键、consumer 真有那个参数 —— 写接线图最容易
 犯的错就是字段名记混，这条测试抓过两次。
 
@@ -166,6 +170,9 @@ agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事
 | `REVERSELAB_ROOT` | 覆盖仓库根目录（如在 git linked worktree 中指向主检出根目录） |
 | `REVERSELAB_DATA_ROOT` | 覆盖外部数据目录根（NTFS Junction/软链挂载的 `samples`/`exports`/`projects` 等） |
 | `REVERSELAB_MCP_PROFILE` | 覆盖加载的工具集 profile（`core` / `ctf` / `pe` / `android` / `general` / `all`） |
+| `REVERSELAB_STATIC_BACKEND` | 静态分析默认路由：`auto`（IDA 优先、回落 Ghidra）/ `ida` / `ghidra` |
+| `REVERSELAB_IDA_EXE` / `IDA_HOME` | 显式指定 IDA Pro (`idat`/`ida`) 路径或安装目录 |
+| `ILSPYCMD_COMMAND` / `TSHARK_COMMAND` / `CAPINFOS_COMMAND` / `WASM_OBJDUMP` / `WASM2WAT` | 可选 .NET / PCAP / WASM 外部引擎绝对路径覆盖 |
 | `REVERSELAB_HOST_PYTHON` | 宿主机 Python 路径（用于启动 GUI 工具） |
 | `ANDROID_SDK_PLATFORM_TOOLS` | Android SDK platform-tools 路径 |
 | `MUMU_SERIAL` | MuMu 模拟器 ADB 序列号，默认 `127.0.0.1:16384` |
