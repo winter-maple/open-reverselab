@@ -144,6 +144,8 @@ def check_tool_counts(counts: dict, failures: list[str]) -> None:
         "mcp tools",
     )
     _claim(failures, "docs/mcp-metadata-layer.md", r"的 (\d+) 个工具原本只广告", mcp_tools, "mcp tools")
+    _claim(failures, "AI-USAGE.md", r"全部 (\d+) 个工具", mcp_tools, "mcp tools")
+    _claim(failures, "scripts/misc/gen_social_preview.py", r"· (\d+) 个 MCP 工具", mcp_tools, "mcp tools")
 
 
 def check_board_counts(counts: dict, failures: list[str]) -> None:

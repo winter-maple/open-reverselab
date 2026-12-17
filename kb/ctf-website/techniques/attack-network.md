@@ -46,8 +46,16 @@ graph TD
     PAYWALL["Paywall Bypass<br/>23-paywall"]
     PAYWALL_UA["UA Spoof<br/>23-paywall"]
     PAYWALL_BLOCK["Script Block<br/>23-paywall"]
-    PAYWALL_JSONLD["JSON-LD Extract<br/>23-paywall"]
-    PAYWALL_ARCHIVE["Archive Proxy<br/>23-paywall"]
+    PAYWALL_JSONLD["JSON-LD Extract<br/>23-paywall-bypass"]
+    PAYWALL_ARCHIVE["Archive Proxy<br/>23-paywall-bypass"]
+    LOOP24["24h Loop Orchestration<br/>00-workflow"]
+    RECON["Recon / Fingerprinting<br/>01-recon"]
+    CVE_CHAIN["CVE Lookup & Chain<br/>09-cve"]
+    CSP_ADV["CORS / CSP Advanced<br/>18-cors-csp-advanced"]
+    OAUTH_DEEP["OAuth Deep Abuse<br/>20-oauth-deep"]
+    MOBILE_BRIDGE["Mobile WebView Bridge<br/>21-mobile-bridge"]
+    DOS_VEC["DoS / Cache / ReDoS<br/>22-dos"]
+    DB_LEAK["Database / Backup Leak<br/>24-database"]
 
     %% === Layer 1: Credential / Info Leak ===
     CRED["Credential Leak<br/>session/token/key"]
@@ -141,9 +149,17 @@ graph TD
     SIGALG -->|none alg| JWT
     SIGIMPL -->|strcmp bypass| CALLBACK
     SIGIMPL -->|type juggling| PAYBY
-    SIGKEY -->|JMK leak| JWT
+    SIGKEY -->|JWK leak| JWT
     SIGKEY -->|secret leak| CALLBACK
     SIGKEY -->|.env leak| SRC
+    LOOP24 -->|round checkpoint| RECON
+    RECON -->|version fingerprint| CVE_CHAIN
+    CVE_CHAIN -->|N-day exploit| BE
+    CSP_ADV -->|origin/nonce bypass| XSS
+    OAUTH_DEEP -->|state/redirect/PKCE| CRED
+    MOBILE_BRIDGE -->|JSBridge / DeepLink| CRED
+    DOS_VEC -->|availability / cache poison| ADMIN
+    DB_LEAK -->|SQLi / NoSQL / backup dump| DB
 
     %% --- Edges: Info → Admin ---
     CRED -->|session reuse| ADMIN
@@ -342,3 +358,11 @@ Evidence: 请求、响应、payload 变量、listener 日志、工具输出和�
 ```
 
 如果一个入口没有产生下一跳，把失败样本也写入 Tried / Ruled-out，说明卡在解析、权限、过滤、异步窗口还是业务状态机。这样攻击网可以继续从旁路分叉，而不是在单一路径上空转。
+
+## 关键分类直达入口
+
+- [完整 25 类 / 118 篇目录](README.md)
+- [长跑编排（`00-workflow`）](00-workflow/24h-loop-orchestration.md) · [侦察与指纹（`01-recon`）](01-recon/recon-routing.md) · [CVE 链规划（`09-cve`）](09-cve/cve-workflow.md)
+- [JWT 全景（`02-auth/jwt`）](02-auth/jwt/00-overview.md) · [OAuth 深度（`20-oauth-deep`）](20-oauth-deep/01-oauth-attack-chains.md) · [SQLi/NoSQLi（`03-injection`）](03-injection/sqli-nosqli.md)
+- [CORS/CSP 进阶（`18-cors-csp-advanced`）](18-cors-csp-advanced/01-csp-bypass.md) · [移动端桥接（`21-mobile-bridge`）](21-mobile-bridge/01-webview-attacks.md) · [DoS 攻击面（`22-dos`）](22-dos/01-application-layer-dos.md)
+- [付费墙绕过（`23-paywall-bypass`）](23-paywall-bypass/01-paywall-detection-bypass.md) · [数据库攻防全景（`24-database`）](24-database/00-overview.md)

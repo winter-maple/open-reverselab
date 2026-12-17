@@ -35,6 +35,10 @@ mcp_tools:
   - "patch_bytes"
   - "rizin_assemble_bytes"
   - "python_re_tool_install"
+  - "ghidra_summary_call_focus"
+  - "ghidra_summary_function_detail"
+  - "patch_pe_bytes"
+  - "rizin_assemble_patch"
 keywords:
   - "tool selection"
   - "reverse engineering workflow"

@@ -9,7 +9,7 @@ summary_en: >
 board: "ctf-website"
 category: "06-file-attacks"
 signals: ["file upload", "XXE", "LFI", "path traversal", "文件上传", "路径穿越", "PHP wrapper", "盲XXE"]
-mcp_tools: ["http_probe", "kb_router"]
+mcp_tools: ["http_probe", "kb_router", "kb_read_file", "run_ctf_tool"]
 keywords: ["文件上传绕过", "XXE", "LFI", "路径穿越", "PHP wrapper", "文件包含", "Zip Slip", "Blind XXE", "Session Upload Progress", "PDF生成RCE"]
 difficulty: "advanced"
 tags: ["file-upload", "xxe", "lfi", "path-traversal", "ctf"]

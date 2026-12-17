@@ -22,6 +22,7 @@ mcp_tools:
   - "run_ctf_tool"
   - "kb_router"
   - "kb_read_file"
+  - "workspace_write_text"
 keywords:
   - "NoSQL 注入"
   - "MongoDB 注入"

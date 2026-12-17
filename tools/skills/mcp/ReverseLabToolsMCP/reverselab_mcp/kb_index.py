@@ -40,3 +40,21 @@ def resolve_board(board: str, kb_roots: dict[str, Path]) -> str:
         return resolve_kb_board(board, kb_roots)
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
+
+
+def resolve_boards(board_spec: str, kb_roots: dict[str, Path]) -> list[str]:
+    """Parse empty string (all boards) or comma-separated board names/aliases."""
+    raw = (board_spec or "").strip()
+    if not raw:
+        return list(kb_roots.keys())
+    parts = [item.strip() for item in raw.split(",") if item.strip()]
+    if not parts:
+        raise ToolError(
+            f"no valid board specified in {board_spec!r}; expected one of {', '.join(kb_roots)}"
+        )
+    resolved: list[str] = []
+    for item in parts:
+        canonical = resolve_board(item, kb_roots)
+        if canonical not in resolved:
+            resolved.append(canonical)
+    return resolved

@@ -87,7 +87,8 @@ uv sync
 | | `workspace_copy_artifact` / `workspace_move_artifact` / `workspace_delete_artifact` | 产物管理（删除默认 dry_run） |
 | | `list_generated_artifacts` / `delete_generated_artifact` | 生成物列举/删除 |
 | **运维** | `mcp_update_audit` | MCP 依赖上游更新/弃用审计 |
-| | `project_skills_status` | skills/MCP 安装状态 |
+| | `mcp_tool_graph` | 工具产物接线图查询（支持按工具名与 `profile` / `active` 过滤） |
+| | `project_skills_status` | 项目级本地 MCP（`GhidraMCP`/`JSHookLocal`/`ReverseLabToolsMCP`）状态 |
 
 ## 效应与注解
 
@@ -162,6 +163,9 @@ agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事
 
 | 变量 | 说明 |
 |---|---|
+| `REVERSELAB_ROOT` | 覆盖仓库根目录（如在 git linked worktree 中指向主检出根目录） |
+| `REVERSELAB_DATA_ROOT` | 覆盖外部数据目录根（NTFS Junction/软链挂载的 `samples`/`exports`/`projects` 等） |
+| `REVERSELAB_MCP_PROFILE` | 覆盖加载的工具集 profile（`core` / `ctf` / `pe` / `android` / `general` / `all`） |
 | `REVERSELAB_HOST_PYTHON` | 宿主机 Python 路径（用于启动 GUI 工具） |
 | `ANDROID_SDK_PLATFORM_TOOLS` | Android SDK platform-tools 路径 |
 | `MUMU_SERIAL` | MuMu 模拟器 ADB 序列号，默认 `127.0.0.1:16384` |

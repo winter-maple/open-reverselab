@@ -26,13 +26,15 @@ signals:
   - "激活按钮回调"
   - "memcmp 校验"
 mcp_tools:
-  - rizin_strings
-  - rizin_imports
-  - ghidra_headless_analyze
-  - ghidra_summary_functions
-  - ghidra_summary_function_detail
-  - ghidra_summary_call_focus
-  - make_x64dbg_breakpoint_script
+  - "rizin_strings"
+  - "rizin_imports"
+  - "ghidra_headless_analyze"
+  - "ghidra_summary_functions"
+  - "ghidra_summary_function_detail"
+  - "ghidra_summary_call_focus"
+  - "make_x64dbg_breakpoint_script"
+  - "triage_to_notes"
+  - "workspace_write_text"
 keywords:
   - "validation function"
   - "CheckKey"

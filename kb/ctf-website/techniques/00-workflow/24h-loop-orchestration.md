@@ -19,6 +19,9 @@ mcp_tools:
   - "kb_read_file"
   - "ctf_autopilot_round"
   - "ctf_new_challenge"
+  - "ctf_save_request"
+  - "http_probe"
+  - "run_sqlmap_request"
 keywords:
   - "24h CTF"
   - "loop orchestration"
@@ -34,7 +37,8 @@ tags:
 language: "zh-CN"
 last_updated: "2026-07-03"
 related_articles:
-  - "ctf-website/attack-network"
+  - "ctf-website/01-recon/recon-routing"
+  - "ctf-website/09-cve/cve-workflow"
 ---
 # 24h Loop Orchestration
 

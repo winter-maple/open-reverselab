@@ -26,14 +26,26 @@ def _isolate_mcp_state(tmp_path, monkeypatch):
     saved_regs = list(registry._REGISTRATIONS)
     saved_names = list(registry._ALL_TOOL_NAMES)
     saved_mcp = registry._mcp_instance
+    saved_mcp_profile = registry._mcp_profile
     saved_profile = registry._ACTIVE_PROFILE
     registry._ACTIVE_PROFILE = "all"
     try:
         yield
     finally:
-        registry._REGISTRATIONS[:] = saved_regs
-        registry._ALL_TOOL_NAMES[:] = saved_names
+        # Preserve real tool registrations loaded lazily via `import reverselab_mcp.tools.*`
+        # during a test (Python caches sys.modules so wiping them would lose them for later tests),
+        # while still stripping synthetic test-only registrations (e.g. `_probe_*`).
+        real_new_regs = [
+            reg
+            for reg in registry._REGISTRATIONS
+            if reg not in saved_regs
+            and getattr(reg.func, "__module__", "").startswith("reverselab_mcp.tools.")
+        ]
+        real_new_names = [reg.tool_name for reg in real_new_regs if not reg.tool_name.startswith("_")]
+        registry._REGISTRATIONS[:] = saved_regs + real_new_regs
+        registry._ALL_TOOL_NAMES[:] = list(dict.fromkeys([*saved_names, *real_new_names]))
         registry._mcp_instance = saved_mcp
+        registry._mcp_profile = saved_mcp_profile
         registry._ACTIVE_PROFILE = saved_profile
 
 

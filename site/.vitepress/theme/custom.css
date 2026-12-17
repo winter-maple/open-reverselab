@@ -98,6 +98,7 @@ h1, h2, h3, .vp-doc h1, .vp-doc h2, .vp-doc h3,
 .vp-doc p, .vp-doc li {
   text-wrap: pretty;
   line-height: 1.7;
+  max-width: 72ch;
 }
 
 /* keep code fonts tabular */
@@ -105,11 +106,11 @@ h1, h2, h3, .vp-doc h1, .vp-doc h2, .vp-doc h3,
   font-variant-numeric: tabular-nums;
 }
 
-/* links: underlined brand color */
+/* links: underlined brand color (auto-adapts to dark mode) */
 .vp-doc a {
   color: var(--rl-primary);
   text-decoration: underline;
-  text-decoration-color: oklch(0.420 0.140 278 / 0.35);
+  text-decoration-color: color-mix(in oklch, var(--rl-primary) 38%, transparent);
   text-underline-offset: 3px;
   transition: text-decoration-color 150ms ease-out;
 }
@@ -117,9 +118,18 @@ h1, h2, h3, .vp-doc h1, .vp-doc h2, .vp-doc h3,
   text-decoration-color: var(--rl-primary);
 }
 
-/* sidebar active item */
+/* sidebar active item: DESIGN.md --primary-soft fill + --primary text, no side-stripe */
+.VPSidebarItem.is-active > .item {
+  background: var(--rl-primary-soft);
+  border-radius: 6px;
+  padding: 2px 8px;
+}
 .VPSidebarItem.is-active > .item .text {
+  color: var(--rl-primary);
   font-weight: 600;
+}
+.VPDocAsideOutline .outline-marker {
+  display: none;
 }
 
 /* code block header chips */

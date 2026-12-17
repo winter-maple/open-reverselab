@@ -47,7 +47,7 @@ ReverseLab is an opinionated, runnable attack-knowledge base for reverse enginee
 
 - **5 boards** spanning web, mobile, Windows, and cross-domain reverse work.
 - **204 articles** organized by attack surface, not by tooling.
-- **100+ MCP tools** exposed through `reverse_lab_tools` — curl, frida, ghidra, rizin, yara, triage, kb_router, … all callable from Claude Code, Codex, or any MCP-aware Agent.
+- **100+ MCP tools** exposed through `reverse_lab_tools` — `http_probe`, Frida, Ghidra, Rizin, YARA, triage, `kb_router`, … all callable from Claude Code, Codex, or any MCP-aware Agent.
 - **Directory-as-convention**: every artifact has a fixed home (`samples/`, `exports/`, `patches/`, `kb/`, `reports/`). Drop-in a sample, follow the chain, ship the report.
 
 The lab is built to be run, not browsed. If a step can't be executed, it doesn't belong in the KB.
@@ -91,7 +91,7 @@ kb/                                204 articles, 5 boards
 | `pe-reverse` | PE · EXE · DLL · x64dbg · Ghidra · Procmon · packer · malware | `triage_pe`, `ghidra_headless_analyze`, `make_x64dbg_breakpoint_script`, `sample_full_workup` |
 | `general` | AES · DES · RSA · protobuf · game cheat · EAC / BE / Vanguard · firmware · JTAG · SDR | `die_scan`, `ghidra_*`, `rizin_*`, `python_re_tool_*` |
 | `windows` | Notepad++ / app config injection · Windows persistence · component abuse | `kb_router(board="windows")`, `procmon_*`, `make_sigma_stub` |
-| `misc` | MCP config · skill install · env health check | `mcp_smoke_check`, `ai_toolcheck`, `lab_healthcheck` |
+| `misc` | MCP config · skill install · tool wiring · env health check | `mcp_update_audit`, `mcp_tool_graph`, `project_skills_status` |
 
 The complete directory tree is available under [kb/](kb/).
 
@@ -223,7 +223,7 @@ cases/        Lightweight index — no large file copies
 - **Security issues** — read [SECURITY policy](SECURITY.md) before opening a public issue.
 - **Contributing** — see [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md). Bug reports, KB article PRs, new MCP tool wrappers, and board additions are all welcome.
 - **Code of Conduct** — [`.github/CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md) (Contributor Covenant).
-- **Publication guidance** — [PUBLICATION.md](PUBLICATION.md) covers what is OK to publish, what stays in private cases, and AI/ML training protections.
+- **Publication guidance** — [PUBLICATION.md](PUBLICATION.md) covers what is OK to publish, what stays in private cases, sensitive-data leak scanning, and the offline smoke / fresh-clone release checklist.
 
 ---
 

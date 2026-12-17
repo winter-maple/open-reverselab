@@ -115,3 +115,15 @@ def test_board_categories_count_top_level_only():
     assert counts["general"]["categories"] == 11
     # windows 是平铺结构，没有分类目录
     assert counts["windows"]["categories"] == 0
+
+
+def test_build_mcp_server_tools_exports_all_registered_tools():
+    tools = sidebar_gen.build_mcp_server_tools()
+    assert len(tools) == 115
+    names = {t["name"] for t in tools}
+    assert {"kb_router", "triage_pe", "android_app_baseline", "mcp_tool_graph"} <= names
+    for t in tools:
+        assert t["profiles"], f"{t['name']} missing profiles"
+        assert isinstance(t["read_only"], bool)
+        assert isinstance(t["destructive"], bool)
+        assert t["summary"], f"{t['name']} missing summary"

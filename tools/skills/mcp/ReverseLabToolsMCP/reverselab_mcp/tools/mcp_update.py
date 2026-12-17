@@ -404,11 +404,12 @@ def mcp_update_report(output_path: str = "", include_global: bool = True, includ
 
 
 @_tool()
-def mcp_tool_graph(tool: str = "") -> ToolGraphResult:
+def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
     """返回工具之间的产物接线图：哪个工具产出的键可以喂给哪个工具的哪个参数。
 
-    只读，不执行任何工具。不传 tool 时返回全图（27 条边）；传 tool 时只返回
-    与该工具相关的边（上游 + 下游）。
+    只读，不执行任何工具。不传 tool 时返回全图（28 条边）；传 tool 时只返回
+    与该工具相关的边（上游 + 下游）；传 profile（如 core/pe/android/ctf/general/active）
+    时仅保留两端都在该 profile 内的边。
 
     用途：agent 想知道「跑完 A 之后能接着跑什么」「这个 summary_path 参数该
     填谁产出的」，一次调用就能拿到，不必逐个工具读 _meta。
@@ -417,12 +418,24 @@ def mcp_tool_graph(tool: str = "") -> ToolGraphResult:
     格式标识对应产物的 `export_schema` 字段 —— 例如 Ghidra summary 是
     `reverselab-ghidra-summary-v2`，读取方会拒绝未知格式而不是尽力解析。
     """
+    from ..profiles import is_tool_in_profile
+    from ..registry import _active_profile
+
     query = tool.strip()
+    prof = profile.strip().lower()
+    if prof == "active":
+        prof = _active_profile()
+
     selected = (
         [e for e in ARTIFACT_EDGES if e.from_tool == query or e.to_tool == query]
         if query
         else list(ARTIFACT_EDGES)
     )
+    if prof:
+        selected = [
+            e for e in selected
+            if is_tool_in_profile(e.from_tool, prof) and is_tool_in_profile(e.to_tool, prof)
+        ]
 
     edges: list[dict[str, Any]] = []
     for e in selected:

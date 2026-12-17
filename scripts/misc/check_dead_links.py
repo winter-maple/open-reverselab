@@ -1,150 +1,286 @@
-"""扫描仓库内所有 tracked markdown 文件的相对链接，找出死链（目标不存在）。
-只检查相对路径链接；外部 URL、页内锚点、协议相对链接跳过。
+#!/usr/bin/env python3
+"""扫描仓库内 tracked markdown 文件的相对链接与锚点，找出死链并返回非零退出码。
+
+只检查相对路径链接与同/跨文件标题锚点；外部 URL、协议相对链接和 VitePress 站内根路径跳过。
+默认仅扫描 `git ls-files` 跟踪的 `.md` 文件（不穿透 NTFS Junction，也不误扫本地私有目录）；
+在无 `.git` 的导出目录中退回到显式过滤、禁止穿透符号链接/Junction 的目录遍历。
 """
+
+from __future__ import annotations
+
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-def tracked_files():
-    out = subprocess.check_output(["git", "-C", str(ROOT), "ls-files"], text=True)
-    files = {p.replace("/", os.sep) for p in out.splitlines() if p}
-    return files
+from reverselab_core.winlinks import is_link_or_junction  # noqa: E402
 
-def strip_code(text):
+SKIP_DIRS = frozenset({
+    ".git",
+    ".agents",
+    ".claude",
+    ".codex",
+    ".pytest_cache",
+    ".reasonix",
+    ".reverselab-local",
+    ".ruff_cache",
+    ".serena",
+    ".tmp",
+    ".venv",
+    ".worktrees",
+    "__pycache__",
+    "_archive",
+    "cases",
+    "dist",
+    "exports",
+    "lab",
+    "logs",
+    "node_modules",
+    "notes",
+    "patches",
+    "projects",
+    "reports",
+    "samples",
+    "src_ctf",
+    "tmp",
+    "work",
+})
+
+# 仓库内非源码工具目录（可能含大量外部二进制/上游快照）在非 git 遍历时跳过，仅保留 tools/skills
+SKIP_TOOLS_SUBDIRS_EXCEPT = frozenset({"skills"})
+
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+def tracked_files(root: Path = ROOT) -> set[str] | None:
+    """返回 git tracked 文件相对路径集合；非 git 仓库根目录或调用失败返回 None。"""
+    if not (root / ".git").exists():
+        return None
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files"],
+            text=True,
+            encoding="utf-8",
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {p.replace("/", os.sep) for p in out.splitlines() if p}
+
+
+def _safe_walk_files(root: Path) -> set[str]:
+    """无 git 时的安全遍历：跳过私有/缓存目录并拒绝穿透符号链接与 NTFS Junction。"""
+    collected: set[str] = set()
+    root_resolved = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root_resolved, followlinks=False):
+        current = Path(dirpath)
+        rel_dir = current.relative_to(root_resolved)
+        pruned: list[str] = []
+        for name in dirnames:
+            if name in SKIP_DIRS:
+                continue
+            if rel_dir.parts == ("tools",) and name not in SKIP_TOOLS_SUBDIRS_EXCEPT:
+                continue
+            child = current / name
+            if is_link_or_junction(child):
+                continue
+            pruned.append(name)
+        dirnames[:] = sorted(pruned)
+        for fname in filenames:
+            fpath = current / fname
+            if is_link_or_junction(fpath):
+                continue
+            collected.add(str(fpath.relative_to(root_resolved)))
+    return collected
+
+
+def discover_files(root: Path = ROOT) -> set[str]:
+    tracked = tracked_files(root)
+    if tracked is not None:
+        return tracked
+    return _safe_walk_files(root)
+
+
+def strip_code(text: str) -> str:
     """移除 fenced code block 和 inline code，避免正则/代码被误判为链接。"""
     text = re.sub(r"```.*?```", "\n", text, flags=re.S)
     text = re.sub(r"~~~.*?~~~", "\n", text, flags=re.S)
-    # 行内代码 `...`（粗鲁但有效：把内容替换成占位符）
     text = re.sub(r"`[^`]*`", "`code`", text)
     return text
 
-def collect_links(md_path, files, dead):
-    text = md_path.read_text(encoding="utf-8", errors="replace")
-    text = strip_code(text)
-    # 内联链接 [text](url) 和参考式定义 [ref]: url
+
+def github_slug(header: str) -> str:
+    """近似 GitHub 锚点 slug：小写、去标点（保留连字符/空格/下划线/冒号/点）、空格转连字符。"""
+    h = header.strip()
+    h = re.sub(r"<[^>]+>", "", h)
+    h = re.sub(r"`([^`]*)`", r"\1", h)
+    h = re.sub(r"^#+\s*", "", h)
+    h = h.lower()
+    h = re.sub(r"[^\w\s\-:.]", "", h, flags=re.UNICODE)
+    h = re.sub(r"\s+", " ", h)
+    h = h.replace(" ", "-")
+    h = h.strip("-")
+    return h
+
+
+def _extract_anchors(stripped_text: str) -> set[str]:
+    anchors = {
+        github_slug(line)
+        for line in stripped_text.splitlines()
+        if line.strip().startswith("#")
+    }
+    for m in re.finditer(r"""<a\b[^>]*\b(?:id|name)=["']([^"']+)["']""", stripped_text, re.I):
+        anchors.add(m.group(1).strip().lower())
+    return anchors
+
+
+def collect_links(
+    md_path: Path,
+    files: set[str],
+    dead: list[tuple[Path, str, str]],
+    *,
+    root: Path = ROOT,
+    files_lower: set[str] | None = None,
+) -> None:
+    text = strip_code(md_path.read_text(encoding="utf-8", errors="replace"))
     inline = re.findall(r"\[[^\]]*\]\(([^)]+)\)", text)
     refdef = re.findall(r"^\[[^\]]+\]:\s*(\S+)", text, re.MULTILINE)
     links = inline + refdef
     base_dir = md_path.parent
+    lower_index = files_lower if files_lower is not None else {f.lower() for f in files}
+    is_site_doc = "site" in md_path.relative_to(root).parts[:1]
+
     for raw in links:
         url = raw.strip().strip("<>")
         if not url:
             continue
         if re.match(r"^(https?|ftp|mailto|tel|file|data|javascript):", url, re.I):
             continue
-        if url.startswith("//"):
+        if url.startswith("//") or url.startswith("#"):
             continue
-        if url.startswith("#"):
-            continue  # 页内锚点
-        # 去掉 query/fragment
+        if is_site_doc and url.startswith("/"):
+            continue  # VitePress 站内路由由 `vitepress build` 校验
         target = url.split("#")[0].split("?")[0].strip()
         if not target:
             continue
-        # 反引号或空白处理
         if " " in target and "(" not in target:
             target = target.split()[0]
         resolved = os.path.normpath(os.path.join(str(base_dir), target.replace("/", os.sep)))
-        rel = os.path.relpath(resolved, str(ROOT))
-        exists = False
-        if rel in files or rel.lower() in {f.lower() for f in files}:
-            exists = True
-        elif os.path.isdir(resolved):
-            exists = True  # 目录链接（如 boards/）
-        elif os.path.exists(resolved) and os.path.isfile(resolved):
-            exists = True  # 未 tracked 但存在于工作区
+        rel = os.path.relpath(resolved, str(root))
+        exists = (
+            rel in files
+            or rel.lower() in lower_index
+            or os.path.isdir(resolved)
+            or (os.path.exists(resolved) and os.path.isfile(resolved))
+        )
         if not exists:
             dead.append((md_path, raw, target))
 
-def github_slug(header):
-    """近似 GitHub 锚点 slug：小写、去标点（保留连字符/空格/下划线/冒号/点）、空格转连字符。"""
-    h = header.strip()
-    h = re.sub(r"<[^>]+>", "", h)  # 去 HTML 标签
-    h = re.sub(r"`([^`]*)`", r"\1", h)  # 去反引号
-    h = re.sub(r"^#+\s*", "", h)  # 去掉标题标记前缀
-    h = h.lower()
-    h = re.sub(r"[^\w\s\-:.]", "", h, flags=re.UNICODE)
-    h = re.sub(r"\s+", " ", h)  # 合并连续空白
-    h = h.replace(" ", "-")
-    h = h.strip("-")
-    return h
 
-def collect_anchors(md_path, files, dead):
-    text = md_path.read_text(encoding="utf-8", errors="replace")
-    text = strip_code(text)
+def collect_anchors(
+    md_path: Path,
+    files: set[str],
+    dead: list[tuple[Path, str, str]],
+    *,
+    root: Path = ROOT,
+    files_lower: set[str] | None = None,
+) -> None:
+    text = strip_code(md_path.read_text(encoding="utf-8", errors="replace"))
     base_dir = md_path.parent
-    # 页内锚点 [text](#foo)
+    lower_index = files_lower if files_lower is not None else {f.lower() for f in files}
+    own_anchors = _extract_anchors(text)
+
     for m in re.finditer(r"\[[^\]]*\]\(#([^)\s]+)\)", text):
         anchor = m.group(1)
-        if not any(github_slug(line) == anchor
-                   for line in text.splitlines() if line.strip().startswith("#")):
+        if anchor not in own_anchors and anchor.lower() not in own_anchors:
             dead.append((md_path, f"#{anchor}", f"<same-file> 缺少标题锚点 #{anchor}"))
-    # 跨文件锚点 [text](file.md#foo)
+
     for m in re.finditer(r"\[[^\]]*\]\(([^)\s]+\.md)#([^)\s]+)\)", text):
         target, anchor = m.group(1), m.group(2)
+        if re.match(r"^(https?|ftp):", target, re.I):
+            continue
         resolved = os.path.normpath(os.path.join(str(base_dir), target.replace("/", os.sep)))
-        rel = os.path.relpath(resolved, str(ROOT))
-        exists = (rel in files or rel.lower() in {f.lower() for f in files})
-        if not exists:
-            continue  # 文件本身不存在已由主流程报告
+        rel = os.path.relpath(resolved, str(root))
+        if rel not in files and rel.lower() not in lower_index:
+            continue
         tpath = Path(resolved)
         if not tpath.exists():
             continue
-        ttext = tpath.read_text(encoding="utf-8", errors="replace")
-        if not any(github_slug(line) == anchor
-                   for line in ttext.splitlines() if line.strip().startswith("#")):
+        ttext = strip_code(tpath.read_text(encoding="utf-8", errors="replace"))
+        target_anchors = _extract_anchors(ttext)
+        if anchor not in target_anchors and anchor.lower() not in target_anchors:
             dead.append((md_path, f"{target}#{anchor}", f"{target} 缺少标题锚点 #{anchor}"))
 
-def collect_refs(md_path, files, dead):
+
+def collect_refs(md_path: Path, files: set[str], dead: list[tuple[Path, str, str]]) -> None:
     """检查 [text][ref] 是否在文件内有 [ref]: 定义。"""
-    text = md_path.read_text(encoding="utf-8", errors="replace")
-    text = strip_code(text)
+    del files
+    text = strip_code(md_path.read_text(encoding="utf-8", errors="replace"))
     defined = set(re.findall(r"^\[([^\]]+)\]:\s*\S+", text, re.MULTILINE))
     used = set(re.findall(r"\[[^\]]*\]\[([^\]]+)\]", text))
-    for ref in used - defined:
+    for ref in sorted(used - defined):
         dead.append((md_path, f"[ref:{ref}]", f"引用式链接未定义 [{ref}]"))
 
-def main():
-    import sys
-    targets = [p.strip().replace("/", os.sep) for p in sys.argv[1:] if p.strip()]
-    files = tracked_files()
+
+def scan_markdown_links(
+    root: Path = ROOT,
+    targets: list[str] | None = None,
+) -> tuple[list[Path], list[tuple[Path, str, str]]]:
+    files = discover_files(root)
+    files_lower = {f.lower() for f in files}
     md_files = sorted(
-        Path(ROOT) / f for f in files
+        root / f
+        for f in files
         if f.lower().endswith(".md") and not f.startswith(".git")
     )
-    # 补充工作区实际存在的 untracked md（排除本地工具/生成目录）
-    skip_dirs = {".git", ".reasonix", ".serena", ".claude", ".codex", ".worktrees",
-                 "work", "tmp", "logs", "exports", "samples", "patches", "projects",
-                 "reports", "notes", "cases", "dist", ".reverselab-local", ".pytest_cache",
-                 ".ruff_cache", ".venv", "node_modules", "__pycache__"}
-    for p in ROOT.rglob("*.md"):
-        rel = p.relative_to(ROOT)
-        if any(part in skip_dirs for part in rel.parts):
-            continue
-        if p not in md_files:
-            md_files.append(p)
-    md_files = sorted(set(md_files))
     if targets:
+        norm_targets = [p.strip().replace("/", os.sep) for p in targets if p.strip()]
         md_files = [
-            f for f in md_files
-            if any(str(f.relative_to(ROOT)).startswith(t) or str(f).startswith(t) for t in targets)
+            f
+            for f in md_files
+            if any(
+                str(f.relative_to(root)).startswith(t) or str(f).startswith(t)
+                for t in norm_targets
+            )
         ]
-    dead = []
+
+    dead: list[tuple[Path, str, str]] = []
     for f in md_files:
         if not f.exists():
-            continue  # sparse checkout 缺失，跳过
-        try:
-            collect_links(f, files, dead)
-            collect_anchors(f, files, dead)
-            collect_refs(f, files, dead)
-        except Exception as e:
-            print(f"[ERR] {f}: {e}")
-    print(f"扫描 {len(md_files)} 个 markdown 文件，发现 {len(dead)} 个死链\n")
-    for md, raw, target in dead:
-        rel = os.path.relpath(md, ROOT).replace(os.sep, "/")
-        print(f"{rel}  ->  [{raw}]  (解析目标: {target})")
+            continue
+        collect_links(f, files, dead, root=root, files_lower=files_lower)
+        collect_anchors(f, files, dead, root=root, files_lower=files_lower)
+        collect_refs(f, files, dead)
+    return md_files, dead
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    targets = list(sys.argv[1:] if argv is None else argv)
+    md_files, dead = scan_markdown_links(ROOT, targets)
+    print(f"扫描 {len(md_files)} 个 markdown 文件，发现 {len(dead)} 个死链")
+    if dead:
+        print()
+        for md, raw, target in dead:
+            rel = os.path.relpath(md, ROOT).replace(os.sep, "/")
+            print(f"{rel}  ->  [{raw}]  (解析目标: {target})")
+        return 1
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

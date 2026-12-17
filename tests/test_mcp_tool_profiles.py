@@ -72,3 +72,33 @@ def test_profile_aliases_and_counts():
         assert {t for t in all_tools if is_tool_in_profile(t, alias)} == {
             t for t in all_tools if is_tool_in_profile(t, canonical)
         }
+
+
+def test_build_mcp_filters_dynamically_by_profile():
+    """@_tool() 不在 import 期丢工具；build_mcp(profile=...) 可在同一进程内按 profile 构造实例。"""
+    pytest.importorskip("mcp.server.fastmcp", reason="mcp SDK not installed in this interpreter")
+    import reverse_lab_tools_mcp  # noqa: F401 - 确保所有工具模块完成注册
+    from reverselab_mcp.registry import build_mcp
+
+    core_srv = build_mcp(profile="core")
+    all_srv = build_mcp(profile="all")
+
+    core_tools = set(core_srv._tool_manager._tools)
+    all_tools = set(all_srv._tool_manager._tools)
+
+    expected_core = {t for t in TOOL_PROFILES if is_tool_in_profile(t, "core")}
+    assert core_tools == expected_core
+    assert all_tools == set(TOOL_PROFILES)
+
+
+def test_mcp_tool_graph_filters_by_profile():
+    from reverselab_mcp.tools.mcp_update import mcp_tool_graph
+
+    full = mcp_tool_graph()
+    core = mcp_tool_graph(profile="core")
+    pe = mcp_tool_graph(profile="pe")
+
+    assert full["counts"]["edges"] >= pe["counts"]["edges"] >= core["counts"]["edges"]
+    for edge in core["edges"]:
+        assert is_tool_in_profile(edge["from"], "core")
+        assert is_tool_in_profile(edge["to"], "core")

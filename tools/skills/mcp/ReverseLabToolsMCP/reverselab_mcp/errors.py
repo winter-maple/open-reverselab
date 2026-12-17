@@ -46,3 +46,20 @@ def error_response(exc: BaseException) -> dict[str, Any]:
             "remediation": "未预期的内部错误。这是缺陷，请记录触发参数。",
         }
     return response
+
+
+def enrich_error_dict(payload: dict[str, Any]) -> dict[str, Any]:
+    """为工具直接返回的裸 `{"error": ...}` 字典补齐结构化 `error_detail` 与 worktree 提示。
+
+    保留调用方附带的上下文键（如 `url`、`status`、`tool`、`args`），确保所有
+    115 个工具经 `_safe_call` 返回给 MCP 客户端时都具备一致的错误投影。
+    """
+    raw_error = payload.get("error")
+    if not raw_error or "error_detail" in payload:
+        return payload
+    exc = ToolError(str(raw_error))
+    message = describe_error(exc)
+    enriched = dict(payload)
+    enriched["error"] = message
+    enriched["error_detail"] = _project_error(exc, message)
+    return enriched

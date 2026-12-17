@@ -52,13 +52,17 @@ def __getattr__(name: str):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="ReverseLab local tools MCP server")
-    parser.add_argument("--profile", default="all", help="tool profile to register (all, android, pe, ctf, general, core)")
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="tool profile to register (all, android, pe, ctf, general, core); overrides env/local profile file",
+    )
     parser.add_argument("--list-profiles", action="store_true", help="print tool counts and lists per profile as JSON and exit")
     register_smoke_args(parser)
     args = parser.parse_args()
 
     if args.list_profiles:
-        print(json.dumps(profile_summary(), ensure_ascii=False, indent=2))
+        print(json.dumps(profile_summary(profile=args.profile), ensure_ascii=False, indent=2))
         raise SystemExit(0)
 
     smoke_code = dispatch_smoke_args(args)
@@ -70,7 +74,7 @@ def main() -> None:
         print(f"[{SERVER_NAME}] WARNING: {notice}", file=sys.stderr, flush=True)
 
     # 延迟实例化：--help / --list-profiles / smoke 子命令不需要初始化 FastMCP。
-    build_mcp().run()
+    build_mcp(profile=args.profile).run()
 
 
 if __name__ == "__main__":

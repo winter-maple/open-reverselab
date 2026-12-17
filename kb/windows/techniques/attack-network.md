@@ -95,7 +95,7 @@ graph TD
 ## 典型路径
 
 ```text
-配置注入（本板块唯一已收录的实战路径）
+配置注入
   软件读取 config.xml → 配置值进入 ShellExecute → 命令执行
   → 进程树验证 → 报告
 
@@ -119,7 +119,7 @@ graph TD
 2. 找配置入口 —— 软件启动读哪些文件? Procmon 过滤 Path 看 ReadFile
 3. 配置值流向哪? —— 进入命令行/ShellExecute/模板 → 配置注入
 4. 有没有持久化面? —— Run 键/服务/计划任务/COM
-5. 有没有组件滥用面? —— 未加引号路径/DLL 搜索顺序/CLOID 劫持
+5. 有没有组件滥用面? —— 未加引号路径/DLL 搜索顺序/CLSID 劫持
 6. 每条路径都要落到验证 —— 进程树、落地文件、注册表 diff、外连
 ```
 
@@ -143,13 +143,13 @@ Evidence: 配置原文、注册表导出、进程树截图、文件哈希、时�
 | 证据落盘 | `workspace_write_text` | 注册表导出、配置原文、进程树 |
 | 知识库路由 | `kb_router` | `board="windows"` |
 
-## 已收录 / 待补
+## 已收录文章索引
 
 | 路径 | 状态 | 文章 |
 |---|---|---|
 | 配置注入 | 已收录 | [`notepadpp-config-injection.md`](notepadpp-config-injection.md) |
-| 持久化（Run/服务/计划任务） | 待补 | — |
-| COM / DLL 劫持 | 待补 | — |
-| 浏览器 Native Messaging | 待补 | — |
+| 持久化（Run/服务/计划任务/WMI） | 已收录 | [`persistence.md`](persistence.md) |
+| COM / DLL / 组件劫持 | 已收录 | [`component-hijack.md`](component-hijack.md) |
+| 浏览器 Native Messaging | 已收录 | [`browser-native-messaging.md`](browser-native-messaging.md) |
 
-待补条目在索引里标 `status: planned`，路由命中时会明示「无正文」。
+全部 4 条主路径均已落盘正文并纳入 `kb-index.json`（参见 [板块目录](README.md)）。

@@ -249,7 +249,10 @@ graph TD
     ELECTRON_APP["Electron App<br/>app.asar"] -->|ASAR parse| ASAR_AUDIT["ASAR & IPC Map<br/>analyze_electron_app"]
     ASAR_AUDIT -->|IPC Slicing| IPC_VIEW["IPC View<br/>inspect_analysis_view"]
     BINARY -.->|Go detected| GO_BIN
+    BINARY -.->|Rust detected| RUST_BIN["Rust Binary<br/>languages/"]
     BINARY -.->|ASAR detected| ELECTRON_APP
+    BINARY -.->|Kernel bug| KERNEL_EXP["Linux Kernel Exploit<br/>kernel/ PageCache·io_uring·eBPF"]
+    NETCAP -.->|MQTT broker| MQTT_PROTO["MQTT Protocol<br/>protocol/"]
 ```
 
 ## 典型攻击网路径
@@ -309,6 +312,14 @@ AI_ENDPOINT → probe system prompt → PROMPT_INJECT
   → RAG poisoning → inject malicious documents → data exfiltration
 ```
 
+
+### 路径 7: Linux 内核利用链 (Kernel→PageCache/io_uring/eBPF→Root)
+```
+KERNEL_EXP → identify primitive (Dirty Pipe / io_uring UAF / eBPF verifier / sk_buff)
+  ├─ → page-cache write / cross-cache spray → overwrite /etc/passwd or cred
+  ├─ → io_uring / msg_msg / pipe_buffer → KASLR leak + arbitrary R/W
+  └─ → modprobe_path / core_pattern / cred->uid=0 → local privilege escalation
+```
 
 ### 路径 8: Go 二进制快速初筛与符号还原 (Go→BuildInfo→pclntab→Functions)
 ```
@@ -376,3 +387,22 @@ RAG Poisoning → inject fake CVEs → LLM suggests vulnerable library → suppl
 多学科交叉是常态:
   固件分析 ✕ 密码学 ✕ 硬件攻击 ✕ 协议逆向 = 完整的 IoT 安全分析
 ```
+
+## 节点执行口径
+
+每个节点按同一结构推进，确保跨学科分析仍可验证：
+
+```text
+入口信号: 文件熵值、常量表/S-box、协议帧头、设备调试口、反作弊驱动、内核版本或模型端点
+打点动作: die_scan / inspect_go_binary / analyze_electron_app / Ghidra / Frida / binwalk / Python 脚本
+成功标志: 密钥或算法复现、协议帧解码、符号表恢复、固件解包、PoC 稳定复现
+下一跳: Crypto / Protocol / Cheating / Kernel / Firmware / Hardware / Radio / AI / Report
+Evidence: 样本 hash、复现脚本、测试向量、抓包/日志片段、截图与落盘路径
+```
+
+## 板块分类入口
+
+- [General 完整目录（11 类 / 26 篇）](README.md)
+- [密码学（`crypto`）](crypto/01-algorithm-identification.md) · [协议逆向与 MQTT（`protocol`）](protocol/03-mqtt-analysis.md) · [游戏与反作弊（`cheating`）](cheating/04-anti-cheat-bypass.md)
+- [Linux 内核利用（`kernel`）](kernel/01-page-cache-write-family.md) · [Go / Rust 语言逆向（`languages`）](languages/02-rust-binary-triage.md) · [Electron 应用（`applications`）](applications/01-electron-asar-ipc.md)
+- [固件/硬件/无线电（`firmware`）](firmware/01-firmware-extraction-analysis.md) · [AI 安全（`ai-security`）](ai-security/01-llm-attack-surface.md) · [工具链决策树（`methodology`）](methodology/02-toolchain-decision-tree.md)

@@ -98,7 +98,7 @@ SBOX_FINGERPRINTS: Dict[str, dict] = {
         # SM4（中国商密）S-box
         # 前 16 字节: 0xd6 0x90 0xe9 0xfe 0xcc 0xe1 0x3d 0xb7
         #              0x16 0xb6 0x14 0xc2 0x28 0xfb 0x2c 0x05
-        "prefix": bytes.fromhex("d690e9feece13db716b614c228fb2c05"),
+        "prefix": bytes.fromhex("d690e9fecce13db716b614c228fb2c05"),
         "size": 256,
         "type": "substitution",
         "properties": "Chinese national standard, GF(2^8) affine"
@@ -127,8 +127,8 @@ SBOX_FINGERPRINTS: Dict[str, dict] = {
     },
     "Keccak_theta": {
         # Keccak-f 轮常量（SHA-3 用）
-        # RC[0..11]: 前 12 个 64-bit 轮常数
-        "prefix": bytes.fromhex("0000000000000001000080820000008a80008000800080800000008b0000008b"),
+        # RC[0..3]: 前 4 个 64-bit 轮常数（NIST FIPS 202, big-endian）
+        "prefix": bytes.fromhex("00000000000000010000000000008082800000000000808a8000000080008000"),
         "size": 24 * 8,
         "type": "round_constant",
         "properties": "SHA-3 sponge"

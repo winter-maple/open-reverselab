@@ -18,14 +18,16 @@
 
 ## 验证
 
+检查 Claude Code 外部插件安装状态：
+
 ```bash
 claude plugins list
 ```
 
-或通过 MCP 检查：
+> **区分说明**：上述 `claude plugins` 属于 Claude Code 外部插件；而 `reverse_lab_tools` MCP 内置的 `project_skills_status()` 检查的是仓库 `tools/skills/mcp/` 下 3 个本地项目级 MCP 服务（`GhidraMCP`、`JSHookLocal`、`ReverseLabToolsMCP`）的落地状态：
 
 ```bash
-# 启动 MCP 后让 AI 调用 project_skills_status
+# 启动 MCP 后让 AI 调用 project_skills_status（核验 tools/skills/mcp/ 下 3 个本地 MCP 服务）
 ```
 
 ## 搭配 codex-session-patcher

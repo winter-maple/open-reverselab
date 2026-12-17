@@ -39,6 +39,7 @@ from ..kb_index import (  # noqa: F401 - compatibility re-exports for tests
     load_kb_entries_cached as _load_kb_entries_cached,
     load_kb_meta_cached as _load_kb_meta_cached,
     resolve_board,
+    resolve_boards,
     score_kb_entry as _score_kb_entry,
     search_kb_board,
     signal_matches as _signal_matches,
@@ -63,7 +64,6 @@ def _resolve_board(board: str) -> str:
     """Map a caller-supplied board name onto a KB root, or raise ToolError."""
     return resolve_board(board, KB_ROOTS)
 
-KB_ROUTER = SCRIPTS_DIR / "ctf-website" / "kb_router.py"
 CTF_AUTOPILOT = SCRIPTS_DIR / "ctf-website" / "ctf_autopilot.py"
 CTF_TOOLS_DIR = REVERSE_ROOT / "tools" / "ctf-website"
 CTF_EXPORTS_DIR = REVERSE_ROOT / "exports" / "ctf-website"
@@ -143,9 +143,23 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
 
 @_tool()
 def kb_router(query: str, board: str = "") -> KbRouterResult:
-    """按攻击信号搜索知识库（支持所有板块），返回匹配的技术文件和路径。board 可选: ctf-website|apk-reverse|pe-reverse|general|windows，不传则全部搜索。"""
-    resolved = _resolve_board(board)
-    boards = [resolved] if resolved else list(KB_ROOTS.keys())
+    """按攻击信号搜索知识库（支持单板块、逗号分隔多板块或全板块），返回匹配的技术文件和路径。board 可选: ctf-website|apk-reverse|pe-reverse|general|windows（支持逗号多选与别名），不传则全部搜索。"""
+    boards = resolve_boards(board, KB_ROOTS)
+    query_norm = query.strip().lower() if isinstance(query, str) else ""
+    if not _is_valid_query(query_norm):
+        return {
+            "query": query,
+            "boards_searched": boards,
+            "unavailable": {},
+            "total": 0,
+            "by_board": {},
+            "top": [],
+            "error": (
+                f"query too short or empty: {query!r}; provide at least "
+                f"{MIN_QUERY_LEN} ASCII characters or 1 CJK character"
+            ),
+        }
+
     all_results: list[dict] = []
     unavailable: dict[str, str] = {}
     for b in boards:
@@ -180,8 +194,9 @@ def kb_read_file(
     offset: int = 0,
     max_chars: int = 16384,
 ) -> dict[str, Any]:
-    """读取知识库技术文件内容（支持 offset/max_chars 分段续读，截断时自动附带文末 MCP 工具映射表）。自动检测板块或通过 board 参数指定。"""
+    """读取知识库技术文件内容（支持 offset/max_chars 分段续读，截断时自动附带文末 MCP 工具映射表）。自动检测板块或通过 board 参数指定；也支持读取板块根下 README.md / checklists/ / payloads/。"""
     norm = technique_path.replace("\\", "/").strip()
+    board_level_rel = ""
     if norm.startswith("kb/"):
         parts = norm.split("/")
         if len(parts) >= 4 and parts[2] == "techniques":
@@ -193,7 +208,8 @@ def kb_read_file(
             detected_board = _resolve_board(parts[1])
             if detected_board:
                 board = board or detected_board
-                technique_path = "/".join(parts[2:])
+                board_level_rel = "/".join(parts[2:])
+                technique_path = board_level_rel
         else:
             technique_path = "/".join(parts[1:])
 
@@ -219,8 +235,15 @@ def kb_read_file(
         }
 
     board = resolved_board
-    resolved = (KB_ROOTS[board] / technique_path).resolve()
-    ensure_under(resolved, [KB_ROOTS[board]], "technique path")
+    if board_level_rel:
+        # Caller explicitly passed `kb/<board>/<path>` (not under `techniques/`),
+        # e.g. `kb/ctf-website/README.md` or `kb/ctf-website/checklists/attack-matrix.md`.
+        board_root = (REVERSE_ROOT / "kb" / board).resolve()
+        resolved = (board_root / board_level_rel).resolve()
+        ensure_under(resolved, [board_root], "kb path")
+    else:
+        resolved = (KB_ROOTS[board] / technique_path).resolve()
+        ensure_under(resolved, [KB_ROOTS[board]], "technique path")
 
     if not resolved.exists():
         return {"error": f"file not found: {resolved}"}
@@ -254,9 +277,8 @@ def kb_read_file(
 
 @_tool()
 def kb_catalog(board: str = "") -> dict[str, Any]:
-    """列出知识库所有板块、分类、条目数和文件数。board 可选: ctf-website|apk-reverse|pe-reverse|general|windows，不传则列出全部板块。"""
-    resolved = _resolve_board(board)
-    boards = [resolved] if resolved else list(KB_ROOTS.keys())
+    """列出知识库所有板块、分类、条目数和文件数。board 可选: ctf-website|apk-reverse|pe-reverse|general|windows（支持逗号多选与别名），不传则列出全部板块。"""
+    boards = resolve_boards(board, KB_ROOTS)
     all_catalogs: dict[str, Any] = {}
 
     for b in boards:
@@ -270,6 +292,7 @@ def kb_catalog(board: str = "") -> dict[str, Any]:
 
         categories: dict[str, dict[str, Any]] = {}
         planned: list[str] = []
+        article_files: set[str] = set()
         for entry in entries:
             files = [f for f in entry.get("files", []) if isinstance(f, str)]
             if not files:
@@ -284,6 +307,7 @@ def kb_catalog(board: str = "") -> dict[str, Any]:
                 # attack-network.md is a navigation map, not a technique article.
                 if "/" not in f_path and f_path == "attack-network.md":
                     continue
+                article_files.add(f_path)
                 cat = f_path.split("/")[0] if "/" in f_path else ROOT_CATEGORY
                 categories.setdefault(cat, {"files": set(), "entry_ids": []})
                 categories[cat]["files"].add(f_path)
@@ -293,10 +317,9 @@ def kb_catalog(board: str = "") -> dict[str, Any]:
         all_catalogs[b] = {
             "version": version,
             "techniques_dir": _display_path(KB_ROOTS[b]),
+            "has_attack_network": (KB_ROOTS[b] / "attack-network.md").is_file(),
             "total_entries": len(entries),
-            "total_files": sum(
-                len([f for f in e.get("files", []) if isinstance(f, str)]) for e in entries
-            ),
+            "total_files": len(article_files),
             "planned_entries": planned,
             "categories": {
                 cat: {
@@ -412,6 +435,7 @@ def ctf_autopilot_round(
         }
     payload.update(
         {
+            "returncode": exit_code,
             "exit_code": exit_code,
             "stderr": stderr[-4096:],
         }
@@ -541,6 +565,7 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
         return {
             "tool": tool,
             "args": args,
+            "returncode": exit_code,
             "exit_code": exit_code,
             "stdout": stdout[-8192:],
             "stderr": stderr[-2048:],
@@ -607,7 +632,7 @@ def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: 
         if not resolved.is_absolute():
             resolved = REVERSE_ROOT / resolved
         resolved = resolved.resolve(strict=True)
-        ensure_under(resolved, [REVERSE_ROOT], "request path")
+        ensure_under(resolved, ALLOWED_ROOTS, "request path")
     except Exception as e:
         return {"error": str(e)}
     args = f'-r "{resolved}" {extra_args}'.strip()
@@ -625,7 +650,8 @@ def _find_burp_jars() -> list[Path]:
 def burp_status() -> dict[str, Any]:
     """检查 Burp Suite JAR、wrapper 和默认代理状态；不启动 GUI。"""
     jars = _find_burp_jars()
-    wrapper = BIN_DIR / "burp.bat"
+    wrapper_candidates = _wrapper_candidates(BIN_DIR / "burp.bat")
+    wrapper = next((cand for cand in wrapper_candidates if cand.exists()), wrapper_candidates[0])
     return {
         "installed": bool(jars),
         "wrapper_installed": wrapper.exists(),

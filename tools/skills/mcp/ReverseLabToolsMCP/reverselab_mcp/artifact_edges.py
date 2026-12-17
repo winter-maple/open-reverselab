@@ -4,7 +4,7 @@
 `refine_ioc_sources` 接受 `ioc_json_path`，agent 把前者填进后者就能跑。但两边
 的描述都不提对方，agent 只能靠字段名猜"这两个是不是一回事"。
 
-实测（2026-10-13）：110 个工具里**没有一个**描述提到上下游。猜错的代价是
+早期初版实测（2026-10-13，110 个工具，现已扩至 115 个工具）里**没有一个**描述提到上下游。猜错的代价是
 一次失败的调用 + 一轮排查。
 
 **做法**：在这里声明每条边的两端。测试强制每条声明的边都真实存在 ——
@@ -224,7 +224,7 @@ def edges_to(tool: str) -> tuple[ArtifactEdge, ...]:
 def describe_edges(tool: str) -> str:
     """生成一段可拼进工具描述的单行说明；没有接线时返回空串。
 
-    直接拼进 docstring 会在 110 个工具上重复同一句话，所以只在
+    直接拼进 docstring 会在 115 个工具上重复同一句话，所以只在
     `sample_full_workup` 这类编排工具上用；其余场景由 catalog 快照承载。
     """
     upstream = edges_to(tool)

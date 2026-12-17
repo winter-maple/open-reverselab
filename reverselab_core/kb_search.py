@@ -24,6 +24,7 @@ MIN_QUERY_LEN = 2
 MIN_REVERSE_SUBSTRING_LEN = 5
 
 _WORD_RE = re.compile(r"[a-z0-9_]+")
+_ASCII_WORD_ONLY_RE = re.compile(r"^[a-z0-9_]+$")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 _QUERY_TOKEN_RE = re.compile(r"[a-z0-9_.\-:\u4e00-\u9fff]+")
@@ -41,15 +42,12 @@ def is_valid_query(query_lower: str) -> bool:
 
 
 def cjk_subtokens(text: str) -> list[str]:
+    """Emit sliding step-1 overlapping CJK bigrams so odd-offset terms (e.g. 过反调试 -> 反调) are never dropped."""
     out: list[str] = []
     for run in _CJK_RUN_RE.findall(text):
-        if len(run) >= 4:
-            for i in range(0, len(run) - 1, 2):
+        if len(run) >= 3:
+            for i in range(len(run) - 1):
                 out.append(run[i : i + 2])
-            if len(run) % 2 == 1:
-                out.append(run[-2:])
-        elif len(run) == 3:
-            out.extend([run[:2], run[1:]])
     return list(dict.fromkeys(out))
 
 
@@ -77,10 +75,14 @@ def _query_fallback_tokens(query_lower: str) -> list[str]:
 
 
 def signal_matches(query_lower: str, sig_lower: str) -> bool:
-    """Bidirectional signal/query matching (positive containment + word-boundary reverse)."""
+    """Bidirectional signal/query matching with word-boundary guards for short ASCII tokens."""
     if not sig_lower or not query_lower:
         return False
     if sig_lower in query_lower:
+        # Guard short pure-ASCII word signals ("pp", "iv", "ip", "ai", "ws", "h2", "go")
+        # against mid-word substring false hits ("apple" -> "pp", "javascript" -> "ip").
+        if len(sig_lower) < MIN_REVERSE_SUBSTRING_LEN and _ASCII_WORD_ONLY_RE.fullmatch(sig_lower):
+            return sig_lower in _WORD_RE.findall(query_lower)
         return True
     if query_lower not in sig_lower:
         return False
@@ -90,40 +92,56 @@ def signal_matches(query_lower: str, sig_lower: str) -> bool:
 
 
 def score_entry(query_lower: str, entry: dict[str, Any]) -> int:
-    """Score a single KB index entry by id/signals/files, falling back to subtokens."""
+    """Score a single KB index entry by id/signals/files plus distinct multi-token matches."""
     score = 0
     entry_id = entry.get("id", "")
-    if isinstance(entry_id, str) and entry_id and query_lower in entry_id.lower():
+    id_low = entry_id.lower() if isinstance(entry_id, str) else ""
+    if id_low and query_lower in id_low:
         score += SCORE_ID
+
+    seen_signals: set[str] = set()
+    unique_signals: list[str] = []
     for sig in entry.get("signals") or []:
-        if not isinstance(sig, str) or not sig:
+        if not isinstance(sig, str):
             continue
-        if signal_matches(query_lower, sig.lower()):
+        sig_low = sig.strip().lower()
+        if sig_low and sig_low not in seen_signals:
+            seen_signals.add(sig_low)
+            unique_signals.append(sig_low)
+
+    matched_signals: set[str] = set()
+    for sig_low in unique_signals:
+        if signal_matches(query_lower, sig_low):
             score += SCORE_SIGNAL
-    for f in entry.get("files") or []:
-        if isinstance(f, str) and f and query_lower in f.lower():
+            matched_signals.add(sig_low)
+
+    files_low = [
+        f.lower() for f in (entry.get("files") or []) if isinstance(f, str) and f
+    ]
+    for f_low in files_low:
+        if query_lower in f_low:
             score += SCORE_FILE
 
-    if score == 0:
-        tokens = _query_fallback_tokens(query_lower)
-        if len(tokens) >= 2:
-            for tok in tokens:
-                if isinstance(entry_id, str) and entry_id:
-                    id_low = entry_id.lower()
-                    if tok in _WORD_RE.findall(id_low) or (
-                        len(tok) >= MIN_REVERSE_SUBSTRING_LEN and tok in id_low
-                    ):
-                        score += SCORE_TOKEN_ID
-                if any(
-                    isinstance(sig, str) and sig and signal_matches(tok, sig.lower())
-                    for sig in (entry.get("signals") or [])
-                ):
-                    score += SCORE_TOKEN_SIGNAL
-                if (len(tok) >= MIN_REVERSE_SUBSTRING_LEN or has_cjk(tok)) and any(
-                    isinstance(f, str) and f and tok in f.lower()
-                    for f in (entry.get("files") or [])
-                ):
-                    score += SCORE_TOKEN_FILE
+    tokens = _query_fallback_tokens(query_lower)
+    if len(tokens) >= 2:
+        id_words = _WORD_RE.findall(id_low) if id_low else []
+        for tok in tokens:
+            if tok == query_lower:
+                continue
+            if id_low and (
+                tok in id_words
+                or (len(tok) >= MIN_REVERSE_SUBSTRING_LEN and tok in id_low)
+            ):
+                score += SCORE_TOKEN_ID
+            if any(
+                sig_low not in matched_signals and signal_matches(tok, sig_low)
+                for sig_low in unique_signals
+            ):
+                score += SCORE_TOKEN_SIGNAL
+            if (len(tok) >= MIN_REVERSE_SUBSTRING_LEN or has_cjk(tok)) and any(
+                tok in f_low for f_low in files_low
+            ):
+                score += SCORE_TOKEN_FILE
     return score
 
 
@@ -137,7 +155,7 @@ def load_index_meta_cached(index_path: Path) -> tuple[str, list[dict[str, Any]],
         with _KB_INDEX_CACHE_LOCK:
             cached = _KB_INDEX_CACHE.get(key)
             if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-                return cached[2], copy.deepcopy(cached[3]), ""
+                return cached[2], [dict(item) if isinstance(item, dict) else item for item in cached[3]], ""
         with open(index_path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as exc:
@@ -151,7 +169,7 @@ def load_index_meta_cached(index_path: Path) -> tuple[str, list[dict[str, Any]],
     version = str(data.get("version", ""))
     with _KB_INDEX_CACHE_LOCK:
         _KB_INDEX_CACHE[key] = (st.st_mtime_ns, st.st_size, version, copy.deepcopy(entries))
-    return version, entries, ""
+    return version, [dict(item) if isinstance(item, dict) else item for item in entries], ""
 
 
 def load_index_cached(index_path: Path) -> tuple[list[dict[str, Any]], str]:

@@ -29,13 +29,16 @@ signals:
   - "parseVal"
   - "5-bit"
 mcp_tools:
-  - ghidra_summary_function_detail
-  - rizin_strings
-  - ghidra_summary_call_focus
-  - make_pe_crypto_unpack_plan
-  - solve_crypto_from_evidence
-  - python_re_tool_status
-  - sample_full_workup
+  - "ghidra_summary_function_detail"
+  - "rizin_strings"
+  - "ghidra_summary_call_focus"
+  - "make_pe_crypto_unpack_plan"
+  - "solve_crypto_from_evidence"
+  - "python_re_tool_status"
+  - "sample_full_workup"
+  - "ghidra_summary_strings"
+  - "triage_to_notes"
+  - "workspace_write_text"
 keywords:
   - "key algorithm"
   - "CRC-32"

@@ -206,8 +206,7 @@ def _display_path(board: str, rel: str) -> str:
 def _entry_doc(board: str) -> str:
     """该板块的入口文档路径（供"无命中"提示使用）。
 
-    优先 techniques/attack-network.md；没有就回退到板块 README。
-    目前 windows 板块没有 attack-network.md，硬写那个路径会指向不存在的文件。
+    优先 techniques/attack-network.md；缺失时回退到板块 README。
     """
     attack_network = os.path.join(BOARDS[board], "attack-network.md")
     if os.path.exists(attack_network):
@@ -397,8 +396,7 @@ def main(argv=None) -> int:
             _print_json(query, boards, results, unavailable, top)
         else:
             _emit(f"\nNo matches for '{query}'.")
-            # 入口文档按板块解析：不能硬写 attack-network.md —— windows 板块没有这个
-            # 文件（它只有一篇顶层文章 + 板块 README），硬写会给出不存在的路径。
+            # 入口文档按板块动态探测：优先 techniques/attack-network.md，缺失则回退到板块 README。
             hints = [_entry_doc(b) for b in boards if b not in unavailable]
             if len(hints) == 1:
                 _emit(f"Try broader keywords, or check {hints[0]}")

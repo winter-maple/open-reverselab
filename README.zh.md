@@ -16,7 +16,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/LING71671/open-reverselab)
 [![License: GPL-3.0](https://img.shields.io/github/license/LING71671/open-reverselab?style=flat-square&color=blue)](LICENSE)
-[![Sponsor: Sentry](https://img.shields.io/badge/sponsored%20by-Sentry-362D59?style=flat-square&logo=sentry&logoColor=white)](#sponsors)
+[![Sponsor: Sentry](https://img.shields.io/badge/sponsored%20by-Sentry-362D59?style=flat-square&logo=sentry&logoColor=white)](#赞助方)
 
 [English](README.md) · **简体中文**
 
@@ -47,7 +47,7 @@ ReverseLab 是一份「观点鲜明、可直接跑」的逆向工程攻击知识
 
 - **5 大板块**，覆盖 Web、移动端、Windows、跨领域逆向。
 - **204 篇文章**，按攻击面而非按工具组织。
-- **100+ MCP 工具**，通过 `reverse_lab_tools` 暴露 —— curl / frida / ghidra / rizin / yara / triage / kb_router … 都能在 Claude Code、Codex 或任何 MCP 兼容的 Agent 中直接调用。
+- **100+ MCP 工具**，通过 `reverse_lab_tools` 暴露 —— `http_probe` / Frida / Ghidra / Rizin / YARA / triage / `kb_router` … 都能在 Claude Code、Codex 或任何 MCP 兼容的 Agent 中直接调用。
 - **目录即约定**：每个产物都有固定归宿（`samples/` / `exports/` / `patches/` / `kb/` / `reports/`）。样本丢进去，沿链走完，报告交出来。
 
 实验室是用来「跑」的，不是用来「翻」的。如果某一步不能被执行，它就不该进 KB。
@@ -91,7 +91,7 @@ kb/                                204 篇文章，5 大板块
 | `pe-reverse` | PE · EXE · DLL · x64dbg · Ghidra · Procmon · packer · malware | `triage_pe`、`ghidra_headless_analyze`、`make_x64dbg_breakpoint_script`、`sample_full_workup` |
 | `general` | AES · DES · RSA · protobuf · 游戏作弊 · EAC / BE / Vanguard · 固件 · JTAG · SDR | `die_scan`、`ghidra_*`、`rizin_*`、`python_re_tool_*` |
 | `windows` | 应用配置注入 · Windows 持久化 · 组件滥用 | `kb_router(board="windows")`、`procmon_*`、`make_sigma_stub` |
-| `misc` | MCP 配置 · skill 安装 · 环境自检 | `mcp_smoke_check`、`ai_toolcheck`、`lab_healthcheck` |
+| `misc` | MCP 配置 · skill 安装 · 工具接线 · 环境自检 | `mcp_update_audit`、`mcp_tool_graph`、`project_skills_status` |
 
 完整目录树见 [kb/](kb/) 目录。
 
@@ -223,7 +223,7 @@ cases/        轻量索引 —— 不复制大文件
 - **安全问题** —— 公开提 Issue 前请先看 [SECURITY 策略](SECURITY.md)。
 - **贡献指南** —— 见 [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md)。欢迎提 Issue、提交 KB 文章 PR、新增 MCP wrapper、添加新板块。
 - **行为准则** —— [`.github/CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md)（Contributor Covenant）。
-- **发布守则** —— [PUBLICATION.md](PUBLICATION.md) 涵盖什么可以公开发布、什么保留在私有 cases，以及 AI/ML 训练保护条款。
+- **发布守则** —— [PUBLICATION.md](PUBLICATION.md) 涵盖公开/私有边界、敏感信息扫描与 offline smoke / fresh clone 发布门禁清单。
 
 ---
 

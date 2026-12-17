@@ -9,7 +9,7 @@ summary_en: >
 board: "ctf-website"
 category: "09-cve"
 signals: ["Valkey", "RESP", "Redis", "预认证", "pre-auth", "DoS", "CVE-2026-27623", "断言失败", "assertion failure"]
-mcp_tools: ["http_probe", "run_ctf_tool", "kb_router"]
+mcp_tools: ["http_probe", "run_ctf_tool", "kb_router", "workspace_write_text"]
 keywords: ["Valkey DoS", "CVE-2026-27623", "RESP protocol", "pre-auth DoS", "Redis DoS", "assertion failure", "预认证拒绝服务"]
 difficulty: "intermediate"
 tags: ["dos", "CVE", "valkey", "redis", "protocol", "pre-auth", "infrastructure"]

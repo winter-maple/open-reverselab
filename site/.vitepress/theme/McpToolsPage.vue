@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useData } from 'vitepress'
 import mcpTools from '../mcp-tools.json'
+import mcpServerTools from '../mcp-server-tools.json'
 
 interface McpTool {
   id: string
@@ -16,10 +17,31 @@ interface McpGroup {
   tools: McpTool[]
 }
 
+interface McpServerTool {
+  name: string
+  module: string
+  summary: string
+  profiles: string[]
+  read_only: boolean
+  destructive: boolean
+  open_world: boolean
+  has_schema: boolean
+  edges_in: number
+  edges_out: number
+}
+
 const { lang } = useData()
 const isEn = computed(() => lang.value.startsWith('en'))
 
 const groups = mcpTools as McpGroup[]
+const serverTools = mcpServerTools as McpServerTool[]
+
+const activeSection = ref<'mcp' | 'registry'>('mcp')
+const activeProfile = ref<string>('all')
+const activeSafety = ref<'all' | 'readonly' | 'mutating' | 'destructive'>('all')
+const searchQuery = ref<string>('')
+
+const profileOrder = ['all', 'core', 'ctf', 'android', 'pe', 'general']
 
 const boardNames: Record<string, Record<string, string>> = {
   'ctf-website': { zh: 'CTF / Web', en: 'CTF / Web' },
@@ -29,15 +51,116 @@ const boardNames: Record<string, Record<string, string>> = {
   misc: { zh: '脚本工具', en: 'Scripts' },
 }
 
-const total = groups.reduce((s, g) => s + g.tools.length, 0)
+const totalRegistry = groups.reduce((s, g) => s + g.tools.length, 0)
 const aiCallable = groups.reduce((s, g) => s + g.tools.filter((t) => t.ai_callable).length, 0)
+const totalServerTools = serverTools.length
+
+const profileCounts = computed(() => {
+  const counts: Record<string, number> = { all: totalServerTools }
+  for (const p of profileOrder.slice(1)) {
+    counts[p] = serverTools.filter((t) => t.profiles.includes(p)).length
+  }
+  return counts
+})
+
+const filteredServerTools = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  return serverTools.filter((tool) => {
+    if (activeProfile.value !== 'all' && !tool.profiles.includes(activeProfile.value)) return false
+    if (activeSafety.value === 'readonly' && !tool.read_only) return false
+    if (activeSafety.value === 'mutating' && (tool.read_only || tool.destructive)) return false
+    if (activeSafety.value === 'destructive' && !tool.destructive) return false
+    if (!q) return true
+    return (
+      tool.name.toLowerCase().includes(q) ||
+      tool.module.toLowerCase().includes(q) ||
+      tool.summary.toLowerCase().includes(q)
+    )
+  })
+})
+
+const groupedServerTools = computed(() => {
+  const map = new Map<string, McpServerTool[]>()
+  for (const tool of filteredServerTools.value) {
+    const list = map.get(tool.module) ?? []
+    list.push(tool)
+    map.set(tool.module, list)
+  }
+  return Array.from(map.entries()).map(([module, tools]) => ({ module, tools }))
+})
+
+const filteredRegistryGroups = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return groups
+  return groups
+    .map((g) => ({
+      ...g,
+      tools: g.tools.filter(
+        (t) =>
+          t.id.toLowerCase().includes(q) ||
+          t.name.toLowerCase().includes(q) ||
+          t.notes.toLowerCase().includes(q)
+      ),
+    }))
+    .filter((g) => g.tools.length > 0)
+})
+
+const safetyBadge = (tool: McpServerTool) => {
+  if (tool.destructive) {
+    return {
+      cls: 'is-danger',
+      symbol: '✗',
+      label: isEn.value ? 'Destructive' : '破坏性',
+    }
+  }
+  if (tool.read_only) {
+    return {
+      cls: 'is-ok',
+      symbol: '✓',
+      label: isEn.value ? 'Read-only' : '只读',
+    }
+  }
+  return {
+    cls: 'is-warn',
+    symbol: '!',
+    label: isEn.value ? 'Writes' : '写入',
+  }
+}
 
 const t = computed(() => ({
-  title: isEn.value ? 'MCP Tools Directory' : 'MCP 工具目录',
+  title: isEn.value ? 'MCP & Toolchain Directory' : 'MCP 工具目录',
+  tabMcp: isEn.value
+    ? `reverse_lab_tools MCP (${totalServerTools})`
+    : `reverse_lab_tools MCP（${totalServerTools}）`,
+  tabRegistry: isEn.value
+    ? `Managed External Registry (${totalRegistry})`
+    : `受管外部工具注册表（${totalRegistry}）`,
+  searchPlaceholder: isEn.value
+    ? 'Filter by tool name, module, or description...'
+    : '按工具名、模块或说明过滤...',
+  profileLabel: isEn.value ? 'Profile:' : 'Profile:',
+  safetyAll: isEn.value ? 'All effects' : '全部效应',
+  safetyRead: isEn.value ? '✓ Read-only' : '✓ 只读',
+  safetyWrite: isEn.value ? '! Writes' : '! 写入',
+  safetyDestruct: isEn.value ? '✗ Destructive' : '✗ 破坏性',
   manual: isEn.value ? 'Manual' : '手动',
+  network: isEn.value ? 'Network' : '联网',
+  schema: 'outputSchema',
+  edges: isEn.value ? 'edges' : '接线',
+  noMatch: isEn.value ? 'No matching tools found.' : '未找到匹配的工具。',
+  reset: isEn.value ? 'Reset filters' : '重置过滤',
+  showing: isEn.value
+    ? `Showing ${filteredServerTools.value.length} of ${totalServerTools} MCP tools`
+    : `当前显示 ${filteredServerTools.value.length} / ${totalServerTools} 个 MCP 工具`,
 }))
 
 const boardName = (board: string) => boardNames[board]?.[isEn.value ? 'en' : 'zh'] ?? board
+
+const resetFilters = () => {
+  searchQuery.value = ''
+  activeProfile.value = 'all'
+  activeSafety.value = 'all'
+}
 </script>
 
 <template>
@@ -45,47 +168,154 @@ const boardName = (board: string) => boardNames[board]?.[isEn.value ? 'en' : 'zh
     <header class="rl-tools-hero">
       <h1>{{ t.title }}</h1>
       <p v-if="isEn">
-        {{ total }} managed registry tools ({{ aiCallable }} marked AI-callable). Configure via
-        <code>tools/ai-tool-registry.json</code> and <code>.mcp.json</code> in the repo; the
-        separate <code>reverse_lab_tools</code> MCP server exposes 115 tools verified by
-        <code>mcp_smoke_check.py</code>.
+        The <code>reverse_lab_tools</code> MCP server exposes <strong>{{ totalServerTools }}</strong>
+        callable tools across 6 profiles (verified by <code>mcp_smoke_check.py</code> &amp;
+        <code>lab_metadata_check.py</code>), paired with <strong>{{ totalRegistry }}</strong>
+        managed external tools ({{ aiCallable }} AI-callable) in <code>tools/ai-tool-registry.json</code>.
       </p>
       <p v-else>
-        {{ total }} 个受管外部工具（其中 {{ aiCallable }} 个标记为 AI 可调用）。配置见仓库
-        <code>tools/ai-tool-registry.json</code> 与 <code>.mcp.json</code>；独立的
-        <code>reverse_lab_tools</code> MCP 服务器另注册 115 个自动化工具，由
-        <code>mcp_smoke_check.py</code> 验证。
+        <code>reverse_lab_tools</code> MCP 服务器共注册 <strong>{{ totalServerTools }}</strong> 个
+        可调用工具，支持按 6 套 profile 裁剪（由 <code>mcp_smoke_check.py</code> 与
+        <code>lab_metadata_check.py</code> 验证）；配套 <strong>{{ totalRegistry }}</strong> 个受管外部工具
+        （其中 {{ aiCallable }} 个支持 AI 路由调用，配置见 <code>tools/ai-tool-registry.json</code>）。
       </p>
     </header>
 
-    <section v-for="g in groups" :key="g.board" class="rl-tools-group">
-      <h2>{{ boardName(g.board) }}<span class="rl-count">{{ g.tools.length }}</span></h2>
-      <div class="rl-tools-grid">
-        <div v-for="tool in g.tools" :key="tool.id" class="rl-tool-card">
-          <div class="rl-tool-head">
-            <code>{{ tool.id }}</code>
-            <span class="rl-badge" :class="tool.ai_callable ? 'is-ai' : 'is-manual'">
-              {{ tool.ai_callable ? 'AI' : t.manual }}
-            </span>
-          </div>
-          <div class="rl-tool-name">{{ tool.name }}</div>
-          <div class="rl-tool-mode">{{ tool.launch_mode }}</div>
-          <p v-if="tool.notes">{{ tool.notes }}</p>
-        </div>
+    <div class="rl-section-switch" role="tablist" :aria-label="t.title">
+      <button
+        type="button"
+        role="tab"
+        class="rl-switch-btn"
+        :aria-selected="activeSection === 'mcp'"
+        :class="{ active: activeSection === 'mcp' }"
+        @click="activeSection = 'mcp'"
+      >
+        {{ t.tabMcp }}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="rl-switch-btn"
+        :aria-selected="activeSection === 'registry'"
+        :class="{ active: activeSection === 'registry' }"
+        @click="activeSection = 'registry'"
+      >
+        {{ t.tabRegistry }}
+      </button>
+    </div>
+
+    <div class="rl-filter-bar">
+      <input
+        v-model="searchQuery"
+        type="search"
+        class="rl-search-input"
+        :aria-label="t.searchPlaceholder"
+        :placeholder="t.searchPlaceholder"
+      />
+      <div v-if="activeSection === 'mcp'" class="rl-safety-group">
+        <button
+          v-for="item in [
+            { id: 'all', label: t.safetyAll },
+            { id: 'readonly', label: t.safetyRead },
+            { id: 'mutating', label: t.safetyWrite },
+            { id: 'destructive', label: t.safetyDestruct },
+          ]"
+          :key="item.id"
+          type="button"
+          class="rl-chip-btn"
+          :class="{ active: activeSafety === item.id }"
+          @click="activeSafety = item.id as any"
+        >
+          {{ item.label }}
+        </button>
       </div>
-    </section>
+    </div>
+
+    <template v-if="activeSection === 'mcp'">
+      <div class="rl-profile-bar">
+        <span class="rl-profile-lbl">{{ t.profileLabel }}</span>
+        <button
+          v-for="p in profileOrder"
+          :key="p"
+          type="button"
+          class="rl-chip-btn"
+          :class="{ active: activeProfile === p }"
+          @click="activeProfile = p"
+        >
+          {{ p }} <span class="rl-chip-num">{{ profileCounts[p] }}</span>
+        </button>
+        <span class="rl-showing">{{ t.showing }}</span>
+      </div>
+
+      <div v-if="groupedServerTools.length === 0" class="rl-empty">
+        <p>{{ t.noMatch }}</p>
+        <button type="button" class="rl-chip-btn" @click="resetFilters">{{ t.reset }}</button>
+      </div>
+
+      <section v-for="g in groupedServerTools" :key="g.module" class="rl-tools-group">
+        <h2>
+          <code>{{ g.module }}</code>
+          <span class="rl-count">{{ g.tools.length }}</span>
+        </h2>
+        <div class="rl-tools-grid">
+          <div v-for="tool in g.tools" :key="tool.name" class="rl-tool-card">
+            <div class="rl-tool-head">
+              <code>{{ tool.name }}</code>
+              <span class="rl-status-badge" :class="safetyBadge(tool).cls">
+                <span aria-hidden="true">{{ safetyBadge(tool).symbol }}</span>
+                {{ safetyBadge(tool).label }}
+              </span>
+            </div>
+            <p v-if="tool.summary" class="rl-tool-summary">{{ tool.summary }}</p>
+            <div class="rl-tool-meta">
+              <span v-for="p in tool.profiles" :key="p" class="rl-meta-tag">{{ p }}</span>
+              <span v-if="tool.open_world" class="rl-meta-tag is-accent">{{ t.network }}</span>
+              <span v-if="tool.has_schema" class="rl-meta-tag is-primary">{{ t.schema }}</span>
+              <span v-if="tool.edges_in + tool.edges_out > 0" class="rl-meta-tag">
+                {{ tool.edges_in + tool.edges_out }} {{ t.edges }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </template>
+
+    <template v-else>
+      <div v-if="filteredRegistryGroups.length === 0" class="rl-empty">
+        <p>{{ t.noMatch }}</p>
+        <button type="button" class="rl-chip-btn" @click="resetFilters">{{ t.reset }}</button>
+      </div>
+
+      <section v-for="g in filteredRegistryGroups" :key="g.board" class="rl-tools-group">
+        <h2>{{ boardName(g.board) }}<span class="rl-count">{{ g.tools.length }}</span></h2>
+        <div class="rl-tools-grid">
+          <div v-for="tool in g.tools" :key="tool.id" class="rl-tool-card">
+            <div class="rl-tool-head">
+              <code>{{ tool.id }}</code>
+              <span class="rl-status-badge" :class="tool.ai_callable ? 'is-ok' : 'is-muted'">
+                <span aria-hidden="true">{{ tool.ai_callable ? '✓' : '·' }}</span>
+                {{ tool.ai_callable ? 'AI' : t.manual }}
+              </span>
+            </div>
+            <div class="rl-tool-name">{{ tool.name }}</div>
+            <div class="rl-tool-mode">{{ tool.launch_mode }}</div>
+            <p v-if="tool.notes" class="rl-tool-summary">{{ tool.notes }}</p>
+          </div>
+        </div>
+      </section>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .rl-tools {
-  max-width: 1000px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 32px 24px 64px;
 }
 .rl-tools-hero h1 {
   font-family: var(--rl-font-display);
-  font-size: 2rem;
+  font-size: clamp(1.75rem, 3.5vw, 2.25rem);
   letter-spacing: -0.02em;
   margin: 0 0 10px;
 }
@@ -93,32 +323,144 @@ const boardName = (board: string) => boardNames[board]?.[isEn.value ? 'en' : 'zh
   color: var(--rl-ink-soft);
   max-width: 72ch;
   line-height: 1.7;
+  margin: 0 0 24px;
+}
+.rl-section-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--rl-line);
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+}
+.rl-switch-btn {
+  background: var(--rl-bg);
+  border: 1px solid var(--rl-line);
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--rl-ink-soft);
+  cursor: pointer;
+  transition: border-color 150ms ease-out, color 150ms ease-out, background-color 150ms ease-out;
+}
+.rl-switch-btn:hover {
+  border-color: var(--rl-primary);
+  color: var(--rl-primary);
+}
+.rl-switch-btn.active {
+  background: var(--rl-primary);
+  border-color: var(--rl-primary);
+  color: var(--rl-on-primary);
+}
+.rl-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.rl-search-input {
+  background: var(--rl-surface);
+  border: 1px solid var(--rl-line);
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+  color: var(--rl-ink);
+  min-width: 260px;
+  flex: 1 1 280px;
+  max-width: 420px;
+}
+.rl-search-input:focus {
+  border-color: var(--rl-primary);
+}
+.rl-safety-group,
+.rl-profile-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.rl-profile-bar {
+  margin-bottom: 8px;
+}
+.rl-profile-lbl {
+  font-family: var(--rl-font-mono);
+  font-size: 12px;
+  color: var(--rl-muted);
+  margin-right: 4px;
+}
+.rl-showing {
+  margin-left: auto;
+  font-family: var(--rl-font-mono);
+  font-size: 12px;
+  color: var(--rl-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rl-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--rl-surface);
+  border: 1px solid var(--rl-line);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-family: var(--rl-font-mono);
+  font-size: 12px;
+  color: var(--rl-ink-soft);
+  cursor: pointer;
+  transition: border-color 150ms ease-out, color 150ms ease-out, background-color 150ms ease-out;
+}
+.rl-chip-btn:hover {
+  border-color: var(--rl-primary);
+  color: var(--rl-primary);
+}
+.rl-chip-btn.active {
+  background: var(--rl-primary-soft);
+  border-color: var(--rl-primary);
+  color: var(--rl-primary);
+  font-weight: 600;
+}
+.rl-chip-num {
+  color: var(--rl-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rl-chip-btn.active .rl-chip-num {
+  color: var(--rl-primary);
+}
+.rl-empty {
+  text-align: center;
+  padding: 40px 16px;
+  color: var(--rl-muted);
 }
 .rl-tools-group {
-  margin-top: 36px;
+  margin-top: 28px;
 }
 .rl-tools-group h2 {
   font-family: var(--rl-font-display);
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   font-weight: 600;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 0 14px;
+  margin: 0 0 12px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--rl-line);
 }
 .rl-count {
   font-family: var(--rl-font-mono);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--rl-muted);
   background: var(--rl-surface);
+  border: 1px solid var(--rl-line);
   border-radius: 999px;
   padding: 1px 9px;
+  font-variant-numeric: tabular-nums;
 }
 .rl-tools-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 12px;
 }
 .rl-tool-card {
@@ -126,10 +468,12 @@ const boardName = (board: string) => boardNames[board]?.[isEn.value ? 'en' : 'zh
   border-radius: 10px;
   padding: 14px 16px;
   background: var(--rl-bg);
+  display: flex;
+  flex-direction: column;
 }
 .rl-tool-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
@@ -139,18 +483,30 @@ const boardName = (board: string) => boardNames[board]?.[isEn.value ? 'en' : 'zh
   color: var(--rl-primary);
   overflow-wrap: anywhere;
 }
-.rl-badge {
+.rl-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--rl-font-mono);
   font-size: 11px;
   font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: 4px;
   white-space: nowrap;
 }
-.rl-badge.is-ai {
-  background: var(--rl-primary-soft);
-  color: var(--rl-primary);
+.rl-status-badge.is-ok {
+  background: var(--vp-c-green-soft);
+  color: var(--rl-ok);
 }
-.rl-badge.is-manual {
+.rl-status-badge.is-warn {
+  background: var(--rl-accent-soft);
+  color: var(--rl-accent);
+}
+.rl-status-badge.is-danger {
+  background: var(--vp-c-red-soft);
+  color: var(--rl-danger);
+}
+.rl-status-badge.is-muted {
   background: var(--rl-surface-2);
   color: var(--rl-muted);
 }
@@ -166,10 +522,35 @@ const boardName = (board: string) => boardNames[board]?.[isEn.value ? 'en' : 'zh
   color: var(--rl-muted);
   margin-top: 2px;
 }
-.rl-tool-card p {
+.rl-tool-summary {
   font-size: 12.5px;
   color: var(--rl-ink-soft);
   line-height: 1.6;
   margin: 8px 0 0;
+  flex-grow: 1;
+}
+.rl-tool-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rl-line);
+}
+.rl-meta-tag {
+  font-family: var(--rl-font-mono);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--rl-surface);
+  color: var(--rl-muted);
+}
+.rl-meta-tag.is-primary {
+  background: var(--rl-primary-soft);
+  color: var(--rl-primary);
+}
+.rl-meta-tag.is-accent {
+  background: var(--rl-accent-soft);
+  color: var(--rl-accent);
 }
 </style>

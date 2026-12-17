@@ -5,5 +5,6 @@ node_modules/
 .vitepress/sidebar.ts
 .vitepress/boards.json
 .vitepress/mcp-tools.json
+.vitepress/mcp-server-tools.json
 kb
 en/kb

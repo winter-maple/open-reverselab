@@ -33,15 +33,18 @@ from .artifact_edges import edges_from, edges_to
 from .audit import append_audit
 from .config import REVERSE_ROOT, SERVER_NAME
 from .effects import annotations_for
-from .errors import error_response
+from .errors import enrich_error_dict, error_response
 from .input_guard import make_structured_error_tool_manager
-from .profiles import is_tool_in_profile
+from .profiles import VALID_PROFILES, is_tool_in_profile
 from .utils import clip_response
 
 LOCAL_PROFILE_FILE = REVERSE_ROOT / ".reverselab-local" / "mcp-profile"
+_PROFILE_DISPLAY_ORDER = ("core", "ctf", "general", "pe", "android", "all")
 
 
-def _active_profile() -> str:
+def _active_profile(explicit: str | None = None) -> str:
+    if explicit is not None and explicit.strip():
+        return explicit.strip().lower()
     env_profile = os.environ.get("REVERSELAB_MCP_PROFILE", "").strip().lower()
     if env_profile:
         return env_profile
@@ -69,7 +72,7 @@ def _is_tool_in_profile(tool_name: str, profile: str) -> bool:
 
 def tool_meta(name: str, profile: str | None = None) -> dict[str, Any]:
     """该工具的接线图；按激活 profile 过滤悬空边，没有上下游时返回空 dict。"""
-    active = _ACTIVE_PROFILE if profile is None else profile
+    active = _active_profile() if profile is None else profile.strip().lower()
     upstream = [e for e in edges_to(name) if _is_tool_in_profile(e.from_tool, active)]
     downstream = [e for e in edges_from(name) if _is_tool_in_profile(e.to_tool, active)]
     edges: dict[str, Any] = {}
@@ -137,25 +140,26 @@ def _tool(
 
     def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
         tool_name = name or func.__name__
-        if not tool_name.startswith("_"):
+        if not tool_name.startswith("_") and tool_name not in _ALL_TOOL_NAMES:
             _ALL_TOOL_NAMES.append(tool_name)
-            if not _is_tool_in_profile(tool_name, _ACTIVE_PROFILE):
-                return func
+        # 始终记录全量注册项，profile 过滤延后到 build_mcp(profile=...)，
+        # 这样 CLI --profile、运行时环境变量与测试切换都能生效，不会出现 import 期冻结分裂。
         _REGISTRATIONS.append(_Registration(tool_name, func, audit))
         return func
 
     return decorate
 
 
-def profile_summary() -> dict[str, Any]:
+def profile_summary(profile: str | None = None) -> dict[str, Any]:
     """汇总各 profile 包含的工具数与明细，供 --list-profiles 与配置脚本消费。"""
     from .config import PACKAGE_ROOT
     from .effects import registered_tool_defs
 
     ast_tools = [t for t, _m, _f, _n in registered_tool_defs(PACKAGE_ROOT / "reverselab_mcp" / "tools")]
     all_tools = list(dict.fromkeys([*_ALL_TOOL_NAMES, *ast_tools]))
-    profiles = ("core", "pe", "android", "ctf", "general", "all")
-    current = _active_profile()
+    ordered = tuple(p for p in _PROFILE_DISPLAY_ORDER if p == "all" or p in VALID_PROFILES)
+    profiles = ordered + tuple(sorted(VALID_PROFILES - set(ordered)))
+    current = _active_profile(profile)
     total = len(all_tools)
     summary: dict[str, Any] = {
         "active_profile": current,
@@ -183,10 +187,11 @@ def _safe_wrapper(reg: _Registration) -> Callable[..., Any]:
 
 
 _mcp_instance: Any = None
+_mcp_profile: str | None = None
 
 
-def build_mcp() -> Any:
-    """实例化 FastMCP 并落账全部注册项；server 入口调用一次，之后返回缓存。
+def build_mcp(profile: str | None = None) -> Any:
+    """实例化 FastMCP 并按激活 profile 落账注册项；同 profile 复用缓存。
 
     mcp SDK 只装在项目 uv 环境里，导入延迟到这里 —— 与 effects.annotations_for
     / input_guard 的工厂模式同一套约定：测试走系统 Python 时 import 本模块
@@ -195,22 +200,27 @@ def build_mcp() -> Any:
     参数校验失败也走结构化错误（见 reverselab_mcp/input_guard.py）：校验
     发生在 Tool.run() 内部、工具函数之前，只有覆盖 ToolManager 能拦到。
     """
-    global _mcp_instance
-    if _mcp_instance is not None:
+    global _ACTIVE_PROFILE, _mcp_instance, _mcp_profile
+    active = _active_profile(profile)
+    if _mcp_instance is not None and _mcp_profile == active:
         return _mcp_instance
 
     from mcp.server.fastmcp import FastMCP
 
+    _ACTIVE_PROFILE = active
     server = FastMCP(SERVER_NAME)
     server._tool_manager = make_structured_error_tool_manager()()
     for reg in _REGISTRATIONS:
         is_internal_probe = reg.tool_name.startswith("_")
+        if not is_internal_probe and not _is_tool_in_profile(reg.tool_name, active):
+            continue
         server.tool(
             name=reg.tool_name,
             annotations=None if is_internal_probe else annotations_for(reg.tool_name),
-            meta=None if is_internal_probe else (tool_meta(reg.tool_name) or None),
+            meta=None if is_internal_probe else (tool_meta(reg.tool_name, profile=active) or None),
         )(_safe_wrapper(reg))
     _mcp_instance = server
+    _mcp_profile = active
     return server
 
 
@@ -223,7 +233,7 @@ def _safe_call(
     audit: bool = False,
     **kwargs: Any,
 ) -> Any:
-    """调用实现函数并把异常投影成结构化错误。
+    """调用实现函数并把异常与裸 `{"error": ...}` 返回统一投影成结构化错误。
 
     返回 `Any` 而非 `dict[str, Any]`：成功路径返回实现自己的结构（可能是
     声明了 outputSchema 的 TypedDict），失败路径返回错误信封，两者不是同一
@@ -238,6 +248,8 @@ def _safe_call(
         if audit:
             _audit_tool_call(func, args, kwargs, response, status="error")
         return response
+    if isinstance(result, dict) and result.get("error") and "error_detail" not in result:
+        result = enrich_error_dict(result)
     response = clip_response(result)
     if audit:
         status = "error" if isinstance(response, dict) and response.get("error") else "ok"

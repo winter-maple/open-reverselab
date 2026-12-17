@@ -21,6 +21,8 @@ mcp_tools:
   - "http_probe"
   - "kb_router"
   - "kb_read_file"
+  - "run_ctf_tool"
+  - "workspace_write_text"
 keywords:
   - "数据库配置泄露"
   - ".env 文件"

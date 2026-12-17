@@ -9,7 +9,7 @@ summary_en: >
 board: "ctf-website"
 category: "02-auth"
 signals: ["OAuth", "OIDC", "redirect_uri", "state", "PKCE", "code reuse", "ID Token", "client_secret", "SSO"]
-mcp_tools: ["http_probe", "kb_router", "kb_read_file"]
+mcp_tools: ["http_probe", "kb_router", "kb_read_file", "run_ctf_tool"]
 keywords: ["OAuth攻击", "OIDC", "SSO", "redirect_uri绕过", "PKCE", "code复用", "client secret", "CSRF", "token混淆"]
 difficulty: "advanced"
 tags: ["authentication", "oauth", "oidc", "sso", "ctf"]

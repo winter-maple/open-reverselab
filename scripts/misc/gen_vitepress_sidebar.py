@@ -12,6 +12,7 @@ The site/ build expects these files to exist; re-run after kb/ changes.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sys
@@ -20,6 +21,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+if str(MCP_PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(MCP_PKG_ROOT))
 
 from reverselab_core.boards import KB_BOARD_META, KB_BOARDS  # noqa: E402
 from reverselab_core.toolchain import load_tool_registry  # noqa: E402
@@ -205,6 +209,44 @@ def build_mcp_tools() -> list[dict]:
     ]
 
 
+def build_mcp_server_tools() -> list[dict]:
+    """Extract all registered `reverse_lab_tools` MCP server tools without needing the mcp SDK."""
+    from reverselab_mcp.artifact_edges import ARTIFACT_EDGES
+    from reverselab_mcp.effects import annotation_flags, registered_tool_defs
+    from reverselab_mcp.profiles import TOOL_PROFILES
+
+    tools_dir = MCP_PKG_ROOT / "reverselab_mcp" / "tools"
+    out_counts: dict[str, int] = {}
+    in_counts: dict[str, int] = {}
+    for edge in ARTIFACT_EDGES:
+        out_counts[edge.from_tool] = out_counts.get(edge.from_tool, 0) + 1
+        in_counts[edge.to_tool] = in_counts.get(edge.to_tool, 0) + 1
+
+    items: list[dict] = []
+    for tool_name, module_name, _fn_name, node in registered_tool_defs(tools_dir):
+        doc = (ast.get_docstring(node) or "").strip()
+        summary = next((line.strip() for line in doc.splitlines() if line.strip()), "")
+        flags = annotation_flags(tool_name)
+        profiles = sorted(TOOL_PROFILES.get(tool_name, frozenset()))
+        ret = node.returns
+        has_schema = isinstance(ret, ast.Name) and ret.id.endswith("Result")
+        items.append(
+            {
+                "name": tool_name,
+                "module": module_name.split(".")[0],
+                "summary": summary,
+                "profiles": profiles,
+                "read_only": bool(flags["readOnlyHint"]),
+                "destructive": bool(flags["destructiveHint"]),
+                "open_world": bool(flags["openWorldHint"]),
+                "has_schema": has_schema,
+                "edges_in": in_counts.get(tool_name, 0),
+                "edges_out": out_counts.get(tool_name, 0),
+            }
+        )
+    return sorted(items, key=lambda item: (item["module"], item["name"]))
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     sidebar = build_sidebar()
@@ -225,8 +267,16 @@ def main() -> None:
         json.dumps(build_mcp_tools(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
+    server_tools = build_mcp_server_tools()
+    (OUT_DIR / "mcp-server-tools.json").write_text(
+        json.dumps(server_tools, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
     total_articles = sum(c["articles"] for c in counts.values())
-    print(f"boards={len(BOARDS)} articles={total_articles} -> {OUT_DIR / 'sidebar.ts'}, {OUT_DIR / 'boards.json'}, {OUT_DIR / 'mcp-tools.json'}")
+    print(
+        f"boards={len(BOARDS)} articles={total_articles} mcp_server_tools={len(server_tools)} -> "
+        f"{OUT_DIR / 'sidebar.ts'}, {OUT_DIR / 'boards.json'}, {OUT_DIR / 'mcp-tools.json'}, {OUT_DIR / 'mcp-server-tools.json'}"
+    )
 
 
 if __name__ == "__main__":

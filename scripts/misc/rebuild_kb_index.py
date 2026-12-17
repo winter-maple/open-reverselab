@@ -60,22 +60,34 @@ def frontmatter(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def collect_signals(path: Path) -> list[str]:
+def collect_signals(path: Path) -> tuple[list[str], list[str]]:
+    """Return (curated_signals, derived_keywords) from article frontmatter."""
     fm = frontmatter(path)
-    out: list[str] = []
-    for field in ("signals", "keywords"):
-        for value in fm.get(field) or []:
-            if isinstance(value, str) and value.strip():
-                out.append(value.strip())
-    return out
+    curated: list[str] = []
+    keywords: list[str] = []
+    for value in fm.get("signals") or []:
+        if isinstance(value, str) and value.strip():
+            curated.append(value.strip())
+    for value in fm.get("keywords") or []:
+        if isinstance(value, str) and value.strip():
+            keywords.append(value.strip())
+    return curated, keywords
 
 
 def normalize(value: str) -> str:
     return " ".join(value.lower().split())
 
 
+def _has_cjk(value: str) -> bool:
+    return any("\u4e00" <= ch <= "\u9fff" for ch in value)
+
+
 def is_routable(value: str) -> bool:
     key = normalize(value)
+    if not key:
+        return False
+    if _has_cjk(key):
+        return True
     if len(key) < MIN_SIGNAL_LEN:
         return False
     return key not in STOPWORDS
@@ -83,10 +95,18 @@ def is_routable(value: str) -> bool:
 
 def merge_entry(entry: dict, techniques_dir: Path, board: str) -> tuple[dict, list[str]]:
     """Return (new_entry, dropped_files)."""
+    del board
     kept_files: list[str] = []
     dropped: list[str] = []
-    signals: list[str] = list(entry.get("signals") or [])
-    seen = {normalize(s) for s in signals if isinstance(s, str)}
+    signals: list[str] = []
+    seen: set[str] = set()
+    for raw_sig in entry.get("signals") or []:
+        if not isinstance(raw_sig, str) or not raw_sig.strip():
+            continue
+        key = normalize(raw_sig)
+        if key not in seen:
+            seen.add(key)
+            signals.append(raw_sig.strip())
 
     for rel in entry.get("files") or []:
         if not isinstance(rel, str):
@@ -101,14 +121,21 @@ def merge_entry(entry: dict, techniques_dir: Path, board: str) -> tuple[dict, li
         target = techniques_dir / rel
         if not target.is_file() or target.name.lower() in SKIP_NAMES:
             continue
-        for sig in collect_signals(target):
-            if not is_routable(sig):
-                continue
+        curated, keywords = collect_signals(target)
+        for sig in curated:
             key = normalize(sig)
             if key in seen:
                 continue
             seen.add(key)
             signals.append(sig)
+        for kw in keywords:
+            if not is_routable(kw):
+                continue
+            key = normalize(kw)
+            if key in seen:
+                continue
+            seen.add(key)
+            signals.append(kw)
 
     new_entry = dict(entry)
     new_entry["signals"] = signals

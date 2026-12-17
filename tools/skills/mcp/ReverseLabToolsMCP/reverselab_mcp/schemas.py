@@ -20,8 +20,8 @@ object schema 依然是合法契约。
     'string'`。写成 `NotRequired[str | None]` 才会生成
     `{"anyOf": [{"type": "string"}, {"type": "null"}], "default": null}`，
     两边自洽。tests/test_mcp_output_schemas.py 有一条专门的回归测试。
-  * 每个 TypedDict 必须带 `error` —— 工具失败时返回 `{"error": ...}`，
-    没声明这个键就过不了结构化校验，一次可读的工具错误会变成协议级失败。
+  * 每个工具级 TypedDict 继承 `_ToolResultEnvelope`，自动携带 `error` /
+    `error_detail` 及 `clip_response` 溢出落盘键 —— 避免 15 处手写复制漂移。
   * 未声明的键不会被拒绝（Pydantic 默认忽略额外字段），所以这里列的是
     "已知键"而不是白名单；键名与实现里 `return {...}` 逐字一致，由
     tests/test_mcp_output_schemas.py 对照实现做静态校验。
@@ -30,15 +30,9 @@ object schema 依然是合法契约。
 from typing import Any, NotRequired, TypedDict
 
 
-class HashFileResult(TypedDict):
-    """`hash_file` —— 文件摘要。"""
+class _ToolResultEnvelope(TypedDict):
+    """所有工具级返回结构共享的错误投影与响应溢出信封字段。"""
 
-    path: NotRequired[str | None]
-    name: NotRequired[str | None]
-    size: NotRequired[int | None]
-    md5: NotRequired[str | None]
-    sha1: NotRequired[str | None]
-    sha256: NotRequired[str | None]
     error: NotRequired[str | None]
     # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
     error_detail: NotRequired[dict[str, Any] | None]
@@ -51,65 +45,42 @@ class HashFileResult(TypedDict):
     preview: NotRequired[str | None]
 
 
-class ExternalToolResult(TypedDict):
+class _RizinEnvelope(_ToolResultEnvelope):
+    """rz-bin 系列工具共享的外部 CLI 输出信封。"""
+
+    tool: NotRequired[str | None]
+    option: NotRequired[str | None]
+    returncode: NotRequired[int | None]
+    stdout: NotRequired[Any | None]
+    stderr: NotRequired[str | None]
+
+
+class HashFileResult(_ToolResultEnvelope):
+    """`hash_file` —— 文件摘要。"""
+
+    path: NotRequired[str | None]
+    name: NotRequired[str | None]
+    size: NotRequired[int | None]
+    md5: NotRequired[str | None]
+    sha1: NotRequired[str | None]
+    sha256: NotRequired[str | None]
+
+
+class ExternalToolResult(_RizinEnvelope):
     """外部 CLI 的原始输出信封（diec / rz-bin 等）。"""
 
-    tool: NotRequired[str | None]
     args: NotRequired[list[str] | None]
-    option: NotRequired[str | None]
-    returncode: NotRequired[int | None]
-    stdout: NotRequired[Any | None]
-    stderr: NotRequired[str | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class RizinBinInfoResult(TypedDict):
+class RizinBinInfoResult(_RizinEnvelope):
     """`rizin_bin_info` —— rz-bin -I 的 JSON。"""
 
-    tool: NotRequired[str | None]
-    option: NotRequired[str | None]
-    returncode: NotRequired[int | None]
-    stdout: NotRequired[Any | None]
-    stderr: NotRequired[str | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
-
-class RizinSectionsResult(TypedDict):
+class RizinSectionsResult(_RizinEnvelope):
     """`rizin_sections` —— rz-bin -S 的 JSON。"""
 
-    tool: NotRequired[str | None]
-    option: NotRequired[str | None]
-    returncode: NotRequired[int | None]
-    stdout: NotRequired[Any | None]
-    stderr: NotRequired[str | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
-
-class RizinImportsResult(TypedDict):
+class RizinImportsResult(_RizinEnvelope):
     """`rizin_imports` —— rz-bin -i 的信封。
 
     导入表在 `stdout` 里（rz-bin 的 JSON 原文），不在顶层。实现走
@@ -118,44 +89,14 @@ class RizinImportsResult(TypedDict):
     存在，agent 按 schema 读会拿到 None。
     """
 
-    tool: NotRequired[str | None]
-    option: NotRequired[str | None]
-    returncode: NotRequired[int | None]
-    stdout: NotRequired[Any | None]
-    stderr: NotRequired[str | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
-
-class RizinStringsResult(TypedDict):
+class RizinStringsResult(_RizinEnvelope):
     """`rizin_strings` —— rz-bin -zz 的信封。
 
     字符串在 `stdout.strings` 里（实现走 `rz_strings_text()`，把文本行包成
     `{"strings": [...], "strings_total": N, "format": "rz-bin text lines"}`）。
     顶层 `strings` / `strings_returned` 是幽灵字段。
     """
-
-    tool: NotRequired[str | None]
-    option: NotRequired[str | None]
-    returncode: NotRequired[int | None]
-    stdout: NotRequired[Any | None]
-    stderr: NotRequired[str | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
 class PatternMatchItem(TypedDict):
@@ -186,7 +127,7 @@ class GhidraSummaryItem(TypedDict):
     mtime: NotRequired[float | None]
 
 
-class SearchPatternResult(TypedDict):
+class SearchPatternResult(_ToolResultEnvelope):
     """`search_pattern` —— 十六进制 pattern 匹配。"""
 
     path: NotRequired[str | None]
@@ -196,18 +137,9 @@ class SearchPatternResult(TypedDict):
     matches: NotRequired[list[PatternMatchItem] | None]
     matches_returned: NotRequired[int | None]
     # 没有 matches_total —— 实现达到 max_matches 即 break，从不统计全量匹配数
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class PeAddressToOffsetResult(TypedDict):
+class PeAddressToOffsetResult(_ToolResultEnvelope):
     """`pe_address_to_offset` —— 地址换算结果。"""
 
     path: NotRequired[str | None]
@@ -222,35 +154,17 @@ class PeAddressToOffsetResult(TypedDict):
     image_base_hex: NotRequired[str | None]
     section: NotRequired[str | None]
     # 没有 address_hex —— 实现只产出 file_offset_hex / rva_hex / image_base_hex
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class ListSamplesResult(TypedDict):
+class ListSamplesResult(_ToolResultEnvelope):
     """`list_samples` —— 样本清单。"""
 
     root: NotRequired[str | None]
     samples: NotRequired[list[SampleItem] | None]
     samples_returned: NotRequired[int | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class AndroidDeviceInfoResult(TypedDict):
+class AndroidDeviceInfoResult(_ToolResultEnvelope):
     """`android_device_info` —— 设备属性。"""
 
     serial: NotRequired[str | None]
@@ -258,36 +172,18 @@ class AndroidDeviceInfoResult(TypedDict):
     root_available: NotRequired[bool | None]
     root_id: NotRequired[str | None]
     shell_id: NotRequired[str | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class AndroidListPackagesResult(TypedDict):
+class AndroidListPackagesResult(_ToolResultEnvelope):
     """`android_list_packages` —— 设备上的包名。"""
 
     serial: NotRequired[str | None]
     query: NotRequired[str | None]
     packages: NotRequired[list[str] | None]
     packages_returned: NotRequired[int | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class KbRouterResult(TypedDict):
+class KbRouterResult(_ToolResultEnvelope):
     """`kb_router` —— 知识库路由结果。"""
 
     query: NotRequired[str | None]
@@ -296,34 +192,16 @@ class KbRouterResult(TypedDict):
     by_board: NotRequired[dict[str, Any] | None]
     top: NotRequired[list[Any] | None]
     total: NotRequired[int | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class GhidraSummaryListResult(TypedDict):
+class GhidraSummaryListResult(_ToolResultEnvelope):
     """`ghidra_summary_list` —— 已导出的 summary 清单。"""
 
     summaries: NotRequired[list[GhidraSummaryItem] | None]
     summaries_total: NotRequired[int | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class TriagePeResult(TypedDict):
+class TriagePeResult(_ToolResultEnvelope):
     """`triage_pe` —— 组合初筛。
 
     路径在 `hashes.path` 里，顶层没有 `path` 键。各子项都是外部 CLI 的
@@ -339,31 +217,12 @@ class TriagePeResult(TypedDict):
     imports: NotRequired[dict[str, Any] | None]
     strings: NotRequired[dict[str, Any] | None]
     markdown_path: NotRequired[str | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
 
 
-class ToolGraphResult(TypedDict):
+class ToolGraphResult(_ToolResultEnvelope):
     """`mcp_tool_graph` —— 工具接线图。"""
 
     tools: NotRequired[list[str] | None]
     edges: NotRequired[list[Any] | None]
     counts: NotRequired[dict[str, Any] | None]
     query: NotRequired[str | None]
-    error: NotRequired[str | None]
-    # 结构化错误：分类 + 修复建议。见 reverselab_mcp/error_projection.py
-    error_detail: NotRequired[dict[str, Any] | None]
-    complete_response_path: NotRequired[str | None]
-    truncation_note: NotRequired[str | None]
-    truncated: NotRequired[bool | None]
-    original_chars: NotRequired[int | None]
-    reason: NotRequired[str | None]
-    preview: NotRequired[str | None]
-

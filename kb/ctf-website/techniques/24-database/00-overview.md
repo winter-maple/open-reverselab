@@ -20,6 +20,9 @@ signals:
 mcp_tools:
   - "kb_router"
   - "kb_read_file"
+  - "http_probe"
+  - "run_ctf_tool"
+  - "workspace_write_text"
 keywords:
   - "数据库攻击"
   - "SQL 注入"

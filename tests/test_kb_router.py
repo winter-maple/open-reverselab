@@ -645,3 +645,62 @@ def test_mcp_readme_covers_most_registered_tools():
     assert len(missing) <= len(registered) * 0.15, (
         f"README 未覆盖 {len(missing)}/{len(registered)} 个已注册工具: {missing[:10]}"
     )
+
+
+# ── P1-2: 短信号词边界、CJK 滑窗切词、MCP kb_* 修复 ──
+
+
+@pytest.mark.parametrize(
+    "query,forbidden_id",
+    [
+        ("apple", "prototype-pollution"),
+        ("driver", "crypto"),
+        ("javascript", "ioc"),
+        ("email", "ai-security"),
+        ("windows", "websocket"),
+        ("oauth2", "http2"),
+        ("google", "go-binary"),
+    ],
+)
+def test_short_ascii_signals_do_not_false_match_inside_longer_words(query, forbidden_id):
+    web_ctf = _mcp_web_ctf()
+    res = web_ctf.kb_router(query)
+    hit_ids = {item["id"] for item in res["top"]}
+    assert forbidden_id not in hit_ids, (query, forbidden_id, res["top"])
+
+
+def test_cjk_sliding_bigrams_capture_odd_offset_terms():
+    assert "反调" in kb_router._cjk_subtokens("过反调试")
+    assert "调试" in kb_router._cjk_subtokens("过反调试")
+    assert "免杀" in kb_router._cjk_subtokens("做免杀的")
+
+
+def test_mcp_kb_router_supports_comma_boards_and_surfaces_short_query_error():
+    web_ctf = _mcp_web_ctf()
+    multi = web_ctf.kb_router("vmp", board="apk-reverse,pe-reverse")
+    assert multi["boards_searched"] == ["apk-reverse", "pe-reverse"]
+    assert multi["total"] > 0
+
+    bad = web_ctf.kb_router("a", board="ctf-website")
+    assert bad["total"] == 0
+    assert bad["top"] == []
+    assert bad.get("error")
+
+
+def test_mcp_kb_read_file_resolves_board_readme_and_checklists():
+    web_ctf = _mcp_web_ctf()
+    readme = web_ctf.kb_read_file("kb/ctf-website/README.md")
+    assert "error" not in readme
+    assert readme["path"].replace("\\", "/") == "kb/ctf-website/README.md"
+
+    checklist = web_ctf.kb_read_file("kb/ctf-website/checklists/attack-matrix.md")
+    assert "error" not in checklist
+    assert checklist["path"].replace("\\", "/") == "kb/ctf-website/checklists/attack-matrix.md"
+
+
+def test_mcp_kb_catalog_total_files_matches_category_sum():
+    web_ctf = _mcp_web_ctf()
+    cat = web_ctf.kb_catalog("ctf-website")["boards"]["ctf-website"]
+    cat_sum = sum(c["file_count"] for c in cat["categories"].values())
+    assert cat["total_files"] == cat_sum == 118
+    assert cat["has_attack_network"] is True

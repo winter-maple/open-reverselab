@@ -15,7 +15,7 @@ difficulty: "intermediate"
 tags: ["cloud", "ci-cd", "github-actions", "supply-chain", "ctf"]
 language: "zh-CN"
 last_updated: "2026-07-03"
-related_articles: ["ci-cd-pipeline.md", "../11-supply-chain/dependency-confusion.md"]
+related_articles: ["ctf-website/10-cloud/ci-cd-pipeline", "ctf-website/11-supply-chain/dependency-confusion"]
 ---
 # GitHub Actions 滥用路径
 

@@ -28,12 +28,13 @@ signals:
   - "状态伪造"
   - "hook 查询面"
 mcp_tools:
-  - http_probe
-  - procmon_start_capture
-  - rizin_strings
-  - ghidra_summary_function_detail
-  - workspace_read_text
-  - triage_to_notes
+  - "http_probe"
+  - "procmon_start_capture"
+  - "rizin_strings"
+  - "ghidra_summary_function_detail"
+  - "workspace_read_text"
+  - "triage_to_notes"
+  - "workspace_write_text"
 keywords:
   - "cloud license"
   - "server-side validation"

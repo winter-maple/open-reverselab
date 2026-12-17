@@ -30,13 +30,18 @@ signals:
   - "注册表授权"
   - "MachineGuid"
 mcp_tools:
-  - triage_pe
-  - die_scan
-  - rizin_strings
-  - ghidra_headless_analyze
-  - ghidra_summary_functions
-  - procmon_start_capture
-  - hash_file
+  - "triage_pe"
+  - "die_scan"
+  - "rizin_strings"
+  - "ghidra_headless_analyze"
+  - "ghidra_summary_functions"
+  - "procmon_start_capture"
+  - "hash_file"
+  - "ghidra_summary_function_detail"
+  - "http_probe"
+  - "make_pe_crypto_unpack_plan"
+  - "python_re_tool_status"
+  - "rizin_imports"
 keywords:
   - "license mechanism"
   - "keygen"

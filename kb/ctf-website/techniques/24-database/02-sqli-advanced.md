@@ -22,6 +22,7 @@ mcp_tools:
   - "run_ctf_tool"
   - "kb_router"
   - "kb_read_file"
+  - "workspace_write_text"
 keywords:
   - "高级 SQL 注入"
   - "二阶注入"

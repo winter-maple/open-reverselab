@@ -27,13 +27,16 @@ signals:
   - "验签绕过"
   - "自签名 license"
 mcp_tools:
-  - ghidra_summary_function_detail
-  - rizin_strings
-  - rizin_imports
-  - patch_pe_bytes
-  - patch_bytes
-  - rizin_assemble_patch
-  - die_scan
+  - "ghidra_summary_function_detail"
+  - "rizin_strings"
+  - "rizin_imports"
+  - "patch_pe_bytes"
+  - "patch_bytes"
+  - "rizin_assemble_patch"
+  - "die_scan"
+  - "generate_patch_report"
+  - "ghidra_headless_analyze"
+  - "ghidra_summary_functions"
 keywords:
   - "signature chain"
   - "Ed25519"

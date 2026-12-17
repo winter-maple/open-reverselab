@@ -15,7 +15,7 @@ difficulty: "advanced"
 tags: ["cloud", "kubernetes", "rbac", "privilege-escalation", "ctf"]
 language: "zh-CN"
 last_updated: "2026-07-03"
-related_articles: ["kubernetes-container.md", "aws-iam-privesc.md"]
+related_articles: ["ctf-website/10-cloud/kubernetes-container", "ctf-website/10-cloud/aws-iam-privesc"]
 ---
 # Kubernetes RBAC 攻击路径
 

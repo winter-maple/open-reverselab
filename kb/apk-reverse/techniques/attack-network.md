@@ -120,7 +120,8 @@ graph TD
     NETWORK -->|Retrofit Interface| PROTOCOL_GAME
     NETWORK -->|SSLSocketFactory| CERTPIN
     NETWORK -->|license/verify API| LICENSE_VERIFY
-    PROTOCOL_GAME -->|protobuf field| PROTO_REV
+    PROTOCOL_GAME -->|protobuf field| PROTO_REV["协议字段还原<br/>Protobuf/FlatBuffers"]
+    PROTO_REV -->|decoded payload| DECRYPT_DATA
     CERTPIN -->|Frida unpin| UNPIN
 
     %% --- Edges: Static → Dynamic ---
@@ -356,3 +357,10 @@ Evidence: 包名、组件、偏移、hook 输出、dump 路径、patch diff、�
 ```
 
 如果某条路径只拿到类名或字符串，先把它转成可执行打点：Frida hook、Ghidra xref、OkHttp interceptor、`dlopen`/`RegisterNatives` 追踪或 smali patch。每轮输出都要能被下一轮直接消费。
+
+## 板块分类入口
+
+- [APK 逆向完整目录（8 类 / 24 篇）](README.md)
+- [DEX/Java 与 Smali（`01-dex-java`）](01-dex-java/01-smali-injection.md) · [Native / IL2CPP（`02-native`）](02-native/01-il2cpp-offset-discovery.md) · [Manifest 与入口追踪（`03-manifest`）](03-manifest/01-entry-point-tracing.md)
+- [加密识别（`04-crypto`）](04-crypto/01-game-encryption-patterns.md) · [网络与协议 Hook（`05-network`）](05-network/01-game-protocol-hook.md) · [Frida 动态调试（`06-dynamic`）](06-dynamic/01-memory-rw-hook.md)
+- [壳与 VMP（`07-packer`）](07-packer/01-obfuscation-detection.md) · [SO 注入与重打包（`08-patch-repack`）](08-patch-repack/01-so-injection-repack.md)

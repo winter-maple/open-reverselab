@@ -314,11 +314,12 @@ Gate 2  lab_metadata_check.py               只在动了 MCP 文件时跑，~2.5
 1. 在 tools 模块的实现函数上挂 `@_tool()`（落盘产物加 `audit=True`）——
    签名 / docstring / 返回类型即广告契约，不写转发 wrapper
 2. `effects.py` 的 `EFFECTS` 加条目 —— 否则服务器起不来
-3. 描述里若出现「运行/安装/启动」等词，必须声明对应效应或在
+3. `profiles.py` 的 `TOOL_PROFILES` 加所属 profile 集合 —— 否则启动/校验失败
+4. 描述里若出现「运行/安装/启动」等词，必须声明对应效应或在
    `EXECUTION_WORDING_EXCEPTIONS` 写明理由
-4. 有产物且会被下游消费 → `artifact_edges.py` 加边
-5. 高频工具 → `schemas.py` 加 TypedDict（含 `error` 与 `error_detail`）
-6. 跑 `python scripts/misc/gen_mcp_tool_catalog.py` 重新生成快照
+5. 有产物且会被下游消费 → `artifact_edges.py` 加边
+6. 高频工具 → `schemas.py` 加 TypedDict（含 `error` 与 `error_detail`）
+7. 跑 `python scripts/misc/gen_mcp_tool_catalog.py` 重新生成快照
 
 **改返回结构**：同步改 `schemas.py`；`test_schema_keys_exist_in_owning_tool_only`
 会校验字段真的被那个工具产出。
@@ -344,7 +345,7 @@ Gate 2  lab_metadata_check.py               只在动了 MCP 文件时跑，~2.5
 4. **非 Ghidra 产物无格式版本** —— IOC json、battleplan manifest 等没有版本语义。
 5. **第三方 MCP server 无接线图** —— github/gmail/git 等是外部 server。
 6. **`spill` 淘汰是有损的** —— 见 §6。
-7. **`mcp_tool_graph()` 返回静态常量** —— 不反映运行时实际可用性。
+7. **`mcp_tool_graph()` 返回静态接线声明**（28 条边，支持按 `tool` 或 `profile` / `"active"` 过滤）—— 不反映目标主机上外部二进制的运行时可用性。
 
 ---
 

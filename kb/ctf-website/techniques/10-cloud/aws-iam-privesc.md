@@ -15,7 +15,7 @@ difficulty: "advanced"
 tags: ["cloud", "aws", "iam", "privilege-escalation", "ctf"]
 language: "zh-CN"
 last_updated: "2026-07-03"
-related_articles: ["serverless-lambda.md", "kubernetes-container.md", "ci-cd-pipeline.md"]
+related_articles: ["ctf-website/10-cloud/serverless-lambda", "ctf-website/10-cloud/kubernetes-container", "ctf-website/10-cloud/ci-cd-pipeline"]
 ---
 # AWS IAM 权限枚举与提权路径
 

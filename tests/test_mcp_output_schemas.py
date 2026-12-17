@@ -37,13 +37,25 @@ def _schema_module():
     return importlib.reload(mod)
 
 
-def _typed_dicts() -> dict[str, ast.ClassDef]:
+def _typed_dicts(*, include_bases: bool = False) -> dict[str, ast.ClassDef]:
     tree = ast.parse(SCHEMAS.read_text(encoding="utf-8"))
+    all_classes = {
+        node.name: node for node in tree.body if isinstance(node, ast.ClassDef)
+    }
+    td_names: set[str] = {"TypedDict"}
+    changed = True
+    while changed:
+        changed = False
+        for name, node in all_classes.items():
+            if name in td_names:
+                continue
+            if any(getattr(b, "id", "") in td_names for b in node.bases):
+                td_names.add(name)
+                changed = True
     return {
-        node.name: node
-        for node in tree.body
-        if isinstance(node, ast.ClassDef)
-        and any(getattr(b, "id", "") == "TypedDict" for b in node.bases)
+        name: node
+        for name, node in all_classes.items()
+        if name in td_names and (include_bases or not name.startswith("_"))
     }
 
 
@@ -83,7 +95,7 @@ def test_schemas_module_has_no_future_annotations_import():
 
 def test_typed_dicts_use_notrequired_and_never_total_false():
     """可选性只能靠 NotRequired[T | None] 表达，不能靠 total=False。"""
-    for name, node in _typed_dicts().items():
+    for name, node in _typed_dicts(include_bases=True).items():
         for kw in node.keywords:
             assert kw.arg != "total", (
                 f"{name} 用了 total= 参数；mcp 1.28.0 对 total=False 的字段设 "
@@ -115,15 +127,14 @@ NESTED_ITEM_TYPES = {"PatternMatchItem", "SampleItem", "GhidraSummaryItem"}
 def test_every_typed_dict_declares_error():
     """错误路径返回 {"error": ...}；没这个键就会过不了输出校验。
 
-    只查工具级返回类型 —— 嵌套条目类型不承担错误路径。
+    只查工具级返回类型 —— 嵌套条目类型不承担错误路径。支持继承公共信封基类。
     """
-    for name, node in _typed_dicts().items():
+    mod = _schema_module()
+    for name in _typed_dicts():
         if name in NESTED_ITEM_TYPES:
             continue
-        fields = {
-            s.target.id for s in node.body if isinstance(s, ast.AnnAssign)
-        }
-        assert "error" in fields, (
+        cls = getattr(mod, name)
+        assert "error" in cls.__annotations__, (
             f"{name} 没有 error 字段；工具失败时返回 {{'error': ...}} 会被"
             f"结构化输出校验拒绝，把可读错误变成协议级失败"
         )
@@ -449,3 +460,18 @@ def test_error_response_keeps_string_error_for_compatibility():
     assert isinstance(response["error"], str), "error 字段必须是字符串"
     assert isinstance(response["error_detail"], dict), "error_detail 必须是对象"
     assert response["error"] == response["error_detail"]["message"]
+
+
+def test_safe_call_enriches_raw_error_dicts_with_error_detail():
+    """工具直接返回 {"error": ...}（未 raise ToolError）也必须经 _safe_call 获得 error_detail。"""
+    from reverselab_mcp import registry
+
+    def raw_error_tool(url: str) -> dict:
+        return {"url": url, "status": 404, "error": "file does not exist: /missing"}
+
+    response = registry._safe_call(raw_error_tool, "http://example.test/missing")
+    assert response["url"] == "http://example.test/missing"
+    assert response["status"] == 404
+    assert isinstance(response["error"], str)
+    assert isinstance(response["error_detail"], dict)
+    assert response["error_detail"]["category"] == "invalid_input"

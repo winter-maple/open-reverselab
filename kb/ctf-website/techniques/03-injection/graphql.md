@@ -9,7 +9,7 @@ summary_en: >
 board: "ctf-website"
 category: "03-injection"
 signals: ["GraphQL", "introspection", "schema", "batch query", "alias", "fragment", "subscription", "field suggestion"]
-mcp_tools: ["http_probe", "kb_router"]
+mcp_tools: ["http_probe", "kb_router", "kb_read_file", "run_ctf_tool"]
 keywords: ["GraphQL攻击", "introspection", "GraphQL注入", "batch query", "alias绕过", "DoS", "subscription", "clairvoyance"]
 difficulty: "advanced"
 tags: ["injection", "graphql", "api", "dos", "ctf"]

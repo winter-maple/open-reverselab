@@ -15,7 +15,7 @@ difficulty: "advanced"
 tags: ["cloud", "container", "docker", "runtime", "escape", "ctf"]
 language: "zh-CN"
 last_updated: "2026-07-03"
-related_articles: ["kubernetes-container.md", "k8s-rbac-attack-paths.md"]
+related_articles: ["ctf-website/10-cloud/kubernetes-container", "ctf-website/10-cloud/k8s-rbac-attack-paths"]
 ---
 # 容器运行时逃逸打点
 

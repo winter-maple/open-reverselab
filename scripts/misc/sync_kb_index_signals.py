@@ -46,6 +46,17 @@ def _extract_frontmatter_signals(md_path: Path) -> list[str]:
     if end == -1:
         return []
     fm = text[3:end]
+    try:
+        import yaml
+
+        data = yaml.safe_load(fm)
+        if isinstance(data, dict):
+            raw = data.get("signals")
+            if isinstance(raw, list):
+                return [str(item).strip() for item in raw if isinstance(item, str) and item.strip()]
+            return []
+    except Exception:
+        pass
     lines = fm.splitlines()
     signals: list[str] = []
     in_signals = False
@@ -81,8 +92,18 @@ def sync_board(board: str, check: bool = False) -> int:
     for entry in data.get("entries", []):
         if not isinstance(entry, dict):
             continue
-        existing = list(entry.get("signals") or [])
-        lower_seen = {str(s).strip().lower() for s in existing if isinstance(s, str)}
+        existing_raw = list(entry.get("signals") or [])
+        existing: list[str] = []
+        lower_seen: set[str] = set()
+        for s in existing_raw:
+            if not isinstance(s, str):
+                continue
+            norm = s.strip()
+            if norm and norm.lower() not in lower_seen:
+                existing.append(norm)
+                lower_seen.add(norm.lower())
+            elif norm:
+                added_total += 1  # flag duplicate case-variant signals in --check too
 
         candidates: list[str] = list(EXTRA_BOARD_SIGNALS.get((board, str(entry.get("id", ""))), []))
         for rel in entry.get("files") or []:

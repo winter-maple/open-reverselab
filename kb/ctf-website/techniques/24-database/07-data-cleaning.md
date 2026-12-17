@@ -20,6 +20,10 @@ signals:
 mcp_tools:
   - "kb_router"
   - "kb_read_file"
+  - "hash_file"
+  - "run_ctf_tool"
+  - "search_pattern"
+  - "workspace_write_text"
 keywords:
   - "数据清洗"
   - "泄露数据"

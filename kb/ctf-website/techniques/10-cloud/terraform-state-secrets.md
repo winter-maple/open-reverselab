@@ -15,7 +15,7 @@ difficulty: "intermediate"
 tags: ["cloud", "iac", "terraform", "secrets", "ctf"]
 language: "zh-CN"
 last_updated: "2026-07-03"
-related_articles: ["ci-cd-pipeline.md", "aws-iam-privesc.md"]
+related_articles: ["ctf-website/10-cloud/ci-cd-pipeline", "ctf-website/10-cloud/aws-iam-privesc"]
 ---
 # Terraform State 与 IaC 凭证泄露
 
