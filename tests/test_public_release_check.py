@@ -17,12 +17,18 @@ def test_secret_patterns_detect_user_paths_and_tokens():
     samples = {
         "Windows user path": "log=C:" + r"\Users\alice\AppData\Local\tool.log",
         "escaped Windows user path": '"path": "C:' + r"\\Users\\alice\\tool.log" + '"',
+        "forward-slash Windows user path": "log=C:/" + "Users/alice/tool.log",
         "Unix user path": "/" + "home/alice/.config/tool",
         "GitHub token": "ghp_" + "abcdefghijklmnopqrstuvwxyz123456",
+        "GitHub fine-grained token": "github_pat_" + "11ABCDEF0123456789_abcdefghijklmnop",
+        "Google API key": "AIza" + "SyA1234567890abcdefghijklmnopqrstuv",
+        "Slack token": "xoxb-" + "1234567890-abcdefghij",
+        "HuggingFace token": "hf_" + "abcdefghijklmnopqrstuvwxyz123456",
+        "private key": "-----BEGIN ENCRYPTED " + "PRIVATE KEY-----",
     }
 
     for label, text in samples.items():
-        assert public_release_check.SECRET_PATTERNS[label].search(text)
+        assert public_release_check.SECRET_PATTERNS[label].search(text), label
 
 
 def test_text_extensions_include_public_config_formats():
@@ -48,10 +54,14 @@ def test_local_evidence_roots_allow_only_public_skeletons():
     ]
     blocked = [
         "cases/demo/ai_manifest.json",
+        "cases/demo/README.md",
         "notes/windows/demo.md",
+        "notes/windows/demo/README.md",
         "reports/windows/demo/final.md",
+        "reports/private-target/README.md",
         "exports/ctf-website/demo/request.txt",
         "logs/mcp_server.log",
+        "work/private/note.txt",
     ]
 
     for rel in allowed:
@@ -165,12 +175,12 @@ def test_gate_scans_extensionless_text_but_skips_binary(tmp_path):
 
     paths_file = tmp_path / "paths.txt"
     paths_file.write_text(
-        "\n".join(p.relative_to(ROOT).as_posix() for p in (leak, blob)),
+        "\n".join(p.relative_to(tmp_path).as_posix() for p in (leak, blob)),
         encoding="utf-8",
     )
 
     proc = subprocess.run(
-        [sys.executable, str(GATE), "--paths-from", str(paths_file)],
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(paths_file)],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -181,11 +191,9 @@ def test_gate_scans_extensionless_text_but_skips_binary(tmp_path):
 
     assert proc.returncode == 1, proc.stderr
     failures = json.loads(proc.stdout)["failures"]
-    joined = "\n".join(failures)
-    assert leak.relative_to(ROOT).as_posix().replace("/", "\\") in joined or (
-        leak.relative_to(ROOT).as_posix() in joined
-    ), failures
-    assert blob.relative_to(ROOT).as_posix() not in joined, failures
+    joined = "\n".join(failures).replace("\\", "/")
+    assert leak.relative_to(tmp_path).as_posix() in joined, failures
+    assert blob.relative_to(tmp_path).as_posix() not in joined, failures
 
 
 # ── 凭据赋值启发式：源码 vs 配置文件 ──
@@ -219,12 +227,12 @@ def test_credential_heuristic_splits_code_and_config(tmp_path):
 
     paths_file = tmp_path / "paths.txt"
     paths_file.write_text(
-        "\n".join(p.relative_to(ROOT).as_posix() for p in (benign_code, leaks_code, dotenv)),
+        "\n".join(p.relative_to(tmp_path).as_posix() for p in (benign_code, leaks_code, dotenv)),
         encoding="utf-8",
     )
 
     proc = subprocess.run(
-        [sys.executable, str(GATE), "--paths-from", str(paths_file)],
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(paths_file)],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -236,7 +244,7 @@ def test_credential_heuristic_splits_code_and_config(tmp_path):
 
     def flagged(path) -> bool:
         # 失败信息里的相对路径在 Windows 下用反斜杠，统一后再比对
-        rel = path.relative_to(ROOT).as_posix()
+        rel = path.relative_to(tmp_path).as_posix()
         return any(rel in f.replace("\\", "/") for f in failures)
 
     assert not flagged(benign_code), failures
@@ -417,17 +425,110 @@ def test_case_name_guard_detects_date_stripped_token(tmp_path, monkeypatch):
 
 
 def test_case_name_guard_literals_fire_without_manifest(tmp_path, monkeypatch):
-    """两个已知泄露字面量无论清单是否存在都必须拦截。token 拆段书写。"""
+    """已知泄露字面量无论清单是否存在都必须拦截。token 拆段书写。"""
     root, probe = _case_manifest_repo(tmp_path, None)
-    first, second = public_release_check.FORBIDDEN_CASE_LITERALS
     probe.write_text(
         f"scripts/ctf-website/{'redacted-case-2'}/\n"
-        f"projects/android/{'redacted-case-1'}/\n",
+        f"projects/android/{'redacted-case-1'}/\n"
+        f"samples/{'redacted-case-4'}/\n"
+        f"projects/{'redacted-case-5'}/\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(public_release_check, "ROOT", root)
 
     failures = public_release_check.private_case_name_failures([probe])
     joined = "\n".join(failures)
-    assert first in joined
-    assert second in joined
+    for token in public_release_check.FORBIDDEN_CASE_LITERALS:
+        assert token in joined, (token, failures)
+
+
+def test_staged_mode_reads_git_index_not_working_tree(tmp_path):
+    """TOCTOU 回归：暂存含密钥的内容后若在工作区清掉密钥未重新 add，--staged 仍必须拦下。"""
+    repo = tmp_path / "staged_repo"
+    _init_repo(repo)
+    secret_file = repo / "config.env"
+    secret_file.write_text("TOKEN=" + "ghp_" + "abcdefghijklmnopqrstuvwxyz123456\n", encoding="utf-8")
+    _git(repo, "add", "config.env")
+    # 在工作区清空密钥但不重新 git add
+    secret_file.write_text("TOKEN=\n", encoding="utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(repo), "--staged"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 1, proc.stdout
+    failures = json.loads(proc.stdout)["failures"]
+    assert any("GitHub token" in f for f in failures), failures
+
+
+def test_utf16le_text_file_is_scanned_not_skipped_as_binary(tmp_path):
+    """PowerShell 产出的 UTF-16LE 文本含 NUL 字节，不得被误判为二进制而跳过。"""
+    leak_file = tmp_path / "ps_output.log"
+    leak_file.write_bytes(("path=C:/" + "Users/alice/secret.txt\n").encode("utf-16"))
+    assert public_release_check.sniff_text(leak_file) is True
+
+    paths_file = tmp_path / "paths.txt"
+    paths_file.write_text("ps_output.log\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(paths_file)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 1, proc.stdout
+    failures = json.loads(proc.stdout)["failures"]
+    assert any("forward-slash Windows user path" in f for f in failures), failures
+
+
+def test_gate_blocks_plaintext_keys_json(tmp_path):
+    keys_file = tmp_path / "tools" / "skills" / "mcp" / "ExaPoolMCP" / "keys.json"
+    keys_file.parent.mkdir(parents=True)
+    keys_file.write_text('{"keys": ["demo-key-value"]}\n', encoding="utf-8")
+    paths_file = tmp_path / "paths.txt"
+    paths_file.write_text(keys_file.relative_to(tmp_path).as_posix() + "\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(paths_file)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 1, proc.stdout
+    failures = json.loads(proc.stdout)["failures"]
+    assert any("plaintext API key store" in f for f in failures), failures
+
+
+def test_unpushed_commits_detects_personal_committer_email(tmp_path, monkeypatch):
+    repo = tmp_path / "r"
+    _init_repo(repo)
+    (repo / "f.txt").write_text("hi", encoding="utf-8")
+    _git(repo, "add", "-A")
+    env = {
+        **dict(public_release_check.os.environ),
+        "GIT_AUTHOR_NAME": "Bot",
+        "GIT_AUTHOR_EMAIL": "123+bot@users.noreply.github.com",
+        "GIT_COMMITTER_NAME": "Dev",
+        "GIT_COMMITTER_EMAIL": "committer@gmail.com",
+    }
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "commit", "-q", "-m", "test committer"],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr
+    monkeypatch.setattr(public_release_check, "ROOT", repo)
+    found = public_release_check._unpushed_commits()
+    assert any("committer@gmail.com" in email for _, email in found), found

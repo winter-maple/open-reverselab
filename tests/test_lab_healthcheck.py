@@ -20,8 +20,8 @@ def test_should_compile_python_file_skips_vendored_tool_payloads():
         Path("tools/windows/some_tool/helper.py"),
         # samples/ 是任意研究样本（vendored 仓库、解包固件、Py2 脚本），
         # 不是仓库代码；CI 干净检出没有这个目录，本地不能比 CI 更严。
-        Path("samples/example-case/repo/native/gopeed/vendor/parse_log.py"),
-        Path("samples/ocsjs/anything.py"),
+        Path("samples/vendor-sample/repo/native/vendor/parse_log.py"),
+        Path("samples/study-repo/anything.py"),
         Path("work/anything.py"),
     ]
 
@@ -34,6 +34,7 @@ def test_should_compile_python_file_keeps_project_scripts_and_tests():
         Path("tests/test_ai_toolcheck.py"),
         Path("tools/bin/ai_context.bat"),
         Path("tools/proxy_pool/proxy_pool.py"),
+        Path("tools/proxy-pipeline/pipeline.py"),
         Path("tools/mitmproxy_capture/mitmproxy_capture.py"),
         Path("tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py"),
     ]

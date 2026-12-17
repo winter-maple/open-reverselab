@@ -64,6 +64,10 @@ def match_any(item: dict[str, Any], query: str, fields: list[str]) -> bool:
 
 # 溢出落盘的保留上限。超出后按 mtime 淘汰最旧的（见 _spill_oversized）。
 SPILL_KEEP = 50
+# 测试隔离钩子：conftest.py 将未覆盖 config.REVERSE_ROOT 的测试溢出重定向到 tmp_path，
+# 避免单测往真实 exports/misc/spill/ 写垃圾文件。
+_SPILL_ROOT_FALLBACK: Path | None = None
+_DEFAULT_REVERSE_ROOT: Path | None = None
 
 # MCP 客户端（omp / Claude Code）默认 30s 超时，超时后就不再读 stdio；服务端此时
 # 若还在写一份几百 KB 的响应，会阻塞在管道 write 上，之后**所有** MCP 调用一起超时，
@@ -160,9 +164,17 @@ def _spill_oversized(value: Any) -> str:
     用 slug 前缀 + 时间戳命名，同一秒内的多次溢出用序号区分。
     """
     try:
-        from .config import REVERSE_ROOT
+        from . import config as _cfg
 
-        spill_dir = REVERSE_ROOT / "exports" / "misc" / "spill"
+        global _DEFAULT_REVERSE_ROOT
+        if _DEFAULT_REVERSE_ROOT is None:
+            _DEFAULT_REVERSE_ROOT = _cfg.REVERSE_ROOT
+        base_root = (
+            _SPILL_ROOT_FALLBACK
+            if _SPILL_ROOT_FALLBACK is not None and _cfg.REVERSE_ROOT == _DEFAULT_REVERSE_ROOT
+            else _cfg.REVERSE_ROOT
+        )
+        spill_dir = base_root / "exports" / "misc" / "spill"
         spill_dir.mkdir(parents=True, exist_ok=True)
         # 容量上限：最多保留 SPILL_KEEP 个，按 mtime 淘汰最旧的。
         # 淘汰是**有损**的 —— 如果 agent 正拿着某个 complete_response_path 准备
@@ -195,7 +207,7 @@ def _spill_oversized(value: Any) -> str:
                 json.dumps(value, ensure_ascii=False, indent=2, default=str),
                 encoding="utf-8",
             )
-            return str(path.relative_to(REVERSE_ROOT)).replace("\\", "/")
+            return str(path.relative_to(base_root)).replace("\\", "/")
         return ""
     except Exception:
         return ""

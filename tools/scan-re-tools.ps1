@@ -22,7 +22,10 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $androidSdkRoot = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT }
     elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME }
     else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
-$msysRoot = @('D:\msys64', 'E:\dev-tools\msys64', 'C:\msys64') |
+$msysCandidates = @()
+if ($env:MSYS2_ROOT) { $msysCandidates += $env:MSYS2_ROOT }
+$msysCandidates += 'C:\msys64'
+$msysRoot = $msysCandidates |
     Where-Object { Test-Path -LiteralPath (Join-Path $_ 'ucrt64\bin') } |
     Select-Object -First 1
 if (-not $msysRoot) { $msysRoot = 'C:\msys64' }
@@ -106,10 +109,10 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
+            $(if ($env:IDA_DIR) { Join-Path $env:IDA_DIR 'ida64.exe' }),
             'C:\Program Files\IDA Pro\ida64.exe',
-            'E:\IDA\ida64.exe',
             "$repoRoot\tools\windows\ida\ida64.exe"
-        )
+        ) | Where-Object { $_ }
         Commands = @('ida64', 'ida')
     }
     [pscustomobject]@{
@@ -485,8 +488,8 @@ $tools = @(
         Category = 'Runtime'
         Mode = 'CLI'
         Candidates = @(
-            'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin\java.exe'
-        )
+            $(if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\java.exe' })
+        ) | Where-Object { $_ }
         Commands = @('java')
     }
     [pscustomobject]@{

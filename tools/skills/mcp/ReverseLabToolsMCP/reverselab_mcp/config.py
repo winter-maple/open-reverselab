@@ -50,6 +50,11 @@ from reverselab_core.toolchain import (  # noqa: E402
     discover_host_python,
     discover_mumu_cli,
 )
+from reverselab_core.winlinks import (  # noqa: E402
+    safe_exists as _safe_exists,
+    safe_is_dir as _safe_is_dir,
+    safe_is_file as _safe_is_file,
+)
 
 
 # ── Linked worktree awareness ──
@@ -106,9 +111,12 @@ NOTES_DIR = REVERSE_ROOT / "notes"
 
 
 # ── Tool autodiscovery ──
-def _find_glob(dir_path: Path, pattern: str, name: str) -> Path:
+def _find_glob(dir_path: Path, pattern: str, name: str, *, reverse: bool = False) -> Path:
     """Find first match for glob pattern, raise if not found."""
-    candidates = sorted(dir_path.glob(pattern))
+    try:
+        candidates = sorted(dir_path.glob(pattern), reverse=reverse)
+    except OSError:
+        candidates = []
     if not candidates:
         raise FileNotFoundError(
             f"{name} not found at {dir_path / pattern}. "
@@ -117,11 +125,26 @@ def _find_glob(dir_path: Path, pattern: str, name: str) -> Path:
     return candidates[0]
 
 
+def _find_first_glob(dir_path: Path, patterns: tuple[str, ...], name: str, *, reverse: bool = True) -> Path:
+    """Try multiple glob patterns in order; return the first matching directory/file."""
+    for pattern in patterns:
+        try:
+            candidates = sorted(dir_path.glob(pattern), reverse=reverse)
+        except OSError:
+            candidates = []
+        if candidates:
+            return candidates[0]
+    raise FileNotFoundError(
+        f"{name} not found under {dir_path} (patterns: {', '.join(patterns)}). "
+        f"Run install_tools.ps1 on Windows or install the native tool on PATH for macOS/Linux."
+    )
+
+
 def _find_exe(base: Path, names: list[str], label: str) -> Path:
     """Find executable by trying multiple possible names."""
     for name in names:
         candidate = base / name
-        if candidate.exists():
+        if _safe_exists(candidate):
             return candidate
         path_candidate = shutil.which(name)
         if path_candidate:
@@ -133,7 +156,7 @@ def _find_exe(base: Path, names: list[str], label: str) -> Path:
 
 
 def _first_existing(*candidates: Path) -> Path:
-    return next((candidate for candidate in candidates if candidate.exists()), candidates[0])
+    return next((candidate for candidate in candidates if _safe_exists(candidate)), candidates[0])
 
 
 # Ghidra (version-flexible)
@@ -148,23 +171,74 @@ except FileNotFoundError:
     GHIDRA_ROOT = TOOLS_COMMON_DIR / "ghidra_placeholder"
     GHIDRA_HEADLESS_BAT = GHIDRA_ROOT / "support" / ("analyzeHeadless.bat" if IS_WINDOWS else "analyzeHeadless")
 
-# Cutter / Rizin (version-flexible)
+# Cutter / Rizin (version-flexible; supports both Cutter/Cutter-v* and Cutter-*/Cutter-*)
 try:
-    CUTTER_ROOT = _find_glob(TOOLS_WINDOWS_DIR, "Cutter-*/Cutter-*", "Cutter")
+    CUTTER_ROOT = _find_first_glob(
+        TOOLS_WINDOWS_DIR,
+        ("Cutter/Cutter-*", "Cutter-*/Cutter-*"),
+        "Cutter",
+        reverse=True,
+    )
 except FileNotFoundError:
     CUTTER_ROOT = TOOLS_WINDOWS_DIR / "Cutter" / "Cutter-placeholder"
-try:
-    RIZIN_EXE = _find_exe(CUTTER_ROOT, ["rizin.exe", "rizin"], "rizin")
-    RZ_BIN_EXE = _find_exe(CUTTER_ROOT, ["rz-bin.exe", "rz-bin", "rizin.exe", "rizin"], "rz-bin")
-    RZ_HASH_EXE = _find_exe(CUTTER_ROOT, ["rz-hash.exe", "rz-hash"], "rz-hash")
-    RZ_ASM_EXE = _find_exe(CUTTER_ROOT, ["rz-asm.exe", "rz-asm"], "rz-asm")
-except FileNotFoundError:
-    # Optional external tools must not prevent the MCP server from starting.
-    # Individual tools report the actionable install error when invoked.
-    RIZIN_EXE = CUTTER_ROOT / ("rizin.exe" if IS_WINDOWS else "rizin")
-    RZ_BIN_EXE = CUTTER_ROOT / ("rz-bin.exe" if IS_WINDOWS else "rz-bin")
-    RZ_HASH_EXE = CUTTER_ROOT / ("rz-hash.exe" if IS_WINDOWS else "rz-hash")
-    RZ_ASM_EXE = CUTTER_ROOT / ("rz-asm.exe" if IS_WINDOWS else "rz-asm")
+
+# rizin 有两种来源：Cutter 内置的 rizin，或官方 standalone 包
+# （Windows shared/static zip 解压后 bin/ 下即 rz-*.exe）。
+STANDALONE_RIZIN_ROOT = TOOLS_WINDOWS_DIR / "rizin"
+
+
+def find_rizin_exe(
+    names: list[str],
+    label: str,
+    *,
+    standalone_root: Path | None = None,
+    cutter_root: Path | None = None,
+) -> Path:
+    """Discover a rizin binary: standalone package -> Cutter bundle -> PATH."""
+    rizin_root = STANDALONE_RIZIN_ROOT if standalone_root is None else standalone_root
+    cutter = CUTTER_ROOT if cutter_root is None else cutter_root
+    for name in names:
+        # 仓库内 standalone 包优先，保证 `rizin_*` 工具用的版本可控；
+        # 没有时回退 Cutter 内置 rizin，最后才用 PATH。
+        direct = rizin_root / "bin" / name
+        if _safe_is_file(direct):
+            return direct
+        if _safe_is_dir(rizin_root):
+            try:
+                hits = sorted((p for p in rizin_root.rglob(name) if _safe_is_file(p)), reverse=True)
+            except OSError:
+                hits = []
+            if hits:
+                return hits[0]
+        candidate = cutter / name
+        if _safe_exists(candidate):
+            return candidate
+        path_candidate = shutil.which(name)
+        if path_candidate:
+            return Path(path_candidate)
+    raise FileNotFoundError(
+        f"{label} not found in {cutter} or {rizin_root}. "
+        f"Install Cutter, a standalone rizin release under {rizin_root}, "
+        "or put it on PATH."
+    )
+
+
+def _find_rizin_exe(names: list[str], label: str) -> Path:
+    return find_rizin_exe(names, label)
+
+
+def _resolve_rizin_optional(names: list[str], label: str, fallback_base: str) -> Path:
+    """Resolve one rizin binary independently so a missing sibling never clobbers others."""
+    try:
+        return find_rizin_exe(names, label)
+    except FileNotFoundError:
+        return CUTTER_ROOT / (f"{fallback_base}.exe" if IS_WINDOWS else fallback_base)
+
+
+RIZIN_EXE = _resolve_rizin_optional(["rizin.exe", "rizin"], "rizin", "rizin")
+RZ_BIN_EXE = _resolve_rizin_optional(["rz-bin.exe", "rz-bin", "rizin.exe", "rizin"], "rz-bin", "rz-bin")
+RZ_HASH_EXE = _resolve_rizin_optional(["rz-hash.exe", "rz-hash"], "rz-hash", "rz-hash")
+RZ_ASM_EXE = _resolve_rizin_optional(["rz-asm.exe", "rz-asm"], "rz-asm", "rz-asm")
 
 # DiE (version-flexible)
 DIE_ROOT = TOOLS_WINDOWS_DIR / "die"
@@ -198,7 +272,7 @@ _ANDROID_SDK_ENV = (
 )
 if _ANDROID_PLATFORM_TOOLS_ENV:
     ANDROID_SDK_PLATFORM_TOOLS = Path(_ANDROID_PLATFORM_TOOLS_ENV).expanduser()
-elif (TOOLS_ANDROID_DIR / "platform-tools").is_dir():
+elif _safe_is_dir(TOOLS_ANDROID_DIR / "platform-tools"):
     ANDROID_SDK_PLATFORM_TOOLS = TOOLS_ANDROID_DIR / "platform-tools"
 elif _ANDROID_SDK_ENV:
     ANDROID_SDK_PLATFORM_TOOLS = Path(_ANDROID_SDK_ENV).expanduser() / "platform-tools"
@@ -211,7 +285,7 @@ else:
 _ADB_NAME = "adb.exe" if IS_WINDOWS else "adb"
 ADB_EXE = Path(
     str(TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME)
-    if (TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME).is_file()
+    if _safe_is_file(TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME)
     else (shutil.which("adb") or str(ANDROID_SDK_PLATFORM_TOOLS / _ADB_NAME))
 )
 MUMU_DEFAULT_SERIAL = os.environ.get("MUMU_SERIAL", "127.0.0.1:16384")
@@ -239,7 +313,7 @@ def _discover_data_root(reverse_root: Path = REVERSE_ROOT) -> Path | None:
 
 DATA_ROOT: Path | None = _discover_data_root()
 
-ALLOWED_ROOTS = [REVERSE_ROOT] + ([DATA_ROOT] if DATA_ROOT is not None and DATA_ROOT.exists() else [])
+ALLOWED_ROOTS = [REVERSE_ROOT] + ([DATA_ROOT] if DATA_ROOT is not None and _safe_exists(DATA_ROOT) else [])
 
 GENERATED_ROOTS = [
     REVERSE_ROOT / "exports",

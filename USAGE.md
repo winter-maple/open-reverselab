@@ -34,7 +34,7 @@ CLAUDE.md → CODEX.md → AGENTS.md → AI-USAGE.md → boards/<board>/AI-USAGE
 
 然后你只需要说目标，例如：
 
-- `分析 samples/calme/calme.exe，还原它的校验逻辑`
+- `分析 samples/crackme/crackme.exe，还原它的校验逻辑`
 - `打这个 CTF 站 http://xxx，找 flag`
 - `这个 APK 的加密算法是什么` + 拖入文件
 
@@ -134,9 +134,8 @@ python scripts/misc/public_release_check.py              # 发布前隐私扫描
 
 被 AV 盯上的目录（`tools/ctf-website/exploitdb/`、`samples/`、`exports/`、
 `cases/`、`work/`）**全部在 `.gitignore` 里** —— AV 删文件时 `git status` 依然
-clean，没有任何提示，也没有 quarantine 可恢复。2026-10-06 火绒实时扫描在
-robocopy 期间删掉 `exploitdb/exploits/**` 下 141 个文件，是靠事后人工 diff
-才发现的。
+clean，没有任何提示，也不一定有可恢复隔离区。实时杀毒扫描可能在批量复制或解包期间静默删掉大量
+`exploitdb/exploits/**` 文件，往往只能靠事后 diff 才发现。
 
 ```bash
 python scripts/misc/av_deletion_watch.py --snapshot   # 建立基线（首次）
@@ -168,7 +167,7 @@ python scripts/misc/setup_junctions.py --create   # 重建缺失 junction
 
 | 配置 | 位置 | 路径 | 用途 |
 |---|---|---|---|
-| **全局** | `~/.omp/agent/mcp.json` | 绝对路径 + 显式 `cwd` | omp 在**任意目录**都能用 |
+| **全局** | `~/.<agent>/mcp.json`（各客户端全局配置） | 绝对路径 + 显式 `cwd` | Agent 在**任意目录**都能用 |
 | **项目** | `<repo>/.mcp.json` | 相对路径 | Claude Code / Codex **可移植**（clone 即用） |
 
 - 全局那份带 `PYTHONIOENCODING=utf-8`，避免 Windows 管道乱码

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
+
+from reverselab_core.winlinks import is_link_or_junction, safe_exists
 
 from .config import ALLOWED_ROOTS, DATA_ROOT, GENERATED_ROOTS, GHIDRA_EXPORTS_DIR, PATCHES_DIR, REVERSE_ROOT
 from .errors import ToolError
@@ -17,14 +18,7 @@ def anchor_path(raw: str | Path) -> Path:
 
 def is_junction_path(path: Path) -> bool:
     """Return True if `path` itself is an NTFS junction or directory symlink."""
-    is_junc = getattr(os.path, "isjunction", None)
-    if callable(is_junc):
-        try:
-            if bool(is_junc(str(path))):
-                return True
-        except OSError:
-            pass
-    return path.is_symlink()
+    return is_link_or_junction(path)
 
 
 def is_relative_to(path: Path, root: Path) -> bool:
@@ -33,7 +27,7 @@ def is_relative_to(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         pass
-    if DATA_ROOT is not None and DATA_ROOT.exists():
+    if DATA_ROOT is not None and safe_exists(DATA_ROOT):
         try:
             rel_to_repo = root.resolve().relative_to(REVERSE_ROOT.resolve())
             data_equiv = (DATA_ROOT / rel_to_repo).resolve()
@@ -105,7 +99,7 @@ def resolve_target(path: str) -> Path:
 
 
 def check_tool(path: Path, name: str) -> None:
-    if not path.exists():
+    if not safe_exists(path):
         raise ToolError(f"{name} not found: {path}")
 
 
@@ -130,7 +124,7 @@ def resolve_patch_output(path: str) -> Path:
 def is_root_itself(resolved: Path, roots: list[Path]) -> bool:
     """Return True if `resolved` equals any root or its DATA_ROOT equivalent."""
     rev_resolved = REVERSE_ROOT.resolve()
-    has_data = DATA_ROOT is not None and DATA_ROOT.exists()
+    has_data = DATA_ROOT is not None and safe_exists(DATA_ROOT)
     for root in roots:
         root_resolved = root.resolve()
         if resolved == root_resolved:

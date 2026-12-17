@@ -73,18 +73,18 @@ if (-not $pythonCommand) {
                 level = "FAIL"
                 name = "Python"
                 detail = "not found in PATH"
-                recommendation = "Install Python 3.10+ from https://www.python.org/downloads/windows/ and enable 'Add python.exe to PATH'."
+                recommendation = "Install Python 3.11+ from https://www.python.org/downloads/windows/ and enable 'Add python.exe to PATH'."
             }
         )
         recommendations = @(
             [ordered]@{
                 name = "Python"
                 level = "FAIL"
-                recommendation = "Install Python 3.10+ from https://www.python.org/downloads/windows/ and enable 'Add python.exe to PATH'."
+                recommendation = "Install Python 3.11+ from https://www.python.org/downloads/windows/ and enable 'Add python.exe to PATH'."
             }
         )
         next_steps = @(
-            "Install Python 3.10+ and double-click START_HERE.bat again.",
+            "Install Python 3.11+ and double-click START_HERE.bat again.",
             "After this wizard passes, open this folder in Codex APP or cd here before starting Claude Code."
         )
     }
@@ -92,7 +92,7 @@ if (-not $pythonCommand) {
 
     Write-Host ""
     Write-Host "Missing requirement: Python" -ForegroundColor Red
-    Write-Host "Install Python 3.10+ from https://www.python.org/downloads/windows/"
+    Write-Host "Install Python 3.11+ from https://www.python.org/downloads/windows/"
     Write-Host "During installation, enable 'Add python.exe to PATH', then double-click START_HERE.bat again."
     Write-Host "Report written: $reportPath"
     exit 1

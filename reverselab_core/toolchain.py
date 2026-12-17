@@ -10,6 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .winlinks import safe_exists, safe_is_dir
+
 
 def discover_data_root(reverse_root: Path) -> Path | None:
     """Resolve `REVERSELAB_DATA_ROOT` or an adjacent `<parent>/lab-data` directory."""
@@ -17,7 +19,7 @@ def discover_data_root(reverse_root: Path) -> Path | None:
     if raw_data_root:
         return Path(raw_data_root).expanduser().resolve()
     sibling = reverse_root.parent / "lab-data"
-    if sibling.is_dir():
+    if safe_is_dir(sibling):
         return sibling.resolve()
     return None
 
@@ -55,20 +57,23 @@ def discover_host_python(is_windows: bool | None = None) -> Path:
     env_python = os.environ.get("REVERSELAB_HOST_PYTHON", "").strip()
     if env_python:
         candidate = Path(env_python).expanduser()
-        if candidate.exists():
+        if safe_exists(candidate):
             return candidate
     if win:
         local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
         if local_app_data:
             py_root = Path(local_app_data) / "Programs" / "Python"
-            if py_root.is_dir():
-                candidates = sorted(
-                    py_root.glob("Python3*/python.exe"),
-                    key=_python_dir_version,
-                    reverse=True,
-                )
+            if safe_is_dir(py_root):
+                try:
+                    candidates = sorted(
+                        py_root.glob("Python3*/python.exe"),
+                        key=_python_dir_version,
+                        reverse=True,
+                    )
+                except OSError:
+                    candidates = []
                 for candidate in candidates:
-                    if candidate.exists():
+                    if safe_exists(candidate):
                         return candidate
     return Path(sys.executable).resolve()
 

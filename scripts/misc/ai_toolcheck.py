@@ -75,7 +75,7 @@ INSTALL_HINTS: dict[str, str] = {
     "misc.proxy_pipeline": "检查 Python 与网络后重试（tools/proxy-pipeline/pipeline.py）",
     "misc.proxy_test": "检查 Python 与网络后重试（tools/proxy_pool/test_proxy.py）",
     # System prerequisites
-    "system.python": "安装 Python 3.10+（勾选 Add python.exe to PATH）：https://www.python.org/downloads/windows/",
+    "system.python": "安装 Python 3.11+（勾选 Add python.exe to PATH）：https://www.python.org/downloads/windows/",
     "system.node": "安装 Node.js LTS：https://nodejs.org/",
     "system.java": "安装 JDK 17+：https://adoptium.net/",
     "system.rg": "安装 ripgrep：winget install BurntSushi.ripgrep.MSVC",

@@ -13,22 +13,28 @@ MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 
 @pytest.fixture(autouse=True)
 def _isolate_mcp_state(tmp_path, monkeypatch):
-    """Redirect MCP audit log & evidence ledger to tmp_path and restore registry lists."""
+    """Redirect MCP audit log, evidence ledger, spill dir & profile state to tmp_path."""
     if str(MCP_PKG_ROOT) not in sys.path:
         sys.path.insert(0, str(MCP_PKG_ROOT))
-    from reverselab_mcp import audit, evidence_ledger, registry
+    from reverselab_mcp import audit, evidence_ledger, registry, utils
 
     monkeypatch.setattr(audit, "AUDIT_LOG", tmp_path / "mutation_audit.jsonl")
     monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", tmp_path / "evidence")
+    monkeypatch.setattr(utils, "_SPILL_ROOT_FALLBACK", tmp_path / "spill_root")
+    monkeypatch.setattr(registry, "LOCAL_PROFILE_FILE", tmp_path / "mcp-profile")
+    monkeypatch.delenv("REVERSELAB_MCP_PROFILE", raising=False)
     saved_regs = list(registry._REGISTRATIONS)
     saved_names = list(registry._ALL_TOOL_NAMES)
     saved_mcp = registry._mcp_instance
+    saved_profile = registry._ACTIVE_PROFILE
+    registry._ACTIVE_PROFILE = "all"
     try:
         yield
     finally:
         registry._REGISTRATIONS[:] = saved_regs
         registry._ALL_TOOL_NAMES[:] = saved_names
         registry._mcp_instance = saved_mcp
+        registry._ACTIVE_PROFILE = saved_profile
 
 
 def load_script_module(rel_path: str, module_name: str):

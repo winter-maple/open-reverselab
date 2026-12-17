@@ -34,13 +34,20 @@ CODE_EXTS = {
 _CONTROL_BYTES = bytes([*range(0x09), *range(0x0E, 0x20)])
 _CONTROL_TOLERANCE = 0.05
 SECRET_PATTERNS = {
-    "private key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    "private key": re.compile(
+        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----"
+    ),
     "GitHub token": re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    "GitHub fine-grained token": re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
     "OpenAI-style key": re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
     "AWS access key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    "Windows user path": re.compile(r"\b[A-Za-z]:\\Users\\[^\\\s]+", re.I),
-    "escaped Windows user path": re.compile(r"\b[A-Za-z]:\\\\Users\\\\[^\\\s]+", re.I),
-    "Unix user path": re.compile(r"/(?:home|Users)/[^/\s]+"),
+    "Google API key": re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    "Slack token": re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    "HuggingFace token": re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
+    "Windows user path": re.compile(r"\b[A-Za-z]:\\Users\\[^\\\s\"']+", re.I),
+    "escaped Windows user path": re.compile(r"\b[A-Za-z]:\\\\Users\\\\[^\\\s\"']+", re.I),
+    "forward-slash Windows user path": re.compile(r"\b[A-Za-z]:/" + r"Users/[^/\s\"']+", re.I),
+    "Unix user path": re.compile(r"/(?:home|" + r"Users)/[^/\s\"']+"),
 }
 CRITICAL_FILES = [
     "scripts/misc/ai_context.py", "scripts/misc/ai_tool.py",
@@ -53,17 +60,42 @@ STUB_MARKERS = ("not yet implemented", "backend not yet configured", "TODO: Plan
 FORBIDDEN_CASE_LITERALS = (
     "redacted-case-1",
     "redacted-case-2",
+    "redacted-case-3",
+    "redacted-case-4",
+    "redacted-case-5",
 )
 KB_DERIVED_FILES = {"site/public/llms-full.txt", "site/public/llms.txt"}
-LOCAL_EVIDENCE_ROOTS = {"cases", "exports", "logs", "notes", "reports", "samples", "patches", "projects"}
+LOCAL_EVIDENCE_ROOTS = {
+    "cases", "exports", "logs", "notes", "reports", "samples", "patches", "projects",
+    "work", ".work", "lab", "src_ctf", "_archive", "private_release",
+    ".reverselab-local", ".open-reverselab",
+}
 LOCAL_EVIDENCE_ALLOWED_NAMES = {"README.md", "AI-USAGE.md", ".gitkeep"}
+PUBLIC_SKELETON_DIRS = {
+    "_shared", "_quarantine", "_archive", "_templates", "unpacked",
+    "android", "ctf-website", "general", "misc", "windows",
+}
+PUBLIC_GITKEEP_SUBDIRS = PUBLIC_SKELETON_DIRS | {
+    "unpack", "carved", "crypto-solve", "frida-buffers", "audit",
+    "ghidra", "iocs", "procmon", "sigma", "triage", "yara",
+}
 
 
 def is_allowed_public_skeleton(rel: Path) -> bool:
     parts = rel.parts
     if not parts or parts[0] not in LOCAL_EVIDENCE_ROOTS:
         return True
-    if rel.name in LOCAL_EVIDENCE_ALLOWED_NAMES:
+    if rel.name not in LOCAL_EVIDENCE_ALLOWED_NAMES:
+        return False
+    # 顶层目录骨架（如 cases/README.md、cases/AI-USAGE.md、logs/.gitkeep）
+    if len(parts) == 2:
+        return True
+    # 板块级骨架（如 notes/windows/README.md、samples/_quarantine/README.md）：
+    # 只允许已知公共子目录，拦截 reports/<target>/README.md 或 cases/<case>/README.md。
+    if len(parts) == 3 and parts[1] in PUBLIC_SKELETON_DIRS:
+        return True
+    # 多层空占位符（如 exports/_shared/unpack/carved/.gitkeep）：仅限已知骨架路径的 .gitkeep
+    if rel.name == ".gitkeep" and all(seg in PUBLIC_GITKEEP_SUBDIRS for seg in parts[1:-1]):
         return True
     return False
 
@@ -100,22 +132,20 @@ _CASE_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?-")
 _CASE_MANIFEST = "scripts/misc/junctions_manifest.json"
 
 
-def private_case_name_failures(files: list[Path]) -> list[str]:
+def private_case_name_failures(
+    files: list[Path],
+    text_by_rel: dict[str, str] | None = None,
+) -> list[str]:
     """被跟踪文件不得携带本机 cases/ 目录的私有 case 名。
 
     读取本机 scripts/misc/junctions_manifest.json（不存在则静默跳过，门禁保持
     可移植），收集 cases/ 条目的子目录名，同时匹配完整形式与去掉日期前缀的裸
-    形式 —— .gitignore:234 曾存裸形式（清单里带 `2026-07-` 前缀），只匹配完整
-    形式就漏掉了它。另有两个已知泄露字面量（FORBIDDEN_CASE_LITERALS，源码里
-    拆段书写）无论清单是否存在都会拦截。
+    形式 —— .gitignore 曾存裸形式（清单里带日期前缀），只匹配完整形式会漏掉。
+    已知泄露字面量（FORBIDDEN_CASE_LITERALS，源码里拆段书写）无论清单是否存在
+    都会拦截。
 
-    已接受的债务（不检查）：类别昵称 `redacted-case-3` / `redacted-case` / `redacted-case-4` /
-    `redacted-case-5` 是 setup_junctions.py SYNC_MODES 的功能键，
-    `projects/windows/ghidra-headless` 出现在 MCP config.py，tests/ 夹具也用这些
-    昵称 —— 它们与磁盘真实数据目录名一一对应，改名必须连真实目录一起改，
-    超出本门禁范围。
-
-    修复方式：ignore 规则下沉到 .git/info/exclude，代码默认值改为通用占位符。
+    修复方式：ignore 规则下沉到 .git/info/exclude，本地目录约定下沉到
+    .reverselab-local/junction-conventions.json，代码默认值改为通用占位符。
     """
     tokens = set(FORBIDDEN_CASE_LITERALS)
     try:
@@ -151,10 +181,15 @@ def private_case_name_failures(files: list[Path]) -> list[str]:
                 matched_in_path = True
         if matched_in_path:
             continue
-        if path.suffix.lower() not in TEXT_EXTS and path.name not in {"LICENSE", ".env.example"}:
-            if not sniff_text(path):
+        if text_by_rel is not None:
+            if rel_posix not in text_by_rel:
                 continue
-        text = path.read_text(encoding="utf-8", errors="replace")
+            text = text_by_rel[rel_posix]
+        else:
+            if path.suffix.lower() not in TEXT_EXTS and path.name not in {"LICENSE", ".env.example"}:
+                if not sniff_text(path):
+                    continue
+            text = decode_text_bytes(path.read_bytes())
         for token in sorted(tokens):
             if token in text:
                 failures.append(
@@ -164,23 +199,73 @@ def private_case_name_failures(files: list[Path]) -> list[str]:
     return failures
 
 
+def _looks_utf16(head: bytes) -> str | None:
+    """Detect UTF-16 BOM or alternating ASCII/NUL Windows PowerShell UTF-16LE text."""
+    if head.startswith(b"\xff\xfe"):
+        return "utf-16"
+    if head.startswith(b"\xfe\xff"):
+        return "utf-16"
+    if len(head) >= 8:
+        even = head[0::2]
+        odd = head[1::2]
+        if odd.count(0) >= len(odd) * 0.7 and even.count(0) <= len(even) * 0.05:
+            printable = sum(1 for b in even if 0x20 <= b <= 0x7E or b in (0x09, 0x0A, 0x0D))
+            if printable >= len(even) * 0.7:
+                return "utf-16-le"
+    return None
+
+
+def sniff_text_bytes(head: bytes) -> bool:
+    """按字节内容判断是否文本（含 UTF-16 检测）。"""
+    if not head:
+        return True  # 空文件没有可泄露内容，按文本处理
+    if _looks_utf16(head) is not None:
+        return True
+    if b"\x00" in head:
+        return False
+    control = sum(1 for byte in head if byte in _CONTROL_BYTES)
+    return control / len(head) < _CONTROL_TOLERANCE
+
+
+def decode_text_bytes(raw: bytes) -> str:
+    """Decode UTF-8 or UTF-16 text bytes losslessly for scanning."""
+    utf16_enc = _looks_utf16(raw[:SNIFF_BYTES])
+    if utf16_enc is not None:
+        try:
+            return raw.decode(utf16_enc, errors="replace")
+        except UnicodeError:
+            pass
+    return raw.decode("utf-8", errors="replace")
+
+
 def sniff_text(path: Path) -> bool:
     """按内容判断是否文本。
 
     后缀白名单必然滞后（新语言、无后缀文件、.env 变体……），凡是没命中的
-    一律嗅探开头字节：含 NUL 或控制字符占比过高即视为二进制，跳过。
+    一律嗅探开头字节：含 NUL（非 UTF-16）或控制字符占比过高即视为二进制，跳过。
     """
     try:
         with path.open("rb") as fh:
             head = fh.read(SNIFF_BYTES)
     except OSError:
         return False
-    if not head:
-        return True  # 空文件没有可泄露内容，按文本处理
-    if b"\x00" in head:
-        return False
-    control = sum(1 for byte in head if byte in _CONTROL_BYTES)
-    return control / len(head) < _CONTROL_TOLERANCE
+    return sniff_text_bytes(head)
+
+
+def _read_candidate_bytes(path: Path, rel_posix: str, staged: bool) -> bytes | None:
+    """Read staged index blob when `staged=True` to avoid working-tree TOCTOU bypass."""
+    if staged:
+        try:
+            return subprocess.check_output(
+                ["git", "-C", str(ROOT), "show", f":{rel_posix}"],
+                stderr=subprocess.DEVNULL,
+            )
+        except subprocess.CalledProcessError:
+            return None
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 def _unpushed_commits() -> list[tuple[str, str]]:
@@ -213,7 +298,14 @@ def _unpushed_commits() -> list[tuple[str, str]]:
         # a leaked personal author email.
         if committer_email.lower() == "noreply@github.com":
             continue
-        commits.append((short, author_email))
+        if author_email:
+            commits.append((short, author_email))
+        if (
+            committer_email
+            and committer_email.lower() != author_email.lower()
+            and "noreply" not in committer_email.lower()
+        ):
+            commits.append((short, committer_email))
     return commits
 
 
@@ -251,6 +343,8 @@ def tracked_files(staged: bool = False) -> list[Path]:
         text=True,
         encoding="utf-8",
     )
+    if staged:
+        return [ROOT / line for line in out.splitlines() if line]
     return [ROOT / line for line in out.splitlines() if line and (ROOT / line).is_file()]
 
 
@@ -287,17 +381,23 @@ def main() -> int:
     if scoped and not files:
         failures.append("release candidate is empty")
     private_roots = [x for x in os.environ.get("REVERSELAB_PRIVATE_ROOTS", "").split(os.pathsep) if x]
+    scanned_texts: dict[str, str] = {}
     for path in files:
         rel = path.relative_to(ROOT)
+        rel_posix = rel.as_posix()
         if not is_allowed_public_skeleton(rel):
             failures.append(f"local evidence or workspace artifact must not be public: {rel}")
+            continue
+        raw = _read_candidate_bytes(path, rel_posix, staged=args.staged)
+        if raw is None:
             continue
         # 后缀已知 → 直接扫；否则嗅探内容，是文本才扫。
         # 旧实现只认后缀白名单，导致 .html/.bat/无后缀源码等"看得见却跳过"。
         if path.suffix.lower() not in TEXT_EXTS and path.name not in {"LICENSE", ".env.example"}:
-            if not sniff_text(path):
+            if not sniff_text_bytes(raw[:SNIFF_BYTES]):
                 continue
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = decode_text_bytes(raw)
+        scanned_texts[rel_posix] = text
         for label, pattern in SECRET_PATTERNS.items():
             if pattern.search(text):
                 failures.append(f"{label}: {path.relative_to(ROOT)}")
@@ -309,7 +409,7 @@ def main() -> int:
         # token/key patterns enabled everywhere, but apply assignment heuristics
         # only to executable/config content to avoid treating examples as leaks.
         rel_parts = rel.parts
-        if "kb" not in rel_parts and rel.as_posix() not in KB_DERIVED_FILES:
+        if "kb" not in rel_parts and rel_posix not in KB_DERIVED_FILES:
             if rel.suffix.lower() in CODE_EXTS:
                 # 源码里 `x = y` / `this.apiKey = key` 是常态，裸赋值必然误报
                 # （desktop 的 llmService.ts 就是这样被误判的）。源码只认带引号的
@@ -320,7 +420,7 @@ def main() -> int:
                 )
             elif rel.suffix.lower() in {".json", ".jsonc", ".yaml", ".yml"} and "mcps" not in rel_parts:
                 credential = re.search(
-                    r"""(?im)^[^#\n]*['"]?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)['"]?[ \t]*[:=][ \t]*['"](?![$<\{\s]|(?:string|object|boolean|number|integer|redacted|example|replace|your[_-]))([^'"\n]{12,})['"]""",
+                    r"""(?im)^[^#\n]*['"]?(?:password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|token|secret)['"]?[ \t]*[:=][ \t]*['"](?![$<\{\s]|(?:string|object|boolean|number|integer|redacted|example|replace|your[_-]))([^'"\n]{12,})['"]""",
                     text,
                 )
             else:
@@ -331,6 +431,8 @@ def main() -> int:
                 )
             if credential:
                 failures.append(f"non-empty credential assignment: {path.relative_to(ROOT)}")
+            if path.name.lower() == "keys.json":
+                failures.append(f"plaintext API key store must not be public: {path.relative_to(ROOT)}")
 
     if not scoped:
         for rel in CRITICAL_FILES:
@@ -344,14 +446,21 @@ def main() -> int:
                     failures.append(f"stub marker in {rel}: {marker}")
 
     for path in files:
+        rel_posix = path.relative_to(ROOT).as_posix()
         if path.suffix == ".py":
             try:
-                py_compile.compile(str(path), doraise=True)
+                if args.staged:
+                    src = scanned_texts.get(rel_posix)
+                    if src is not None:
+                        compile(src, rel_posix, "exec")
+                else:
+                    py_compile.compile(str(path), doraise=True)
             except Exception as exc:
                 failures.append(f"python syntax: {path.relative_to(ROOT)}: {exc}")
         if path.suffix == ".json":
             try:
-                parsed = json.loads(path.read_text(encoding="utf-8"))
+                raw_json = scanned_texts.get(rel_posix)
+                parsed = json.loads(raw_json if raw_json is not None else path.read_text(encoding="utf-8"))
             except Exception as exc:
                 failures.append(f"json parse: {path.relative_to(ROOT)}: {exc}")
                 continue
@@ -364,7 +473,7 @@ def main() -> int:
                 if isinstance(arg, str) and arg.endswith((".py", ".js")) and not (ROOT / arg).is_file():
                     failures.append(f"MCP {name} missing local entry: {arg}")
 
-    failures.extend(private_case_name_failures(files))
+    failures.extend(private_case_name_failures(files, text_by_rel=scanned_texts))
 
     # This public repository intentionally avoids publishing personal commit
     # addresses. Contributors can override this locally only when they have

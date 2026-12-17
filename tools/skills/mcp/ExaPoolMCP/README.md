@@ -70,13 +70,13 @@ uv run --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/
 uv run --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py
 ```
 
-## 在 magpie 里接入
+## 在 MCP 客户端中接入
 
-资源库 → 添加服务器 → 运行方式「命令」：
+以支持 stdio MCP 的客户端为例，新增服务器配置：
 
 - 名称：`exa-pool`
 - 命令：`uv`
-- 参数：`run --project E:\open-reverselab\tools\skills\mcp\ExaPoolMCP python E:\open-reverselab\tools\skills\mcp\ExaPoolMCP\exa_pool_mcp.py`
+- 参数：`run --project <workspace>/tools/skills/mcp/ExaPoolMCP python <workspace>/tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py`
 
 接入后把原来的 `exa`（托管 MCP）从这些 agent 上关掉，否则会出现两套同名工具。
 

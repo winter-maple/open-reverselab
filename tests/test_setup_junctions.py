@@ -71,10 +71,10 @@ def _make_data_root(tmp_path: Path) -> Path:
     # projects: children, whole, and an empty children dir (projects/misc-style: zero entries)
     (data_root / "projects" / "general" / "esp-framework").mkdir(parents=True)
     (data_root / "projects" / "misc").mkdir(parents=True)
-    (data_root / "projects" / "redacted-case-3").mkdir(parents=True)
+    (data_root / "projects" / "custom-project").mkdir(parents=True)
     # samples: children + whole
     (data_root / "samples" / "android" / "apk-x").mkdir(parents=True)
-    (data_root / "samples" / "redacted-case").mkdir(parents=True)
+    (data_root / "samples" / "custom-sample").mkdir(parents=True)
     # work: repo-root junction target
     (data_root / "work").mkdir()
     return data_root
@@ -89,10 +89,10 @@ def test_synthesize_data_entries_follows_conventions(tmp_path):
         {"link": "exports/brand-new", "base": "data", "target_rel": "exports/brand-new"},
         {"link": "exports/ctf", "base": "data", "target_rel": "exports/ctf"},
         {"link": "patches/android", "base": "data", "target_rel": "patches/android"},
+        {"link": "projects/custom-project", "base": "data", "target_rel": "projects/custom-project"},
         {"link": "projects/general/esp-framework", "base": "data", "target_rel": "projects/general/esp-framework"},
-        {"link": "projects/redacted-case-3", "base": "data", "target_rel": "projects/redacted-case-3"},
         {"link": "samples/android/apk-x", "base": "data", "target_rel": "samples/android/apk-x"},
-        {"link": "samples/example-case", "base": "data", "target_rel": "samples/example-case"},
+        {"link": "samples/custom-sample", "base": "data", "target_rel": "samples/custom-sample"},
         {"link": "work", "base": "data", "target_rel": "work"},
     ]
 
@@ -160,7 +160,7 @@ def test_check_junctions_on_mock_tree(tmp_path, monkeypatch):
 
 
 def test_check_and_create_on_merged_view(tmp_path, monkeypatch):
-    """--check/--create operate on skeleton + synthesized data entries, no E: dependency."""
+    """--check/--create operate on skeleton + synthesized data entries without machine-specific paths."""
     tools_root = tmp_path / "tools_root"
     data_root = _make_data_root(tmp_path)
     tools_root.mkdir()
@@ -184,3 +184,34 @@ def test_check_and_create_on_merged_view(tmp_path, monkeypatch):
     res2 = setup_junctions.check_junctions(manifest, tools_root, data_root)
     assert res2["valid_count"] == 12
     assert res2["missing_link_count"] == 0
+
+
+def test_local_conventions_override_merges_cleanly(tmp_path):
+    cfg = tmp_path / "junction-conventions.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "tools_root": str(tmp_path / "custom-tools"),
+                "data_root": str(tmp_path / "custom-data"),
+                "data_top_conventions": {
+                    "samples": {"custom-children": "children"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = setup_junctions.load_local_conventions(cfg)
+    merged = setup_junctions.effective_data_conventions(loaded)
+    assert merged["samples"]["custom-children"] == "children"
+    assert merged["samples"]["android"] == "children"
+
+    data_root = tmp_path / "custom-data"
+    (data_root / "samples" / "custom-children" / "child-1").mkdir(parents=True)
+    entries = setup_junctions.synthesize_data_entries(data_root, conventions=merged)
+    assert entries == [
+        {
+            "link": "samples/custom-children/child-1",
+            "base": "data",
+            "target_rel": "samples/custom-children/child-1",
+        }
+    ]

@@ -29,7 +29,7 @@ $uv = Get-Command uv -ErrorAction SilentlyContinue
 
 if (-not $python -and -not $uv) {
     Write-Host "MCP: FAIL (python not found in PATH)" -ForegroundColor Red
-    Write-Host "请先安装 Python 3.10+（勾选 Add python.exe to PATH）：https://www.python.org/downloads/windows/"
+    Write-Host "请先安装 Python 3.11+（勾选 Add python.exe to PATH）：https://www.python.org/downloads/windows/"
     exit 1
 }
 

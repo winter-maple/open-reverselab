@@ -28,10 +28,10 @@ def _is_windows() -> bool:
 
 def _python_install_hint() -> str:
     if _is_windows():
-        return "Install Python 3.10+ from https://www.python.org/downloads/windows/ if this check cannot run."
+        return "Install Python 3.11+ from https://www.python.org/downloads/windows/ if this check cannot run."
     if sys.platform == "darwin":
-        return "Install Python 3.10+ from https://www.python.org/downloads/macos/ or Homebrew if this check cannot run."
-    return "Install Python 3.10+ with your distribution package manager or from https://www.python.org/downloads/ if this check cannot run."
+        return "Install Python 3.11+ from https://www.python.org/downloads/macos/ or Homebrew if this check cannot run."
+    return "Install Python 3.11+ with your distribution package manager or from https://www.python.org/downloads/ if this check cannot run."
 
 
 def _git_install_hint() -> str:
@@ -86,7 +86,7 @@ def collect_checks(cwd: Path | None = None) -> list[Check]:
 
     checks.append(
         Check(
-            "PASS",
+            "PASS" if sys.version_info >= (3, 11) else "FAIL",
             "Python",
             f"{sys.version.split()[0]} at {sys.executable}",
             _python_install_hint(),

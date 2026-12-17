@@ -98,6 +98,23 @@ def test_package_output_dir_refuses_traversal(tmp_path, monkeypatch):
 
 # ── shell quoting ──
 
+def _find_posix_sh() -> str | None:
+    """Locate a POSIX `sh` executable, including Git for Windows when not on PATH."""
+    import shutil
+
+    found = shutil.which("sh")
+    if found:
+        return found
+    git_exe = shutil.which("git")
+    if git_exe:
+        git_root = Path(git_exe).resolve().parents[1]
+        for rel in ("bin/sh.exe", "usr/bin/sh.exe"):
+            cand = git_root / rel
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
 @pytest.mark.parametrize(
     "value",
     [
@@ -111,12 +128,20 @@ def test_package_output_dir_refuses_traversal(tmp_path, monkeypatch):
     ],
 )
 def test_sh_quote_survives_round_trip_through_shell(value):
-    """The quoted form must evaluate back to the original under `sh -c`."""
+    """The quoted form must survive POSIX tokenization and evaluate back under `sh -c`."""
+    import shlex
     import subprocess
 
     quoted = android_mumu._sh_quote(value)
+    # Pure-Python POSIX shell lexer round-trip always runs (even on Windows without sh)
+    assert shlex.split(quoted) == [value]
+    assert quoted.startswith("'") and quoted.endswith("'")
+
+    sh_exe = _find_posix_sh()
+    if sh_exe is None:
+        return
     result = subprocess.run(
-        ["sh", "-c", f"printf %s {quoted}"],
+        [sh_exe, "-c", f"printf %s {quoted}"],
         capture_output=True,
         text=True,
     )

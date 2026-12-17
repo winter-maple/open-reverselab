@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.winlinks import safe_exists
+
 from ..config import (
     CUTTER_ROOT,
     DIEC_EXE,
@@ -26,6 +28,7 @@ from ..config import (
     RZ_BIN_EXE,
     RZ_HASH_EXE,
     X64DBG_ROOT,
+    find_rizin_exe,
 )
 from ..errors import ToolError
 from ..paths import anchor_path, check_tool, ensure_under, resolve_existing_under, resolve_file
@@ -58,7 +61,15 @@ def _platform_name() -> str:
 
 def _tool_path(name: str) -> Path:
     exe_name = f"{name}.exe" if IS_WINDOWS else name
-    return Path(shutil.which(name) or CUTTER_ROOT / exe_name)
+    if name.startswith("rz-"):
+        try:
+            return find_rizin_exe([exe_name, name] if IS_WINDOWS else [name], name)
+        except FileNotFoundError:
+            return CUTTER_ROOT / exe_name
+    cutter_candidate = CUTTER_ROOT / exe_name
+    if safe_exists(cutter_candidate):
+        return cutter_candidate
+    return Path(shutil.which(name) or cutter_candidate)
 
 
 def _ghidra_gui_path() -> Path:

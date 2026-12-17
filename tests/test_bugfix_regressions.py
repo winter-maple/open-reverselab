@@ -175,9 +175,9 @@ def test_split_args_preserves_windows_backslashes():
     tokens = web_ctf._split_args(args)
     assert tokens == ["-r", r"exports\windows\requests\test.req", "--batch"]
 
-    args_drive = r'-r "E:\lab-data\req.txt"'
+    args_drive = '-r "' + "X:" + r'\lab-data\req.txt"'
     tokens_drive = web_ctf._split_args(args_drive)
-    assert tokens_drive == ["-r", r"E:\lab-data\req.txt"]
+    assert tokens_drive == ["-r", "X:" + r"\lab-data\req.txt"]
 
 
     args_escaped_json = r'--data "{\"id\": 1}" -r exports\windows\requests\test.req'

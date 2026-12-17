@@ -141,7 +141,7 @@ After installing CTF / ExploitDB tools, Windows Defender may flag exploit sample
 We recommend **minimal path exclusions** rather than excluding the entire repo:
 
 ```powershell
-Add-MpPreference -ExclusionPath "D:\open-reverselab\tools\ctf-website\exploitdb"
+Add-MpPreference -ExclusionPath "<workspace>\tools\ctf-website\exploitdb"
 ```
 
 If individual documents are flagged, handle them case-by-case.

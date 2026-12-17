@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = [
 #     "mcp>=1.2.0,<2",
 #     "pycryptodome>=3.20.0,<4",

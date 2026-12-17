@@ -88,3 +88,28 @@ def test_proxy_pool_local_files_ignored_and_examples_visible():
     assert all(not is_ignored(path) for path in visible), [
         p for p in visible if is_ignored(p)
     ]
+
+
+def test_sensitive_local_files_and_thirdparty_readmes_are_ignored():
+    ignored = [
+        "tools/skills/mcp/ExaPoolMCP/keys.json",
+        ".venv/pyvenv.cfg",
+        ".agents/plugins/local.json",
+        "tools/common/thirdparty-tool/README.md",
+        "reports/private-target/README.md",
+        "samples/thirdparty-repo/README.md",
+    ]
+    assert all(is_ignored(path) for path in ignored), [
+        p for p in ignored if not is_ignored(p)
+    ]
+
+    visible = [
+        "tools/common/README.md",
+        "tools/common/venvs/.gitkeep",
+        "samples/_quarantine/README.md",
+        "samples/unpacked/README.md",
+        "reports/windows/.gitkeep",
+    ]
+    assert all(not is_ignored(path) for path in visible), [
+        p for p in visible if is_ignored(p)
+    ]

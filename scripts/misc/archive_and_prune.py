@@ -8,8 +8,8 @@ routine maintenance task, but the obvious implementations get three things wrong
 on Windows:
 
 1. **Reparse points get followed.** `exports/<board>`,
-   `cases/<case-name>`, `projects/<board>` and friends are
-   junctions into `E:\\Reverse\\archives\\...`. A recursive delete that follows
+   `cases/<case-name>`, `projects/<board>` and friends may be
+   junctions into an external `<data-root>`. A recursive delete that follows
    them destroys real data outside the repository.
 2. **Read-only files abort the delete.** Git marks `.git/objects/pack/*.idx`
    read-only, so `shutil.rmtree` raises `Access denied` partway through and
@@ -28,8 +28,8 @@ leaves the tracked `.gitkeep` untouched. Anything else git tracks makes the tool
 refuse unless `--allow-tracked` is passed.
 
 Usage:
-    python scripts/misc/archive_and_prune.py samples/ocsjs --dry-run
-    python scripts/misc/archive_and_prune.py samples/ocsjs --archive-dir _archive
+    python scripts/misc/archive_and_prune.py samples/example-repo --dry-run
+    python scripts/misc/archive_and_prune.py samples/example-repo --archive-dir _archive
     python scripts/misc/archive_and_prune.py exports/windows/procmon --archive-only
 
 The archive directory is `$REVERSELAB_ARCHIVE_DIR` when set, otherwise
@@ -217,7 +217,7 @@ def resolve_target(raw: str) -> tuple[Path | None, str | None]:
     if not target.is_absolute():
         target = ROOT / target
     # Check for a junction *before* resolving: `resolve()` would silently turn
-    # `exports/<board>` into its E:\... target and lose the reason we refuse.
+    # `exports/<board>` into its external data-root target and lose the reason we refuse.
     if is_reparse_point(target):
         return None, f"target is itself a junction/symlink: {target}"
     try:

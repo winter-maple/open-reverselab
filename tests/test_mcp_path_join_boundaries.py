@@ -49,9 +49,10 @@ sys.path.insert(0, str(MCP_ROOT))
 # 键是 "<文件>:<行号>"，行号变了条目就会变成 stale 并让测试失败 —— 这是刻意的，
 # 强制复查而不是让例外表默默漂移。
 ALLOWED_EXCEPTIONS: dict[str, str] = {
-    # 2026-10-24 并源重构插入 import/docstring 后行号整体漂移，逐处复查重锚。
-    "tools/toolbox.py:61": "局部变量穿透的已知局限：exe_name 由 allowlist 工具名派生（.exe 后缀），调用方无法影响",
-    "tools/toolbox.py:65": "段是 ghidraRun.bat/ghidraRun 二选一的常量，调用方无法影响",
+    # 逐处复查重锚（行号变化会触发 stale 告警，强制人工复核）。
+    "tools/toolbox.py:68": "局部变量穿透的已知局限：exe_name 由 allowlist 工具名派生（.exe 后缀），调用方无法影响",
+    "tools/toolbox.py:69": "局部变量穿透的已知局限：exe_name 由 allowlist 工具名派生（.exe 后缀），调用方无法影响",
+    "tools/toolbox.py:76": "段是 ghidraRun.bat/ghidraRun 二选一的常量，调用方无法影响",
     "tools/unpack_intake.py:140": "safe_subdir 已过 slug() 净化，是局部变量（穿透是已知局限）",
     "tools/crypto_unpack.py:150": "mode 已在函数入口白名单校验为 crypto/unpack/both",
 }

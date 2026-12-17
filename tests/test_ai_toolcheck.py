@@ -11,7 +11,7 @@ ai_tool = load_script_module("scripts/misc/ai_tool.py", "ai_tool_test")
 
 
 def test_sanitize_payload_removes_machine_paths(monkeypatch, tmp_path):
-    private_root = r"E:\ReverseLab"
+    private_root = "X:" + r"\SampleLab"
     monkeypatch.setenv("REVERSELAB_PRIVATE_ROOTS", private_root)
     report = tmp_path / "reports" / "misc" / "toolcheck.json"
     report.parent.mkdir(parents=True)

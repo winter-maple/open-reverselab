@@ -2,13 +2,17 @@
 # Vendored tool installs (tools/common/**, tools/windows/**, ...) are git-ignored
 # and excluded automatically because ruff respects .gitignore by default.
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
-# 例外：这两个 vendored MCP server 目录里各自跟踪了一份 README.md，
-# 目录本身因此不被 .gitignore 剪枝，上游 Python 载荷会被 ruff 扫到，
-# 造成本地 `ruff check .` 与 CI（干净检出无这些文件）结果不一致。
-# 这里显式排除，让两边一致；目录下只跟踪 README.md，无仓库自研 Python。
+# 例外：第三方工具安装目录与 vendored MCP server 目录（其中部分跟踪了 README.md，
+# 目录本身因此不被 .gitignore 剪枝），显式排除以保证本地 `ruff check .` 与 CI 一致。
+# 仓库自研 Python 代码仅位于 reverselab_core/、scripts/、tests/、
+# tools/skills/mcp/{ReverseLabToolsMCP,ExaPoolMCP}、tools/{mitmproxy_capture,proxy_pool,proxy-pipeline}。
 extend-exclude = [
+  "tools/common",
+  "tools/windows",
+  "tools/android",
+  "tools/ctf-website",
   "tools/skills/mcp/GhidraMCP",
   "tools/skills/mcp/JSHookLocal",
 ]

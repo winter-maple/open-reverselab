@@ -5,6 +5,7 @@
 
 # Local runtime config and build outputs.
 .reverselab-local/
+.venv/
 dist/
 tmp/
 .tmp/
@@ -23,15 +24,14 @@ logs/**
 !logs/.gitkeep
 
 # ── Tools: ignore installed binaries, keep documented skeletons ──
-# Keep only the tool root and one-level README/.gitkeep placeholders. Broad
-# recursive README exceptions make installed tool documentation appear as
-# untracked files after a local install.
+# Keep only the tool root and tracked skeleton placeholders. Broad
+# README exceptions under tools/common/*/ make upstream third-party tool
+# clones (radare2, blutter, ghidra, etc.) appear untracked after local install.
 tools/common/**
 !tools/common/
 !tools/common/README.md
-!tools/common/*/
-!tools/common/*/README.md
-!tools/common/*/.gitkeep
+!tools/common/venvs/
+!tools/common/venvs/.gitkeep
 tools/windows/**
 !tools/windows/
 !tools/windows/README.md
@@ -79,19 +79,20 @@ projects/**
 !projects/
 !projects/README.md
 !projects/*/
-!projects/*/README.md
 !projects/*/.gitkeep
 samples/**
 !samples/
 !samples/README.md
+!samples/_quarantine/
+!samples/_quarantine/README.md
+!samples/unpacked/
+!samples/unpacked/README.md
 !samples/*/
-!samples/*/README.md
 !samples/*/.gitkeep
 patches/**
 !patches/
 !patches/README.md
 !patches/*/
-!patches/*/README.md
 !patches/*/.gitkeep
 exports/**
 !exports/
@@ -127,9 +128,6 @@ tools/ReClass.NET_Launcher.exe
 tools/temp-email-worker.js
 tools/readme.txt
 
-# Third-party sample clones (full repos with own .git + node_modules — study material)
-samples/ocsjs/
-
 # 归拢进来的大体积第三方资料（2026-10-20 工具单一根）：二进制/字典/完整克隆
 # 都不进仓库，目录本身保留供本地安装。
 tools/ctf-website/wordlists/seclists/
@@ -159,11 +157,11 @@ work/
 .work/
 
 # Local agent / IDE config (not part of public release)
+.agents/
 .codex/
 .reasonix/
 .claude/settings.local.json
 .claude/skills/
-.claude/.cc-unlock-state/
 .serena/
 .workbuddy/
 
@@ -203,32 +201,18 @@ scripts/*/_local/
 site/public/llms.txt
 site/public/llms-full.txt
 
-# Machine-level env snapshot & local MCP profile state (never commit)
+# Machine-level env snapshot (never commit; .reverselab-local/ already ignored above)
 .open-reverselab/
-.reverselab-local/
 
 # 本机编辑器配置（跨机器不共享）
 .vscode/
 
-# Nested standalone project (has its own git repo; not part of open-reverseLab)
-open-city-ai/
-
-# 外部网关部署脚本目录（不属于本仓库，本地残留时自动忽略）
-/9router-deploy/
-/magpie-deploy/
-/opencode2api-deploy/
-
-# Generated reports (may contain machine paths); keep README stubs
+# Generated reports (may contain machine paths); keep board .gitkeep stubs only
 reports/**
 !reports/
 !reports/README.md
 !reports/*/
-!reports/*/README.md
 !reports/*/.gitkeep
-
-# Real-target analysis kept local-only: the README here is a full report
-# (machine paths + target identifiers), not a stub, so it must not be tracked.
-reports/example-case/
 
 # Local CTF session scripts, plans, and unpack outputs (never publish).
 # 一次性脚本按约定归 cases/<case>/scripts/（cases/ 整目录已忽略），
@@ -239,9 +223,6 @@ docs/superpowers/plans/
 # Local scratch scripts (repo only keeps .gitkeep placeholder)
 tmp/*
 !tmp/.gitkeep
-
-# Local screenshot helper (machine-specific absolute path)
-scripts/cc_unlock_ui.ps1
 
 # MCP 工具生成物：x64dbg 断点脚本 / Procmon 过滤计划 / Frida hook / 解密复现脚本落在这里，
 # 内容含样本名与机器绝对路径（public_release_check 会拦），只保留 .gitkeep。
@@ -278,6 +259,10 @@ tools/skills/mcp/GhidraMCP/*
 !tools/skills/mcp/GhidraMCP/README.md
 tools/skills/mcp/JSHookLocal/*
 !tools/skills/mcp/JSHookLocal/README.md
+# ExaPoolMCP plaintext API keys (never commit)
+tools/skills/mcp/ExaPoolMCP/keys.json
+tools/skills/mcp/ExaPoolMCP/usage.jsonl
+tools/skills/mcp/ExaPoolMCP/state.json
 
 # Proxy pool local config and runtime state (copy from *.example.*)
 tools/proxy_pool/proxies.local.txt

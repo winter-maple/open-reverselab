@@ -57,3 +57,53 @@ def test_discover_mumu_cli_respects_env_and_sibling_fallback(tmp_path, monkeypat
     env_cli = tmp_path / "bin" / "mumu-cli.exe"
     monkeypatch.setenv("MUMU_CLI_EXE", str(env_cli))
     assert config._discover_mumu_cli(repo, is_windows=True) == env_cli
+
+
+def test_find_rizin_exe_prefers_standalone_and_isolates_missing_siblings(tmp_path, monkeypatch):
+    standalone = tmp_path / "rizin"
+    (standalone / "bin").mkdir(parents=True)
+    rz_bin = standalone / "bin" / "rz-bin.exe"
+    rz_bin.write_text("", encoding="utf-8")
+
+    cutter = tmp_path / "Cutter" / "Cutter-v2.5.0"
+    cutter.mkdir(parents=True)
+    cutter_rizin = cutter / "rizin.exe"
+    cutter_rizin.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(config.shutil, "which", lambda _name: None)
+
+    assert config.find_rizin_exe(["rz-bin.exe"], "rz-bin", standalone_root=standalone, cutter_root=cutter) == rz_bin
+    assert config.find_rizin_exe(["rizin.exe"], "rizin", standalone_root=standalone, cutter_root=cutter) == cutter_rizin
+
+    # Missing rz-hash must raise only for itself without clobbering rz-bin/rizin
+    import pytest
+
+    with pytest.raises(FileNotFoundError):
+        config.find_rizin_exe(["rz-hash.exe"], "rz-hash", standalone_root=standalone, cutter_root=cutter)
+
+
+def test_find_first_glob_matches_cutter_nested_and_flat_layouts(tmp_path):
+    v24 = tmp_path / "Cutter-v2.4.1" / "Cutter-v2.4.1"
+    v24.mkdir(parents=True)
+    assert config._find_first_glob(tmp_path, ("Cutter/Cutter-*", "Cutter-*/Cutter-*"), "Cutter") == v24
+
+    v25 = tmp_path / "Cutter" / "Cutter-v2.5.0"
+    v25.mkdir(parents=True)
+    assert config._find_first_glob(tmp_path, ("Cutter/Cutter-*", "Cutter-*/Cutter-*"), "Cutter") == v25
+
+
+def test_winlinks_safe_probes_survive_oserror(tmp_path, monkeypatch):
+    from reverselab_core.winlinks import safe_exists, safe_is_dir, safe_is_file
+
+    probe = tmp_path / "blocked"
+
+    def _boom(self):
+        raise OSError(448, "RedirectionTrust blocked")
+
+    monkeypatch.setattr(Path, "exists", _boom)
+    monkeypatch.setattr(Path, "is_dir", _boom)
+    monkeypatch.setattr(Path, "is_file", _boom)
+
+    assert safe_exists(probe) is False
+    assert safe_is_dir(probe) is False
+    assert safe_is_file(probe) is False

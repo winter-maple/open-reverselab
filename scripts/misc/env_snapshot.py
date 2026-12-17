@@ -23,6 +23,10 @@ from pathlib import Path
 PROTOCOL_VERSION = 1
 TTL_DAYS = 7
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.winlinks import safe_is_file  # noqa: E402
 
 SECRET_NAME_RE = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL)", re.I)
 SAFE_ENV_KEYS = (
@@ -54,9 +58,12 @@ RE_TOOLS: tuple[tuple[str, tuple[str, ...], list[str]], ...] = (
     (
         "rz-bin",
         (
+            "tools/windows/rizin/bin/rz-bin.exe",
+            "tools/windows/rizin/**/rz-bin.exe",
             "tools/windows/Cutter/rz-bin.exe",
             "tools/windows/Cutter/Cutter-*/rz-bin.exe",
             "tools/windows/Cutter/Cutter-*/Cutter-*/rz-bin.exe",
+            "tools/windows/Cutter-*/Cutter-*/rz-bin.exe",
         ),
         ["-v"],
     ),
@@ -102,13 +109,16 @@ def is_fresh(path: Path) -> bool:
 def _resolve_local_tool(patterns: tuple[str, ...]) -> Path | None:
     for rel in patterns:
         if any(ch in rel for ch in "*?["):
-            matches = sorted(ROOT.glob(rel), reverse=True)
+            try:
+                matches = sorted(ROOT.glob(rel), reverse=True)
+            except OSError:
+                matches = []
             for match in matches:
-                if match.is_file():
+                if safe_is_file(match):
                     return match
         else:
             cand = ROOT / rel
-            if cand.is_file():
+            if safe_is_file(cand):
                 return cand
     return None
 

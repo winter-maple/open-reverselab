@@ -40,8 +40,8 @@ python scripts/misc/workspace_audit.py --strict --no-usage
 
 仓库只跟踪**工具骨架** `junctions_manifest.tools.json`（tools/relative 条目 —— 工具名是公开信息）。
 data 条目（`cases/`、`exports/` 等的私有 case/export 目录名索引）不入库：
-`setup_junctions.py` 运行时按 `DATA_TOP_CONVENTIONS` / `DATA_ROOT_LINKS` 约定扫描
-`REVERSELAB_DATA_ROOT`（默认 `E:\lab-data`）实时合成，因此清单永远与本机 lab-data 现状一致，
+`setup_junctions.py` 运行时按 `DATA_TOP_CONVENTIONS` / `DATA_ROOT_LINKS`（及可选本机覆盖 `.reverselab-local/junction-conventions.json`）扫描
+`REVERSELAB_DATA_ROOT`（默认仓库同级 `../lab-data`）实时合成，因此清单永远与本机 lab-data 现状一致，
 新增 case/exports 目录自动获得 junction。完整清单可用 `--write-manifest` 生成为本地
 `junctions_manifest.json`（已被 `.gitignore` 排除；`public_release_check.py` 会拦截任何
 携带 data 条目的被跟踪 `scripts/*.json`）。

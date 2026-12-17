@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Manage, verify, and recreate NTFS Junctions for externalized tools and lab data.
 
-The lab externalizes large tool binaries (to a tools root, default `E:\\dev-tools\\re-tools`)
-and large/frequently written case and analysis artifacts (to a data root, default `E:\\lab-data`).
-This keeps the repository lightweight while maintaining transparent relative path access.
+The lab externalizes large tool binaries (via `REVERSELAB_TOOLS_ROOT` or local config)
+and large/frequently written case and analysis artifacts (via `REVERSELAB_DATA_ROOT` or
+a sibling `../lab-data` directory). This keeps the repository lightweight while
+maintaining transparent relative path access.
 
 Only the tools skeleton is tracked (`scripts/misc/junctions_manifest.tools.json`): tool names
 are public. Data-root entries index private case/export directory names, so they are never
 tracked — they are synthesized at runtime from the live `--data-root` tree following the
-conventions in DATA_TOP_CONVENTIONS / DATA_ROOT_LINKS. The merged view (skeleton + synthesized
-data entries) drives --check/--create and can be snapshotted to the local, git-ignored
-`scripts/misc/junctions_manifest.json` with --write-manifest.
+conventions in DATA_TOP_CONVENTIONS / DATA_ROOT_LINKS plus any machine-local overrides in
+`.reverselab-local/junction-conventions.json` (git-ignored). The merged view (skeleton +
+synthesized data entries) drives --check/--create and can be snapshotted to the local,
+git-ignored `scripts/misc/junctions_manifest.json` with --write-manifest.
 
 Usage:
     python scripts/misc/setup_junctions.py --check
-    python scripts/misc/setup_junctions.py --create --tools-root D:\\tools --data-root D:\\lab-data
+    python scripts/misc/setup_junctions.py --create --tools-root <tools-root> --data-root <data-root>
     python scripts/misc/setup_junctions.py --write-manifest
 """
 
@@ -28,23 +30,24 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _winlinks import is_junction as _is_junction  # noqa: E402
+from reverselab_core.toolchain import discover_data_root  # noqa: E402
+
 TOOLS_MANIFEST_PATH = ROOT / "scripts" / "misc" / "junctions_manifest.tools.json"
 LOCAL_MANIFEST_PATH = ROOT / "scripts" / "misc" / "junctions_manifest.json"
+LOCAL_CONVENTIONS_PATH = ROOT / ".reverselab-local" / "junction-conventions.json"
 
-DEFAULT_TOOLS_ROOT = Path(os.environ.get("REVERSELAB_TOOLS_ROOT", r"E:\dev-tools\re-tools"))
-DEFAULT_DATA_ROOT = Path(os.environ.get("REVERSELAB_DATA_ROOT", r"E:\lab-data"))
-
-# Junction conventions for the data root, derived from the manifest historically shipped in
-# the repo (untracked 2026-10-24 because its data entries indexed private case names).
+# Public junction conventions for the data root.
 #   "children" — one junction per child directory: <top>/<child>, or <top>/<category>/<child>
 #   "whole"    — a single junction for the directory itself: <top>/<category>
 # A top mapped to "children" links its child dirs directly (cases/). Otherwise each category
-# dir is looked up in its table; categories missing from the table default to "whole", so a
-# new data-root category becomes reachable through one junction instead of being dropped.
-# New children of a "children" category are picked up automatically. Missing top dirs are
-# skipped. projects/misc is "children" over an empty dir, i.e. intentionally zero entries.
+# dir is looked up in its table; categories missing from the table default to "whole", so
+# machine-local custom categories become reachable through one junction automatically without
+# listing private category names in tracked source. Optional per-machine overrides live in
+# `.reverselab-local/junction-conventions.json` (git-ignored).
 DATA_TOP_CONVENTIONS: dict[str, dict[str, str] | str] = {
     "cases": "children",
     "exports": {
@@ -60,22 +63,81 @@ DATA_TOP_CONVENTIONS: dict[str, dict[str, str] | str] = {
         "android": "children",
         "apk-reverse": "whole",
         "general": "children",
-        "redacted-case-5": "whole",
         "misc": "children",
         "windows": "children",
-        "redacted-case-3": "whole",
     },
     "samples": {
         "android": "children",
-        "redacted-case-4": "whole",
         "ctf": "whole",
-        "redacted-case": "whole",
-        "redacted-case-3": "whole",
     },
 }
 # Repo-root junctions to whole data-root top dirs (link name == top dir name). `work` is a
-# single root junction covering all of E:\lab-data\work; its children are never linked.
+# single root junction covering all of <data-root>/work; its children are never linked.
 DATA_ROOT_LINKS = ("work",)
+
+
+def load_local_conventions(path: Path = LOCAL_CONVENTIONS_PATH) -> dict[str, Any]:
+    """Load optional machine-local junction overrides from `.reverselab-local/`."""
+    try:
+        if not path.is_file():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def effective_data_conventions(
+    local_config: dict[str, Any] | None = None,
+) -> dict[str, dict[str, str] | str]:
+    """Merge public DATA_TOP_CONVENTIONS with optional local overrides."""
+    merged: dict[str, dict[str, str] | str] = {
+        top: dict(spec) if isinstance(spec, dict) else spec
+        for top, spec in DATA_TOP_CONVENTIONS.items()
+    }
+    cfg = load_local_conventions() if local_config is None else local_config
+    overrides = cfg.get("data_top_conventions")
+    if isinstance(overrides, dict):
+        for top, spec in overrides.items():
+            if not isinstance(top, str):
+                continue
+            if isinstance(spec, str):
+                merged[top] = spec
+            elif isinstance(spec, dict):
+                base = merged.get(top)
+                updated = dict(base) if isinstance(base, dict) else {}
+                for k, v in spec.items():
+                    if isinstance(k, str) and isinstance(v, str):
+                        updated[k] = v
+                merged[top] = updated
+    return merged
+
+
+def _default_tools_root(local_config: dict[str, Any] | None = None) -> Path:
+    env_val = os.environ.get("REVERSELAB_TOOLS_ROOT", "").strip()
+    if env_val:
+        return Path(env_val).expanduser()
+    cfg = load_local_conventions() if local_config is None else local_config
+    local_val = str(cfg.get("tools_root") or "").strip()
+    if local_val:
+        return Path(local_val).expanduser()
+    return ROOT.parent / "re-tools"
+
+
+def _default_data_root(local_config: dict[str, Any] | None = None) -> Path:
+    env_val = os.environ.get("REVERSELAB_DATA_ROOT", "").strip()
+    if env_val:
+        return Path(env_val).expanduser()
+    cfg = load_local_conventions() if local_config is None else local_config
+    local_val = str(cfg.get("data_root") or "").strip()
+    if local_val:
+        return Path(local_val).expanduser()
+    discovered = discover_data_root(ROOT)
+    return discovered if discovered is not None else (ROOT.parent / "lab-data")
+
+
+DEFAULT_TOOLS_ROOT = _default_tools_root()
+DEFAULT_DATA_ROOT = _default_data_root()
 
 
 def _normalize_path(p: str | Path) -> str:
@@ -96,12 +158,15 @@ def load_skeleton(path: Path = TOOLS_MANIFEST_PATH) -> list[dict[str, str]]:
     return [entry for entry in entries if entry.get("base") != "data"]
 
 
-def synthesize_data_entries(data_root: Path) -> list[dict[str, str]]:
+def synthesize_data_entries(
+    data_root: Path,
+    conventions: dict[str, dict[str, str] | str] | None = None,
+) -> list[dict[str, str]]:
     """Derive data-root junction entries from the live data-root tree.
 
-    Follows DATA_TOP_CONVENTIONS (see there for the mode semantics). Files never produce
+    Follows DATA_TOP_CONVENTIONS (merged with optional local overrides). Files never produce
     entries; missing top dirs are skipped; entries are sorted within each top, tops come
-    in DATA_TOP_CONVENTIONS order, and DATA_ROOT_LINKS entries come last.
+    in convention order, and DATA_ROOT_LINKS entries come last.
     """
 
     def entry(rel: str) -> dict[str, str]:
@@ -110,8 +175,9 @@ def synthesize_data_entries(data_root: Path) -> list[dict[str, str]]:
     def subdirs(path: Path) -> list[Path]:
         return sorted(child for child in path.iterdir() if child.is_dir())
 
+    active_conventions = effective_data_conventions() if conventions is None else conventions
     entries: list[dict[str, str]] = []
-    for top, spec in DATA_TOP_CONVENTIONS.items():
+    for top, spec in active_conventions.items():
         top_dir = data_root / top
         if not top_dir.is_dir():
             continue

@@ -141,7 +141,7 @@ python scripts/misc/ai_toolcheck.py --board misc    # 校验最小化核心
 建议**最小范围排除**而不是排除整个仓库：
 
 ```powershell
-Add-MpPreference -ExclusionPath "D:\open-reverselab\tools\ctf-website\exploitdb"
+Add-MpPreference -ExclusionPath "<workspace>\tools\ctf-website\exploitdb"
 ```
 
 如果个别文档也被拦截，再只针对具体文件处理。
