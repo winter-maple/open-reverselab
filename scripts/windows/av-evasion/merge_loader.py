@@ -31,23 +31,23 @@ def main():
         else:
             i += 1
 
-    with open(TEMPLATE, 'r') as f:
+    with open(TEMPLATE) as f:
         template = f.read()
 
     # 注入 shellcode
-    with open(encrypted_file, 'r') as f:
+    with open(encrypted_file) as f:
         sc = f.read()
     template = template.replace('// SHELLCODE_PLACEHOLDER', sc)
 
     # 注入密钥
     if key_file:
-        with open(key_file, 'r') as f:
+        with open(key_file) as f:
             key = f.read()
         template = template.replace('// KEY_PLACEHOLDER', key)
 
     # 注入混淆数据
     if obfuscated_file:
-        with open(obfuscated_file, 'r') as f:
+        with open(obfuscated_file) as f:
             obf = f.read()
         template = template.replace('// UUID_PLACEHOLDER', obf)
 

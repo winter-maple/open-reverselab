@@ -20,7 +20,7 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -251,7 +251,7 @@ def build_graph(facts: list[CveFact]) -> dict[str, Any]:
                     add_edge(edges, src, dst, rel)
 
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "nodes": list(nodes.values()),
         "edges": edges,
         "stats": {

@@ -8,7 +8,7 @@ import json
 import shutil
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -221,7 +221,7 @@ def build_payload(checks: list[Check], report_path: Path = DEFAULT_REPORT) -> di
 
     return {
         "schema": 1,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "root": str(ROOT),
         "report_path": str(report_path),
         "overall": "FAIL" if failures else "PASS",

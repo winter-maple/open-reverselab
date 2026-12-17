@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 import importlib.util
 import json
 import os
@@ -100,8 +100,8 @@ def is_fresh(path: Path) -> bool:
     try:
         ts = datetime.fromisoformat(time_m.group(1).replace("Z", "+00:00"))
         if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
-        return datetime.now(timezone.utc) - ts <= timedelta(days=TTL_DAYS)
+            ts = ts.replace(tzinfo=UTC)
+        return datetime.now(UTC) - ts <= timedelta(days=TTL_DAYS)
     except ValueError:
         return False
 
@@ -192,7 +192,7 @@ def redact_env_value(name: str, value: str) -> str:
 
 
 def collect_snapshot() -> str:
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     host = platform.node() or "unknown-host"
 
     disk_free_gb = "unknown"

@@ -27,7 +27,8 @@ from __future__ import annotations
 import functools
 import os
 import sys
-from typing import Any, Callable, NamedTuple
+from typing import Any, NamedTuple
+from collections.abc import Callable
 
 from .artifact_edges import edges_from, edges_to
 from .audit import append_audit

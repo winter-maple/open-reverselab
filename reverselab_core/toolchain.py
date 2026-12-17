@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .winlinks import safe_exists, safe_is_dir
+from .winlinks import safe_exists, safe_is_dir, safe_is_file
 
 
 def discover_data_root(reverse_root: Path) -> Path | None:
@@ -91,3 +91,48 @@ def find_tool_entry(tool_id: str, root: Path) -> dict[str, Any] | None:
         if isinstance(item, dict) and item.get("id") == tool_id:
             return item
     return None
+
+
+def resolve_registry_path(value: str, root: Path) -> Path:
+    """Resolve a registry path or version-agnostic glob relative to `root`.
+
+    Supports `*`, `?`, and `**` globs under a non-wildcard prefix directory so
+    version upgrades (e.g. Cutter, Burp JAR, frida-server) never break registry
+    entries. Picks the newest matching file when multiple versions exist.
+    """
+    normalized = value.replace("\\", "/")
+    if not normalized:
+        return Path("")
+    if any(ch in normalized for ch in "*?["):
+        parts = [part for part in normalized.split("/") if part]
+        prefix_parts: list[str] = []
+        pattern_parts: list[str] = []
+        in_pattern = False
+        for part in parts:
+            if not in_pattern and not any(ch in part for ch in "*?["):
+                prefix_parts.append(part)
+            else:
+                in_pattern = True
+                pattern_parts.append(part)
+        base_dir = (root / Path(*prefix_parts)) if prefix_parts else root
+        pattern = "/".join(pattern_parts)
+        if pattern and safe_is_dir(base_dir):
+            try:
+                matches = [p for p in base_dir.glob(pattern) if safe_is_file(p)]
+            except OSError:
+                matches = []
+            if matches:
+                def _sort_key(p: Path) -> tuple[float, str]:
+                    try:
+                        return (p.stat().st_mtime, p.name)
+                    except OSError:
+                        return (0.0, p.name)
+
+                matches.sort(key=_sort_key, reverse=True)
+                return matches[0].resolve()
+        return (root / Path(normalized))
+
+    path = Path(normalized)
+    if not path.is_absolute() and "/" in normalized:
+        return (root / path).resolve()
+    return path

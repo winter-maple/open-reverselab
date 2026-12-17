@@ -53,7 +53,6 @@ ALLOWED_EXCEPTIONS: dict[str, str] = {
     "tools/toolbox.py:68": "局部变量穿透的已知局限：exe_name 由 allowlist 工具名派生（.exe 后缀），调用方无法影响",
     "tools/toolbox.py:69": "局部变量穿透的已知局限：exe_name 由 allowlist 工具名派生（.exe 后缀），调用方无法影响",
     "tools/toolbox.py:76": "段是 ghidraRun.bat/ghidraRun 二选一的常量，调用方无法影响",
-    "tools/unpack_intake.py:140": "safe_subdir 已过 slug() 净化，是局部变量（穿透是已知局限）",
     "tools/crypto_unpack.py:150": "mode 已在函数入口白名单校验为 crypto/unpack/both",
 }
 

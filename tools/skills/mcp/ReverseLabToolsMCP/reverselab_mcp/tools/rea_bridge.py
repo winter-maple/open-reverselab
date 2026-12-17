@@ -8,36 +8,27 @@ REA-inspired tools for ReverseLab MCP:
 
 from __future__ import annotations
 
-import functools
-import importlib.util
-import sys
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.electron_inspect import inspect_electron_app
+from reverselab_core.go_inspect import inspect_go_binary as inspect_go_binary_core
+
 from ..config import REVERSE_ROOT
-from ..evidence_ledger import inspect_analysis_view as inspect_analysis_view_impl, list_evidence, record_evidence
-from ..paths import ensure_child_path, ensure_under, resolve_file, resolve_target
+from ..evidence_ledger import (
+    inspect_analysis_view as inspect_analysis_view_impl,
+    list_evidence,
+    record_evidence,
+)
+from ..paths import ensure_under, resolve_file, resolve_target
 from ..registry import _tool
-
-
-@functools.lru_cache(maxsize=16)
-def _get_script_module(rel_path: str, module_name: str) -> Any:
-    full_path = ensure_child_path(REVERSE_ROOT, *rel_path.split("/"), label="script_module")
-    spec = importlib.util.spec_from_file_location(module_name, full_path)
-    if not spec or not spec.loader:
-        raise RuntimeError(f"Failed to load script module from: {full_path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 @_tool(audit=True)
 def inspect_go_binary(path: str, max_user_funcs: int = 100) -> dict[str, Any]:
     """纯静态分析 Go 二进制，提取版本、module 依赖与 pclntab 函数符号。"""
     resolved = resolve_file(path)
-    mod = _get_script_module("scripts/general/go_inspect.py", "go_inspect")
-    res_full = mod.inspect_go_binary(str(resolved), max_user_funcs=None)
+    res_full = inspect_go_binary_core(str(resolved), max_user_funcs=None)
 
     if res_full.get("is_go"):
         ev_id = record_evidence(
@@ -60,9 +51,8 @@ def inspect_go_binary(path: str, max_user_funcs: int = 100) -> dict[str, Any]:
 def analyze_electron_app(path: str, extract_to: str = "") -> dict[str, Any]:
     """静态分析 Electron ASAR 包或解包应用目录，提取配置、安全项与 IPC 映射。"""
     resolved = resolve_target(path)
-    mod = _get_script_module("scripts/electron/inspect_electron.py", "inspect_electron")
     extract_dest = str(ensure_under(Path(extract_to), [REVERSE_ROOT / "exports"], "extract_to")) if extract_to else None
-    res = mod.inspect_electron_app(str(resolved), extract_to=extract_dest)
+    res = inspect_electron_app(str(resolved), extract_to=extract_dest)
 
     if res.get("is_electron"):
         ev_id = record_evidence(

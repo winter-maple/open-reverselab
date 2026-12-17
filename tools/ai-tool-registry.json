@@ -385,8 +385,7 @@
       "args": [],
       "safe_probe": {
         "type": "file",
-        "path": "tools\\ctf-website\\burp\\burpsuite_desktop_v2026.6.jar",
-        "sha256": "9DA7DDA5C5E05A9B888A79A0629FAE5E47E816441F84546C0DAC6C87E4606F73"
+        "path": "tools/ctf-website/burp/burpsuite*.jar"
       },
       "ai_callable": false,
       "notes": "GUI/proxy app. Automatic AI checks must not launch it; use only when user explicitly wants the GUI."
@@ -457,11 +456,11 @@
       "board": "android",
       "name": "frida-server android x86_64",
       "launch_mode": "file_probe",
-      "command": "tools\\android\\mobile\\frida\\frida-server-17.17.0-android-x86_64",
+      "command": "tools/android/mobile/frida/frida-server-*-android-x86_64",
       "args": [],
       "safe_probe": {
         "type": "file",
-        "path": "tools\\android\\mobile\\frida\\frida-server-17.17.0-android-x86_64"
+        "path": "tools/android/mobile/frida/frida-server-*-android-x86_64"
       },
       "ai_callable": false,
       "notes": "Android target binary; push with scripts/android/install_frida_server.ps1. Version must match the host frida client major.minor."
@@ -525,11 +524,11 @@
         "windows"
       ],
       "launch_mode": "gui",
-      "command": "tools\\windows\\Cutter-v2.4.1-Windows-x86_64\\Cutter-v2.4.1-Windows-x86_64\\cutter.exe",
+      "command": "tools/windows/Cutter-*/**/cutter.exe",
       "args": [],
       "safe_probe": {
         "type": "file",
-        "path": "tools\\windows\\Cutter-v2.4.1-Windows-x86_64\\Cutter-v2.4.1-Windows-x86_64\\cutter.exe"
+        "path": "tools/windows/Cutter-*/**/cutter.exe"
       },
       "ai_callable": false,
       "notes": "GUI reverse engineering frontend; automatic AI checks only verify file exists."

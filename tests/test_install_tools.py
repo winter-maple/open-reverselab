@@ -39,7 +39,7 @@ GENERATORS = [
 
 def _function_body(script: Path, name: str) -> str:
     src = script.read_text(encoding="utf-8-sig")
-    match = re.search(r"function %s \{.*?\n\}" % re.escape(name), src, re.S)
+    match = re.search(rf"function {re.escape(name)} \{{.*?\n\}}", src, re.S)
     assert match, f"{script.name} 必须定义 {name}"
     return match.group(0)
 

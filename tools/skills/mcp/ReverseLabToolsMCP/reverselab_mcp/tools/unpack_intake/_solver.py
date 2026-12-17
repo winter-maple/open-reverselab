@@ -1,0 +1,383 @@
+"""Automated cipher/hash solver and Frida crypto postprocessing orchestrator."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from pathlib import Path
+from typing import Any
+
+from ...paths import ensure_child_path
+from ...registry import _tool
+from ...utils import slug
+from .. import triage
+from ._buffers import extract_frida_buffers
+from ._carve import carve_payloads_from_dump
+from ._common import (
+    _dedupe,
+    _entropy,
+    _load_json,
+    _messages_from_result,
+    _stamp,
+    _unpack_exports_dir,
+)
+from ._parser import _crypto_evidence_from_messages, parse_android_crypto_unpack_result
+from ._replay import make_crypto_replay_scaffold
+
+
+def _bytes_items(items: list[dict[str, Any]]) -> list[tuple[dict[str, Any], bytes]]:
+    out: list[tuple[dict[str, Any], bytes]] = []
+    for item in items:
+        value = str(item.get("hex", "")).strip()
+        if not value:
+            continue
+        try:
+            out.append((item, bytes.fromhex(value)))
+        except ValueError:
+            continue
+    return out
+
+
+def _unpad_pkcs7(data: bytes, block_size: int = 16) -> bytes:
+    if not data:
+        return data
+    pad = data[-1]
+    if 0 < pad <= block_size and data.endswith(bytes([pad]) * pad):
+        return data[:-pad]
+    return data
+
+
+def _crypto_transform_candidates(
+    keys: list[bytes],
+    ivs: list[bytes],
+    inputs: list[bytes],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    candidates: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    def add(label: str, direction: str, data: bytes, key: bytes = b"", iv: bytes = b"") -> None:
+        candidates.append(
+            {
+                "label": label,
+                "direction": direction,
+                "key_len": len(key),
+                "iv_len": len(iv),
+                "size": len(data),
+                "hex": data.hex(),
+            }
+        )
+
+    try:
+        from Crypto.Cipher import AES, ARC4, DES, DES3
+    except Exception as exc:
+        errors.append(f"pycryptodome unavailable for block/stream cipher solving: {exc}")
+        AES = ARC4 = DES = DES3 = None  # type: ignore[assignment]
+
+    for key in keys:
+        for data in inputs:
+            if AES and len(key) in (16, 24, 32) and data:
+                cipher_specs: list[tuple[str, Any, int, bytes]] = [
+                    ("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB), 16, b"")
+                ]
+                for iv in ivs:
+                    if len(iv) == 16:
+                        cipher_specs.extend(
+                            [
+                                ("AES-CBC", lambda key=key, iv=iv: AES.new(key, AES.MODE_CBC, iv), 16, iv),
+                                ("AES-CFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_CFB, iv), 16, iv),
+                                ("AES-OFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_OFB, iv), 16, iv),
+                            ]
+                        )
+                for label, maker, block_size, used_iv in cipher_specs:
+                    for direction in ["decrypt", "encrypt"]:
+                        try:
+                            if ("ECB" in label or "CBC" in label) and len(data) % block_size != 0:
+                                continue
+                            out = getattr(maker(), direction)(data)
+                            add(label, direction, out, key, used_iv)
+                            unpadded = _unpad_pkcs7(out, block_size)
+                            if unpadded != out:
+                                add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv)
+                        except Exception as exc:
+                            errors.append(f"{label} {direction} failed: {exc}")
+            if ARC4 and 1 <= len(key) <= 256 and data:
+                try:
+                    add("ARC4", "apply", ARC4.new(key).decrypt(data), key, b"")
+                except Exception as exc:
+                    errors.append(f"ARC4 failed: {exc}")
+            if DES and len(key) in (8, 24) and data:
+                klass = DES if len(key) == 8 else DES3
+                cipher_specs = [
+                    (
+                        "DES-ECB" if len(key) == 8 else "3DES-ECB",
+                        lambda klass=klass, key=key: klass.new(key, klass.MODE_ECB),
+                        8,
+                        b"",
+                    )
+                ]
+                for iv in ivs:
+                    if len(iv) == 8:
+                        cipher_specs.append(
+                            (
+                                "DES-CBC" if len(key) == 8 else "3DES-CBC",
+                                lambda klass=klass, key=key, iv=iv: klass.new(key, klass.MODE_CBC, iv),
+                                8,
+                                iv,
+                            )
+                        )
+                for label, maker, block_size, used_iv in cipher_specs:
+                    for direction in ["decrypt", "encrypt"]:
+                        try:
+                            if len(data) % block_size != 0:
+                                continue
+                            out = getattr(maker(), direction)(data)
+                            add(label, direction, out, key, used_iv)
+                            unpadded = _unpad_pkcs7(out, block_size)
+                            if unpadded != out:
+                                add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv)
+                        except Exception as exc:
+                            errors.append(f"{label} {direction} failed: {exc}")
+    return _dedupe(candidates, ["label", "direction", "hex"])[:500], errors[:100]
+
+
+def _hash_candidates(keys: list[bytes], inputs: list[bytes]) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    for data in inputs:
+        for name, maker in [
+            ("md5", hashlib.md5),
+            ("sha1", hashlib.sha1),
+            ("sha256", hashlib.sha256),
+            ("sha512", hashlib.sha512),
+        ]:
+            digest = maker(data).digest()
+            candidates.append(
+                {
+                    "label": name,
+                    "direction": "digest",
+                    "key_len": 0,
+                    "iv_len": 0,
+                    "size": len(digest),
+                    "hex": digest.hex(),
+                }
+            )
+    for key in keys:
+        for data in inputs:
+            for name, digestmod in [
+                ("hmac-md5", hashlib.md5),
+                ("hmac-sha1", hashlib.sha1),
+                ("hmac-sha256", hashlib.sha256),
+                ("hmac-sha512", hashlib.sha512),
+            ]:
+                digest = hmac.new(key, data, digestmod).digest()
+                candidates.append(
+                    {
+                        "label": name,
+                        "direction": "digest",
+                        "key_len": len(key),
+                        "iv_len": 0,
+                        "size": len(digest),
+                        "hex": digest.hex(),
+                    }
+                )
+    return _dedupe(candidates, ["label", "direction", "hex"])[:500]
+
+
+def _candidate_output_path(source: Path, index: int, label: str, direction: str, output_subdir: str = "") -> Path:
+    safe_subdir = slug(output_subdir) if output_subdir.strip() else slug(source.stem)
+    out_dir = ensure_child_path(_unpack_exports_dir(), "crypto-solve", safe_subdir, label="crypto solve dir")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir / f"{slug(source.stem)}-{index:03d}-{slug(label)}-{slug(direction)}-{_stamp()}.bin"
+
+
+@_tool(audit=True)
+def solve_crypto_from_evidence(
+    result_json_path: str,
+    output_subdir: str = "",
+    algorithm_hint: str = "",
+    carve_matches: bool = True,
+) -> dict[str, Any]:
+    """从 Frida key/IV/input/output evidence 自动尝试常见解密/hash/HMAC，落盘命中结果并可继续 carve PE/DEX。"""
+    source, data = _load_json(result_json_path)
+    messages = _messages_from_result(data)
+    evidence = _crypto_evidence_from_messages(messages, source=source, data=data)
+    key_items = _bytes_items(evidence.get("keys", []))
+    iv_items = _bytes_items(evidence.get("ivs", []))
+    input_items = _bytes_items(evidence.get("inputs", []))
+    output_items = _bytes_items(evidence.get("outputs", []))
+
+    keys = [blob for _item, blob in key_items]
+    ivs = [blob for _item, blob in iv_items]
+    inputs = [blob for _item, blob in input_items]
+    expected_outputs = [blob for _item, blob in output_items]
+
+    cipher_candidates, cipher_errors = _crypto_transform_candidates(keys, ivs, inputs)
+    hash_candidates = _hash_candidates(keys, inputs)
+    all_candidates = cipher_candidates + hash_candidates
+
+    matches: list[dict[str, Any]] = []
+    expected_hex = {blob.hex(): index for index, blob in enumerate(expected_outputs)}
+    for candidate in all_candidates:
+        value = str(candidate.get("hex", ""))
+        if value in expected_hex:
+            matches.append({**candidate, "expected_output_index": expected_hex[value]})
+
+    materialized: list[dict[str, Any]] = []
+    targets_to_materialize = (
+        matches[:100]
+        if matches
+        else [
+            {"label": "captured-output", "direction": "captured", "hex": blob.hex(), "size": len(blob)}
+            for blob in expected_outputs[:100]
+        ]
+    )
+    for index, item in enumerate(targets_to_materialize):
+        value = str(item.get("hex", ""))
+        if not value:
+            continue
+        try:
+            blob = bytes.fromhex(value)
+        except ValueError:
+            continue
+        path = _candidate_output_path(
+            source,
+            index,
+            str(item.get("label", "candidate")),
+            str(item.get("direction", "output")),
+            output_subdir,
+        )
+        path.write_bytes(blob)
+        entry: dict[str, Any] = {
+            "path": str(path),
+            "size": len(blob),
+            "sha256": triage.hashes(path)["sha256"],
+            "entropy": _entropy(blob),
+            "candidate": item,
+        }
+        if carve_matches:
+            entry["carve"] = carve_payloads_from_dump(
+                str(path),
+                output_subdir=slug(output_subdir) if output_subdir.strip() else slug(source.stem),
+                import_to_samples=True,
+                max_candidates=10,
+                min_size=128,
+                run_triage=True,
+            )
+        materialized.append(entry)
+
+    manifest: dict[str, Any] = {
+        "source_path": str(source),
+        "algorithm_hint": algorithm_hint,
+        "evidence_counts": {
+            "keys": len(keys),
+            "ivs": len(ivs),
+            "inputs": len(inputs),
+            "outputs": len(expected_outputs),
+        },
+        "candidate_count": len(all_candidates),
+        "match_count": len(matches),
+        "matches": matches[:100],
+        "materialized_outputs": materialized,
+        "solver_errors": cipher_errors,
+        "evidence_preview": {
+            "algorithms": evidence.get("algorithms", []),
+            "events": evidence.get("events_preview", [])[:20],
+        },
+        "next_actions": [
+            "If match_count > 0, inspect materialized outputs and carve results; run sample_full_workup on carved payloads.",
+            "If match_count == 0 but outputs exist, inspect captured-output materialized buffers; many decrypt APIs already return plaintext directly.",
+            "If no useful output appears, collect a longer Frida run or add algorithm-specific mode/padding from the captured API events.",
+        ],
+    }
+    manifest_path = _unpack_exports_dir() / f"{slug(source.stem)}-crypto-solve-{_stamp()}.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest["manifest_path"] = str(manifest_path)
+    return manifest
+
+
+@_tool(audit=True)
+def postprocess_frida_crypto_result(
+    result_json_path: str,
+    output_subdir: str = "",
+    algorithm_hint: str = "",
+    include_replay: bool = True,
+    extract_buffers: bool = True,
+    carve: bool = True,
+) -> dict[str, Any]:
+    """对 Frida crypto/unpack JSON 一键执行 parse、solve、replay scaffold、buffer extract/carve，并输出总 manifest。"""
+    source, data = _load_json(result_json_path)
+    messages = _messages_from_result(data)
+    evidence = _crypto_evidence_from_messages(messages, source=source, data=data)
+    safe_subdir = slug(output_subdir) if output_subdir.strip() else slug(source.stem)
+
+    steps: list[dict[str, Any]] = []
+
+    def run_step(name: str, func: Any, *args: Any) -> dict[str, Any]:
+        try:
+            result = func(*args)
+            step = {"name": name, "status": "ok", "result": result}
+        except Exception as exc:
+            step = {"name": name, "status": "error", "error": str(exc)}
+        steps.append(step)
+        return step
+
+    parse_step = run_step("parse_android_crypto_unpack_result", parse_android_crypto_unpack_result, str(source), "")
+    solve_step = run_step(
+        "solve_crypto_from_evidence", solve_crypto_from_evidence, str(source), safe_subdir, algorithm_hint, carve
+    )
+    replay_step: dict[str, Any] | None = None
+    if include_replay:
+        replay_step = run_step(
+            "make_crypto_replay_scaffold", make_crypto_replay_scaffold, str(source), "", algorithm_hint
+        )
+    extract_step: dict[str, Any] | None = None
+    if extract_buffers:
+        extract_step = run_step("extract_frida_buffers", extract_frida_buffers, str(source), safe_subdir, carve, True, 50)
+
+    solved = solve_step.get("result") if isinstance(solve_step.get("result"), dict) else {}
+    parsed = parse_step.get("result") if isinstance(parse_step.get("result"), dict) else {}
+    extracted = extract_step.get("result") if extract_step and isinstance(extract_step.get("result"), dict) else {}
+    replay = replay_step.get("result") if replay_step and isinstance(replay_step.get("result"), dict) else {}
+
+    carved_payloads: list[dict[str, Any]] = []
+    for source_item in list(solved.get("materialized_outputs", [])) + list(extracted.get("buffers", [])):
+        if not isinstance(source_item, dict):
+            continue
+        carve_result = source_item.get("carve")
+        if not isinstance(carve_result, dict):
+            continue
+        for candidate in carve_result.get("candidates", []) if isinstance(carve_result.get("candidates"), list) else []:
+            if isinstance(candidate, dict):
+                carved_payloads.append(candidate)
+
+    manifest: dict[str, Any] = {
+        "source_path": str(source),
+        "message_count": len(messages),
+        "output_subdir": safe_subdir,
+        "evidence_counts": {
+            "algorithms": len(evidence.get("algorithms", [])),
+            "keys": len(evidence.get("keys", [])),
+            "ivs": len(evidence.get("ivs", [])),
+            "inputs": len(evidence.get("inputs", [])),
+            "outputs": len(evidence.get("outputs", [])),
+        },
+        "android_parse_output": parsed.get("output_path", ""),
+        "crypto_solve_manifest": solved.get("manifest_path", ""),
+        "crypto_solve_match_count": solved.get("match_count", 0),
+        "crypto_replay_script": replay.get("script_path", ""),
+        "frida_buffer_manifest": extracted.get("manifest_path", ""),
+        "carved_payload_count": len(carved_payloads),
+        "carved_payloads": carved_payloads[:50],
+        "steps": steps,
+        "next_actions": [
+            "Run sample_full_workup on carved_payloads[].sample_path when present.",
+            "If crypto_solve_match_count is zero, inspect crypto_replay_script and captured-output materialized buffers.",
+            "For Android, use android_parse_output dex/native paths to pull additional artifacts from the device.",
+        ],
+    }
+    manifest_path = _unpack_exports_dir() / f"{slug(source.stem)}-frida-crypto-postprocess-{_stamp()}.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest["manifest_path"] = str(manifest_path)
+    return manifest

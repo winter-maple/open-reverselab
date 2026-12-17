@@ -14,30 +14,26 @@ import ssl
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
+from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Refuse redirects to non-HTTP(S) schemes (e.g. file://, gopher://)."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        scheme = urllib.parse.urlsplit(target).scheme.lower()
-        if scheme not in {"http", "https"}:
-            raise urllib.error.URLError(
-                f"refusing redirect to unsupported scheme: {scheme or '(none)'}"
-            )
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+from reverselab_core.http_safety import (  # noqa: E402
+    SafeRedirectHandler as _SafeRedirectHandler,
+    validate_http_url,
+)
 
 
 def probe(url: str, timeout: float = 8.0, method: str = "GET") -> dict:
-    scheme = urllib.parse.urlsplit(url).scheme.lower()
-    if scheme not in {"http", "https"}:
+    url_err = validate_http_url(url)
+    if url_err:
         return {
             "ok": False,
             "url": url,
-            "error": f"unsupported URL scheme: {scheme or '(none)'}; http and https only",
+            "error": url_err,
         }
     req = urllib.request.Request(
         url,

@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -164,7 +164,7 @@ def generate_llms_txt(articles: list[dict]) -> str:
         lines.append("")
 
     lines.append("---")
-    lines.append(f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}")
+    lines.append(f"Generated: {datetime.now(UTC).strftime('%Y-%m-%d')}")
     lines.append(f"Total articles: {len(articles)}")
     return "\n".join(line.rstrip() for line in lines)
 
@@ -175,7 +175,7 @@ def generate_llms_full(articles: list[dict]) -> str:
     lines.append("# ReverseLab — Full Knowledge Base Dump for LLM Ingestion")
     lines.append("")
     lines.append(f"Total articles: {len(articles)}")
-    lines.append(f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}")
+    lines.append(f"Generated: {datetime.now(UTC).strftime('%Y-%m-%d')}")
     lines.append("")
 
     for a in articles:

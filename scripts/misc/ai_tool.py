@@ -25,12 +25,19 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from reverselab_core.toolchain import find_tool_entry, load_tool_registry  # noqa: E402
+from reverselab_core.shell_safety import (  # noqa: E402, F401
+    CMD_METACHARS as _CMD_METACHARS,
+    reject_cmd_metachars as _reject_cmd_metachars,
+)
+from reverselab_core.toolchain import (  # noqa: E402
+    find_tool_entry,
+    load_tool_registry,
+    resolve_registry_path,
+)
 
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
 PLAYBOOK = ROOT / "tools" / "ai-tool-playbook.json"
 FINDINGS = ROOT / "kb" / "ai-findings" / "findings.jsonl"
-_CMD_METACHARS = set("&|^<>()%!\n\r\x00")
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -66,11 +73,7 @@ def _normalize_registry_path(value: str) -> str:
 
 
 def _repo_path(value: str) -> Path:
-    normalized = _normalize_registry_path(value)
-    path = Path(normalized)
-    if not path.is_absolute() and "/" in normalized:
-        return (ROOT / path).resolve()
-    return path
+    return resolve_registry_path(value, ROOT)
 
 
 def _posix_wrapper_candidates(command_path: Path) -> list[Path]:
@@ -88,13 +91,9 @@ def _argv_for_executable(command_path: Path, extra_args: list[str]) -> list[str]
         return [resolved_python, *extra_args]
     if suffix in {".bat", ".cmd"}:
         if os.name == "nt":
-            for arg in extra_args:
-                bad = sorted({ch for ch in arg if ch in _CMD_METACHARS})
-                if bad:
-                    rendered = " ".join(repr(ch) for ch in bad)
-                    raise SystemExit(
-                        f"refusing to run .bat/.cmd through cmd.exe: argument {arg!r} contains cmd.exe metacharacter(s) {rendered}"
-                    )
+            rejection = _reject_cmd_metachars(extra_args)
+            if rejection:
+                raise SystemExit(f"refusing to run .bat/.cmd through cmd.exe: {rejection}")
             return [os.environ.get("COMSPEC", "cmd.exe"), "/c", command, *extra_args]
         for candidate in _posix_wrapper_candidates(command_path):
             if candidate.exists():

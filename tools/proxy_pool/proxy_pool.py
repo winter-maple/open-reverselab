@@ -65,7 +65,7 @@ class Proxy:
                 self.url = f"{self.protocol}://{self.host}:{self.port}"
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Proxy":
+    def from_dict(cls, d: dict[str, Any]) -> Proxy:
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
 
     @property

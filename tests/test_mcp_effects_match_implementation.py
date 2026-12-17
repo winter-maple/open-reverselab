@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import ast
 import sys
-from functools import lru_cache
+from functools import lru_cache, cache
 from pathlib import Path
 
 
@@ -79,7 +79,7 @@ def _module_sources() -> dict[str, str]:
     return sources
 
 
-@lru_cache(maxsize=None)
+@cache
 def _call_names(body: str) -> frozenset[str]:
     """函数体里出现的所有被调函数名，裸名与限定名都收。
 
@@ -116,7 +116,7 @@ def _call_names(body: str) -> frozenset[str]:
 # 每个模块只 parse 一次，建成「函数名 -> 源码」索引。
 # 不缓存的话 _source_of 会在递归展开里被调用上千次，每条都重新 parse
 # 整个模块（实测让整套测试从 15s 涨到 126s）。
-@lru_cache(maxsize=None)
+@cache
 def _function_index(module_src: str) -> dict[str, str]:
     try:
         tree = ast.parse(module_src)
@@ -207,12 +207,12 @@ FOREIGN_CALLS = {
 }
 
 
-@lru_cache(maxsize=None)
+@cache
 def _transitive_calls_cached(module_src: str, func_name: str, depth: int) -> frozenset[str]:
     return frozenset(_transitive_calls(module_src, func_name, depth))
 
 
-@lru_cache(maxsize=None)
+@cache
 def _module_cross_imports(module_src: str) -> dict[str, tuple[str, str]]:
     """提取同包相对导入 `from .mod import fn [as alias]` -> {local_name: (mod, fn)}。"""
     mapping: dict[str, tuple[str, str]] = {}
@@ -483,7 +483,7 @@ def test_effect_gaps_survey_is_not_empty():
     impls = _tool_impls()
     sources = _module_sources()
     total_calls = 0
-    for tool, target in impls.items():
+    for _tool_name, target in impls.items():
         mod, _, func = target.partition(".")
         total_calls += len(_transitive_calls(sources.get(mod, ""), func))
     assert total_calls > 500, (

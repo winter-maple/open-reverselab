@@ -130,7 +130,7 @@ FRIDA_TEMPLATE_LIBRARY: dict[str, dict[str, Any]] = {
     },
     "java_system_loadlibrary_verbose": {
         "title": "Hook Runtime.loadLibrary0/load0",
-        "description": "更深一层记录 Runtime.loadLibrary0 / Runtime.load0 调用和调用者。", 
+        "description": "更深一层记录 Runtime.loadLibrary0 / Runtime.load0 调用和调用者。",
         "placeholders": [],
         "script": """if (typeof Java === 'undefined' || !Java.available) {
   send({event: 'Runtime.loadLibrary0', error: 'Java unavailable'});

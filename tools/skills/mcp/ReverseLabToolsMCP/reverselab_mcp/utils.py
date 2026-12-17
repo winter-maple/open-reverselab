@@ -27,7 +27,7 @@ def limited_list(value: Any, key: str, limit: int) -> Any:
 
 
 def sanitize_line(text: str) -> str:
-    return "".join(ch if ch == "\t" or ch == "\n" or ord(ch) >= 32 else "\\x%02x" % ord(ch) for ch in text)
+    return "".join(ch if ch == "\t" or ch == "\n" or ord(ch) >= 32 else f"\\x{ord(ch):02x}" for ch in text)
 
 
 def slug(text: str) -> str:

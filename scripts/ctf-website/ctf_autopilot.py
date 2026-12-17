@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -30,50 +30,28 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from reverselab_core.toolchain import discover_data_root  # noqa: E402
+from reverselab_core.manifest import (  # noqa: E402
+    allowed_manifest_roots as _core_allowed_manifest_roots,
+    load_manifest,
+    resolve_manifest_path as _core_resolve_manifest_path,
+    save_manifest,
+)
+from reverselab_core.toolchain import discover_data_root  # noqa: E402, F401
 
 SCHEMA = "reverselab.ctf_website.ai_manifest.v1"
 AUTOPILOT_SCHEMA = "reverselab.ctf_website.autopilot.v1"
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def load_manifest(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return datetime.now(UTC).isoformat()
 
 
 def _allowed_manifest_roots() -> list[Path]:
-    roots = [ROOT.resolve()]
-    data_root = discover_data_root(ROOT)
-    if data_root is not None and data_root.exists():
-        resolved = data_root.resolve()
-        if resolved not in roots:
-            roots.append(resolved)
-    return roots
+    return _core_allowed_manifest_roots(ROOT)
 
 
 def resolve_manifest_path(raw_path: str) -> Path:
-    path = Path(raw_path).expanduser()
-    if not path.is_absolute():
-        path = ROOT / path
-    path = path.resolve()
-    if not path.exists():
-        raise FileNotFoundError(f"manifest not found: {path}")
-    if path.name != "ai_manifest.json":
-        raise ValueError(f"expected ai_manifest.json, got: {path}")
-    for allowed_root in _allowed_manifest_roots():
-        try:
-            path.relative_to(allowed_root)
-            return path
-        except ValueError:
-            continue
-    raise ValueError(f"manifest is outside workspace root: {path}")
+    return _core_resolve_manifest_path(raw_path, ROOT)
 
 
 def resolve_workspace_path(raw_path: str, fallback: Path) -> Path:
@@ -504,7 +482,7 @@ def run_round(
     plan_result = ctf_ai_next.plan(manifest, manifest_path)
     selected = select_actions(plan_result, max_actions)
     started_at = utc_now()
-    round_id = "R-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+    round_id = "R-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
     action_records: list[dict[str, Any]] = []
 
     for action in selected:

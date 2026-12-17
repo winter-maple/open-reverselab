@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from reverselab_core.toolchain import load_tool_registry  # noqa: E402
+from reverselab_core.toolchain import load_tool_registry, resolve_registry_path  # noqa: E402
 
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
 REPORT_DIR = ROOT / "reports" / "misc" / "toolcheck"
@@ -146,11 +146,7 @@ def normalize_registry_path(value: str) -> str:
 
 
 def repo_path(value: str) -> Path:
-    normalized = normalize_registry_path(value)
-    path = Path(normalized)
-    if not path.is_absolute() and "/" in normalized:
-        return (ROOT / path).resolve()
-    return path
+    return resolve_registry_path(value, ROOT)
 
 
 def _posix_wrapper_candidates(command_path: Path) -> list[Path]:

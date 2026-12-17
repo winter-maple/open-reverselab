@@ -35,7 +35,8 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
+from collections.abc import Iterator
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -117,9 +118,9 @@ def _locked(path: Path) -> Iterator[None]:
 
                     fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except OSError:
+            except OSError as exc:
                 if time.time() > deadline:
-                    raise ExaError(f"等待状态文件锁超时：{lock_path}")
+                    raise ExaError(f"等待状态文件锁超时：{lock_path}") from exc
                 time.sleep(0.05)
         try:
             yield

@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.http_safety import SafeRedirectHandler
+
 from ...audit import append_audit, audit_log_path
 from ...config import ADB_EXE, HOST_PYTHON_EXE, IS_WINDOWS, REVERSE_ROOT
 from ...errors import ToolError
@@ -156,6 +158,36 @@ def _validate_frida_install_params(version: str, arch: str, remote_path: str = "
     return clean_version, clean_arch, clean_remote
 
 
+MAX_FRIDA_ARCHIVE_BYTES = 64 * 1024 * 1024   # 64 MiB compressed .xz ceiling
+MAX_FRIDA_BINARY_BYTES = 200 * 1024 * 1024   # 200 MiB decompressed ELF ceiling
+
+
+def _decompress_xz_bounded(archive: Path, max_bytes: int = MAX_FRIDA_BINARY_BYTES) -> bytes:
+    """Stream-decompress an .xz archive while enforcing a hard output byte cap."""
+    decompressor = lzma.LZMADecompressor()
+    out = bytearray()
+    with archive.open("rb") as fh:
+        while True:
+            chunk = fh.read(256 * 1024)
+            if not chunk:
+                break
+            while chunk or decompressor.needs_input is False:
+                remaining = max_bytes - len(out)
+                piece = decompressor.decompress(chunk, max_length=remaining + 1)
+                chunk = b""
+                if piece:
+                    out.extend(piece)
+                    if len(out) > max_bytes:
+                        raise ToolError(
+                            f"frida-server archive exceeds maximum decompressed size ({max_bytes} bytes): {archive}"
+                        )
+                if decompressor.eof or decompressor.needs_input:
+                    break
+            if decompressor.eof:
+                break
+    return bytes(out)
+
+
 def _frida_binary(version: str, arch: str) -> Path:
     # version/arch reach the cache filename and the release URL unvalidated; a
     # `..\..` version would write outside the cache dir.
@@ -170,18 +202,26 @@ def _frida_binary(version: str, arch: str) -> Path:
         url = f"https://github.com/frida/frida/releases/download/{version}/{archive.name}"
         tmp_archive = ensure_child_path(cache_dir, f"{archive.name}.tmp.{uuid.uuid4().hex[:8]}", label="frida archive temp")
         try:
-            with urllib.request.urlopen(url, timeout=120) as resp:
+            opener = urllib.request.build_opener(SafeRedirectHandler())
+            req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-FridaInstaller/1.0"})
+            total = 0
+            with opener.open(req, timeout=120) as resp:
                 with tmp_archive.open("wb") as fh:
                     while True:
                         chunk = resp.read(256 * 1024)
                         if not chunk:
                             break
+                        total += len(chunk)
+                        if total > MAX_FRIDA_ARCHIVE_BYTES:
+                            raise ToolError(
+                                f"frida-server download exceeded {MAX_FRIDA_ARCHIVE_BYTES} bytes: {url}"
+                            )
                         fh.write(chunk)
             tmp_archive.replace(archive)
         except BaseException:
             tmp_archive.unlink(missing_ok=True)
             raise
-    payload = lzma.decompress(archive.read_bytes())
+    payload = _decompress_xz_bounded(archive, max_bytes=MAX_FRIDA_BINARY_BYTES)
     # Frida publishes no checksum file, so integrity is asserted by shape: the
     # decompressed payload must be an ELF/PE/Mach-O with a plausible size. That
     # catches a truncated download or an HTML error page served as .xz, which is

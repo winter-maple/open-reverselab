@@ -7,7 +7,7 @@ import argparse
 import asyncio
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +65,7 @@ async def run_smoke() -> dict[str, Any]:
     except ModuleNotFoundError as exc:
         return {
             "schema": 1,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "root": str(ROOT),
             "overall": "FAIL",
             "error": (
@@ -76,7 +76,7 @@ async def run_smoke() -> dict[str, Any]:
         }
 
     params, error = _load_server_config()
-    started_at = datetime.now(timezone.utc).isoformat()
+    started_at = datetime.now(UTC).isoformat()
     if error or params is None:
         return {
             "schema": 1,

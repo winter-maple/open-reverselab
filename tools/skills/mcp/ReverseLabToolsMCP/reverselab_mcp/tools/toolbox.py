@@ -32,7 +32,7 @@ from ..config import (
 )
 from ..errors import ToolError
 from ..paths import anchor_path, check_tool, ensure_under, resolve_existing_under, resolve_file
-from ..runner import _decode_pipe, launch, reject_cmd_metachars, run
+from ..runner import _decode_pipe, launch, reject_cmd_metachars, run, spawn
 from ..registry import _tool
 
 
@@ -402,21 +402,7 @@ def procmon_export_csv(
     code: int | None = None
     stdout = ""
     stderr = ""
-    startupinfo = None
-    creationflags = 0
-    if IS_WINDOWS:
-        startupinfo = subprocess.STARTUPINFO()
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        creationflags = subprocess.CREATE_NO_WINDOW
-    export_proc = subprocess.Popen(
-        args,
-        cwd=str(spec.path.parent),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        startupinfo=startupinfo,
-        creationflags=creationflags,
-    )
+    export_proc = spawn(args, visible=False, cwd=spec.path.parent)
 
     deadline = time.time() + max(1, wait_timeout)
     exported = False

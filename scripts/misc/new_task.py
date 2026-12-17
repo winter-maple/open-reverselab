@@ -7,7 +7,7 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 
@@ -42,7 +42,7 @@ def manifest_for(board: str, name: str, slug: str) -> dict:
         "name": name,
         "slug": slug,
         "board": board,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "evidence": [],
         "dead_ends": [],
         "next_actions": [

@@ -35,7 +35,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -199,7 +199,7 @@ def render_pipeline_md(fps: list[Fingerprint], candidates: dict[str, dict[str, A
     lines: list[str] = []
     lines.append("# Fingerprint to Multi-CVE Chain Pipeline")
     lines.append("")
-    lines.append(f"- Generated: `{datetime.now(timezone.utc).isoformat()}`")
+    lines.append(f"- Generated: `{datetime.now(UTC).isoformat()}`")
     lines.append("")
     lines.append("## Fingerprints")
     lines.append("")
@@ -272,7 +272,7 @@ def main() -> int:
     json_path = pipeline_out / f"fingerprint_cve_{stamp}.json"
     md_path = pipeline_out / f"fingerprint_cve_{stamp}.md"
     payload = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "fingerprints": [fp.__dict__ for fp in fps],
         "candidate_cves": list(candidates.values()),
         "enriched_cves": cves,

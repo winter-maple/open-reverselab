@@ -5,7 +5,8 @@ import os
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from ..config import DEBUG_SCRIPTS_DIR, REPORTS_DIR
 from ..paths import anchor_path, ensure_under, resolve_file

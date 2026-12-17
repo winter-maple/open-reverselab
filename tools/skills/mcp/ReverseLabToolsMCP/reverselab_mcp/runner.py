@@ -3,29 +3,20 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
+
+from reverselab_core.shell_safety import (
+    CMD_METACHARS as CMD_METACHARS,
+    is_windows_batch as _is_windows_batch,
+    reject_cmd_metachars as reject_cmd_metachars,
+)
 
 from .config import REVERSE_ROOT
 from .errors import ToolError
 
-# cmd.exe metacharacters that MSVCRT argv quoting does not neutralize when
-# Windows launches a .bat/.cmd script via implicit `cmd.exe /c`.
-CMD_METACHARS = frozenset("&|^<>()%!\n\r\x00")
-
-
-def reject_cmd_metachars(arg_list: list[str]) -> str | None:
-    """Return an error description if any arg contains cmd.exe metacharacters."""
-    for arg in arg_list:
-        bad = sorted({ch for ch in arg if ch in CMD_METACHARS})
-        if bad:
-            rendered = " ".join(repr(ch) for ch in bad)
-            return f"argument {arg!r} contains cmd.exe metacharacter(s) {rendered}"
-    return None
-
-
-def _is_windows_batch(executable: str) -> bool:
-    return os.name == "nt" and executable.strip().lower().endswith((".bat", ".cmd"))
+DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024  # 8 MiB per stdout/stderr stream
 
 
 def _terminate_proc(proc: subprocess.Popen[Any] | None, job: Any) -> None:
@@ -159,11 +150,43 @@ def _decode_pipe(raw: bytes | str | None) -> str:
         return raw.decode("utf-8", errors="replace").strip()
 
 
+def _read_bounded_stream(stream: BinaryIO | None, max_bytes: int, sink: list[bytes], truncated: list[bool]) -> None:
+    if stream is None:
+        return
+    buf = bytearray()
+    was_truncated = False
+    try:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            if max_bytes <= 0:
+                was_truncated = True
+                continue
+            remaining = max_bytes - len(buf)
+            if remaining > 0:
+                buf.extend(chunk[:remaining])
+                if len(chunk) > remaining:
+                    was_truncated = True
+            else:
+                was_truncated = True
+    except OSError:
+        pass
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
+    sink.append(bytes(buf))
+    truncated.append(was_truncated)
+
+
 def run(
     args: list[str],
     timeout: int = 60,
     env: dict[str, str] | None = None,
     input_text: str | None = None,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> tuple[int, str, str]:
     if args and _is_windows_batch(args[0]):
         rejection = reject_cmd_metachars(args[1:])
@@ -192,12 +215,63 @@ def run(
         popen_kwargs["start_new_session"] = True
 
     proc: subprocess.Popen[bytes] | None = None
+    out_sink: list[bytes] = []
+    err_sink: list[bytes] = []
+    out_trunc: list[bool] = []
+    err_trunc: list[bool] = []
+    out_thread: threading.Thread | None = None
+    err_thread: threading.Thread | None = None
+    in_thread: threading.Thread | None = None
+
+    def _write_stdin(stream: BinaryIO | None, payload: bytes) -> None:
+        if stream is None:
+            return
+        try:
+            stream.write(payload)
+            stream.flush()
+        except OSError:
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
     try:
         proc = subprocess.Popen(args, **popen_kwargs)
         _assign_to_job(job, proc)
-        payload_bytes = input_text.encode("utf-8") if input_text is not None else None
-        stdout_b, stderr_b = proc.communicate(input=payload_bytes, timeout=timeout)
-        return proc.returncode, _decode_pipe(stdout_b), _decode_pipe(stderr_b)
+        out_thread = threading.Thread(
+            target=_read_bounded_stream,
+            args=(proc.stdout, max_output_bytes, out_sink, out_trunc),
+            daemon=True,
+        )
+        err_thread = threading.Thread(
+            target=_read_bounded_stream,
+            args=(proc.stderr, max_output_bytes, err_sink, err_trunc),
+            daemon=True,
+        )
+        out_thread.start()
+        err_thread.start()
+        if input_text is not None:
+            payload_bytes = input_text.encode("utf-8")
+            in_thread = threading.Thread(
+                target=_write_stdin,
+                args=(proc.stdin, payload_bytes),
+                daemon=True,
+            )
+            in_thread.start()
+        proc.wait(timeout=timeout)
+        out_thread.join(timeout=5)
+        err_thread.join(timeout=5)
+        if in_thread is not None:
+            in_thread.join(timeout=2)
+        stdout_text = _decode_pipe(out_sink[0] if out_sink else b"")
+        stderr_text = _decode_pipe(err_sink[0] if err_sink else b"")
+        if out_trunc and out_trunc[0]:
+            stdout_text = f"{stdout_text}\n[truncated by runner: stdout exceeded {max_output_bytes} bytes]".strip()
+        if err_trunc and err_trunc[0]:
+            stderr_text = f"{stderr_text}\n[truncated by runner: stderr exceeded {max_output_bytes} bytes]".strip()
+        return proc.returncode, stdout_text, stderr_text
     except subprocess.TimeoutExpired:
         _terminate_proc(proc, job)
         raise
@@ -208,7 +282,12 @@ def run(
         _close_job(job)
 
 
-def launch(args: list[str], visible: bool = True, cwd: Path | None = None) -> int:
+def spawn(
+    args: list[str],
+    visible: bool = False,
+    cwd: Path | None = None,
+    close_fds: bool = True,
+) -> subprocess.Popen[bytes]:
     if args and _is_windows_batch(args[0]):
         rejection = reject_cmd_metachars(args[1:])
         if rejection:
@@ -221,7 +300,7 @@ def launch(args: list[str], visible: bool = True, cwd: Path | None = None) -> in
         startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         creationflags = subprocess.CREATE_NO_WINDOW
 
-    proc = subprocess.Popen(
+    return subprocess.Popen(
         args,
         cwd=str(cwd or REVERSE_ROOT),
         stdin=subprocess.DEVNULL,
@@ -229,5 +308,9 @@ def launch(args: list[str], visible: bool = True, cwd: Path | None = None) -> in
         stderr=subprocess.DEVNULL,
         startupinfo=startupinfo,
         creationflags=creationflags,
+        close_fds=close_fds,
     )
-    return proc.pid
+
+
+def launch(args: list[str], visible: bool = True, cwd: Path | None = None) -> int:
+    return spawn(args, visible=visible, cwd=cwd).pid

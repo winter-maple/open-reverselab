@@ -1,0 +1,10 @@
+# Enforce consistent line endings across Windows / macOS / Linux checkouts
+* text=auto
+
+# POSIX shell scripts must always use LF
+*.sh text eol=lf
+
+# Windows batch and PowerShell scripts use CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

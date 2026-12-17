@@ -20,7 +20,17 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from reverselab_core.toolchain import discover_data_root  # noqa: E402
+from reverselab_core.http_safety import (  # noqa: E402
+    NoRedirectHandler as _NoRedirectHandler,
+    SafeRedirectHandler as _SafeRedirectHandler,
+    validate_http_url as _validate_http_url,
+)
+from reverselab_core.manifest import (  # noqa: E402
+    load_manifest,
+    resolve_manifest_path as _core_resolve_manifest_path,
+    save_manifest,
+)
+from reverselab_core.toolchain import discover_data_root  # noqa: E402, F401
 
 DEFAULT_USER_AGENT = "ReverseLab-CTF-AttackExecutor/1.0"
 SSRF_PARAM_NAMES = {"url", "uri", "redirect", "callback", "next", "return", "proxy", "fetch", "webhook", "image", "avatar", "src", "dest", "target"}
@@ -56,14 +66,6 @@ def utc_ms() -> int:
     return int(time.time() * 1000)
 
 
-def load_manifest(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
 def workspace_path(raw_path: str, fallback: Path) -> Path:
     if not raw_path:
         return fallback
@@ -80,45 +82,8 @@ def display_path(path: Path) -> str:
         return str(path.resolve())
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        scheme = urllib.parse.urlsplit(target).scheme.lower()
-        if scheme not in {"http", "https"}:
-            raise urllib.error.URLError(f"refusing redirect to unsupported scheme: {scheme or '(none)'}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def http_error_301(self, req, fp, code, msg, headers):
-        return fp
-
-    http_error_302 = http_error_301
-    http_error_303 = http_error_301
-    http_error_307 = http_error_301
-    http_error_308 = http_error_301
-
-
 def _resolve_manifest_path(raw_path: str) -> Path:
-    path = Path(raw_path).expanduser()
-    if not path.is_absolute():
-        path = ROOT / path
-    path = path.resolve()
-    if not path.exists():
-        raise FileNotFoundError(f"manifest not found: {path}")
-    if path.name != "ai_manifest.json":
-        raise ValueError(f"expected ai_manifest.json, got: {path}")
-    roots = [ROOT.resolve()]
-    data_root = discover_data_root(ROOT)
-    if data_root is not None and data_root.exists():
-        roots.append(data_root.resolve())
-    for allowed in roots:
-        try:
-            path.relative_to(allowed)
-            return path
-        except ValueError:
-            continue
-    raise ValueError(f"manifest is outside workspace root: {path}")
+    return _core_resolve_manifest_path(raw_path, ROOT)
 
 
 def request_url(
@@ -129,8 +94,8 @@ def request_url(
     max_body: int = 256 * 1024,
     follow_redirects: bool = True,
 ) -> dict[str, Any]:
-    scheme = urllib.parse.urlsplit(url).scheme.lower()
-    if scheme not in {"http", "https"}:
+    url_err = _validate_http_url(url)
+    if url_err:
         return {
             "url": url,
             "status": 0,
@@ -138,7 +103,7 @@ def request_url(
             "headers": {},
             "body_text": "",
             "body_size": 0,
-            "error": f"unsupported URL scheme: {scheme or '(none)'}; http and https only",
+            "error": url_err,
         }
     req_headers = {"User-Agent": DEFAULT_USER_AGENT, "Accept": "text/html,application/json,*/*"}
     if headers:

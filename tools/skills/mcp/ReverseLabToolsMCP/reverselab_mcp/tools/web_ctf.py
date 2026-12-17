@@ -18,6 +18,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.http_safety import (
+    SafeRedirectHandler as _SafeRedirectHandler,
+    validate_http_url as _validate_http_url,
+)
+
 from ..config import ALLOWED_ROOTS, REVERSE_ROOT, SCRIPTS_DIR
 from ..errors import ToolError
 from ..kb_index import (  # noqa: F401 - compatibility re-exports for tests
@@ -48,6 +53,7 @@ from ..paths import ensure_child_path, ensure_under
 from ..registry import _tool
 from ..runner import (
     CMD_METACHARS,
+    launch as _runner_launch,
     reject_cmd_metachars as _runner_reject_cmd_metachars,
     run as _runner_run,
 )
@@ -74,27 +80,14 @@ BURP_DIR = CTF_TOOLS_DIR / "burp"
 # ── HTTP Probe ──
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Refuse redirects to non-HTTP(S) schemes (e.g. file://, gopher://)."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        scheme = urllib.parse.urlsplit(target).scheme.lower()
-        if scheme not in {"http", "https"}:
-            raise urllib.error.URLError(
-                f"refusing redirect to unsupported scheme: {scheme or '(none)'}"
-            )
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 @_tool()
 def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
     """对目标 URL 发起 GET 探测，收集 header/body/cookie/指纹。"""
-    scheme = url.split("://", 1)[0].strip().lower() if "://" in url else ""
-    if scheme not in {"http", "https"}:
+    url_err = _validate_http_url(url)
+    if url_err:
         return {
             "url": url,
-            "error": f"unsupported URL scheme: {scheme or '(none)'}; http and https only",
+            "error": url_err,
         }
     try:
         req = urllib.request.Request(url, headers={
@@ -689,13 +682,6 @@ def burp_launch(extra_args: str = "", launch: bool = False) -> dict[str, Any]:
         "launched": False,
     }
     if launch:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(REVERSE_ROOT),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
-        response.update({"launched": True, "pid": proc.pid})
+        pid = _runner_launch(cmd, visible=True, cwd=REVERSE_ROOT)
+        response.update({"launched": True, "pid": pid})
     return response

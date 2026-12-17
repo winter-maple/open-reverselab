@@ -7,13 +7,13 @@ to prevent large JSON structures from exhausting Agent context budgets.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 import hashlib
 import json
 import os
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from .config import REVERSE_ROOT
 from .errors import ToolError
@@ -34,7 +34,7 @@ def record_evidence(
     target: str,
     operation: str,
     data: Any,
-    metadata: Optional[Dict[str, Any]] = None,
+    metadata: dict[str, Any] | None = None,
 ) -> str:
     """Stores an analysis result in the evidence ledger, returning its unique evidence_id."""
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
@@ -50,7 +50,7 @@ def record_evidence(
 
     record = {
         "evidence_id": evidence_id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "target": target,
         "operation": operation,
         "facets": facets,
@@ -82,7 +82,7 @@ def record_evidence(
     return evidence_id
 
 
-def get_evidence(evidence_id: str) -> Optional[Dict[str, Any]]:
+def get_evidence(evidence_id: str) -> dict[str, Any] | None:
     """Retrieves an evidence record by evidence_id."""
     if not EVIDENCE_DIR.exists():
         return None
@@ -105,7 +105,7 @@ def get_evidence(evidence_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def list_evidence(limit: int = 30) -> List[Dict[str, Any]]:
+def list_evidence(limit: int = 30) -> list[dict[str, Any]]:
     """Lists recent evidence ledger records without loading oversized data payloads."""
     if not EVIDENCE_DIR.exists():
         return []
@@ -132,7 +132,7 @@ def list_evidence(limit: int = 30) -> List[Dict[str, Any]]:
     return records
 
 
-def _load_source_data(source_ref: str) -> Tuple[str, Dict[str, Any]]:
+def _load_source_data(source_ref: str) -> tuple[str, dict[str, Any]]:
     """Loads payload from an evidence_id OR a Ghidra summary path."""
     rec = get_evidence(source_ref)
     if rec and "data" in rec:
@@ -154,7 +154,7 @@ def inspect_analysis_view(
     offset: int = 0,
     limit: int = 50,
     filter_query: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Paginates and slices large analysis records without context explosion."""
     evidence_id, payload = _load_source_data(source_ref)
     if not isinstance(payload, dict):
@@ -168,7 +168,7 @@ def inspect_analysis_view(
     available_facets = [k for k, v in payload.items() if isinstance(v, (list, dict))]
 
     if facet == "summary":
-        summary_info: Dict[str, Any] = {
+        summary_info: dict[str, Any] = {
             "evidence_id": evidence_id,
             "facet": "summary",
             "available_facets": available_facets,
