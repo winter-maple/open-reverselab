@@ -13,14 +13,18 @@ from collections.abc import Sequence
 CMD_METACHARS = frozenset('&|^<>()%!"\n\r\x00')
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def is_windows_batch(executable: str) -> bool:
     """True when `executable` is a Windows .bat/.cmd script invoked via cmd.exe."""
-    return os.name == "nt" and executable.strip().lower().endswith((".bat", ".cmd"))
+    return _is_windows() and executable.strip().lower().endswith((".bat", ".cmd"))
 
 
 def is_windows_cmd_shell(executable: str) -> bool:
     """True when `executable` refers to Windows `cmd` / `cmd.exe` (or `COMSPEC`)."""
-    if os.name != "nt":
+    if not _is_windows():
         return False
     cleaned = executable.strip().strip('"')
     if not cleaned:
@@ -70,7 +74,7 @@ def windows_cmd_unsafe_reason(
 
     Returns `(kind, rejection)` where `kind` is `"cmd.exe"` or `"batch"`, or `None` if safe.
     """
-    if os.name != "nt" or not args:
+    if not _is_windows() or not args:
         return None
     exe = args[0].strip()
     if not exe:

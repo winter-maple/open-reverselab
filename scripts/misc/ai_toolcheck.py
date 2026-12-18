@@ -126,8 +126,12 @@ def build_suggestions(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return suggestions
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def current_platform() -> str:
-    if os.name == "nt":
+    if _is_windows():
         return "windows"
     if sys.platform == "darwin":
         return "macos"
@@ -168,7 +172,7 @@ def command_argv(command: str, args: list[str], *, search_path: str | None = Non
     if not command_path.is_absolute() and command_path.parts in {("python",), ("python3",)}:
         return [shutil.which(str(command_path)) or sys.executable, *args]
     if suffix in {".bat", ".cmd"}:
-        if os.name == "nt":
+        if _is_windows():
             bad_cmd_chars = sorted({ch for ch in str(command_path) if ch in (_CMD_METACHARS - frozenset("()"))})
             if bad_cmd_chars:
                 rendered = " ".join(repr(ch) for ch in bad_cmd_chars)

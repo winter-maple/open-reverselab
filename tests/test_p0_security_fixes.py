@@ -41,8 +41,7 @@ def test_runner_blocks_bat_quote_escape_cmd_wrapper_and_which_resolved_batch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(shell_safety.os, "name", "nt")
-    monkeypatch.setattr(runner.os, "name", "nt")
+    monkeypatch.setattr(shell_safety, "_is_windows", lambda: True)
 
     def fail_popen(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("subprocess.Popen must not be reached for unsafe Windows batch/cmd args")
@@ -94,7 +93,7 @@ def test_runner_allows_safe_non_batch_and_clean_cmd_invocations(monkeypatch: pyt
     assert stderr == ""
 
     # Clean cmd.exe /c batch wrapper passes the safety check cleanly.
-    monkeypatch.setattr(shell_safety.os, "name", "nt")
+    monkeypatch.setattr(shell_safety, "_is_windows", lambda: True)
     assert (
         shell_safety.windows_cmd_unsafe_reason(
             ["cmd.exe", "/c", "C:\\tools\\bin\\sqlmap.bat", "--batch", "-u", "http://example.test/"]
@@ -137,8 +136,8 @@ def test_ai_toolcheck_blocks_bat_metachars_on_windows_without_spawning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(ai_toolcheck.os, "name", "nt")
-    monkeypatch.setattr(shell_safety.os, "name", "nt")
+    monkeypatch.setattr(ai_toolcheck, "_is_windows", lambda: True)
+    monkeypatch.setattr(shell_safety, "_is_windows", lambda: True)
     monkeypatch.setattr(
         ai_toolcheck.subprocess,
         "Popen",

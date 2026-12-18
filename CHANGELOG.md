@@ -1,8 +1,18 @@
 # Changelog
 
-All notable changes to the open-reverseLab project will be documented in this file.
+All notable changes to the open-reverselab project will be documented in this file.
 
 ## [Unreleased]
+
+## [2.0.0] - 2026-12-18
+
+单一 release 标签 `v2.0.0`（Pure Agent-First 架构里程碑版本；含移除 `desktop/` 的 Breaking Change）。
+
+### Architecture Consolidation, P2/Low Quality & Zero Audit Allowlist
+
+- `refactor(arch)`：将分散的工具发现逻辑统一收敛至零依赖核心 [reverselab_core/toolchain.py](reverselab_core/toolchain.py)（IDA / Ghidra / Cutter / Rizin / DiE / PE-bear / x64dbg / Android `platform-tools` & `adb` / 注册表查找，`find_rizin_exe` 改用 junction-safe `safe_walk`）；`reverselab_mcp/config.py` 与各工具模块全部改为 PEP 562 懒加载（导入期 0 磁盘扫描）；淘汰历史垫片 `scripts/misc/_winlinks.py` 并收口 `reverselab_mcp` 的 `sys.path` 兜底；为剩余 8 个写盘/改设备 MCP 工具补齐 `@_tool(audit=True)` 并彻底清零 `tests/test_mcp_audit_coverage.py` 中的 `EXPLICIT_UNAUDITED_ALLOWLIST`（38 → 0）
+- `refactor(p2)`：通过 `[tool.uv.sources]` 声明本地 editable `open-reverselab` 依赖；统一 `reverselab_core/frontmatter.py`（BOM/CRLF/行锚定）与 `reverselab_core/manifest.py`（`new_task.py` / `ctf_intake.py` 同构 `ai_manifest.json` 骨架）；新增 `scripts/misc/sync_generated_docs.py` 与 AST 计数的 `check_doc_counts.py --fix`；未知 MCP Profile 收紧为 fail-closed 回退 `core`；代理与重放脚本默认启用 TLS 校验；VitePress 站点补齐逐页动态 OG/Canonical SEO、搜索 HTML 转义与 `McpToolsPage` WAI-ARIA 键盘导航；`kb_doc_audit.py` 升级双向 `frontmatter.mcp_tools <-> 正文` 校验并同步 25 篇 KB；`ruff.toml` 启用 Bandit `S` 安全子集并加固 `.gitignore` / `.gitattributes`
+- `chore(low,ci)`：微调 `effects.py`（`analyze_electron_app` / `rizin_assemble_bytes` / `mcp_update_audit`）、修复 `sigma_stub` 空容器 YAML 与 `debug_scripts` 整型 `image_base` 解析、重构 `scripts/windows/av-evasion/*.py` 为 `argparse` + UTF-8、移除重复空骨架目录并统一文档措辞；修复干净 CI Runner 无 `rz-bin` 测试隔离、Linux 平台 `ai_toolcheck` 测试隔离与 GitHub Actions `deploy-site.yml` VitePress 4 GB 堆内存配置
 
 ### Added & Hardened — IDA-first 静态后端、格式适配器、Profile 瘦身、Demo Walkthrough 与 P0/P1 加固
 

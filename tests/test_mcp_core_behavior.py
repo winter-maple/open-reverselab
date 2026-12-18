@@ -232,6 +232,18 @@ def test_ioc_yara_sigma_procmon_notes_debug_pipeline(
             "strings": {"returncode": 0, "stdout": {"strings": []}},
         },
     )
+    monkeypatch.setattr(
+        triage,
+        "rizin_imports",
+        lambda path, limit=5000: {
+            "returncode": 0,
+            "imports": [
+                {"name": "WinHttpSendRequest", "libname": "winhttp.dll"},
+                {"name": "IsDebuggerPresent", "libname": "kernel32.dll"},
+                {"name": "CreateFileW", "libname": "kernel32.dll"},
+            ],
+        },
+    )
 
     ioc_res = ioc_extract.extract_iocs_from_summary(summary_path=str(summary_file), sample_path=str(sample))
     assert Path(ioc_res["json_path"]).is_file()
@@ -339,6 +351,18 @@ def test_workflow_sample_full_workup_and_autopilot_round(
             "sections": {"returncode": 0, "stdout": {"sections": []}},
             "imports": {"returncode": 0, "stdout": {"imports": []}},
             "strings": {"returncode": 0, "stdout": {"strings": []}},
+        },
+    )
+    monkeypatch.setattr(
+        triage,
+        "rizin_imports",
+        lambda path, limit=5000: {
+            "returncode": 0,
+            "imports": [
+                {"name": "WinHttpSendRequest", "libname": "winhttp.dll"},
+                {"name": "IsDebuggerPresent", "libname": "kernel32.dll"},
+                {"name": "CreateFileW", "libname": "kernel32.dll"},
+            ],
         },
     )
 

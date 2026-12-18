@@ -311,6 +311,14 @@ def test_h9_workflow_uses_static_headless_and_blocks_failed_summary_cascade(
             "strings": {"returncode": 0, "stdout": {"strings": ["https://example.invalid/c2"]}},
         },
     )
+    monkeypatch.setattr(
+        triage,
+        "rizin_imports",
+        lambda path, limit=5000: {
+            "returncode": 0,
+            "imports": [{"name": "CreateFileW", "libname": "kernel32.dll"}],
+        },
+    )
 
     # _safe_step / _summary_path_from_step unit checks
     assert workflow._safe_step("env_fail", lambda: {"ok": False, "error": {"kind": "missing_engine", "message": "missing"}})["status"] == "error"

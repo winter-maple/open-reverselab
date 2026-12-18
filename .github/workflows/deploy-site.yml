@@ -59,6 +59,8 @@ jobs:
 
       - name: Build site
         working-directory: site
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build
 
       - name: Deploy to Cloudflare Pages
@@ -117,6 +119,7 @@ jobs:
       - name: Build site
         working-directory: site
         env:
+          NODE_OPTIONS: --max-old-space-size=4096
           VITEPRESS_BASE: ${{ steps.pages.outputs.base_path || '/open-reverselab/' }}
         run: npm run build
 
