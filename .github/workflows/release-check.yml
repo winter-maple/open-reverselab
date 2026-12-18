@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Python test/lint dependencies
-        run: python -m pip install "pytest>=8,<9" "pyyaml>=6,<7" "ruff>=0.11,<1" "uv>=0.6,<1"
+        run: python -m pip install "pytest>=9.0.3,<10" "pyyaml>=6,<7" "ruff>=0.11,<1" "uv>=0.6,<1"
       - name: Public data and syntax checks
         run: python scripts/misc/public_release_check.py
       # 本地 pre-commit hook 是隐私门禁的第一道自动闸（.gitignore 只挡已知路径，
@@ -117,8 +117,8 @@ jobs:
           uv run --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
           uv run --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py --help
           uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog
-          uv run --project tools/skills/mcp/ReverseLabToolsMCP --with "pytest>=8,<9" --with "pyyaml>=6,<7" pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py -q -rs
-          uv run --project tools/skills/mcp/ExaPoolMCP --with "pytest>=8,<9" --with "pyyaml>=6,<7" pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
+          uv run --project tools/skills/mcp/ReverseLabToolsMCP --with "pytest>=9.0.3,<10" --with "pyyaml>=6,<7" pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py -q -rs
+          uv run --project tools/skills/mcp/ExaPoolMCP --with "pytest>=9.0.3,<10" --with "pyyaml>=6,<7" pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
 
   linux-smoke:
     runs-on: ubuntu-latest
@@ -131,7 +131,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Python test/lint dependencies
-        run: python -m pip install "pytest>=8,<9" "pyyaml>=6,<7" "ruff>=0.11,<1" "uv>=0.6,<1"
+        run: python -m pip install "pytest>=9.0.3,<10" "pyyaml>=6,<7" "ruff>=0.11,<1" "uv>=0.6,<1"
       - name: Public data and syntax checks
         run: python scripts/misc/public_release_check.py
       - name: POSIX shell syntax and bootstrap
@@ -162,6 +162,6 @@ jobs:
           uv run --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py --help
           (cd tools/skills/mcp/ReverseLabToolsMCP && uv run --with "pyrefly>=1.0,<2" pyrefly check)
           uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog
-          uv run --project tools/skills/mcp/ReverseLabToolsMCP --with "pytest>=8,<9" --with "pyyaml>=6,<7" pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py -q -rs
-          uv run --project tools/skills/mcp/ExaPoolMCP --with "pytest>=8,<9" --with "pyyaml>=6,<7" pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
+          uv run --project tools/skills/mcp/ReverseLabToolsMCP --with "pytest>=9.0.3,<10" --with "pyyaml>=6,<7" pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py -q -rs
+          uv run --project tools/skills/mcp/ExaPoolMCP --with "pytest>=9.0.3,<10" --with "pyyaml>=6,<7" pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
           python scripts/misc/lab_healthcheck.py
