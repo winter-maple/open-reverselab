@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -54,15 +55,16 @@ CRITICAL_FILES = [
     "scripts/ctf-website/fingerprint_cve_pipeline.py",
 ]
 STUB_MARKERS = ("not yet implemented", "backend not yet configured", "TODO: Plan CVE")
-# 无论本机清单是否存在都必须拦截的已知泄露字面量（.gitignore / 脚本默认值曾携带）。
-# 写成隐式拼接段：本门禁会扫描自身在内的全部 tracked 文件，检测器源码里不能出现完整 token。
-FORBIDDEN_CASE_LITERALS = (
-    "redacted-case-1",
-    "redacted-case-2",
-    "redacted-case-3",
-    "redacted-case-4",
-    "redacted-case-5",
-)
+# 无论本机清单是否存在都必须拦截的历史私有 case 摘要（SHA-256，小写 token）。
+# 使用单向哈希存储而非明文，避免在公开源码中反向暴露历史案例名。
+FORBIDDEN_CASE_TOKEN_HASHES: frozenset[str] = frozenset({
+    "0bad631c7f9bbf83dd2161792f6520b910457e5b1847574b04d8ca024addbf31",
+    "a669a92cdcf4c153d473abd7fbd8ac615dfcd3e62b883b5df717144258faa406",
+    "f741e68ed96c1e34325fdfa7c7d8368c18c484de4a91d84fb942fca6c616fa87",
+    "24e7ab748cc1dc60db682a008aca5bef47575699a5408705459c6cc5284cfdf0",
+    "167786611bc40cd4e3c6999343ff4cb9f3ad58d7767c7976ca11d9ba92e1000c",
+})
+_CASE_TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+")
 KB_DERIVED_FILES = {"site/public/llms-full.txt", "site/public/llms.txt"}
 LOCAL_EVIDENCE_ROOTS = {
     "cases", "exports", "logs", "notes", "reports", "samples", "patches", "projects",
@@ -131,6 +133,36 @@ _CASE_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?-")
 _CASE_MANIFEST = "scripts/misc/junctions_manifest.json"
 
 
+def _matched_forbidden_case_digests(
+    text: str,
+    forbidden_hashes: frozenset[str] | set[str],
+) -> list[str]:
+    """Return sorted short SHA-256 prefixes for any forbidden case token found in text."""
+    if not forbidden_hashes or not text:
+        return []
+    matched: set[str] = set()
+    candidates: set[str] = set()
+    for raw in set(_CASE_TOKEN_RE.findall(text)):
+        low = raw.lower()
+        candidates.add(low)
+        stripped = _CASE_DATE_PREFIX.sub("", low)
+        if stripped != low:
+            candidates.add(stripped)
+        for sep in ("-", "_"):
+            if sep in low:
+                parts = low.split(sep)
+                if 2 <= len(parts) <= 12:
+                    max_span = min(len(parts), 8)
+                    for span in range(2, max_span + 1):
+                        for idx in range(len(parts) - span + 1):
+                            candidates.add(sep.join(parts[idx : idx + span]))
+    for cand in candidates:
+        digest = hashlib.sha256(cand.encode("utf-8")).hexdigest()
+        if digest in forbidden_hashes:
+            matched.add(digest[:12])
+    return sorted(matched)
+
+
 def private_case_name_failures(
     files: list[Path],
     text_by_rel: dict[str, str] | None = None,
@@ -140,13 +172,14 @@ def private_case_name_failures(
     读取本机 scripts/misc/junctions_manifest.json（不存在则静默跳过，门禁保持
     可移植），收集 cases/ 条目的子目录名，同时匹配完整形式与去掉日期前缀的裸
     形式 —— .gitignore 曾存裸形式（清单里带日期前缀），只匹配完整形式会漏掉。
-    已知泄露字面量（FORBIDDEN_CASE_LITERALS，源码里拆段书写）无论清单是否存在
-    都会拦截。
+    已知历史私有 case 通过 FORBIDDEN_CASE_TOKEN_HASHES（单向 SHA-256 摘要）
+    拦截，无论清单是否存在都生效，且不在公开源码中暴露原名。
 
     修复方式：ignore 规则下沉到 .git/info/exclude，本地目录约定下沉到
     .reverselab-local/junction-conventions.json，代码默认值改为通用占位符。
     """
-    tokens = set(FORBIDDEN_CASE_LITERALS)
+    tokens: set[str] = set()
+    forbidden_hashes = FORBIDDEN_CASE_TOKEN_HASHES
     try:
         manifest = json.loads((ROOT / _CASE_MANIFEST).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -178,6 +211,12 @@ def private_case_name_failures(
                     f"move ignore rules to .git/info/exclude and generalize directory/file names"
                 )
                 matched_in_path = True
+        for digest in _matched_forbidden_case_digests(rel_posix, forbidden_hashes):
+            failures.append(
+                f"private case name in path: {rel_posix} matched forbidden digest {digest}: "
+                f"move ignore rules to .git/info/exclude and generalize directory/file names"
+            )
+            matched_in_path = True
         if matched_in_path:
             continue
         if text_by_rel is not None:
@@ -195,6 +234,11 @@ def private_case_name_failures(
                     f"private case name: {rel_posix} contains '{token}': "
                     f"move ignore rules to .git/info/exclude and generalize code defaults"
                 )
+        for digest in _matched_forbidden_case_digests(text, forbidden_hashes):
+            failures.append(
+                f"private case name: {rel_posix} matched forbidden digest {digest}: "
+                f"move ignore rules to .git/info/exclude and generalize code defaults"
+            )
     return failures
 
 

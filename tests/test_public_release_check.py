@@ -399,9 +399,9 @@ def test_case_name_guard_skips_when_manifest_absent(tmp_path, monkeypatch):
 
 
 def test_case_name_guard_detects_date_stripped_token(tmp_path, monkeypatch):
-    """(c) 清单存带日期前缀的 私有 case、tracked 文件存裸形式 → 必须报。
+    """(c) 清单存带日期前缀的私有 case、tracked 文件存裸形式 → 必须报。
 
-    这正是 .gitignore:234 当初漏掉的回归形态；裸形式单词条（attach 类）不得误报。
+    裸形式单词条（attach / review 类）不得误报。
     """
     child = "2026-07-12-private-sample-like-case"
     root, probe = _case_manifest_repo(
@@ -424,22 +424,44 @@ def test_case_name_guard_detects_date_stripped_token(tmp_path, monkeypatch):
     assert public_release_check.private_case_name_failures([probe2]) == []
 
 
-def test_case_name_guard_literals_fire_without_manifest(tmp_path, monkeypatch):
-    """已知泄露字面量无论清单是否存在都必须拦截。token 拆段书写。"""
+def test_case_name_guard_hashed_tokens_fire_without_manifest(tmp_path, monkeypatch):
+    """已知历史私有 case 通过 SHA-256 摘要拦截，无论清单是否存在都必须生效。"""
+    import hashlib
+
+    assert len(public_release_check.FORBIDDEN_CASE_TOKEN_HASHES) >= 5
+    for digest in public_release_check.FORBIDDEN_CASE_TOKEN_HASHES:
+        assert len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest)
+
+    synthetic_tokens = (
+        "synthetic-private-alpha",
+        "synthetic-beta-case",
+        "synthetic_gamma_token",
+    )
+    synthetic_hashes = frozenset(
+        hashlib.sha256(tok.encode("utf-8")).hexdigest() for tok in synthetic_tokens
+    )
+    monkeypatch.setattr(public_release_check, "FORBIDDEN_CASE_TOKEN_HASHES", synthetic_hashes)
+
     root, probe = _case_manifest_repo(tmp_path, None)
     probe.write_text(
-        f"scripts/ctf-website/{'redacted-case-2'}/\n"
-        f"projects/android/{'redacted-case-1'}/\n"
-        f"samples/{'redacted-case-4'}/\n"
-        f"projects/{'redacted-case-5'}/\n",
+        "scripts/ctf-website/2026-07-04-synthetic-private-alpha/\n"
+        "projects/android/prefix-synthetic-beta-case-suffix/\n"
+        "projects/synthetic_gamma_token/\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(public_release_check, "ROOT", root)
 
     failures = public_release_check.private_case_name_failures([probe])
     joined = "\n".join(failures)
-    for token in public_release_check.FORBIDDEN_CASE_LITERALS:
-        assert token in joined, (token, failures)
+    for digest in synthetic_hashes:
+        assert digest[:12] in joined, (digest, failures)
+
+    # 路径段本身命中摘要时也必须拦截
+    bad_path = root / "notes" / "synthetic-private-alpha.md"
+    bad_path.parent.mkdir(parents=True, exist_ok=True)
+    bad_path.write_text("clean content\n", encoding="utf-8")
+    path_failures = public_release_check.private_case_name_failures([bad_path])
+    assert any("private case name in path:" in f for f in path_failures), path_failures
 
 
 def test_staged_mode_reads_git_index_not_working_tree(tmp_path):
