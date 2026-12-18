@@ -2,9 +2,11 @@
 """
 Shellcode 混淆 — 伪装成 UUID / IPv4 / IPv6 / MAC 地址数组。
 """
+import argparse
+import ipaddress
 import sys
 import uuid
-import ipaddress
+from pathlib import Path
 
 
 def to_uuid_array(data: bytes) -> list[str]:
@@ -64,44 +66,60 @@ def to_c_array(items: list[str], name: str = "obfuscated") -> str:
     )
 
 
-def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: python {sys.argv[0]} <shellcode.bin> [format=uuid|ipv4|ipv6|mac|combo]")
-        sys.exit(1)
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Encode raw shellcode as UUID / IPv4 / IPv6 / MAC string arrays in C."
+    )
+    parser.add_argument("in_file", help="Input raw shellcode .bin file")
+    parser.add_argument(
+        "fmt",
+        nargs="?",
+        default="uuid",
+        choices=[*FORMATS.keys(), "combo"],
+        help="Output string encoding format (default: uuid)",
+    )
+    return parser.parse_args(argv)
 
-    in_file = sys.argv[1]
-    fmt = sys.argv[2] if len(sys.argv) > 2 else 'uuid'
 
-    with open(in_file, 'rb') as f:
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    in_file = args.in_file
+    fmt = args.fmt
+
+    with open(in_file, "rb") as f:
         data = f.read()
 
     print(f"[*] Input:  {len(data)} bytes")
     print(f"[*] Format: {fmt}")
 
-    if fmt == 'combo':
+    if fmt == "combo":
         import random
-        combiners = {'uuid': (to_uuid_array, 16), 'ipv4': (to_ipv4_array, 4), 'mac': (to_mac_array, 6)}
+
+        combiners = {"uuid": (to_uuid_array, 16), "ipv4": (to_ipv4_array, 4), "mac": (to_mac_array, 6)}
         all_items = []
         pos = 0
         while pos < len(data):
             choice = random.choice(list(combiners.keys()))
             fn, size = combiners[choice]
-            chunk = data[pos:pos + size]
+            chunk = data[pos : pos + size]
             if len(chunk) < size:
-                chunk += b'\x00' * (size - len(chunk))
+                chunk += b"\x00" * (size - len(chunk))
             all_items.extend(fn(chunk))
             pos += size
         items = all_items
     else:
-        fn = FORMATS.get(fmt, FORMATS['uuid'])
+        fn = FORMATS[fmt]
         items = fn(data)
 
-    c_code = to_c_array(items, f'payload_{fmt}')
-    out_file = in_file.replace('.bin', f'_obfuscated_{fmt}.c')
-    with open(out_file, 'w') as f:
+    c_code = to_c_array(items, f"payload_{fmt}")
+    p = Path(in_file)
+    base = str(p.with_suffix("")) if p.suffix.lower() == ".bin" else in_file
+    out_file = f"{base}_obfuscated_{fmt}.c"
+    with open(out_file, "w", encoding="utf-8", newline="\n") as f:
         f.write(c_code)
     print(f"[+] {out_file}")
+    return 0
 
 
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

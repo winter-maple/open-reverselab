@@ -15,8 +15,13 @@ def test_slugify_keeps_portable_names():
 def test_manifest_for_has_resume_fields():
     module = load_module()
     manifest = module.manifest_for("ctf-website", "JWT Lab", "jwt-lab")
+    assert manifest["schema"] == "reverselab.ctf_website.ai_manifest.v1"
+    assert manifest["schema_version"] == 1
+    assert manifest["case"] == "jwt-lab"
     assert manifest["board"] == "ctf-website"
     assert manifest["autopilot"]["rounds"] == []
     assert manifest["evidence"] == []
+    assert manifest["loop_status"]["status"] == "CONTINUE"
+    assert "case" in manifest["paths"]
     assert any("AI-USAGE.md" in action for action in manifest["next_actions"])
 

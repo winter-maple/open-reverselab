@@ -10,12 +10,12 @@
 
 默认使用中文，但保留必要英文术语、API 名称、寄存器名、函数名和汇编指令。
 
-### 本机私有工作区（仅作者机器）
+### 本机私有工作区覆盖（可选）
 
-作者机器仓库根目录存在 `LOCAL-WORKSPACE.md`（已被 .gitignore 忽略，不随仓库提交）。
-任务涉及本机私有样本、本地工具链、个人 lab 产物或本机专属 Agent 规则时，先 Read 该文件；
+仓库根目录支持放置可选的 `LOCAL-WORKSPACE.md`（已被 `.gitignore` 忽略，不随仓库提交），用于声明本机私有工作区配置。
+任务涉及本机私有样本、本地工具链、个人 lab 产物或本机专属 Agent 规则时，若该文件存在可先 Read；
 本地已有工具（apktool / jadx / ghidra / x64dbg 等）优先直接使用，不要重复下载。
-非作者机器上该文件不存在，读取失败即跳过，不影响公开构建。
+未配置该文件时读取失败即跳过，不影响公开构建。
 
 ### Git linked worktree 会话约束
 
@@ -75,10 +75,10 @@ MCP `reverse_lab_tools` 的路径白名单从工作区根目录派生。在 link
 5. `cases/<case>/ai_manifest.json` 是恢复点；中断后先读 manifest 的
    `autopilot.last_round_id`、`next_actions`、`evidence`、`dead_ends`，再继续。
 6. Codex 没有 Claude workflow runner 时，使用同一 manifest 协议：循环执行
-   `python3 scripts/ctf-website/ctf_autopilot.py <manifest> --max-actions 4 --execute`，
+   `python scripts/ctf-website/ctf_autopilot.py <manifest> --max-actions 4 --execute`，
    再由 Agent 按攻击网完成本轮 AI 判断和证据写回。
 7. 无人值守审批/权限由运行器配置负责。需要时先执行
-   `python3 scripts/misc/setup_unattended_ctf_runner.py --overwrite`，生成本地
+   `python scripts/misc/setup_unattended_ctf_runner.py --overwrite`，生成本地
    `.codex/` 与 `.claude/settings.local.json`。
 8. 真实目标、flag、请求响应、截图、日志只保存在本地 case/export/report 目录，禁止提交。
 

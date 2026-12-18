@@ -4,5 +4,7 @@
 
 ## 目录
 
-- `crypto_replay/` — 加密算法复现和验证
-- `ghidra/` — Ghidra 脚本 (Java)
+- `ghidra/` — Ghidra 无头导出脚本 (Java)
+- `ida/` — IDA Pro 无头导出脚本 (Python)
+
+> 注：MCP 生成的加密算法复现脚本输出在根级 `scripts/crypto_replay/`（仅保留 `.gitkeep`，产物由 `.gitignore` 忽略）。

@@ -3,8 +3,10 @@
 Shellcode Patch — 同义指令替换 + 花指令注入
 破坏杀软静态特征码匹配。
 """
-import sys
+import argparse
 import random
+import sys
+from pathlib import Path
 
 X64_SYNONYMS = {
     b'\x48\x31\xc0': b'\x48\x33\xc0\x90',
@@ -43,24 +45,34 @@ def inject_junk(data: bytes, density: float = 0.02) -> bytes:
     return bytes(result)
 
 
-def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: python {sys.argv[0]} <shellcode.bin> [density=0.02]")
-        sys.exit(1)
-    in_file = sys.argv[1]
-    density = float(sys.argv[2]) if len(sys.argv) > 2 else 0.02
-    with open(in_file, 'rb') as f:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Apply x64 synonymous instruction substitution and junk byte injection to raw shellcode."
+    )
+    parser.add_argument("in_file", help="Input raw shellcode file")
+    parser.add_argument("density", nargs="?", type=float, default=0.02, help="Junk insertion density (default: 0.02)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    in_file = args.in_file
+    density = args.density
+    with open(in_file, "rb") as f:
         data = f.read()
     print(f"[*] Input:  {len(data)} bytes")
     data = patch_synonyms(data)
     print(f"[*] Synonym patch: {len(data)} bytes")
     data = inject_junk(data, density)
     print(f"[*] Junk (density={density}): {len(data)} bytes")
-    out_file = in_file.replace('.bin', '_patched.bin')
-    with open(out_file, 'wb') as f:
+    p = Path(in_file)
+    base = str(p.with_suffix("")) if p.suffix.lower() == ".bin" else in_file
+    out_file = f"{base}_patched.bin"
+    with open(out_file, "wb") as f:
         f.write(data)
     print(f"[+] {out_file}")
+    return 0
 
 
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

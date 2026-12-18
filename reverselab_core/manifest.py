@@ -5,11 +5,58 @@ from __future__ import annotations
 import json
 import os
 import secrets
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .toolchain import discover_data_root
 from .winlinks import safe_exists
+
+MANIFEST_SCHEMA_VERSION = 1
+
+
+def schema_id_for_board(board: str) -> str:
+    """Return canonical manifest schema identifier for a workspace board."""
+    normalized = board.strip().lower().replace("-", "_") or "general"
+    return f"reverselab.{normalized}.ai_manifest.v1"
+
+
+def build_base_manifest(
+    *,
+    board: str,
+    case: str,
+    name: str,
+    slug: str,
+    paths: dict[str, str],
+    target: dict[str, Any] | None = None,
+    hypotheses: list[dict[str, Any]] | None = None,
+    next_actions: list[str] | None = None,
+    loop_reason: str = "initial task",
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """Build the canonical ai_manifest.json skeleton shared across task/intake scripts."""
+    return {
+        "schema": schema_id_for_board(board),
+        "schema_version": MANIFEST_SCHEMA_VERSION,
+        "case": case,
+        "name": name,
+        "slug": slug,
+        "board": board,
+        "created_at": created_at or datetime.now(UTC).isoformat(),
+        "target": dict(target) if target is not None else {},
+        "paths": dict(paths),
+        "hypotheses": list(hypotheses) if hypotheses is not None else [],
+        "next_actions": list(next_actions) if next_actions is not None else [],
+        "next_round_focus": [],
+        "attack_paths": [],
+        "loop_status": {"status": "CONTINUE", "reason": loop_reason},
+        "evidence": [],
+        "dead_ends": [],
+        "autopilot": {
+            "last_round_id": "",
+            "rounds": [],
+        },
+    }
 
 
 def load_manifest(path: Path) -> dict[str, Any]:

@@ -247,6 +247,23 @@ def _build_api_breakpoints(
     return breakpoints, requested_presets, sorted(imported_names)
 
 
+def _parse_address_value(raw: Any) -> int | None:
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 0 else None
+    text = str(raw).strip().lower()
+    if not text:
+        return None
+    if text.startswith("0x"):
+        text = text[2:]
+    try:
+        value = int(text, 16)
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
 def _build_function_breakpoints(
     summary_path: str,
     function_query: str,
@@ -270,41 +287,40 @@ def _build_function_breakpoints(
     if not isinstance(items, list):
         items = []
 
-    image_base_text = str(program.get("image_base", "")).strip().lower().replace("0x", "")
-    if not image_base_text:
-        raise ToolError(f"summary has no image_base: {path}")
-    image_base = int(image_base_text, 16)
+    image_base = _parse_address_value(program.get("image_base"))
+    if image_base is None:
+        raise ToolError(f"summary has no valid image_base: {path}")
 
     requested_addresses = {
-        value.lower().replace("0x", "")
+        value.lower().removeprefix("0x").lstrip("0") or "0"
         for value in _parse_csv(function_addresses)
     }
 
-    matches: list[dict[str, Any]] = []
-    seen_entries: set[str] = set()
+    matches: list[tuple[dict[str, Any], int]] = []
+    seen_entries: set[int] = set()
     for item in items:
         if not isinstance(item, dict):
             continue
-        entry_text = str(item.get("entry", "")).strip().lower().replace("0x", "")
-        if not entry_text:
+        entry_value = _parse_address_value(item.get("entry"))
+        if entry_value is None:
             continue
+        entry_hex = f"{entry_value:x}"
         query_ok = match_any(item, function_query, ["name", "entry", "signature", "calling_convention"])
-        address_ok = not requested_addresses or entry_text in requested_addresses
+        address_ok = not requested_addresses or entry_hex in requested_addresses
         if requested_addresses and not address_ok and not function_query:
             continue
-        if function_query and not query_ok and entry_text not in requested_addresses:
+        if function_query and not query_ok and entry_hex not in requested_addresses:
             continue
-        if entry_text in seen_entries:
+        if entry_value in seen_entries:
             continue
-        seen_entries.add(entry_text)
-        matches.append(item)
+        seen_entries.add(entry_value)
+        matches.append((item, entry_value))
 
     if function_limit > 0:
         matches = matches[:function_limit]
 
     breakpoints: list[dict[str, Any]] = []
-    for item in matches:
-        entry_value = int(str(item.get("entry")).strip().lower().removeprefix("0x"), 16)
+    for item, entry_value in matches:
         if entry_value < image_base:
             continue
         rva = entry_value - image_base

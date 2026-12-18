@@ -169,24 +169,44 @@ def _yaml_scalar(value: Any) -> str:
 def _dump_yaml(value: Any, indent: int = 0) -> list[str]:
     prefix = " " * indent
     if isinstance(value, dict):
+        if not value:
+            return [f"{prefix}{{}}"]
         lines: list[str] = []
         for key, item in value.items():
-            if isinstance(item, (dict, list)):
-                lines.append(f"{prefix}{key}:")
-                lines.extend(_dump_yaml(item, indent + 2))
+            if isinstance(item, dict):
+                if not item:
+                    lines.append(f"{prefix}{key}: {{}}")
+                else:
+                    lines.append(f"{prefix}{key}:")
+                    lines.extend(_dump_yaml(item, indent + 2))
+            elif isinstance(item, list):
+                if not item:
+                    lines.append(f"{prefix}{key}: []")
+                else:
+                    lines.append(f"{prefix}{key}:")
+                    lines.extend(_dump_yaml(item, indent + 2))
             else:
                 lines.append(f"{prefix}{key}: {_yaml_scalar(item)}")
         return lines
     if isinstance(value, list):
+        if not value:
+            return [f"{prefix}[]"]
         lines = []
         for item in value:
-            if isinstance(item, (dict, list)):
-                nested = _dump_yaml(item, indent + 2)
-                if nested:
+            if isinstance(item, dict):
+                if not item:
+                    lines.append(f"{prefix}- {{}}")
+                else:
+                    nested = _dump_yaml(item, indent + 2)
                     lines.append(f"{prefix}- {nested[0].lstrip()}")
                     lines.extend(nested[1:])
+            elif isinstance(item, list):
+                if not item:
+                    lines.append(f"{prefix}- []")
                 else:
-                    lines.append(f"{prefix}-")
+                    nested = _dump_yaml(item, indent + 2)
+                    lines.append(f"{prefix}- {nested[0].lstrip()}")
+                    lines.extend(nested[1:])
             else:
                 lines.append(f"{prefix}- {_yaml_scalar(item)}")
         return lines

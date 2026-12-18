@@ -24,7 +24,7 @@ frida --version
 
 ## 相关目录
 
-- Frida 脚本 → `scripts/windows/frida/`
+- Frida 脚本 → `scripts/frida/windows/`
 - Android 端 frida-server → 通过 MCP `android_frida_ensure_server` 部署
 - Android Frida 脚本 → `scripts/android/`
 

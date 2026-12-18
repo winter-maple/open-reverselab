@@ -3,9 +3,11 @@
 Shellcode 多层加密 — XOR / RC4 / 自定义 S-Box
 输出 C 数组，可直接 #include 进 Loader。
 """
-import sys
-import os
+import argparse
 import hashlib
+import os
+import sys
+from pathlib import Path
 
 
 def xor_encrypt(data: bytes, key: bytes) -> bytes:
@@ -55,52 +57,68 @@ def to_c_array(data: bytes, name: str = "shellcode") -> str:
     )
 
 
-def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: python {sys.argv[0]} <shellcode.bin> [key] [--layers xor,rc4,sbox]")
-        sys.exit(1)
+def _base_stem(in_file: str) -> str:
+    p = Path(in_file)
+    return str(p.with_suffix("")) if p.suffix.lower() == ".bin" else in_file
 
-    in_file = sys.argv[1]
-    key_str = sys.argv[2] if len(sys.argv) > 2 else os.urandom(16).hex()
-    layers_str = 'xor,rc4'
-    if '--layers' in sys.argv:
-        idx = sys.argv.index('--layers')
-        layers_str = sys.argv[idx + 1]
 
-    key = key_str.encode() if not all(c in '0123456789abcdef' for c in key_str) else bytes.fromhex(key_str)
-    layers = [layer.strip() for layer in layers_str.split(',')]
+def _parse_key(key_str: str) -> bytes:
+    if key_str and len(key_str) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in key_str):
+        return bytes.fromhex(key_str)
+    return key_str.encode("utf-8")
 
-    with open(in_file, 'rb') as f:
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Encrypt shellcode with XOR / RC4 / custom S-Box layers and emit C arrays."
+    )
+    parser.add_argument("in_file", help="Input raw shellcode .bin file")
+    parser.add_argument("key", nargs="?", default=None, help="Optional hex or UTF-8 key (random 16B hex if omitted)")
+    parser.add_argument("--layers", default="xor,rc4", help="Comma-separated layers from xor,rc4,sbox")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    in_file = args.in_file
+    key_str = args.key if args.key is not None else os.urandom(16).hex()
+    key = _parse_key(key_str)
+    layers = [layer.strip().lower() for layer in args.layers.split(",") if layer.strip()]
+    if not layers:
+        raise ValueError("at least one encryption layer is required")
+
+    with open(in_file, "rb") as f:
         data = f.read()
 
+    base = _base_stem(in_file)
     print(f"[*] Input:  {len(data)} bytes")
-    print(f"[*] Key:    {key.hex() if isinstance(key, bytes) else key}")
+    print(f"[*] Key:    {key.hex()}")
     print(f"[*] Layers: {', '.join(layers)}")
 
     for layer in layers:
-        if layer == 'xor':
+        if layer == "xor":
             data = xor_encrypt(data, key)
             print(f"    XOR   → {len(data)} bytes")
-        elif layer == 'rc4':
+        elif layer == "rc4":
             data = rc4_encrypt(data, key)
             print(f"    RC4   → {len(data)} bytes")
-        elif layer == 'sbox':
+        elif layer == "sbox":
             sbox = generate_sbox(key)
             data = custom_sbox_encrypt(data, sbox)
-            sbox_file = in_file.replace('.bin', '_sbox.bin')
-            with open(sbox_file, 'wb') as f:
+            sbox_file = f"{base}_sbox.bin"
+            with open(sbox_file, "wb") as f:
                 f.write(sbox)
             print(f"    S-Box → {len(data)} bytes (sbox → {sbox_file})")
         else:
-            print(f"    Unknown: {layer}")
+            raise ValueError(f"Unknown encryption layer: {layer!r}")
 
-    base = in_file.replace('.bin', '')
-    with open(f'{base}_encrypted.c', 'w') as f:
-        f.write(to_c_array(data, 'encrypted_shellcode'))
-    with open(f'{base}_key.c', 'w') as f:
-        f.write(to_c_array(key, 'decrypt_key'))
+    with open(f"{base}_encrypted.c", "w", encoding="utf-8", newline="\n") as f:
+        f.write(to_c_array(data, "encrypted_shellcode"))
+    with open(f"{base}_key.c", "w", encoding="utf-8", newline="\n") as f:
+        f.write(to_c_array(key, "decrypt_key"))
     print(f"[+] {base}_encrypted.c + {base}_key.c")
+    return 0
 
 
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

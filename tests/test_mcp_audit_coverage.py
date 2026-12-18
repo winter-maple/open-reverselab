@@ -69,7 +69,6 @@ EXPLICIT_UNAUDITED_ALLOWLIST: frozenset[str] = frozenset(
         "android_push_file",
         "android_runtime_file_watch_recipe",
         "android_uninstall_package",
-        "mcp_update_audit",
         "procmon_export_csv",
         "procmon_start_capture",
         "python_re_tool_install",

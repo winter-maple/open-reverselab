@@ -29,6 +29,7 @@ from reverselab_core.http_safety import (  # noqa: E402
     validate_http_url,
 )
 from reverselab_core.manifest import (  # noqa: E402
+    build_base_manifest,
     resolve_workspace_subdir,
     save_manifest,
 )
@@ -165,32 +166,29 @@ def main(argv: list[str]) -> int:
         except Exception as exc:
             error = repr(exc)
 
-    manifest = {
-        "schema": "reverselab.ctf_website.ai_manifest.v1",
-        "case": case_name,
-        "board": args.board,
-        "target": {"url": args.url},
-        "paths": {k: str(v) for k, v in paths.items()},
-        "baseline": {k: v for k, v in baseline.items() if k != "body_text"},
-        "parsed": parsed,
-        "error": error,
-        "hypotheses": [
+    manifest = build_base_manifest(
+        board=args.board,
+        case=case_name,
+        name=args.name,
+        slug=slug,
+        paths={k: str(v) for k, v in paths.items()},
+        target={"url": args.url},
+        hypotheses=[
             {"id": "H-001", "class": "recon", "claim": "Map hidden routes and APIs", "status": "pending"},
             {"id": "H-002", "class": "auth", "claim": "Inspect session/token trust boundaries", "status": "pending"},
             {"id": "H-003", "class": "injection", "claim": "Probe server-side parsers and template/query contexts", "status": "pending"},
         ],
-        "next_actions": [
+        next_actions=[
             "Run ctf_toolcheck and note missing tools.",
             "Follow kb/ctf-website/checklists/web-ctf-first-30-min.md.",
             "If JS-heavy, use JSHook to capture fetch/XHR/WebSocket/crypto.",
             "If product/version is fingerprinted, write cases/<case>/fingerprints.json and run fingerprint_cve_pipeline.py for CVE graph/chain candidates.",
         ],
-        "next_round_focus": [],
-        "attack_paths": [],
-        "loop_status": {"status": "CONTINUE", "reason": "initial intake"},
-        "evidence": [],
-        "dead_ends": [],
-    }
+        loop_reason="initial intake",
+    )
+    manifest["baseline"] = {k: v for k, v in baseline.items() if k != "body_text"}
+    manifest["parsed"] = parsed
+    manifest["error"] = error
 
     manifest_path = paths["case"] / "ai_manifest.json"
     save_manifest(manifest_path, manifest)

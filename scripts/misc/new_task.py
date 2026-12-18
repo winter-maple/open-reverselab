@@ -7,7 +7,6 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime, UTC
 from pathlib import Path
 
 
@@ -16,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import WORKSPACE_BOARDS  # noqa: E402
+from reverselab_core.manifest import build_base_manifest, save_manifest  # noqa: E402
 
 BOARDS = WORKSPACE_BOARDS
 
@@ -36,25 +36,26 @@ def board_note_template(board: str) -> Path:
     return mapping[board]
 
 
-def manifest_for(board: str, name: str, slug: str) -> dict:
-    return {
-        "schema": 1,
-        "name": name,
-        "slug": slug,
-        "board": board,
-        "created_at": datetime.now(UTC).isoformat(),
-        "evidence": [],
-        "dead_ends": [],
-        "next_actions": [
+def manifest_for(board: str, name: str, slug: str, paths: dict[str, str] | None = None) -> dict:
+    default_paths = paths or {
+        "case": f"cases/{slug}",
+        "exports": f"exports/{board}/{slug}",
+        "notes": f"notes/{board}/{slug}.md",
+        "reports": f"reports/{board}/{slug}",
+    }
+    return build_base_manifest(
+        board=board,
+        case=slug,
+        name=name,
+        slug=slug,
+        paths=default_paths,
+        next_actions=[
             f"Read AI-USAGE.md and boards/{board}/AI-USAGE.md",
             "Run kb_router for any concrete signal before tool execution",
             "Write findings to notes/ and raw evidence to exports/",
         ],
-        "autopilot": {
-            "last_round_id": "",
-            "rounds": [],
-        },
-    }
+        loop_reason="initial task",
+    )
 
 
 def create_task(board: str, name: str, overwrite: bool = False) -> dict:
@@ -76,10 +77,13 @@ def create_task(board: str, name: str, overwrite: bool = False) -> dict:
 
     if manifest_path.exists() and not overwrite:
         raise FileExistsError(f"manifest already exists: {manifest_path.relative_to(ROOT)}")
-    manifest_path.write_text(
-        json.dumps(manifest_for(board, name, slug), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    manifest_paths = {
+        "case": str(case_dir.relative_to(ROOT).as_posix()),
+        "exports": str(exports_dir.relative_to(ROOT).as_posix()),
+        "notes": str(note_path.relative_to(ROOT).as_posix()),
+        "reports": str(reports_dir.relative_to(ROOT).as_posix()),
+    }
+    save_manifest(manifest_path, manifest_for(board, name, slug, paths=manifest_paths))
 
     template = board_note_template(board)
     note_text = template.read_text(encoding="utf-8", errors="replace") if template.exists() else f"# {name}\n"

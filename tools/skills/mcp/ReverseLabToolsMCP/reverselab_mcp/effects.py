@@ -139,7 +139,11 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "rizin_strings": READS_WITH_IDEMPOTENT_PROCESS,
     "triage_pe": WRITES_ARTIFACT_WITH_PROCESS,  # 可选 write_markdown，起 DiE/rz-bin
     "inspect_go_binary": WRITES_ARTIFACT,
-    "analyze_electron_app": WRITES_ARTIFACT,
+    "analyze_electron_app": {
+        "writes_filesystem": True,
+        "may_discard_data": True,   # extract_to 非空时向既有目标目录解包并覆盖同名文件
+        "idempotent": False,
+    },
     "inspect_analysis_view": READ_ONLY,
     "list_evidence_records": READ_ONLY,
 
@@ -296,7 +300,7 @@ EFFECTS: dict[str, dict[str, bool]] = {
 
     # ── rizin 写入 ──
     "rizin_write_bytes": MUTATES_ARTIFACT_COPY_WITH_PROCESS,
-    "rizin_assemble_bytes": {"launches_process": True, "idempotent": False},  # 起 rz-asm，不落盘
+    "rizin_assemble_bytes": READS_WITH_IDEMPOTENT_PROCESS,  # 起 rz-asm，纯转换不落盘且幂等
     "rizin_assemble_patch": MUTATES_ARTIFACT_COPY_WITH_PROCESS,
 
     # ── 产物生成器（全部落盘）──
@@ -343,9 +347,8 @@ EFFECTS: dict[str, dict[str, bool]] = {
 
     # ── MCP 自省 ──
     "mcp_update_audit": {
-        "writes_filesystem": True,
         "launches_process": True,
-        "accesses_network": True,   # 查上游更新
+        "accesses_network": True,   # 查上游更新，只读不落盘
         "idempotent": False,
     },
 

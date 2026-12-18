@@ -19,7 +19,6 @@ from ..registry import _tool
 URL_RE = re.compile(r"https?://[^\s\"'<>`]+", re.IGNORECASE)
 EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[A-Za-z]{2,}\b")
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-DOMAIN_RE = re.compile(r"\b(?:[a-zA-Z0-9-]+\.)+[A-Za-z]{2,24}\b")
 REGISTRY_RE = re.compile(
     r"\b(?:HKEY_[A-Z_]+|HKLM|HKCU|HKCR|HKU|HKCC)\\[^\r\n\"']+",
     re.IGNORECASE,
