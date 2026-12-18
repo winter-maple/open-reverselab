@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Online Documentation & Knowledge Base
+    url: https://winter-maple.github.io/open-reverselab/
+    about: Browse all 204 KB articles, 124 MCP tools, and setup guides.
+  - name: FAQ
+    url: https://winter-maple.github.io/open-reverselab/faq
+    about: Check common installation, profile, and toolchain questions first.
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/winter-maple/open-reverselab/security/advisories/new
+    about: Report path-boundary, command-injection, or other security flaws privately.

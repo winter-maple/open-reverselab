@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a bug in ReverseLab MCP tools, CLI scripts, KB docs, or VitePress site
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！请确认不包含私有样本、真实目标地址、本机用户名路径或任何密钥。
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component / 所属模块
+      options:
+        - MCP Server (ReverseLabToolsMCP / ExaPoolMCP)
+        - Core Library (reverselab_core)
+        - CLI Scripts (scripts/)
+        - Knowledge Base (kb/)
+        - Documentation Site (site/)
+        - CI / Packaging
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment / 运行环境
+      description: OS, Python version, uv version, relevant tool backend (Ghidra/IDA/Frida/etc.)
+      placeholder: "Windows 11 / Python 3.12 / uv 0.12 / Ghidra 12.1.2"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description & Steps to Reproduce / 问题描述与复现步骤
+      placeholder: |
+        1. Command or MCP tool call executed:
+        2. Input / synthetic fixture:
+        3. Observed error or unexpected behavior:
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior / 预期结果
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy & Sanitization Check / 脱敏确认
+      options:
+        - label: I confirmed this report contains no private samples, credentials, real targets, or personal local paths.
+          required: true

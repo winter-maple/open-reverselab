@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.ref_name }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Validate tag, version, and public release boundary
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          m = re.fullmatch(r"v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)", tag)
+          if not m:
+              raise SystemExit(f"Unsupported release tag format: {tag}")
+
+          tag_ver = m.group(1)
+          base_ver = tag_ver.split("-", 1)[0].split("+", 1)[0]
+          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          pkg_ver = str(pyproject["project"]["version"])
+          if pkg_ver != base_ver:
+              raise SystemExit(
+                  f"Tag {tag} (base {base_ver}) does not match pyproject.toml version {pkg_ver}"
+              )
+          print(f"Verified tag {tag} matches pyproject.toml version {pkg_ver}")
+          PY
+          python scripts/misc/public_release_check.py
+          python scripts/misc/check_doc_counts.py
+
+      - name: Extract changelog notes
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          ver = tag.lstrip("v")
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(changelog)
+          notes_path = Path(os.environ["RUNNER_TEMP"]) / "release-notes.md"
+          if match and match.group(1).strip():
+              body = match.group(1).strip()
+              notes_path.write_text(body + "\n", encoding="utf-8")
+              print(f"Extracted CHANGELOG section for {ver} ({len(body)} chars)")
+          else:
+              print(f"No explicit CHANGELOG section for {ver}; will use GitHub generated notes")
+          PY
+
+      - name: Publish GitHub Release
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; skipping creation."
+            exit 0
+          fi
+
+          args=(release create "$RELEASE_TAG" --title "open-reverselab $RELEASE_TAG")
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            args+=(--prerelease)
+          else
+            args+=(--latest)
+          fi
+
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          if [[ -s "$notes_file" ]]; then
+            args+=(--notes-file "$notes_file")
+          else
+            args+=(--generate-notes)
+          fi
+
+          gh "${args[@]}"

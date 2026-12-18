@@ -178,10 +178,14 @@ def test_homepage_agent_commands_do_not_expose_unattended_dangerous_runner() -> 
 
 
 def test_github_workflows_pin_actions_by_sha_set_timeouts_and_scope_permissions() -> None:
-    """All GitHub Actions in CI/deploy workflows must be 40-hex SHA pinned with job timeouts."""
+    """All GitHub Actions in CI/deploy/release workflows must be 40-hex SHA pinned with job timeouts."""
     sha_pin_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")
-    for rel in (".github/workflows/deploy-site.yml", ".github/workflows/release-check.yml"):
-        data = yaml.safe_load((ROOT / rel).read_text(encoding="utf-8"))
+    workflow_files = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+    assert len(workflow_files) >= 3, f"expected >=3 workflow files, found {workflow_files}"
+    for wf_path in workflow_files:
+        rel = wf_path.relative_to(ROOT).as_posix()
+        data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+        assert isinstance(data.get("permissions"), dict), f"{rel} must declare explicit top-level permissions"
         jobs = data.get("jobs", {})
         assert jobs, f"{rel} has no jobs"
         for job_name, job in jobs.items():
@@ -201,9 +205,33 @@ def test_github_workflows_pin_actions_by_sha_set_timeouts_and_scope_permissions(
     )
     assert "github.event_name == 'pull_request'" in str(deploy.get("concurrency", {}).get("group", ""))
 
-    release = yaml.safe_load((ROOT / ".github" / "workflows" / "release-check.yml").read_text(encoding="utf-8"))
+    release_check = yaml.safe_load((ROOT / ".github" / "workflows" / "release-check.yml").read_text(encoding="utf-8"))
     for job_name in ("windows-smoke", "linux-smoke"):
-        steps_text = "\n".join(str(s.get("run", "")) for s in release["jobs"][job_name]["steps"])
+        steps_text = "\n".join(str(s.get("run", "")) for s in release_check["jobs"][job_name]["steps"])
         assert "pytest -rs" in steps_text, f"{job_name} must pass -rs to pytest"
         assert "tests/test_mcp_core_behavior.py" in steps_text, f"{job_name} must run test_mcp_core_behavior.py in uv"
         assert "tests/test_demo_walkthrough.py" in steps_text, f"{job_name} must run test_demo_walkthrough.py in uv"
+
+    release_wf = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    assert release_wf["permissions"] == {"contents": "read"}
+    pub_job = release_wf["jobs"]["publish-release"]
+    assert pub_job["permissions"] == {"contents": "write"}
+    for step in pub_job["steps"]:
+        assert "${{ github." not in str(step.get("run", "")), "pass github context via env, not inline shell interpolation"
+
+
+def test_github_governance_templates_and_dependabot_parse_cleanly() -> None:
+    """Repository governance YAML/Markdown configs must exist and parse without syntax errors."""
+    dependabot = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    assert dependabot["version"] == 2
+    ecosystems = {(u["package-ecosystem"], u["directory"]) for u in dependabot["updates"]}
+    assert ("github-actions", "/") in ecosystems
+    assert ("npm", "/site") in ecosystems
+    assert ("uv", "/tools/skills/mcp/ReverseLabToolsMCP") in ecosystems
+
+    for tpl in ("config.yml", "bug_report.yml", "feature_request.yml"):
+        parsed = yaml.safe_load((ROOT / ".github" / "ISSUE_TEMPLATE" / tpl).read_text(encoding="utf-8"))
+        assert isinstance(parsed, dict) and parsed, f"invalid issue template: {tpl}"
+
+    for doc in ("SECURITY.md", "PULL_REQUEST_TEMPLATE.md"):
+        assert (ROOT / ".github" / doc).is_file(), f"missing .github/{doc}"
