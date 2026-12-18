@@ -16,26 +16,8 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/winter-maple/open-reverselab)
 [![License: GPL-3.0](https://img.shields.io/github/license/winter-maple/open-reverselab?style=flat-square&color=blue)](LICENSE)
-[![Sponsor: Sentry](https://img.shields.io/badge/sponsored%20by-Sentry-362D59?style=flat-square&logo=sentry&logoColor=white)](#sponsors)
 
 **English** · [简体中文](README.zh.md)
-
-</div>
-
----
-
-## :handshake: Sponsored by Sentry
-
-<div align="center">
-
-**[Sentry](https://sentry.io)** supports `openreverselab` with a sponsored account — error monitoring and performance tracing for the lab's toolchain.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sentry-wordmark-dark.svg">
-  <img src="assets/sponsors/sentry-wordmark-light.svg" width="220" alt="Sentry">
-</picture>
-
-<sub>Since Aug 2026 — see <a href="SPONSORS.md">SPONSORS.md</a> for the full sponsor list and how to become one.</sub>
 
 </div>
 
@@ -233,38 +215,6 @@ cases/        Lightweight index — no large file copies
 - **Contributing** — see [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md). Bug reports, KB article PRs, new MCP tool wrappers, and board additions are all welcome.
 - **Code of Conduct** — [`.github/CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md) (Contributor Covenant).
 - **Publication guidance** — [PUBLICATION.md](PUBLICATION.md) covers what is OK to publish, what stays in private cases, sensitive-data leak scanning, and the offline smoke / fresh-clone release checklist.
-
----
-
-## Sponsors
-
-ReverseLab is sustained by people and organizations that fund the infrastructure, tooling, and review time.
-
-<table width="100%">
-  <thead>
-    <tr>
-      <th width="180" align="left">Logo</th>
-      <th align="left">Sponsor / 赞助方</th>
-      <th width="110" align="left">Since / 时间</th>
-      <th align="left">Support / 支持内容</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="left" valign="middle">
-        <a href="https://sentry.io"><picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sentry-wordmark-dark.svg">
-          <img src="assets/sponsors/sentry-wordmark-light.svg" width="150" alt="Sentry">
-        </picture></a>
-      </td>
-      <td valign="middle"><strong><a href="https://sentry.io">Sentry</a></strong></td>
-      <td valign="middle">2026-08</td>
-      <td valign="middle">Sponsored account — error monitoring &amp; performance tracing platform（错误监控与性能追踪平台）</td>
-    </tr>
-  </tbody>
-</table>
-
-**Want to sponsor?** See [SPONSORS.md](SPONSORS.md) or email **belloshehubz@gmail.com** — we list every sponsor, big or small, with the support they provide.
 
 ---
 

@@ -16,26 +16,8 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/winter-maple/open-reverselab)
 [![License: GPL-3.0](https://img.shields.io/github/license/winter-maple/open-reverselab?style=flat-square&color=blue)](LICENSE)
-[![Sponsor: Sentry](https://img.shields.io/badge/sponsored%20by-Sentry-362D59?style=flat-square&logo=sentry&logoColor=white)](#赞助方)
 
 [English](README.md) · **简体中文**
-
-</div>
-
----
-
-## :handshake: Sentry 赞助
-
-<div align="center">
-
-**[Sentry](https://sentry.io)** 为 `openreverselab` 提供赞助账户 —— 行业领先的错误监控与性能追踪平台。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sentry-wordmark-dark.svg">
-  <img src="assets/sponsors/sentry-wordmark-light.svg" width="220" alt="Sentry">
-</picture>
-
-<sub>自 2026 年 8 月起 —— 完整赞助名单与赞助方式见 <a href="SPONSORS.md">SPONSORS.md</a>。</sub>
 
 </div>
 
@@ -233,38 +215,6 @@ cases/        轻量索引 —— 不复制大文件
 - **贡献指南** —— 见 [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md)。欢迎提 Issue、提交 KB 文章 PR、新增 MCP wrapper、添加新板块。
 - **行为准则** —— [`.github/CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md)（Contributor Covenant）。
 - **发布守则** —— [PUBLICATION.md](PUBLICATION.md) 涵盖公开/私有边界、敏感信息扫描与 offline smoke / fresh clone 发布门禁清单。
-
----
-
-## 赞助方
-
-ReverseLab 的持续运营靠的是为基础设施、工具、审稿时间投入资源的人与组织。
-
-<table width="100%">
-  <thead>
-    <tr>
-      <th width="180" align="left">Logo</th>
-      <th align="left">赞助方 / Sponsor</th>
-      <th width="110" align="left">时间 / Since</th>
-      <th align="left">支持内容 / Support</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="left" valign="middle">
-        <a href="https://sentry.io"><picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sentry-wordmark-dark.svg">
-          <img src="assets/sponsors/sentry-wordmark-light.svg" width="150" alt="Sentry">
-        </picture></a>
-      </td>
-      <td valign="middle"><strong><a href="https://sentry.io">Sentry</a></strong></td>
-      <td valign="middle">2026-08</td>
-      <td valign="middle">赞助账户 —— 错误监控与性能追踪平台（error monitoring &amp; performance tracing）</td>
-    </tr>
-  </tbody>
-</table>
-
-**想成为赞助方？** 见 [SPONSORS.md](SPONSORS.md)，或邮件联系 **belloshehubz@gmail.com** —— 无论大小，每一位赞助者都会被列出，并注明所提供支持。
 
 ---
 
