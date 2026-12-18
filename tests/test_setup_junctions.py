@@ -215,3 +215,38 @@ def test_local_conventions_override_merges_cleanly(tmp_path):
             "target_rel": "samples/custom-children/child-1",
         }
     ]
+
+
+def test_synthesize_whole_top_and_json_write_manifest_purity(tmp_path, monkeypatch, capsys):
+    data_root = tmp_path / "data_root"
+    (data_root / "archives" / "nested").mkdir(parents=True)
+    entries = setup_junctions.synthesize_data_entries(data_root, conventions={"archives": "whole"})
+    assert entries == [{"link": "archives", "base": "data", "target_rel": "archives"}]
+
+    # --json + --check + --write-manifest must emit pure JSON without trailing plain text.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    skeleton = tmp_path / "skeleton.json"
+    skeleton.write_text("[]", encoding="utf-8")
+    local_manifest = tmp_path / "local_manifest.json"
+    monkeypatch.setattr(setup_junctions, "ROOT", repo)
+    monkeypatch.setattr(setup_junctions, "LOCAL_MANIFEST_PATH", local_manifest)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "setup_junctions.py",
+            "--check",
+            "--write-manifest",
+            "--json",
+            "--manifest",
+            str(skeleton),
+            "--tools-root",
+            str(tmp_path / "tools"),
+            "--data-root",
+            str(data_root),
+        ],
+    )
+    setup_junctions.main()
+    parsed = json.loads(capsys.readouterr().out)
+    assert "manifest_written" in parsed
+    assert local_manifest.is_file()

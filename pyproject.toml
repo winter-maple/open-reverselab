@@ -17,7 +17,13 @@ dev = [
   "pyyaml>=6.0,<7",
   "ruff>=0.11,<1",
   "pillow>=10.0,<13",
+  "uv>=0.6,<1",
+  "pyrefly>=1.0,<2",
 ]
+pdf = ["pymupdf>=1.24"]
+pe = ["pefile>=2023.2"]
+proxy = ["httpx[socks]>=0.27"]
+ctf = ["requests>=2.31"]
 
 [tool.setuptools]
 packages = ["reverselab_core"]

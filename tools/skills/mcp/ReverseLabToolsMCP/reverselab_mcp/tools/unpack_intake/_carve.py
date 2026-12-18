@@ -27,18 +27,20 @@ def _pe_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] |
     try:
         e_lfanew = struct.unpack_from("<I", data, offset + 0x3C)[0]
         nt = offset + e_lfanew
-        if nt + 0x108 > len(data) or data[nt:nt + 4] != b"PE\x00\x00":
+        if nt + 24 > len(data) or data[nt:nt + 4] != b"PE\x00\x00":
             return None
         machine, section_count, _timestamp, _ptrsym, _numsym, opt_size, characteristics = struct.unpack_from(
             "<HHIIIHH", data, nt + 4
         )
         optional_offset = nt + 24
+        section_table = optional_offset + opt_size
+        if opt_size < 64 or section_table > len(data):
+            return None
         magic = struct.unpack_from("<H", data, optional_offset)[0]
         if magic not in (0x10B, 0x20B):
             return None
         size_of_image = struct.unpack_from("<I", data, optional_offset + 56)[0]
         size_of_headers = struct.unpack_from("<I", data, optional_offset + 60)[0]
-        section_table = optional_offset + opt_size
         max_raw_end = size_of_headers
         sections: list[dict[str, Any]] = []
         for index in range(section_count):

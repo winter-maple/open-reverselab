@@ -23,6 +23,9 @@ mcp_tools:
   - rizin_bin_info
   - rizin_imports
   - pe_address_to_offset
+  - dotnet_metadata
+  - dotnet_list_types
+  - dotnet_decompile_type
 keywords:
   - "PE header"
   - "DOS header"
@@ -233,6 +236,8 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 | PE 基础信息 | `rizin_bin_info` | PE 基础信息（entry point, image base 等） |
 | 导入表枚举 | `rizin_imports` | 导入表枚举 |
 | file offset / RVA / VA 互转 | `pe_address_to_offset` | file offset / RVA / VA 互转 |
+| .NET CLR 头与元数据识别 | `dotnet_metadata` | 当 PE 包含 COM Descriptor / CLR Directory 时零依赖提取托管元数据 |
+| .NET 托管类型枚举与反编译 | `dotnet_list_types` / `dotnet_decompile_type` | 列出程序集类型并按类型名反编译 C# 源码 |
 
 ## 证据与验证闭环
 

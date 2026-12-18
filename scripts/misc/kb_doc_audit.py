@@ -47,9 +47,18 @@ OPTIONAL_EXTERNAL_MCP_TOOLS = frozenset({"jshook", "playwright"})
 FLOW_RE = re.compile(r"^#{2,3}\s+.*(?:攻击链|攻击网|分析链|调用链|工作流|流程|管线|attack chain|workflow)", re.I | re.M)
 EVIDENCE_RE = re.compile(r"^#{2,3}\s+.*(?:证据|验证|确认标准|判定标准|evidence)", re.I | re.M)
 MCP_RE = re.compile(r"^#{2,3}\s+.*MCP\s*工具映射", re.I | re.M)
+NEXT_HEADING_RE = re.compile(r"^#{2,3}\s+", re.M)
+FRONTMATTER_RE = re.compile(
+    r"\A\ufeff?[ \t]*\n*---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)",
+    re.S,
+)
+FRONTMATTER_START_RE = re.compile(r"\A\ufeff?[ \t]*\n*---[ \t]*(?:\r?\n|\Z)")
 LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
 BACKTICK_SPAN_RE = re.compile(r"`([^`\n]+)`")
 IDENT_RE = re.compile(r"\b([a-z][a-z0-9_]+)\b")
+SINGLE_SNAKE_IDENT_RE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$")
+MCP_COL_HEADER_RE = re.compile(r"(?:MCP|工具)", re.I)
+NON_MCP_TOOL_SPAN_RE = re.compile(r"(?:[/\\.]|\s|--|\.(?:py|ps1|sh|js|mjs|json|exe)\b)")
 STYLE_PHRASES = (
     "脱敏",
     "修复验证",
@@ -122,28 +131,25 @@ def local_link_errors(path: Path, text: str) -> list[str]:
 
 
 def _strip_frontmatter(text: str) -> str:
-    """剥离 YAML frontmatter，返回正文。"""
-    t = text.lstrip()
-    if t.startswith("---"):
-        end = t.find("---", 3)
-        if end != -1:
-            return t[end + 3:].lstrip()
+    """剥离行首锚定 YAML frontmatter，返回正文。"""
+    match = FRONTMATTER_RE.match(text)
+    if match:
+        return text[match.end():].lstrip()
     return text
 
 
 def _has_frontmatter(text: str) -> bool:
-    """检查是否有 YAML frontmatter。"""
-    return text.lstrip().startswith("---")
+    """检查文档是否以行首 `---` 开头。"""
+    return bool(FRONTMATTER_START_RE.match(text))
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, Any] | None, list[str]]:
-    t = text.lstrip()
-    if not t.startswith("---"):
+    if not _has_frontmatter(text):
         return None, []
-    end = t.find("---", 3)
-    if end == -1:
+    match = FRONTMATTER_RE.match(text)
+    if not match:
         return None, ["malformed-frontmatter"]
-    fm_raw = t[3:end]
+    fm_raw = match.group(1)
     if yaml is not None:
         try:
             parsed = yaml.safe_load(fm_raw)
@@ -153,8 +159,63 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, Any] | None, list[str]]:
             return None, ["malformed-frontmatter"]
         missing = [f"fm-missing:{k}" for k in REQUIRED_FRONTMATTER_KEYS if k not in parsed]
         return parsed, missing
-    missing = [f"fm-missing:{k}" for k in REQUIRED_FRONTMATTER_KEYS if f"{k}:" not in fm_raw]
-    return None, missing
+    missing = [f"fm-missing:{k}" for k in REQUIRED_FRONTMATTER_KEYS if not re.search(rf"^{re.escape(k)}:", fm_raw, re.M)]
+    return None, [*missing, "pyyaml-unavailable"]
+
+
+def _extract_mcp_section(body: str, mcp_match: re.Match[str]) -> str:
+    """截取 `## MCP 工具映射` 到下一个同级标题（或文末）之间的内容。"""
+    after = body[mcp_match.end():]
+    nxt = NEXT_HEADING_RE.search(after)
+    end = mcp_match.end() + (nxt.start() if nxt else len(after))
+    return body[mcp_match.start():end]
+
+
+def _extract_unknown_table_mcp_tools(
+    section: str,
+    *,
+    registered_mcp: frozenset[str],
+) -> list[str]:
+    """检测 MCP 工具映射表“工具”列中拼错或未注册的 snake_case 工具名。"""
+    unknown: set[str] = set()
+    tool_col_idx: int | None = None
+    in_table = False
+
+    for raw_line in section.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("|"):
+            tool_col_idx = None
+            in_table = False
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if not cells:
+            continue
+        if all(set(c) <= set("-: ") for c in cells):
+            continue
+        if not in_table:
+            in_table = True
+            tool_col_idx = None
+            for idx, header in enumerate(cells):
+                if "MCP" in header.upper():
+                    tool_col_idx = idx
+                    break
+            if tool_col_idx is None:
+                for idx, header in enumerate(cells):
+                    if MCP_COL_HEADER_RE.search(header):
+                        tool_col_idx = idx
+                        break
+            continue
+        if tool_col_idx is None or tool_col_idx >= len(cells):
+            continue
+        cell = cells[tool_col_idx]
+        for span in BACKTICK_SPAN_RE.findall(cell):
+            token = span.strip()
+            if not token or NON_MCP_TOOL_SPAN_RE.search(token):
+                continue
+            if SINGLE_SNAKE_IDENT_RE.match(token):
+                if token not in registered_mcp and token not in OPTIONAL_EXTERNAL_MCP_TOOLS:
+                    unknown.add(token)
+    return sorted(unknown)
 
 
 def _check_frontmatter(text: str) -> list[str]:
@@ -202,20 +263,28 @@ def audit(
                 if isinstance(rel_id, str) and rel_id not in known_ids:
                     failures.append(f"broken-related-id:{rel_id}")
         if registered_mcp:
+            known_mcp = registered_mcp | OPTIONAL_EXTERNAL_MCP_TOOLS
             fm_tools = [str(t) for t in (fm.get("mcp_tools") or []) if isinstance(t, str)]
+            fm_tool_set = set(fm_tools)
             for tool in fm_tools:
-                if tool not in registered_mcp and tool not in OPTIONAL_EXTERNAL_MCP_TOOLS:
+                if tool not in known_mcp:
                     failures.append(f"unknown-mcp-tool:{tool}")
             if mcp_match:
-                tail = body[mcp_match.start():]
+                section = _extract_mcp_section(body, mcp_match)
                 body_tools = {
                     tok
-                    for span in BACKTICK_SPAN_RE.findall(tail)
+                    for span in BACKTICK_SPAN_RE.findall(section)
                     for tok in IDENT_RE.findall(span)
-                    if tok in registered_mcp
+                    if tok in known_mcp
                 }
-                for missing_tool in sorted(body_tools - set(fm_tools)):
-                    failures.append(f"mcp-fm-drift:{missing_tool}")
+                for missing_in_fm in sorted(body_tools - fm_tool_set):
+                    failures.append(f"mcp-fm-drift:{missing_in_fm}")
+                for missing_in_body in sorted(fm_tool_set - body_tools):
+                    failures.append(f"mcp-body-drift:{missing_in_body}")
+                for unknown_table_tool in _extract_unknown_table_mcp_tools(
+                    section, registered_mcp=registered_mcp
+                ):
+                    failures.append(f"unknown-body-mcp-tool:{unknown_table_tool}")
 
     return failures
 
@@ -234,6 +303,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", dest="json_path", help="write the full audit report")
     args = parser.parse_args()
+
+    if yaml is None:
+        print(
+            "WARNING: PyYAML is not installed; frontmatter semantic checks cannot be skipped cleanly "
+            "(each article with frontmatter will report `pyyaml-unavailable`).",
+            file=sys.stderr,
+        )
 
     files = technique_files()
     known_ids = _collect_all_ids(files) if yaml is not None else None

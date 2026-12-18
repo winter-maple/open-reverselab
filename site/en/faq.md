@@ -17,7 +17,7 @@ ReverseLab is an open-source reverse engineering lab that combines a knowledge b
 - **APK Reverse** (8 categories, 24 articles): DEX / Native / JNI / IL2CPP / Frida / Pinning / Unpacking / VMP / Repackaging
 - **PE Reverse** (10 categories, 32 articles): Ghidra static analysis / x64dbg dynamic debugging / TLS Callbacks / API Resolvers / VMP virtualization / IOC / YARA / Sigma / Patch / AV evasion
 - **General** (11 categories, 26 articles): Linux kernel exploitation / crypto algorithm identification / PRNG cracking / game cheating and anti-cheat / protocol reversing / firmware / hardware
-- **Windows** (4 articles): Windows platform internals & configuration-injection deep dives
+- **Windows** (4 articles): Windows platform specifics — config injection / persistence / component hijacking / Native Messaging
 
 ## 3. What are MCP tools, and why do they matter?
 
@@ -25,7 +25,7 @@ MCP (Model Context Protocol) is the **standard protocol** for AI models to inter
 
 ## 4. How does an AI agent use ReverseLab for automated analysis?
 
-After loading the project, the agent walks the context chain (`CLAUDE.md` → `AGENTS.md` → `AI-USAGE.md` → `boards/<board>/AI-USAGE.md`) to learn the conventions. When a signal is detected:
+After loading the project, the agent walks the context chain (`CLAUDE.md` / `CODEX.md` → `AGENTS.md` → `AI-USAGE.md` → `boards/<board>/AI-USAGE.md`) to learn the conventions. When a signal is detected:
 
 1. Call `kb_router` to find relevant technique articles
 2. Call `kb_read_file` to read the article and its runnable code
@@ -54,7 +54,7 @@ python scripts/misc/verify_engines.py
 python scripts/misc/ai_toolcheck.py --board misc
 ```
 
-## 6. Does ReverseLab execute requests on its own?
+## 6. Does ReverseLab include built-in execution guardrails / blocking?
 
 No. ReverseLab provides technical documentation, directory conventions, and an automated toolchain; whether a given request is executed is handled by the AI model provider, hosting platform, or organizational policy you connect to.
 

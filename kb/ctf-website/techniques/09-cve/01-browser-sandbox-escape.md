@@ -9,7 +9,7 @@ summary_en: >
 board: "ctf-website"
 category: "09-cve"
 signals: ["Blink UAF", "Chrome sandbox escape", "CSSFontFeatureValuesMap", "HashMap rehash", "浏览器沙箱逃逸", "CVE-2026-2441", "Chromium"]
-mcp_tools: ["kb_router", "http_probe", "workspace_write_text"]
+mcp_tools: ["kb_router", "http_probe", "playwright", "workspace_write_text"]
 keywords: ["CVE-2026-2441", "Chrome UAF", "Blink渲染引擎", "HashMap悬空指针", "浏览器漏洞利用", "Chromium沙箱", "heap grooming", "V8对象混淆"]
 difficulty: "advanced"
 tags: ["cve", "browser-exploitation", "uaf", "sandbox-escape", "ctf"]

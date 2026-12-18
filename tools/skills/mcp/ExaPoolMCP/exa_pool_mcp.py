@@ -29,8 +29,10 @@ import argparse
 import hashlib
 import json
 import logging
+import math
 import os
 import sys
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -61,15 +63,36 @@ SEARCH_TYPES = {
 # httpx 默认的 INFO 日志会往 stderr 打每次请求，控制台里太吵
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
+def _env_float(name: str, default: float) -> float:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    return float(raw)
+
+
 DEFAULT_HOME = Path(
-    os.environ.get("EXA_POOL_HOME") or (Path.home() / ".config" / "exa-pool")
+    (os.environ.get("EXA_POOL_HOME") or "").strip()
+    or (Path.home() / ".config" / "exa-pool")
 )
-COOLDOWN_429 = float(os.environ.get("EXA_POOL_COOLDOWN_429", "60"))
-COOLDOWN_QUOTA = float(os.environ.get("EXA_POOL_COOLDOWN_QUOTA", "300"))
-COOLDOWN_NETWORK = float(os.environ.get("EXA_POOL_COOLDOWN_NETWORK", "15"))
-INVALID_401 = float(os.environ.get("EXA_POOL_INVALID_401", "3600"))
-HTTP_TIMEOUT = float(os.environ.get("EXA_POOL_TIMEOUT", "60"))
-LOCK_TIMEOUT = float(os.environ.get("EXA_POOL_LOCK_TIMEOUT", "10"))
+COOLDOWN_429 = _env_float("EXA_POOL_COOLDOWN_429", 60.0)
+COOLDOWN_QUOTA = _env_float("EXA_POOL_COOLDOWN_QUOTA", 300.0)
+COOLDOWN_NETWORK = _env_float("EXA_POOL_COOLDOWN_NETWORK", 15.0)
+INVALID_401 = _env_float("EXA_POOL_INVALID_401", 3600.0)
+HTTP_TIMEOUT = _env_float("EXA_POOL_TIMEOUT", 60.0)
+LOCK_TIMEOUT = _env_float("EXA_POOL_LOCK_TIMEOUT", 10.0)
+
+
+def _parse_cost_total(cost_obj: Any) -> float:
+    if not isinstance(cost_obj, dict):
+        return 0.0
+    raw = cost_obj.get("total")
+    if raw is None or isinstance(raw, bool):
+        return 0.0
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if math.isfinite(value) else 0.0
 
 
 class ExaError(RuntimeError):
@@ -92,6 +115,7 @@ def _slot() -> dict[str, Any]:
         "requests": 0,
         "errors": 0,
         "cost_usd": 0.0,
+        "last_error": "",
     }
 
 
@@ -99,6 +123,7 @@ def _slot() -> dict[str, Any]:
 def _locked(path: Path) -> Iterator[None]:
     """跨进程文件锁：多个 agent 各自拉起一个 server 进程时共享同一份状态。"""
     lock_path = path.with_name(path.name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     fh = open(lock_path, "a+b")
     try:
         fh.seek(0, os.SEEK_END)
@@ -146,9 +171,10 @@ class KeyPool:
         self.usage_path = self.home / "usage.jsonl"
         # roundrobin：最久未用优先；priority：按 keys.json 里的顺序，用完一个再用下一个
         self.strategy = "roundrobin"
+        self._lock = threading.RLock()
         self.home.mkdir(parents=True, exist_ok=True)
 
-    def load(self) -> list[str]:
+    def _load_config(self) -> tuple[list[str], str]:
         if not self.keys_path.exists():
             raise ExaError(
                 f"缺少密钥文件 {self.keys_path}；"
@@ -165,13 +191,18 @@ class KeyPool:
             raise ExaError(
                 f'{self.keys_path} 的 strategy 只能是 "roundrobin" 或 "priority"'
             )
-        self.strategy = strategy
         if not isinstance(entries, list) or not entries:
             raise ExaError(f"{self.keys_path} 里没有可用的 key 列表")
         keys = [k.strip() for k in entries if isinstance(k, str) and k.strip()]
         if not keys:
             raise ExaError(f"{self.keys_path} 里的 key 全是空值")
-        return keys
+        return keys, strategy
+
+    def load(self) -> list[str]:
+        with self._lock:
+            keys, strategy = self._load_config()
+            self.strategy = strategy
+            return keys
 
     def _read_state(self) -> dict[str, Any]:
         try:
@@ -205,41 +236,54 @@ class KeyPool:
         roundrobin（默认）挑最久未用的一个；priority 按 keys.json 里的顺序，
         第一个可用的用完之前不动后面的 key。
         """
-        keys = self.load()
-        now = time.time()
-        with _locked(self.state_path):
-            state = self._read_state()
-            slots = state["keys"]
-            for key in keys:
-                slots.setdefault(_key_id(key), _slot())
-            usable: list[tuple[int, float, str, str]] = []
-            waits: list[float] = []
-            for order, key in enumerate(keys):
-                kid = _key_id(key)
-                slot = slots[kid]
-                until = max(
-                    float(slot.get("cooldown_until") or 0.0),
-                    float(slot.get("invalid_until") or 0.0),
-                )
-                waits.append(until)
-                if until <= now:
-                    usable.append(
-                        (order, float(slot.get("last_used") or 0.0), kid, key)
+        with self._lock:
+            keys, strategy = self._load_config()
+            self.strategy = strategy
+            with _locked(self.state_path):
+                now = time.time()
+                state = self._read_state()
+                slots = state["keys"]
+                for key in keys:
+                    slots.setdefault(_key_id(key), _slot())
+                usable: list[tuple[int, float, str, str]] = []
+                waits: list[float] = []
+                for order, key in enumerate(keys):
+                    kid = _key_id(key)
+                    slot = slots[kid]
+                    until = max(
+                        float(slot.get("cooldown_until") or 0.0),
+                        float(slot.get("invalid_until") or 0.0),
                     )
-            if not usable:
-                soonest = min(waits) if waits else now
-                raise ExaError(
-                    f"{len(keys)} 个 key 全部在冷却，最早约 "
-                    f"{max(0, round(soonest - now))}s 后恢复"
-                )
-            if self.strategy == "priority":
-                usable.sort(key=lambda item: item[0])
-            else:
-                usable.sort(key=lambda item: (item[1], item[0]))
-            _, _, kid, key = usable[0]
-            slots[kid]["last_used"] = now
-            self._write_state(state)
-        return kid, key
+                    waits.append(until)
+                    if until <= now:
+                        usable.append(
+                            (order, float(slot.get("last_used") or 0.0), kid, key)
+                        )
+                if not usable:
+                    soonest = min(waits) if waits else now
+                    msg = (
+                        f"{len(keys)} 个 key 全部在冷却，最早约 "
+                        f"{max(0, round(soonest - now))}s 后恢复"
+                    )
+                    last_err = str(state.get("last_error") or "").strip()
+                    if not last_err:
+                        recent = max(
+                            (slots[_key_id(k)] for k in keys),
+                            key=lambda s: float(s.get("last_used") or 0.0),
+                            default={},
+                        )
+                        last_err = str(recent.get("last_error") or "").strip()
+                    if last_err:
+                        msg = f"{msg}（last_error: {last_err}）"
+                    raise ExaError(msg)
+                if strategy == "priority":
+                    usable.sort(key=lambda item: item[0])
+                else:
+                    usable.sort(key=lambda item: (item[1], item[0]))
+                _, _, kid, key = usable[0]
+                slots[kid]["last_used"] = now
+                self._write_state(state)
+            return kid, key
 
     def report(
         self,
@@ -250,82 +294,119 @@ class KeyPool:
         cost: float = 0.0,
         note: str = "",
     ) -> None:
-        now = time.time()
-        with _locked(self.state_path):
-            state = self._read_state()
-            slot = state["keys"].setdefault(key_id, _slot())
-            slot["last_used"] = now
-            if ok:
-                slot["requests"] = int(slot.get("requests") or 0) + 1
-                slot["cost_usd"] = round(float(slot.get("cost_usd") or 0.0) + cost, 6)
-                slot["cooldown_until"] = 0.0
-                slot["invalid_until"] = 0.0
-            else:
-                slot["errors"] = int(slot.get("errors") or 0) + 1
-                if status == 401:
-                    slot["invalid_until"] = now + INVALID_401
-                elif status == 429:
-                    slot["cooldown_until"] = now + COOLDOWN_429
-                elif status in (402, 403):
-                    slot["cooldown_until"] = now + COOLDOWN_QUOTA
+        with self._lock:
+            with _locked(self.state_path):
+                now = time.time()
+                state = self._read_state()
+                slot = state["keys"].setdefault(key_id, _slot())
+                slot["last_used"] = now
+                if ok:
+                    slot["requests"] = int(slot.get("requests") or 0) + 1
+                    slot["cost_usd"] = round(float(slot.get("cost_usd") or 0.0) + cost, 6)
+                    slot["cooldown_until"] = 0.0
+                    slot["invalid_until"] = 0.0
+                    slot["last_error"] = ""
+                    state["last_error"] = ""
                 else:
-                    slot["cooldown_until"] = now + COOLDOWN_NETWORK
-            self._write_state(state)
-            record = {
-                "ts": round(now, 3),
-                "key": key_id,
-                "ok": ok,
-                "status": status,
-                "cost_usd": round(cost, 6),
-                "note": note[:200],
-            }
-            with open(self.usage_path, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+                    slot["errors"] = int(slot.get("errors") or 0) + 1
+                    if status == 401:
+                        slot["invalid_until"] = now + INVALID_401
+                    elif status == 429:
+                        slot["cooldown_until"] = now + COOLDOWN_429
+                    elif status in (402, 403):
+                        slot["cooldown_until"] = now + COOLDOWN_QUOTA
+                    else:
+                        slot["cooldown_until"] = now + COOLDOWN_NETWORK
+                    short_note = note[:200].strip()
+                    if status and short_note:
+                        err_msg = f"HTTP {status}: {short_note}"
+                    elif status:
+                        err_msg = f"HTTP {status}"
+                    else:
+                        err_msg = short_note
+                    slot["last_error"] = err_msg
+                    state["last_error"] = (
+                        f"key {key_id} {err_msg}".strip()
+                        if err_msg
+                        else f"key {key_id} status={status}"
+                    )
+                self._write_state(state)
+                record = {
+                    "ts": round(now, 3),
+                    "key": key_id,
+                    "ok": ok,
+                    "status": status,
+                    "cost_usd": round(cost, 6),
+                    "note": note[:200],
+                }
+                with open(self.usage_path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def status(self) -> dict[str, Any]:
-        keys = self.load()
-        now = time.time()
-        with _locked(self.state_path):
-            state = self._read_state()
-        rows = []
-        for key in keys:
-            kid = _key_id(key)
-            slot = state["keys"].get(kid) or _slot()
-            until = max(
-                float(slot.get("cooldown_until") or 0.0),
-                float(slot.get("invalid_until") or 0.0),
-            )
-            rows.append(
-                {
-                    "id": kid,
-                    "key": _mask(key),
-                    "requests": int(slot.get("requests") or 0),
-                    "errors": int(slot.get("errors") or 0),
-                    "cost_usd": float(slot.get("cost_usd") or 0.0),
-                    "available_in_s": max(0, round(until - now)),
-                    "last_used": (
-                        time.strftime(
-                            "%Y-%m-%d %H:%M:%S",
-                            time.localtime(float(slot.get("last_used") or 0.0)),
-                        )
-                        if float(slot.get("last_used") or 0.0) > 0
-                        else ""
-                    ),
-                }
-            )
-        return {"home": str(self.home), "strategy": self.strategy, "keys": rows}
+        with self._lock:
+            keys, strategy = self._load_config()
+            self.strategy = strategy
+            with _locked(self.state_path):
+                now = time.time()
+                state = self._read_state()
+            rows = []
+            for key in keys:
+                kid = _key_id(key)
+                slot = state["keys"].get(kid) or _slot()
+                until = max(
+                    float(slot.get("cooldown_until") or 0.0),
+                    float(slot.get("invalid_until") or 0.0),
+                )
+                rows.append(
+                    {
+                        "id": kid,
+                        "key": _mask(key),
+                        "requests": int(slot.get("requests") or 0),
+                        "errors": int(slot.get("errors") or 0),
+                        "cost_usd": float(slot.get("cost_usd") or 0.0),
+                        "available_in_s": max(0, round(until - now)),
+                        "last_used": (
+                            time.strftime(
+                                "%Y-%m-%d %H:%M:%S",
+                                time.localtime(float(slot.get("last_used") or 0.0)),
+                            )
+                            if float(slot.get("last_used") or 0.0) > 0
+                            else ""
+                        ),
+                    }
+                )
+            return {"home": str(self.home), "strategy": strategy, "keys": rows}
 
 
-POOL = KeyPool()
+POOL: KeyPool | None = None
+_POOL_LOCK = threading.Lock()
+
+
+def get_pool() -> KeyPool:
+    """线程安全懒初始化默认 KeyPool（import 期不创建目录和对象）。"""
+    global POOL
+    pool = POOL
+    if pool is not None:
+        return pool
+    with _POOL_LOCK:
+        if POOL is None:
+            POOL = KeyPool()
+        return POOL
 
 
 def _post(path: str, payload: dict[str, Any]) -> tuple[dict[str, Any], str, float]:
     """带 key 轮换的 POST；返回 (响应 JSON, key_id, costDollars)。"""
-    keys = POOL.load()
+    pool = get_pool()
+    keys = pool.load()
     attempts = max(1, min(len(keys) * 2, max(len(keys), 6)))
-    last_error = "没有可用 key"
+    last_error = ""
     for _ in range(attempts):
-        kid, key = POOL.choose()
+        try:
+            kid, key = pool.choose()
+        except ExaError as exc:
+            if last_error and last_error not in str(exc):
+                raise ExaError(f"{exc}；last_error: {last_error}") from exc
+            raise
         try:
             resp = httpx.post(
                 f"{EXA_API}{path}",
@@ -334,7 +415,7 @@ def _post(path: str, payload: dict[str, Any]) -> tuple[dict[str, Any], str, floa
                 timeout=HTTP_TIMEOUT,
             )
         except httpx.HTTPError as exc:
-            POOL.report(kid, ok=False, status=0, note=f"network: {exc}")
+            pool.report(kid, ok=False, status=0, note=f"network: {exc}")
             last_error = f"key {kid} 网络错误：{exc}"
             print(f"[exa-pool] key {kid} network error: {exc}", file=sys.stderr)
             continue
@@ -342,28 +423,27 @@ def _post(path: str, payload: dict[str, Any]) -> tuple[dict[str, Any], str, floa
             try:
                 data = resp.json()
             except ValueError:
-                POOL.report(kid, ok=False, status=0, note="response is not JSON")
+                pool.report(kid, ok=False, status=0, note="response is not JSON")
                 last_error = f"key {kid} 返回的不是 JSON"
                 continue
             if not isinstance(data, dict):
-                POOL.report(kid, ok=False, status=0, note="response JSON is not an object")
+                pool.report(kid, ok=False, status=0, note="response JSON is not an object")
                 last_error = f"key {kid} 返回的 JSON 不是对象"
                 continue
-            cost_obj = data.get("costDollars")
-            cost = float(cost_obj.get("total") or 0.0) if isinstance(cost_obj, dict) else 0.0
-            POOL.report(kid, ok=True, cost=cost)
+            cost = _parse_cost_total(data.get("costDollars"))
+            pool.report(kid, ok=True, cost=cost)
             return data, kid, cost
         body = resp.text[:300]
         if resp.status_code in (400, 422):
             # 请求本身有问题，换 key 也没用，不把错误记到某个 key 头上
             raise ExaError(f"Exa 拒绝了请求（HTTP {resp.status_code}）：{body}")
-        POOL.report(kid, ok=False, status=resp.status_code, note=body)
+        pool.report(kid, ok=False, status=resp.status_code, note=body)
         last_error = f"key {kid} 返回 HTTP {resp.status_code}：{body}"
         print(
             f"[exa-pool] key {kid} -> HTTP {resp.status_code}, switching",
             file=sys.stderr,
         )
-    raise ExaError(f"所有 key 都试过了：{last_error}")
+    raise ExaError(f"所有 key 都试过了：{last_error or '没有可用 key'}")
 
 
 def _format_search(data: dict[str, Any], kid: str, cost: float, tier: str) -> str:
@@ -488,14 +568,15 @@ def web_fetch_exa(urls: list[str] | str, maxCharacters: int = 10000) -> str:
 def exa_pool_status() -> str:
     """Show each Exa key's request count, spend, cooldown and last use."""
     try:
-        return json.dumps(POOL.status(), ensure_ascii=False, indent=2)
+        return json.dumps(get_pool().status(), ensure_ascii=False, indent=2)
     except ExaError as exc:
         return f"ERROR: {exc}"
 
 
 def _self_test() -> int:
-    print(f"home: {POOL.home}", file=sys.stderr)
-    keys = POOL.load()
+    pool = get_pool()
+    print(f"home: {pool.home}", file=sys.stderr)
+    keys = pool.load()
     print(f"keys: {len(keys)} ({', '.join(_mask(k) for k in keys)})", file=sys.stderr)
 
     print("== web_search_exa ==", file=sys.stderr)
@@ -517,7 +598,7 @@ def _self_test() -> int:
     print(_format_contents(data, kid, cost))
 
     print("== status ==", file=sys.stderr)
-    print(json.dumps(POOL.status(), ensure_ascii=False, indent=2))
+    print(json.dumps(pool.status(), ensure_ascii=False, indent=2))
     return 0
 
 
@@ -530,11 +611,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.check:
-        keys = POOL.load()
-        print(json.dumps({"keys": len(keys), "home": str(POOL.home)}, ensure_ascii=False))
+        pool = get_pool()
+        keys = pool.load()
+        print(json.dumps({"keys": len(keys), "home": str(pool.home)}, ensure_ascii=False))
         return 0
     if args.status:
-        print(json.dumps(POOL.status(), ensure_ascii=False, indent=2))
+        print(json.dumps(get_pool().status(), ensure_ascii=False, indent=2))
         return 0
     if args.self_test:
         return _self_test()

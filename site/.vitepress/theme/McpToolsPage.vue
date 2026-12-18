@@ -41,7 +41,23 @@ const activeProfile = ref<string>('all')
 const activeSafety = ref<'all' | 'readonly' | 'mutating' | 'destructive'>('all')
 const searchQuery = ref<string>('')
 
+const sectionTabOrder: Array<'mcp' | 'registry'> = ['mcp', 'registry']
 const profileOrder = ['all', 'core', 'ctf', 'ops', 'general', 'android', 'pe', 'android-full']
+
+const onSectionTabKeydown = (event: KeyboardEvent) => {
+  const idx = sectionTabOrder.indexOf(activeSection.value)
+  if (idx === -1) return
+  let next = idx
+  if (event.key === 'ArrowRight') next = (idx + 1) % sectionTabOrder.length
+  else if (event.key === 'ArrowLeft') next = (idx - 1 + sectionTabOrder.length) % sectionTabOrder.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = sectionTabOrder.length - 1
+  else return
+  event.preventDefault()
+  activeSection.value = sectionTabOrder[next]
+  const el = document.getElementById(`rl-tools-tab-${sectionTabOrder[next]}`)
+  el?.focus()
+}
 
 const boardNames: Record<string, Record<string, string>> = {
   'ctf-website': { zh: 'CTF / Web', en: 'CTF / Web' },
@@ -181,11 +197,14 @@ const resetFilters = () => {
       </p>
     </header>
 
-    <div class="rl-section-switch" role="tablist" :aria-label="t.title">
+    <div class="rl-section-switch" role="tablist" :aria-label="t.title" @keydown="onSectionTabKeydown">
       <button
+        id="rl-tools-tab-mcp"
         type="button"
         role="tab"
+        aria-controls="rl-tools-panel-mcp"
         class="rl-switch-btn"
+        :tabindex="activeSection === 'mcp' ? 0 : -1"
         :aria-selected="activeSection === 'mcp'"
         :class="{ active: activeSection === 'mcp' }"
         @click="activeSection = 'mcp'"
@@ -193,9 +212,12 @@ const resetFilters = () => {
         {{ t.tabMcp }}
       </button>
       <button
+        id="rl-tools-tab-registry"
         type="button"
         role="tab"
+        aria-controls="rl-tools-panel-registry"
         class="rl-switch-btn"
+        :tabindex="activeSection === 'registry' ? 0 : -1"
         :aria-selected="activeSection === 'registry'"
         :class="{ active: activeSection === 'registry' }"
         @click="activeSection = 'registry'"
@@ -223,6 +245,7 @@ const resetFilters = () => {
           :key="item.id"
           type="button"
           class="rl-chip-btn"
+          :aria-pressed="activeSafety === item.id"
           :class="{ active: activeSafety === item.id }"
           @click="activeSafety = item.id as any"
         >
@@ -231,7 +254,12 @@ const resetFilters = () => {
       </div>
     </div>
 
-    <template v-if="activeSection === 'mcp'">
+    <div
+      v-if="activeSection === 'mcp'"
+      id="rl-tools-panel-mcp"
+      role="tabpanel"
+      aria-labelledby="rl-tools-tab-mcp"
+    >
       <div class="rl-profile-bar">
         <span class="rl-profile-lbl">{{ t.profileLabel }}</span>
         <button
@@ -239,6 +267,7 @@ const resetFilters = () => {
           :key="p"
           type="button"
           class="rl-chip-btn"
+          :aria-pressed="activeProfile === p"
           :class="{ active: activeProfile === p }"
           @click="activeProfile = p"
         >
@@ -278,9 +307,14 @@ const resetFilters = () => {
           </div>
         </div>
       </section>
-    </template>
+    </div>
 
-    <template v-else>
+    <div
+      v-else
+      id="rl-tools-panel-registry"
+      role="tabpanel"
+      aria-labelledby="rl-tools-tab-registry"
+    >
       <div v-if="filteredRegistryGroups.length === 0" class="rl-empty">
         <p>{{ t.noMatch }}</p>
         <button type="button" class="rl-chip-btn" @click="resetFilters">{{ t.reset }}</button>
@@ -303,7 +337,7 @@ const resetFilters = () => {
           </div>
         </div>
       </section>
-    </template>
+    </div>
   </div>
 </template>
 

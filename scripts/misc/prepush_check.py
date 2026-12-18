@@ -168,7 +168,7 @@ def main() -> int:
         action="store_true",
         help="skip the VitePress build (slow, needs site/node_modules)",
     )
-    parser.add_argument("--strict", action="store_true", help="fail if optional dependencies (node_modules) are missing")
+    parser.add_argument("--strict", action="store_true", help="fail if optional dependencies (node_modules, uv) are missing")
     parser.add_argument("--json", action="store_true", help="emit machine-readable results")
     args = parser.parse_args()
 
@@ -179,6 +179,9 @@ def main() -> int:
             except Exception:
                 pass
 
+    results: list[dict] = []
+    failures = 0
+
     if not args.skip_site and not (SITE / "node_modules").is_dir():
         print(
             f"[WARN] {SITE / 'node_modules'} missing — site build skipped. "
@@ -186,13 +189,40 @@ def main() -> int:
             file=sys.stderr,
         )
         if args.strict:
-            print("[FAIL] --strict enabled: site/node_modules is required.", file=sys.stderr)
-            return 1
+            results.append(
+                {
+                    "name": "site node_modules",
+                    "cmd": "npm ci",
+                    "code": 1,
+                    "seconds": 0.0,
+                    "output": "--strict enabled: site/node_modules is required.",
+                }
+            )
+            failures += 1
+            if not args.json:
+                print("[FAIL] --strict enabled: site/node_modules is required.", file=sys.stderr)
         args.skip_site = True
 
+    if shutil.which("uv") is None:
+        print(
+            "[WARN] uv not found in PATH — MCP pyrefly/metadata/live tests skipped.",
+            file=sys.stderr,
+        )
+        if args.strict:
+            results.append(
+                {
+                    "name": "uv",
+                    "cmd": "uv",
+                    "code": 127,
+                    "seconds": 0.0,
+                    "output": "--strict enabled: uv executable is required.",
+                }
+            )
+            failures += 1
+            if not args.json:
+                print("[FAIL] --strict enabled: uv executable is required.", file=sys.stderr)
+
     checks = build_checks(args.skip_site)
-    results: list[dict] = []
-    failures = 0
 
     for name, cmd, cwd, timeout in checks:
         if shutil.which(cmd[0]) is None and not Path(cmd[0]).exists():
@@ -201,18 +231,21 @@ def main() -> int:
                  "seconds": 0.0, "output": f"missing executable: {cmd[0]}"}
             )
             failures += 1
-            print(f"[SKIP] {name}: {cmd[0]} not found")
+            if not args.json:
+                print(f"[FAIL] {name}: missing executable {cmd[0]}")
             continue
         result = _run(name, cmd, cwd, timeout)
         results.append(result)
         if result["code"] == 0:
-            print(f"[ OK ] {name} ({result['seconds']}s)")
+            if not args.json:
+                print(f"[ OK ] {name} ({result['seconds']}s)")
         else:
             failures += 1
-            detail = _summarise(result)
-            print(f"[FAIL] {name} ({result['seconds']}s) exit={result['code']}")
-            if detail:
-                print(f"       {detail}")
+            if not args.json:
+                detail = _summarise(result)
+                print(f"[FAIL] {name} ({result['seconds']}s) exit={result['code']}")
+                if detail:
+                    print(f"       {detail}")
 
     if args.json:
         payload_str = json.dumps({"failures": failures, "results": results}, ensure_ascii=False, indent=2)

@@ -160,6 +160,7 @@ def _validate_frida_install_params(version: str, arch: str, remote_path: str = "
 
 MAX_FRIDA_ARCHIVE_BYTES = 64 * 1024 * 1024   # 64 MiB compressed .xz ceiling
 MAX_FRIDA_BINARY_BYTES = 200 * 1024 * 1024   # 200 MiB decompressed ELF ceiling
+MAX_FRIDA_SIDECAR_BYTES = 64 * 1024 * 1024   # 64 MiB total sidecar .bin budget per script run
 
 
 def _decompress_xz_bounded(archive: Path, max_bytes: int = MAX_FRIDA_BINARY_BYTES) -> bytes:
@@ -185,6 +186,10 @@ def _decompress_xz_bounded(archive: Path, max_bytes: int = MAX_FRIDA_BINARY_BYTE
                     break
             if decompressor.eof:
                 break
+    if not decompressor.eof:
+        raise ToolError(
+            f"frida-server archive is truncated or incomplete (EOF not reached): {archive}"
+        )
     return bytes(out)
 
 
@@ -250,7 +255,7 @@ def _android_frida_ensure_server_adb(serial: str, version: str, arch: str, remot
     _shell("pkill frida-server >/dev/null 2>&1 || true", serial=serial, as_root=True, timeout=30)
     push_code, push_stdout, push_stderr = _adb(["push", str(binary), remote_path], serial=serial, timeout=300, check=True)
     chmod_result = _shell(f"chmod 755 {_sh_quote(remote_path)}", serial=serial, as_root=True, timeout=30)
-    start_result = _shell(f"nohup {_sh_quote(remote_path)} >/dev/null 2>&1 &", serial=serial, as_root=True, timeout=30)
+    start_result = _shell(f"nohup {_sh_quote(remote_path)} </dev/null >/dev/null 2>&1 &", serial=serial, as_root=True, timeout=30)
     time.sleep(3)
     ps_result = _shell("ps -A | grep frida-server", serial=serial, as_root=True, timeout=30)
     return {
@@ -543,7 +548,7 @@ duration_seconds 上限 120；到时自动 detach 并写结果 JSON 到 exports/
     prelude = "" if _FRIDA_PRELUDE_MARKER in script_source else (_frida_bridge_prelude() + _frida_export_helper_js())
     combined_source = prelude + "\n" + script_source
     script = f"""
-import frida, json, time
+import frida, json, threading, time
 from pathlib import Path
 serial = {json.dumps(target_serial, ensure_ascii=False)}
 target = {json.dumps(target, ensure_ascii=False)}
@@ -582,16 +587,22 @@ else:
         session = dev.attach(resolved_pid)
 messages = []
 dropped = 0
+sidecar_bytes = 0
+sidecar_dropped = 0
+sidecar_truncated = False
+msg_lock = threading.Lock()
 # A 120s window can accumulate unbounded send() traffic, and clip_response only
 # truncates the response — the JSON file on disk was written at full size.
 #
 # 不能简单截断 data_hex：extract_frida_buffers 就是从这个 JSON 读 data_hex 去
 # carve PE/DEX 的，截断会让它切出一个半截 payload 还报成功 —— 比不限制更糟。
-# 所以二进制流写进同目录的 .bin 侧文件，JSON 里只留路径 + 摘要 + 前 4KiB 预览。
+# 所以二进制流写进同目录的 .bin 侧文件，JSON 里只留路径 + 摘要 + 前 4KiB 预览，
+# 并对单次运行的侧文件总字节数设上限，防止磁盘被无限打满。
 MAX_MESSAGES = 2000
+MAX_SIDECAR_BYTES = {MAX_FRIDA_SIDECAR_BYTES}
 PREVIEW_BYTES = 4096
 def on_message(message, data):
-    global dropped
+    global dropped, sidecar_bytes, sidecar_dropped, sidecar_truncated
     # Frida 17 unbundled the runtime bridges; the agent requests them at runtime
     # and the host is expected to answer with the bridge source.
     if message.get("type") == "send":
@@ -600,7 +611,8 @@ def on_message(message, data):
             name = str(payload.get("name", "")).strip().lower()
             allowed_bridges = {{"java", "objc", "swift"}}
             if name not in allowed_bridges:
-                messages.append({{"type": "error", "description": f"bridge rejected: {{name}}"}})
+                with msg_lock:
+                    messages.append({{"type": "error", "description": f"bridge rejected: {{name}}"}})
                 script_obj.post({{"type": "frida:bridge-loaded", "filename": "", "source": "", "error": f"bridge rejected: {{name}}"}})
                 return
             bridge_root = _BRIDGE_DIR.resolve()
@@ -608,25 +620,35 @@ def on_message(message, data):
             if path.parent == bridge_root and path.is_file():
                 script_obj.post({{"type": "frida:bridge-loaded", "filename": path.name, "source": path.read_text(encoding="utf-8")}})
             else:
-                messages.append({{"type": "error", "description": f"bridge not found: {{name}}"}})
+                with msg_lock:
+                    messages.append({{"type": "error", "description": f"bridge not found: {{name}}"}})
                 script_obj.post({{"type": "frida:bridge-loaded", "filename": "", "source": "", "error": f"bridge not found: {{name}}"}})
             return
-    if len(messages) >= MAX_MESSAGES:
-        dropped += 1
-        return
-    item = dict(message)
-    if data is not None:
-        import hashlib
-        index = len(messages)
-        blob_name = f"{{destination.stem}}.buf{{index:04d}}.bin"
-        blob_path = destination.parent / blob_name
-        blob_path.write_bytes(data)
-        item["data_file"] = blob_name
-        item["data_size"] = len(data)
-        item["data_sha256"] = hashlib.sha256(data).hexdigest()
-        item["data_hex_preview"] = data[:PREVIEW_BYTES].hex()
-        item["data_preview_bytes"] = min(len(data), PREVIEW_BYTES)
-    messages.append(item)
+    with msg_lock:
+        if len(messages) >= MAX_MESSAGES:
+            dropped += 1
+            return
+        item = dict(message)
+        if data is not None:
+            import hashlib
+            data_len = len(data)
+            item["data_size"] = data_len
+            item["data_sha256"] = hashlib.sha256(data).hexdigest()
+            item["data_hex_preview"] = data[:PREVIEW_BYTES].hex()
+            item["data_preview_bytes"] = min(data_len, PREVIEW_BYTES)
+            if sidecar_bytes + data_len <= MAX_SIDECAR_BYTES:
+                index = len(messages)
+                blob_name = f"{{destination.stem}}.buf{{index:04d}}.bin"
+                blob_path = destination.parent / blob_name
+                blob_path.write_bytes(data)
+                sidecar_bytes += data_len
+                item["data_file"] = blob_name
+            else:
+                sidecar_dropped += 1
+                sidecar_truncated = True
+                item["data_file_dropped"] = True
+                item["data_file_drop_reason"] = f"sidecar budget exceeded ({{MAX_SIDECAR_BYTES}} bytes)"
+        messages.append(item)
 script_obj = session.create_script(source)
 script_obj.on("message", on_message)
 script_obj.load()
@@ -641,7 +663,23 @@ try:
     session.detach()
 except Exception:
     pass
-print(json.dumps({{"device": {{"id": dev.id, "name": dev.name, "type": dev.type}}, "target": target, "mode": mode, "resolved_pid": resolved_pid, "spawned_pid": spawned_pid, "messages": messages, "message_count": len(messages), "messages_dropped": dropped, "max_messages": MAX_MESSAGES}}, ensure_ascii=False))
+with msg_lock:
+    output_payload = {{
+        "device": {{"id": dev.id, "name": dev.name, "type": dev.type}},
+        "target": target,
+        "mode": mode,
+        "resolved_pid": resolved_pid,
+        "spawned_pid": spawned_pid,
+        "messages": list(messages),
+        "message_count": len(messages),
+        "messages_dropped": dropped,
+        "max_messages": MAX_MESSAGES,
+        "sidecar_bytes": sidecar_bytes,
+        "sidecar_max_bytes": MAX_SIDECAR_BYTES,
+        "sidecar_dropped": sidecar_dropped,
+        "sidecar_truncated": sidecar_truncated,
+    }}
+print(json.dumps(output_payload, ensure_ascii=False))
 """
     result = _host_frida_json(script)
     if "error" in result:

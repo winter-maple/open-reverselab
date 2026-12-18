@@ -13,6 +13,7 @@ tmp/
 # Python / Node caches
 __pycache__/
 *.pyc
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
 node_modules/
@@ -108,11 +109,23 @@ exports/**
 !exports/windows/*/
 !exports/windows/*/.gitkeep
 
-# Ghidra / Cutter / x64dbg project files
+# Ghidra / Cutter / x64dbg / IDA / Binary Ninja project files & captures/keys
 *.rep/
 *.gpr
 *.db
 *.sqlite
+*.i64
+*.idb
+*.bndb
+*.pcap
+*.pcapng
+*.har
+*.dmp
+*.pem
+*.key
+*.p12
+*.pfx
+lost_update_evidence.json
 
 # MCP tool build artifacts (cached by install scripts)
 tools/skills/mcp/JSHookLocal/.cache/

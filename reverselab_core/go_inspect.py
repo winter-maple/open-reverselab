@@ -20,6 +20,22 @@ PCLNTAB_MAGICS = {
 }
 MODULE_START = bytes.fromhex("3077af0c9274080241e1c107e6d618e6")
 MODULE_END = bytes.fromhex("f932433186182072008242104116d8f2")
+MAX_GO_BINARY_BYTES = 128 * 1024 * 1024  # 128 MiB
+
+_ELF_MACHINE_MAP = {
+    3: "x86",
+    40: "arm",
+    62: "x64",
+    183: "arm64",
+}
+
+_PE_MACHINE_MAP = {
+    0x14C: "x86",
+    0x1C0: "arm",
+    0x1C4: "arm",
+    0x8664: "x64",
+    0xAA64: "arm64",
+}
 
 
 def read_uleb128(data: bytes, offset: int) -> tuple[int, int]:
@@ -334,34 +350,57 @@ def classify_functions(all_funcs: list[str]) -> tuple[list[str], list[str]]:
     return user_funcs, runtime_funcs
 
 
-def inspect_go_binary(file_path: str, max_user_funcs: int | None = None) -> dict[str, Any]:
+def inspect_go_binary(
+    file_path: str,
+    max_user_funcs: int | None = None,
+    *,
+    max_file_bytes: int = MAX_GO_BINARY_BYTES,
+) -> dict[str, Any]:
     """Top-level Go binary static triage."""
     if not os.path.exists(file_path):
         return {"error": f"File not found: {file_path}", "is_go": False}
+    if not os.path.isfile(file_path):
+        return {"error": f"Not a regular file: {file_path}", "is_go": False}
+
+    try:
+        disk_size = os.path.getsize(file_path)
+    except OSError as exc:
+        return {"error": f"Cannot stat file: {exc}", "is_go": False}
+    if max_file_bytes > 0 and disk_size > max_file_bytes:
+        return {
+            "error": (
+                f"File size ({disk_size} bytes) exceeds limit ({max_file_bytes} bytes): {file_path}"
+            ),
+            "is_go": False,
+        }
 
     with open(file_path, "rb") as f:
-        data = f.read()
+        data = f.read(max_file_bytes + 1) if max_file_bytes > 0 else f.read()
+    if max_file_bytes > 0 and len(data) > max_file_bytes:
+        return {
+            "error": (
+                f"File size exceeds limit ({max_file_bytes} bytes): {file_path}"
+            ),
+            "is_go": False,
+        }
 
     file_size = len(data)
     fmt = "raw"
     arch = "unknown"
     if data.startswith(b"MZ"):
         fmt = "pe"
-        if b"PE\x00\x00" in data[:1024]:
-            pe_off = data.find(b"PE\x00\x00")
-            if pe_off + 6 <= len(data):
-                machine = struct.unpack_from("<H", data, pe_off + 4)[0]
-                if machine == 0x8664:
-                    arch = "x64"
-                elif machine == 0x14C:
-                    arch = "x86"
-                elif machine == 0xAA64:
-                    arch = "arm64"
+        if len(data) >= 0x40:
+            e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+            if e_lfanew + 6 <= len(data) and data[e_lfanew : e_lfanew + 4] == b"PE\x00\x00":
+                machine = struct.unpack_from("<H", data, e_lfanew + 4)[0]
+                arch = _PE_MACHINE_MAP.get(machine, "unknown")
     elif data.startswith(b"\x7fELF"):
         fmt = "elf"
-        if len(data) > 19:
-            bits = data[4]
-            arch = "x64" if bits == 2 else "x86"
+        if len(data) >= 20:
+            ei_data = data[5]
+            endian = ">" if ei_data == 2 else "<"
+            e_machine = struct.unpack_from(f"{endian}H", data, 18)[0]
+            arch = _ELF_MACHINE_MAP.get(e_machine, "unknown")
 
     build_info = parse_go_buildinfo(data)
     func_names, pcln_meta = parse_pclntab_functions(data)

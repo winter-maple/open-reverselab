@@ -128,3 +128,4 @@ if result["is_go"]:
 | **一键 Go 二进制初筛** | `inspect_go_binary` | `path: "samples/target.exe"` | 返回版本、依赖库、构建标志、用户函数统计及 `evidence_id` |
 | **按需分页浏览海量函数** | `inspect_analysis_view` | `source_ref: "ev_...", facet: "user_functions", limit: 50, filter_query: "main"` | 避免超大 JSON 撑爆上下文，按需拉取指定模块符号 |
 | **传统 PE 初筛对照** | `triage_pe` | `path: "samples/target.exe"` | 提取哈希、节区熵值与 DiE 编译器信息 |
+| **编译器与加壳识别** | `die_scan` | `path: "samples/target.exe"` | 识别 Go 编译器版本、UPX/混淆器及外部加壳特征 |

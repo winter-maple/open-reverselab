@@ -60,14 +60,35 @@ function collectMdFiles(dir, base = dir) {
   return out
 }
 
+function decodeYamlScalar(match) {
+  if (!match) return ''
+  if (match[1] !== undefined) {
+    try {
+      return JSON.parse(`"${match[1]}"`).trim()
+    } catch {
+      return match[1]
+        .replace(/\\(["\\/bfnrt])/g, (_, ch) => {
+          const map = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+          return map[ch] ?? ch
+        })
+        .trim()
+    }
+  }
+  if (match[2] !== undefined) {
+    return match[2].replace(/''/g, "'").trim()
+  }
+  return (match[3] ?? '').trim()
+}
+
 function extractEnFrontmatter(mdText) {
   const normalized = mdText.replace(/\r\n/g, '\n')
-  if (!normalized.startsWith('---\n')) return null
-  const end = normalized.indexOf('\n---', 4)
-  if (end === -1) return null
-  const fm = normalized.slice(4, end)
-  const titleMatch = fm.match(/^title_en:\s*(?:"([^"\n]*)"|'([^'\n]*)'|(.+))$/m)
-  const titleEn = (titleMatch?.[1] ?? titleMatch?.[2] ?? titleMatch?.[3] ?? '').trim()
+  if (!/^---[ \t]*\n/.test(normalized)) return null
+  const rest = normalized.replace(/^---[ \t]*\n/, '')
+  const closeMatch = rest.match(/\n---[ \t]*(?:\n|$)/)
+  if (!closeMatch || closeMatch.index === undefined) return null
+  const fm = rest.slice(0, closeMatch.index)
+  const titleMatch = fm.match(/^title_en:\s*(?:"((?:\\.|[^"\\\n])*)"|'((?:''|[^'\n])*)'|(.+))$/m)
+  const titleEn = decodeYamlScalar(titleMatch)
 
   let summaryEn = ''
   const blockMatch = fm.match(/^summary_en:\s*[>|]-?\n((?:[ \t]+.*\n?)+)/m)
@@ -78,8 +99,8 @@ function extractEnFrontmatter(mdText) {
       .filter(Boolean)
       .join(' ')
   } else {
-    const inlineMatch = fm.match(/^summary_en:\s*(?:"([^"\n]*)"|'([^'\n]*)'|(.+))$/m)
-    summaryEn = (inlineMatch?.[1] ?? inlineMatch?.[2] ?? inlineMatch?.[3] ?? '').trim()
+    const inlineMatch = fm.match(/^summary_en:\s*(?:"((?:\\.|[^"\\\n])*)"|'((?:''|[^'\n])*)'|(.+))$/m)
+    summaryEn = decodeYamlScalar(inlineMatch)
   }
 
   if (!titleEn && !summaryEn) return null

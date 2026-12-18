@@ -37,13 +37,13 @@ def _read_header(path: Path) -> bytes:
 
 def pe_info(path: Path) -> dict[str, Any]:
     data = _read_header(path)
-    if len(data) < 0x100:
+    if len(data) < 0x40:
         raise ToolError(f"file too small for PE header: {path}")
     if data[:2] != b"MZ":
         raise ToolError(f"not a PE/MZ file: {path}")
 
     pe_offset = _u32(data, 0x3C)
-    if pe_offset + 0x108 > len(data):
+    if pe_offset + 24 > len(data):
         raise ToolError(f"PE header is outside readable header range: {path}")
     if data[pe_offset:pe_offset + 4] != b"PE\x00\x00":
         raise ToolError(f"invalid PE signature at 0x{pe_offset:X}: {path}")
@@ -51,9 +51,10 @@ def pe_info(path: Path) -> dict[str, Any]:
     file_header = pe_offset + 4
     machine = _u16(data, file_header)
     number_of_sections = _u16(data, file_header + 2)
-    size_of_optional_header = _u16(data, file_header + 16)
-    optional_header = file_header + 20
-    if size_of_optional_header < 64 or optional_header + 64 > len(data):
+    size_of_optional_header = _u16(data, pe_offset + 20)
+    optional_header = pe_offset + 24
+    section_table = optional_header + size_of_optional_header
+    if size_of_optional_header < 64 or section_table > len(data):
         raise ToolError(f"PE optional header is truncated: {path}")
     magic = _u16(data, optional_header)
     if magic == 0x10B:
@@ -66,7 +67,6 @@ def pe_info(path: Path) -> dict[str, Any]:
         raise ToolError(f"unsupported PE optional header magic: 0x{magic:X}")
     size_of_headers = _u32(data, optional_header + 60)
 
-    section_table = optional_header + size_of_optional_header
     sections = []
     for index in range(number_of_sections):
         entry = section_table + index * 40

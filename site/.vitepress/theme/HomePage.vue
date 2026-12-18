@@ -47,7 +47,7 @@ const enBlurbs: Record<string, string> = {
   'apk-reverse': 'DEX / Native / IL2CPP / Frida hooks / unpacking / crypto cracking — memory to disassembled code.',
   'pe-reverse': 'Ghidra / x64dbg / triage / IOC / YARA / patching / evasion — full binary reverse lifecycle.',
   general: 'Cryptography / protocol reversing / kernel exploitation / game cheats / firmware / SDR / AI security.',
-  windows: 'Windows internals: config injection / privilege escalation / thread & process injection bypasses.',
+  windows: 'Windows platform specifics: config injection / persistence / component hijacking / Native Messaging.',
 }
 
 const boardSignals: Record<string, { zh: string; en: string }> = {

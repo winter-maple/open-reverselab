@@ -46,10 +46,11 @@ _PROXY_DISCLOSE_HEADERS = frozenset({"via", "x-proxy-id", "proxy-connection"})
 _REQUEST_HEADERS = {"User-Agent": "ReverseLab-ProxyTest/1.0", "Accept": "*/*"}
 
 
-def _ssl_context() -> ssl.SSLContext:
+def _ssl_context(*, verify: bool = True) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    if not verify:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     return ctx
 
 
@@ -90,11 +91,11 @@ def _urllib_proxy_handler(proxy_url: str) -> urllib.request.ProxyHandler:
 
 
 def _test_http_proxy(
-    proxy_url: str, test_url: str, timeout: float
+    proxy_url: str, test_url: str, timeout: float, *, verify_tls: bool = True
 ) -> tuple[str, dict[str, str]]:
     """Send test request through an HTTP/HTTPS proxy via urllib with SafeRedirectHandler."""
     proxy_handler = _urllib_proxy_handler(proxy_url)
-    https_handler = urllib.request.HTTPSHandler(context=_ssl_context())
+    https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=verify_tls))
     opener = urllib.request.build_opener(
         SafeRedirectHandler(), proxy_handler, https_handler
     )
@@ -105,7 +106,7 @@ def _test_http_proxy(
 
 
 def _test_socks_proxy(
-    proxy_url: str, test_url: str, timeout: float
+    proxy_url: str, test_url: str, timeout: float, *, verify_tls: bool = True
 ) -> tuple[str, dict[str, str]]:
     """Send test request strictly through a SOCKS proxy via httpx[socks] (fail-closed)."""
     try:
@@ -116,9 +117,10 @@ def _test_socks_proxy(
             "SOCKS proxy testing requires httpx[socks] (httpx and socksio must be installed)"
         ) from exc
 
+    tls_context: bool | ssl.SSLContext = True if verify_tls else _ssl_context(verify=False)
     with httpx.Client(
         proxy=proxy_url,
-        verify=False,
+        verify=tls_context,
         timeout=timeout,
         follow_redirects=True,
         max_redirects=10,
@@ -168,7 +170,13 @@ def _infer_anon_level(
     return "unknown"
 
 
-def test_proxy(proxy_url: str, test_url: str, timeout: float = 8.0) -> dict[str, Any]:
+def test_proxy(
+    proxy_url: str,
+    test_url: str,
+    timeout: float = 8.0,
+    *,
+    verify_tls: bool = True,
+) -> dict[str, Any]:
     """Test a proxy's connectivity, latency, and anonymity."""
     result: dict[str, Any] = {
         "proxy": proxy_url,
@@ -195,9 +203,13 @@ def test_proxy(proxy_url: str, test_url: str, timeout: float = 8.0) -> dict[str,
     start = time.time()
     try:
         if scheme in _SOCKS_PROXY_SCHEMES:
-            body, headers = _test_socks_proxy(normalized_proxy, clean_url, timeout)
+            body, headers = _test_socks_proxy(
+                normalized_proxy, clean_url, timeout, verify_tls=verify_tls
+            )
         else:
-            body, headers = _test_http_proxy(normalized_proxy, clean_url, timeout)
+            body, headers = _test_http_proxy(
+                normalized_proxy, clean_url, timeout, verify_tls=verify_tls
+            )
 
         elapsed = time.time() - start
         result["ok"] = True
@@ -228,10 +240,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("proxy", help="Proxy URL, e.g. socks5://127.0.0.1:1080")
     ap.add_argument("--test-url", default="https://httpbin.org/ip")
     ap.add_argument("--timeout", type=float, default=8.0)
+    ap.add_argument("--insecure", action="store_true", help="Disable TLS certificate verification")
     ap.add_argument("--json-only", action="store_true", help="Suppress human-readable summary")
     args = ap.parse_args(argv)
 
-    result = test_proxy(args.proxy, args.test_url, args.timeout)
+    result = test_proxy(args.proxy, args.test_url, args.timeout, verify_tls=not args.insecure)
 
     if not args.json_only:
         # ASCII 标记：Windows 管道/重定向下 stdout 是 locale 编码 (cp936)，

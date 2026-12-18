@@ -478,7 +478,7 @@ def tag_record(text):
 
 | 分析步骤 | MCP 工具 | 说明 |
 |---------|---------|------|
-| 知识检索 | `kb_router` | 按 database dump、data cleaning、leak triage 搜索 |
+| 知识检索与读取 | `kb_router` / `kb_read_file` | 按 database dump、data cleaning、leak triage 检索并读取文档 |
 | 文件哈希 | `hash_file` | 记录原始 dump、清洗后 CSV/SQLite 的完整性 |
 | 模式搜索 | `search_pattern` | 扫描邮箱、手机号、卡密、token、订单号等模式 |
 | 脚本执行 | `run_ctf_tool` | 调用清洗、去重、聚类、格式转换脚本 |

@@ -1,9 +1,20 @@
 {
+  "_comment": "Optional third-party MCP servers. Follow each tool's README under tools/skills/mcp/<name>/ before copying entries into your local MCP client config (do not add uninstalled paths to .mcp.json).",
+  "_notes": {
+    "ghidra": "Clone LaurieWired/GhidraMCP into tools/skills/mcp/GhidraMCP and start the Ghidra HTTP plugin on --ghidra-server. Uses --no-project + --with so the root zero-dependency pyproject.toml does not shadow mcp/requests.",
+    "jshook": "Install and build JSHookLocal so tools/skills/mcp/JSHookLocal/dist/index.js exists."
+  },
   "mcpServers": {
     "ghidra": {
       "command": "uv",
       "args": [
         "run",
+        "--no-project",
+        "--with",
+        "mcp>=1.2.0,<2",
+        "--with",
+        "requests>=2.31,<3",
+        "python",
         "tools/skills/mcp/GhidraMCP/bridge_mcp_ghidra.py",
         "--ghidra-server",
         "http://127.0.0.1:18080/"
@@ -12,7 +23,9 @@
     },
     "jshook": {
       "command": "node",
-      "args": ["tools/skills/mcp/JSHookLocal/dist/index.js"],
+      "args": [
+        "tools/skills/mcp/JSHookLocal/dist/index.js"
+      ],
       "env": {
         "DEFAULT_LLM_PROVIDER": "none",
         "PUPPETEER_HEADLESS": "false"

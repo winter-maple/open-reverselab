@@ -41,6 +41,7 @@ from reverselab_core.http_safety import (  # noqa: E402
 # ---------------------------------------------------------------------------
 
 _DEFAULT_PORTS = {"http": 8080, "https": 443, "socks4": 1080, "socks5": 1080}
+MAX_SOURCE_BYTES = 16 * 1024 * 1024  # 16 MiB cap for local files and remote API feeds
 
 
 @dataclass
@@ -141,7 +142,12 @@ def fetch_api_source(source: dict[str, Any]) -> list[Proxy]:
         https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=True))
         opener = urllib.request.build_opener(https_handler, SafeRedirectHandler())
         with opener.open(req, timeout=timeout) as resp:
-            raw_text = resp.read().decode("utf-8", errors="replace")
+            raw_bytes = resp.read(MAX_SOURCE_BYTES + 1)
+            if len(raw_bytes) > MAX_SOURCE_BYTES:
+                raise ValueError(
+                    f"API response exceeds {MAX_SOURCE_BYTES} byte limit for source {source.get('id', '?')}"
+                )
+            raw_text = raw_bytes.decode("utf-8", errors="replace")
 
         if fmt in {"geonode", "proxyscrape", "json_list"}:
             data = json.loads(raw_text)
@@ -183,14 +189,34 @@ def fetch_api_source(source: dict[str, Any]) -> list[Proxy]:
 
 
 def fetch_file_source(source: dict[str, Any]) -> list[Proxy]:
-    """Load proxies from a local file."""
+    """Load proxies from a local file inside ROOT (bounded to MAX_SOURCE_BYTES)."""
     proxies: list[Proxy] = []
-    path = ROOT / source["path"]
-    if not path.exists():
+    raw_rel = str(source.get("path") or "").strip()
+    if not raw_rel:
+        print(f"[warn] source {source.get('id', '?')}: empty file path", file=sys.stderr)
+        return proxies
+    root_resolved = ROOT.resolve()
+    candidate = Path(raw_rel)
+    path = candidate.resolve() if candidate.is_absolute() else (root_resolved / candidate).resolve()
+    if path != root_resolved and root_resolved not in path.parents:
+        print(f"[warn] source {source.get('id', '?')}: file path escapes ROOT: {raw_rel}", file=sys.stderr)
+        return proxies
+    if not path.is_file():
         print(f"[warn] file not found: {path}", file=sys.stderr)
         return proxies
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        print(f"[warn] cannot stat file {path}: {exc}", file=sys.stderr)
+        return proxies
+    if size > MAX_SOURCE_BYTES:
+        print(
+            f"[warn] source {source.get('id', '?')}: file exceeds {MAX_SOURCE_BYTES} byte limit ({size} bytes)",
+            file=sys.stderr,
+        )
+        return proxies
 
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if line and not line.startswith("#"):
             proxies.append(Proxy(url=line, source_id=source["id"]))
@@ -206,7 +232,13 @@ def fetch_inline_source(source: dict[str, Any]) -> list[Proxy]:
 # Validation
 # ---------------------------------------------------------------------------
 
-def _validate_socks_proxy(proxy: Proxy, test_url: str, timeout: float) -> None:
+def _validate_socks_proxy(
+    proxy: Proxy,
+    test_url: str,
+    timeout: float,
+    *,
+    verify_tls: bool = True,
+) -> None:
     """Validate a SOCKS4/SOCKS5 proxy without leaking direct host connections."""
     url_err = validate_http_url(test_url)
     if url_err:
@@ -215,9 +247,10 @@ def _validate_socks_proxy(proxy: Proxy, test_url: str, timeout: float) -> None:
         import httpx
     except ImportError as exc:
         raise RuntimeError("SOCKS proxy validation requires httpx[socks] (not installed)") from exc
+    tls_context: bool | ssl.SSLContext = True if verify_tls else _ssl_context(verify=False)
     with httpx.Client(
         proxy=proxy.url,
-        verify=False,
+        verify=tls_context,
         timeout=timeout,
         follow_redirects=True,
         trust_env=False,
@@ -226,7 +259,13 @@ def _validate_socks_proxy(proxy: Proxy, test_url: str, timeout: float) -> None:
         resp.raise_for_status()
 
 
-def validate_proxy(proxy: Proxy, test_url: str, timeout: float = 8.0) -> Proxy:
+def validate_proxy(
+    proxy: Proxy,
+    test_url: str,
+    timeout: float = 8.0,
+    *,
+    verify_tls: bool = True,
+) -> Proxy:
     """Test a single proxy against test_url. Updates latency_ms on success."""
     url_err = validate_http_url(test_url)
     if url_err:
@@ -234,10 +273,10 @@ def validate_proxy(proxy: Proxy, test_url: str, timeout: float = 8.0) -> Proxy:
     start = time.time()
     try:
         if proxy.is_socks:
-            _validate_socks_proxy(proxy, test_url, timeout)
+            _validate_socks_proxy(proxy, test_url, timeout, verify_tls=verify_tls)
         else:
             proxy_handler = _urllib_proxy_handler(proxy)
-            https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=False))
+            https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=verify_tls))
             opener = urllib.request.build_opener(proxy_handler, https_handler, SafeRedirectHandler())
             req = urllib.request.Request(
                 test_url,
@@ -256,12 +295,23 @@ def validate_proxy(proxy: Proxy, test_url: str, timeout: float = 8.0) -> Proxy:
 
 
 def validate_batch(
-    proxies: list[Proxy], test_url: str, timeout: float = 8.0, concurrency: int = 10
+    proxies: list[Proxy],
+    test_url: str,
+    timeout: float = 8.0,
+    concurrency: int = 10,
+    *,
+    verify_tls: bool = True,
 ) -> list[Proxy]:
     """Validate a batch of proxies concurrently."""
+    url_err = validate_http_url(test_url)
+    if url_err:
+        raise ValueError(url_err)
     results: list[Proxy] = []
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        futures = {pool.submit(validate_proxy, p, test_url, timeout): p for p in proxies}
+        futures = {
+            pool.submit(validate_proxy, p, test_url, timeout, verify_tls=verify_tls): p
+            for p in proxies
+        }
         for fut in as_completed(futures):
             results.append(fut.result())
     results.sort(key=lambda p: p.latency_ms if p.latency_ms > 0 else float("inf"))
@@ -331,7 +381,14 @@ def cmd_fetch(args: argparse.Namespace) -> int:
 
     if args.validate:
         test_url = json.loads(config_path.read_text(encoding="utf-8")).get("test_url", "https://httpbin.org/ip")
-        all_proxies = validate_batch(all_proxies, test_url, args.timeout, args.concurrency)
+        url_err = validate_http_url(test_url)
+        if url_err:
+            print(f"[error] invalid test_url: {url_err}", file=sys.stderr)
+            return 1
+        verify_tls = not getattr(args, "insecure", False)
+        all_proxies = validate_batch(
+            all_proxies, test_url, args.timeout, args.concurrency, verify_tls=verify_tls
+        )
         alive = [p for p in all_proxies if p.alive]
         print(f"[info] {len(alive)}/{len(all_proxies)} alive", file=sys.stderr)
         all_proxies = alive
@@ -382,7 +439,14 @@ def cmd_validate(args: argparse.Namespace) -> int:
         return 1
 
     test_url = args.test_url or "https://httpbin.org/ip"
-    results = validate_batch(proxies, test_url, args.timeout, args.concurrency)
+    url_err = validate_http_url(test_url)
+    if url_err:
+        print(f"[error] invalid test_url: {url_err}", file=sys.stderr)
+        return 1
+    verify_tls = not getattr(args, "insecure", False)
+    results = validate_batch(
+        proxies, test_url, args.timeout, args.concurrency, verify_tls=verify_tls
+    )
     alive = [p for p in results if p.alive]
     dead = [p for p in results if not p.alive]
     print(f"[info] {len(alive)} alive, {len(dead)} dead", file=sys.stderr)
@@ -487,6 +551,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--sources", default="tools/proxy_pool/proxy_sources.json")
     p.add_argument("--pool", default="tools/proxy_pool/pool_state.json")
     p.add_argument("--validate", action="store_true")
+    p.add_argument("--insecure", action="store_true", help="Disable TLS certificate verification during validation")
     p.add_argument("--timeout", type=float, default=8.0)
     p.add_argument("--concurrency", type=int, default=10)
     p.add_argument("--limit", type=int, default=50)
@@ -503,6 +568,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--proxy", nargs="*")
     p.add_argument("--pool")
     p.add_argument("--test-url", default="https://httpbin.org/ip")
+    p.add_argument("--insecure", action="store_true", help="Disable TLS certificate verification")
     p.add_argument("--timeout", type=float, default=8.0)
     p.add_argument("--concurrency", type=int, default=10)
     p.add_argument("--limit", type=int, default=0)

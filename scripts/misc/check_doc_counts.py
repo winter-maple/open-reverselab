@@ -14,6 +14,7 @@ implementation instead of a third copy of the rules.
 Usage:
     python scripts/misc/check_doc_counts.py
     python scripts/misc/check_doc_counts.py --json
+    python scripts/misc/check_doc_counts.py --fix
 """
 
 from __future__ import annotations
@@ -38,7 +39,24 @@ BOARD_ALIASES = {board: [board, KB_BOARD_META[board]["name"]] for board in KB_BO
 # 受管外部工具（ai-tool-registry.json）与 MCP server 注册的工具数分开统计：
 # 站点 FAQ 说的是前者，MCP README 说的是后者，两者不是同一个数字。
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
-MCP_TOOLS_DIR = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP" / "reverselab_mcp" / "tools"
+MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+MCP_TOOLS_DIR = MCP_PKG_ROOT / "reverselab_mcp" / "tools"
+
+
+def _count_mcp_tools(tools_dir: Path) -> int:
+    """Prefer AST-based effects.registered_tool_defs(); fall back to regex."""
+    try:
+        pkg_root = str(MCP_PKG_ROOT)
+        if pkg_root not in sys.path:
+            sys.path.insert(0, pkg_root)
+        from reverselab_mcp.effects import registered_tool_defs
+
+        return len(registered_tool_defs(tools_dir))
+    except Exception:
+        return sum(
+            len(re.findall(r"^@_tool\(", path.read_text(encoding="utf-8"), re.M))
+            for path in sorted(tools_dir.rglob("*.py"))
+        )
 
 
 def _load_sidebar_module():
@@ -60,10 +78,7 @@ def real_counts() -> dict:
         if REGISTRY == ROOT / "tools" / "ai-tool-registry.json"
         else json.loads(REGISTRY.read_text(encoding="utf-8"))
     )
-    mcp_tools = sum(
-        len(re.findall(r"^@_tool\(", path.read_text(encoding="utf-8"), re.M))
-        for path in sorted(MCP_TOOLS_DIR.rglob("*.py"))
-    )
+    mcp_tools = _count_mcp_tools(MCP_TOOLS_DIR)
     return {
         "per_board": per_board,
         "articles": sum(v["articles"] for v in per_board.values()),
@@ -74,6 +89,37 @@ def real_counts() -> dict:
 
 def _read(rel: str) -> str:
     return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+
+
+def _read_raw(rel: str) -> str:
+    with (ROOT / rel).open("r", encoding="utf-8", errors="replace", newline="") as fh:
+        return fh.read()
+
+
+def _write_raw(rel: str, text: str) -> None:
+    with (ROOT / rel).open("w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+
+
+def _replace_groups(text: str, pattern: str, replacements: dict[int, int]) -> str:
+    """Replace numbered regex capture groups in every match without touching surrounding text."""
+    def _sub(m: re.Match[str]) -> str:
+        full = m.group(0)
+        base = m.start()
+        pieces: list[str] = []
+        cursor = 0
+        for grp_idx in sorted(replacements):
+            s = m.start(grp_idx) - base
+            e = m.end(grp_idx) - base
+            if s < 0 or e < 0:
+                continue
+            pieces.append(full[cursor:s])
+            pieces.append(str(replacements[grp_idx]))
+            cursor = e
+        pieces.append(full[cursor:])
+        return "".join(pieces)
+
+    return re.sub(pattern, _sub, text)
 
 
 def _claim(failures: list[str], rel: str, pattern: str, expected: int, label: str) -> None:
@@ -282,7 +328,14 @@ def check_board_counts(counts: dict, failures: list[str]) -> None:
     _claim(
         failures,
         "boards/android/AI-USAGE.md",
-        r"8 个分类 (\d+) 篇技术文件",
+        r"(\d+) 个分类 \d+ 篇技术文件",
+        per_board["apk-reverse"]["categories"],
+        "apk-reverse categories",
+    )
+    _claim(
+        failures,
+        "boards/android/AI-USAGE.md",
+        r"\d+ 个分类 (\d+) 篇技术文件",
         per_board["apk-reverse"]["articles"],
         "apk-reverse articles",
     )
@@ -321,13 +374,176 @@ def _configure_stdio() -> None:
             pass
 
 
+def fix_doc_counts(counts: dict) -> list[str]:
+    """根据 real_counts() 自动刷新所有受管文档中的手写计数，返回修改过的相对路径。"""
+    articles = counts["articles"]
+    mcp_tools = counts["mcp_tools"]
+    registry = counts["registry_tools"]
+    per_board = counts["per_board"]
+    modified: list[str] = []
+
+    def _apply_rules(rel: str, rules: list[tuple[str, dict[int, int]]]) -> None:
+        target = ROOT / rel
+        if not target.is_file():
+            return
+        original = _read_raw(rel)
+        updated = original
+        for pattern, repls in rules:
+            updated = _replace_groups(updated, pattern, repls)
+        if updated != original:
+            _write_raw(rel, updated)
+            modified.append(rel)
+
+    _apply_rules("site/index.md", [(r"(\d+) 篇文章", {1: articles})])
+    _apply_rules("site/en/index.md", [(r"(\d+) articles", {1: articles})])
+    _apply_rules(
+        "site/.vitepress/config.mts",
+        [
+            (r"(\d+) 篇可执行知识库", {1: articles}),
+            (r"(\d+) executable knowledge-base articles", {1: articles}),
+        ],
+    )
+    _apply_rules(
+        "site/mcp-tools.md",
+        [
+            (r"MCP 服务器另注册 (\d+) 个", {1: mcp_tools}),
+            (r"(\d+) 个受管外部工具", {1: registry}),
+        ],
+    )
+    _apply_rules(
+        "site/en/mcp-tools.md",
+        [
+            (r"registers a separate set of (\d+) reverse_lab_tools", {1: mcp_tools}),
+            (r"(\d+) managed external tools", {1: registry}),
+        ],
+    )
+    _apply_rules("tools/skills/mcp/ReverseLabToolsMCP/README.md", [(r"`@_tool\(\)` 共 (\d+) 个", {1: mcp_tools})])
+    _apply_rules("docs/mcp-metadata-layer.md", [(r"的 (\d+) 个工具原本只广告", {1: mcp_tools})])
+    _apply_rules("AI-USAGE.md", [(r"全部 (\d+) 个工具", {1: mcp_tools})])
+    _apply_rules(
+        "scripts/misc/gen_social_preview.py",
+        [
+            (r"· (\d+) 个 MCP 工具", {1: mcp_tools}),
+            (r"· (\d+) 篇文章 ·", {1: articles}),
+        ],
+    )
+    _apply_rules("USAGE.md", [(r"`kb/` \| (\d+) 篇可执行知识库", {1: articles})])
+    _apply_rules(
+        "PRODUCT.md",
+        [
+            (r"(\d+) 篇可执行知识库文章", {1: articles}),
+            (r"(\d+) 篇文章的可发现性", {1: articles}),
+        ],
+    )
+
+    readme_en_rules: list[tuple[str, dict[int, int]]] = [
+        (r"\*\*(\d+) articles\*\*", {1: articles}),
+        (r"(\d+) articles, 5 boards", {1: articles}),
+    ]
+    readme_zh_rules: list[tuple[str, dict[int, int]]] = [
+        (r"\*\*(\d+) 篇文章\*\*", {1: articles}),
+        (r"(\d+) 篇文章，5 大板块", {1: articles}),
+    ]
+    for board in ("ctf-website", "apk-reverse", "pe-reverse", "general"):
+        exp_cat = per_board[board]["categories"]
+        exp_art = per_board[board]["articles"]
+        readme_en_rules.append(
+            (rf"{re.escape(board)}/techniques/\s+(\d+) categories,\s+(\d+) articles", {1: exp_cat, 2: exp_art})
+        )
+        readme_zh_rules.append(
+            (rf"{re.escape(board)}/techniques/\s+(\d+) 类\s+(\d+) 篇", {1: exp_cat, 2: exp_art})
+        )
+    _apply_rules("README.md", readme_en_rules)
+    _apply_rules("README.zh.md", readme_zh_rules)
+
+    _apply_rules("boards/android/README.md", [(r"`kb/apk-reverse/`：(\d+) 篇", {1: per_board["apk-reverse"]["articles"]})])
+    _apply_rules(
+        "boards/android/AI-USAGE.md",
+        [
+            (
+                r"(\d+) 个分类 (\d+) 篇技术文件",
+                {1: per_board["apk-reverse"]["categories"], 2: per_board["apk-reverse"]["articles"]},
+            )
+        ],
+    )
+    _apply_rules(
+        "boards/windows/README.md",
+        [(r"`kb/pe-reverse/`\]\([^)]*\)：(\d+) 篇", {1: per_board["pe-reverse"]["articles"]})],
+    )
+
+    # kb/<board>/README.md
+    for board in BOARDS:
+        rel = f"kb/{board}/README.md"
+        target = ROOT / rel
+        if not target.is_file():
+            continue
+        original = _read_raw(rel)
+        exp_art = per_board[board]["articles"]
+        exp_cat = per_board[board]["categories"]
+        lines = original.splitlines(keepends=True)
+        if lines:
+            lines[0] = _replace_groups(lines[0], r"(\d+) 篇(\s*)$", {1: exp_art})
+        updated = "".join(lines)
+        updated = _replace_groups(updated, r"共 \*\*(\d+) 类、(\d+) 篇正文\*\*", {1: exp_cat, 2: exp_art})
+        if updated != original:
+            _write_raw(rel, updated)
+            modified.append(rel)
+
+    # kb/README.md
+    kb_readme_rules: list[tuple[str, dict[int, int]]] = []
+    for board in BOARDS:
+        exp_art = per_board[board]["articles"]
+        exp_cat = per_board[board]["categories"]
+        kb_readme_rules.append(
+            (r"\[" + re.escape(board) + r"\]\([^)]*\) \| (\d+) 类 (\d+) 篇", {1: exp_cat, 2: exp_art})
+        )
+        kb_readme_rules.append(
+            (r"\[" + re.escape(board) + r"\]\([^)]*\) \| (\d+) 篇", {1: exp_art})
+        )
+    _apply_rules("kb/README.md", kb_readme_rules)
+
+    # site/faq.md & site/en/faq.md
+    for rel, global_pat, pattern, flat_pattern in (
+        ("site/faq.md", r"\*\*(\d+) 篇深度技术文章\*\*", r"(\d+) 分类 (\d+) 篇", r"（(\d+) 篇）"),
+        ("site/en/faq.md", r"\*\*(\d+) in-depth technical articles\*\*", r"(\d+) categories, (\d+) articles", r"\((\d+) articles?\)"),
+    ):
+        target = ROOT / rel
+        if not target.is_file():
+            continue
+        original = _read_raw(rel)
+        updated = _replace_groups(original, global_pat, {1: articles})
+        new_lines: list[str] = []
+        for line in updated.splitlines(keepends=True):
+            if "**" in line:
+                for board, aliases in BOARD_ALIASES.items():
+                    if any(f"**{alias}**" in line for alias in aliases):
+                        exp_art = per_board[board]["articles"]
+                        exp_cat = per_board[board]["categories"]
+                        if re.search(pattern, line):
+                            line = _replace_groups(line, pattern, {1: exp_cat, 2: exp_art})
+                        elif exp_cat == 0 and re.search(flat_pattern, line):
+                            line = _replace_groups(line, flat_pattern, {1: exp_art})
+            new_lines.append(line)
+        updated = "".join(new_lines)
+        if updated != original:
+            _write_raw(rel, updated)
+            modified.append(rel)
+
+    return modified
+
+
 def main() -> int:
     _configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit machine-readable results")
+    parser.add_argument("--fix", action="store_true", help="update drifted hand-written counts in place")
     args = parser.parse_args()
 
     counts = real_counts()
+    modified: list[str] = []
+    if args.fix:
+        modified = fix_doc_counts(counts)
+
     failures: list[str] = []
     check_global_article_counts(counts, failures)
     check_tool_counts(counts, failures)
@@ -335,7 +551,10 @@ def main() -> int:
     check_social_preview(counts, failures)
 
     if args.json:
-        print(json.dumps({"counts": counts, "failures": failures}, ensure_ascii=False, indent=2))
+        payload: dict = {"counts": counts, "failures": failures}
+        if args.fix:
+            payload["modified"] = modified
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(
             f"articles={counts['articles']} "
@@ -344,6 +563,8 @@ def main() -> int:
         )
         for board, v in counts["per_board"].items():
             print(f"  {board}: {v['categories']} categories, {v['articles']} articles")
+        if args.fix:
+            print(f"Updated {len(modified)} file(s)" + (": " + ", ".join(modified) if modified else ""))
         print()
         if failures:
             print(f"DOC COUNT DRIFT — {len(failures)} issue(s)")

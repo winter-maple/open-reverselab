@@ -10,8 +10,19 @@ import json
 import os
 import time
 import traceback
+import uuid
 from pathlib import Path
 from typing import Any
+
+
+def _temp_output_path(output: Path, run_id: str = "") -> Path:
+    safe_run = "".join(ch for ch in str(run_id) if ch.isalnum() or ch in ("-", "_"))[:32]
+    suffix = (
+        f"{safe_run}.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+        if safe_run
+        else f"{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    )
+    return output.with_name(f"{output.name}.{suffix}.tmp")
 
 
 def export(options: dict[str, Any]) -> dict[str, Any]:
@@ -107,6 +118,8 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
     for ea in starts[: options["function_limit"]]:
         check_deadline()
         fn = ida_funcs.get_func(ea)
+        if fn is None:
+            continue
         callers: dict[str, dict[str, str]] = {}
         callees: dict[int, dict[str, str]] = {}
         import_refs: dict[int, dict[str, Any]] = {}
@@ -167,6 +180,8 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
     blocks: list[dict[str, Any]] = []
     for ea in idautils.Segments():
         seg = ida_segment.getseg(ea)
+        if seg is None:
+            continue
         blocks.append(
             {
                 "name": ida_segment.get_segm_name(seg),
@@ -226,14 +241,23 @@ def main() -> None:
         result["summary_sha256"] = options["sha256"]
         result["target_sha256"] = options["sha256"]
         result["run_id"] = options["run_id"]
-        temporary = output.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporary, output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _temp_output_path(output, str(options.get("run_id", "")))
+        try:
+            temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temporary, output)
+        except Exception:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         print("ReverseLab IDA summary written: " + str(output))
         ida_pro.qexit(0)
     except Exception as exc:
         traceback.print_exc()
         if output:
+            output.parent.mkdir(parents=True, exist_ok=True)
             output.with_suffix(".error.json").write_text(
                 json.dumps({"error": str(exc)}, ensure_ascii=False),
                 encoding="utf-8",

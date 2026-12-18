@@ -23,6 +23,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import kb_board_dirs  # noqa: E402
+from reverselab_core.frontmatter import (  # noqa: E402
+    has_frontmatter as _shared_has_frontmatter,
+    parse_frontmatter,
+    split_frontmatter,
+    starts_with_frontmatter,
+    strip_frontmatter as _shared_strip_frontmatter,
+)
 
 BOARDS = kb_board_dirs(ROOT)
 
@@ -46,17 +53,12 @@ def technique_files() -> list[tuple[str, Path]]:
 
 
 def has_frontmatter(text: str) -> bool:
-    return text.lstrip().startswith("---")
+    return _shared_has_frontmatter(text)
 
 
 def strip_frontmatter(text: str) -> str:
     """剥离 YAML frontmatter，返回正文。"""
-    t = text.lstrip()
-    if t.startswith("---"):
-        end = t.find("---", 3)
-        if end != -1:
-            return t[end + 3:].lstrip()
-    return text
+    return _shared_strip_frontmatter(text)
 
 
 def infer_frontmatter(board: str, path: Path) -> dict:
@@ -226,18 +228,15 @@ def verify() -> list[str]:
     """验证所有文章都有完整的 frontmatter。"""
     failures = []
     for _board, path in technique_files():
-        text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-        if not has_frontmatter(text):
-            failures.append(f"missing-frontmatter: {path.relative_to(ROOT)}")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        fm_text, _ = split_frontmatter(text)
+        if fm_text is None:
+            kind = "malformed-frontmatter" if starts_with_frontmatter(text) else "missing-frontmatter"
+            failures.append(f"{kind}: {path.relative_to(ROOT)}")
             continue
-        t = text.lstrip()
-        m_end = re.search(r"(?m)^---\s*$", t[3:])
-        if not m_end:
-            failures.append(f"malformed-frontmatter: {path.relative_to(ROOT)}")
-            continue
-        fm_text = t[3 : 3 + m_end.start()]
+        fm = parse_frontmatter(text)
         for field in REQUIRED_FIELDS:
-            if not re.search(rf"(?m)^{re.escape(field)}:", fm_text):
+            if field not in fm:
                 failures.append(f"missing-field:{field} in {path.relative_to(ROOT)}")
     return failures
 

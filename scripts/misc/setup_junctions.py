@@ -141,8 +141,14 @@ DEFAULT_DATA_ROOT = _default_data_root()
 
 
 def _normalize_path(p: str | Path) -> str:
-    s = str(p).replace("\\\\?\\", "").replace("/", "\\").rstrip("\\")
-    return s.lower()
+    s = str(p)
+    if s.startswith("\\\\?\\"):
+        s = s[4:]
+    if os.name == "nt":
+        s = s.replace("/", "\\").rstrip("\\").lower()
+    else:
+        s = s.replace("\\", "/").rstrip("/") or "/"
+    return s
 
 
 def load_skeleton(path: Path = TOOLS_MANIFEST_PATH) -> list[dict[str, str]]:
@@ -184,6 +190,9 @@ def synthesize_data_entries(
         if spec == "children":
             entries.extend(entry(f"{top}/{child.name}") for child in subdirs(top_dir))
             continue
+        if spec == "whole":
+            entries.append(entry(top))
+            continue
         for category in subdirs(top_dir):
             rel = f"{top}/{category.name}"
             if spec.get(category.name, "whole") == "children":
@@ -211,14 +220,15 @@ def build_effective_manifest(
     return top_entries + skeleton + root_entries
 
 
-def write_local_manifest(manifest: list[dict[str, str]], path: Path = LOCAL_MANIFEST_PATH) -> Path:
+def write_local_manifest(manifest: list[dict[str, str]], path: Path | None = None) -> Path:
     """Regenerate the local full-manifest snapshot (git-ignored).
 
     The snapshot indexes private data-root names; it exists for diffing and for tooling
     that wants the complete junction list without rescanning the data root.
     """
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    target = LOCAL_MANIFEST_PATH if path is None else path
+    target.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return target
 
 
 def check_junctions(
@@ -317,7 +327,7 @@ def create_junctions(
         else:
             target_path = ROOT / rel_target
 
-        if link_path.exists() or link_path.is_symlink():
+        if link_path.exists() or link_path.is_symlink() or _is_junction(link_path):
             skipped.append(f"{rel_link} (already exists)")
             continue
 
@@ -366,10 +376,12 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     args = parser.parse_args()
 
-    manifest = build_effective_manifest(load_skeleton(args.manifest), args.data_root)
+    tools_root = args.tools_root.expanduser().resolve()
+    data_root = args.data_root.expanduser().resolve()
+    manifest = build_effective_manifest(load_skeleton(args.manifest), data_root)
 
     if args.create:
-        res = create_junctions(manifest, args.tools_root, args.data_root)
+        res = create_junctions(manifest, tools_root, data_root)
         written = write_local_manifest(manifest)
         if args.json:
             print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -390,7 +402,11 @@ def main() -> int:
         return 0
 
     # Default to check
-    res = check_junctions(manifest, args.tools_root, args.data_root)
+    res = check_junctions(manifest, tools_root, data_root)
+    if args.write_manifest:
+        written = write_local_manifest(manifest)
+        res["manifest_written"] = str(written)
+
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
@@ -405,10 +421,8 @@ def main() -> int:
         if res["wrong_target"]:
             for item in res["wrong_target"][:10]:
                 print(f"  [WRONG TARGET] {item['link']}: expected {item['expected']}, got {item['actual']}")
-
-    if args.write_manifest:
-        written = write_local_manifest(manifest)
-        print(f"Local manifest written: {written} ({len(manifest)} entries)")
+        if args.write_manifest:
+            print(f"Local manifest written: {res['manifest_written']} ({len(manifest)} entries)")
 
     return 0 if (res["missing_link_count"] == 0 and res["missing_target_count"] == 0 and res["wrong_target_count"] == 0) else 1
 

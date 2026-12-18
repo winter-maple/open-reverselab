@@ -1,9 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+_WINDOWS_RESERVED_DEVICE_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
 
 
 def json_or_text(text: str) -> Any:
@@ -37,8 +50,11 @@ def slug(text: str) -> str:
             cleaned.append(ch)
         else:
             cleaned.append("_")
-    value = "".join(cleaned).strip("._")
-    return value[:80] or "sample"
+    value = "".join(cleaned).strip("._")[:80] or "sample"
+    stem = value.split(".", 1)[0].upper()
+    if stem in _WINDOWS_RESERVED_DEVICE_NAMES:
+        value = f"safe_{value}"[:80]
+    return value
 
 
 def read_text(path: Path, max_chars: int = 12000) -> str:
@@ -198,15 +214,16 @@ def _spill_oversized(value: Any) -> str:
                 except OSError:
                     pass  # 删不掉就算了，不能因为清理失败阻断工具返回
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        for index in range(100):
-            suffix = f"-{index}" if index else ""
-            path = spill_dir / f"response-{stamp}{suffix}.json"
-            if path.exists():
+        payload = json.dumps(value, ensure_ascii=False, indent=2, default=str)
+        pid = os.getpid()
+        for _ in range(16):
+            token = uuid.uuid4().hex[:8]
+            path = spill_dir / f"response-{stamp}-{pid}-{token}.json"
+            try:
+                with path.open("x", encoding="utf-8") as handle:
+                    handle.write(payload)
+            except FileExistsError:
                 continue
-            path.write_text(
-                json.dumps(value, ensure_ascii=False, indent=2, default=str),
-                encoding="utf-8",
-            )
             return str(path.relative_to(base_root)).replace("\\", "/")
         return ""
     except Exception:

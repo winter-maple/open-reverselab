@@ -51,6 +51,15 @@ from ._transfer import (
 )
 
 
+def _list_third_party_packages(serial: str) -> list[str]:
+    dump = _shell("pm list packages -3", serial=serial, timeout=60)
+    return [
+        line.split(":", 1)[1].strip()
+        for line in dump.get("stdout", "").splitlines()
+        if line.startswith("package:") and line.split(":", 1)[1].strip()
+    ]
+
+
 @_tool()
 def android_app_baseline(
     package_name: str = "",
@@ -71,13 +80,25 @@ def android_app_baseline(
     installed_package = package_name.strip()
     install_result: dict[str, Any] | None = None
     if apk_path.strip():
+        before_packages: set[str] | None = None
+        if not installed_package:
+            before_packages = set(_list_third_party_packages(target))
         install_result = android_install_apk(apk_path, target, reinstall=reinstall, grant_permissions=grant_permissions)
         if not installed_package:
-            dump = _shell("pm list packages -3", serial=target, timeout=60)
-            user_packages = [line.split(":", 1)[1].strip() for line in dump["stdout"].splitlines() if line.startswith("package:")]
-            if not user_packages:
-                raise ToolError("apk installed but package_name could not be inferred; please provide package_name explicitly")
-            installed_package = user_packages[-1]
+            after_packages = _list_third_party_packages(target)
+            new_packages = [pkg for pkg in after_packages if before_packages is None or pkg not in before_packages]
+            if len(new_packages) == 1:
+                installed_package = new_packages[0]
+            elif len(new_packages) > 1:
+                raise ToolError(
+                    f"apk installed but multiple new packages were detected ({', '.join(new_packages)}); "
+                    "please provide package_name explicitly"
+                )
+            else:
+                raise ToolError(
+                    "apk installed but package_name could not be inferred from package diff; "
+                    "please provide package_name explicitly"
+                )
 
     if clear_logcat_first:
         android_clear_logcat(target)

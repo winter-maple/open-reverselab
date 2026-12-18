@@ -587,9 +587,21 @@ def test_ghidra_summary_cache_and_exact_address_matching(tmp_path, monkeypatch):
     summary_file.write_text(json.dumps(payload), encoding="utf-8")
     monkeypatch.setattr(ghidra_summary, "resolve_summary", lambda p="": summary_file)
 
+    read_count = 0
+    orig_read_text = Path.read_text
+
+    def counting_read_text(self: Path, *args, **kwargs):
+        nonlocal read_count
+        if self == summary_file:
+            read_count += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
     _p1, d1 = ghidra_summary.load_summary(str(summary_file))
     _p2, d2 = ghidra_summary.load_summary(str(summary_file))
-    assert d1 is d2  # cache hit
+    assert read_count == 1  # cache hit without re-reading disk
+    assert d1 == d2 and d1 is not d2  # deepcopy isolates callers from mutating cache
 
     # Empty address & name must raise instead of returning first function
     with pytest.raises(ToolError, match="at least one of address or name"):

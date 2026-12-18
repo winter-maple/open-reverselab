@@ -32,13 +32,18 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import KB_BOARDS  # noqa: E402
+from reverselab_core.frontmatter import (  # noqa: E402
+    parse_frontmatter,
+    split_frontmatter,
+    starts_with_frontmatter,
+)
 
 SITE = ROOT / "site"
 PUBLIC = SITE / "public"
 
-FM_REQUIRED = ["id:", "title:", "title_en:", "summary:", "summary_en:",
-               "board:", "category:", "signals:", "keywords:",
-               "difficulty:", "tags:", "language:", "last_updated:"]
+FM_REQUIRED = ["id", "title", "title_en", "summary", "summary_en",
+               "board", "category", "signals", "keywords",
+               "difficulty", "tags", "language", "last_updated"]
 
 # 站点源页面：VitePress 的 .md 入口，必须有 frontmatter description。
 SITE_PAGES = [
@@ -64,17 +69,15 @@ def check_frontmatter() -> list[str]:
             if path.name.lower() == "readme.md" or path.name == "attack-network.md":
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
-            if not text.lstrip().startswith("---"):
-                failures.append(f"missing-frontmatter: {path.relative_to(ROOT)}")
+            fm_raw, _ = split_frontmatter(text)
+            if fm_raw is None:
+                kind = "malformed-frontmatter" if starts_with_frontmatter(text) else "missing-frontmatter"
+                failures.append(f"{kind}: {path.relative_to(ROOT)}")
                 continue
-            end = text.find("---", 3)
-            if end == -1:
-                failures.append(f"malformed-frontmatter: {path.relative_to(ROOT)}")
-                continue
-            fm = text[3:end]
+            fm = parse_frontmatter(text)
             for field in FM_REQUIRED:
                 if field not in fm:
-                    failures.append(f"missing-{field[:-1]}: {path.relative_to(ROOT)}")
+                    failures.append(f"missing-{field}: {path.relative_to(ROOT)}")
     return failures
 
 
@@ -87,14 +90,15 @@ def check_site_pages() -> list[str]:
             failures.append(f"missing-page: site/{page}")
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        if not text.lstrip().startswith("---"):
-            failures.append(f"missing-frontmatter: site/{page}")
+        fm_raw, _ = split_frontmatter(text)
+        if fm_raw is None:
+            kind = "malformed-frontmatter" if starts_with_frontmatter(text) else "missing-frontmatter"
+            failures.append(f"{kind}: site/{page}")
             continue
-        end = text.find("---", 3)
-        fm = text[3:end] if end != -1 else ""
-        if not re.search(r"^title:", fm, re.M):
+        fm = parse_frontmatter(text)
+        if "title" not in fm or not str(fm.get("title") or "").strip():
             failures.append(f"missing-title: site/{page}")
-        if not re.search(r"^description:", fm, re.M):
+        if "description" not in fm or not str(fm.get("description") or "").strip():
             failures.append(f"missing-description: site/{page}")
     return failures
 

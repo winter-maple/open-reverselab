@@ -50,7 +50,7 @@ def _find_existing_app_output_dir(package_name: str) -> Path | None:
     for child in ANDROID_EXPORTS_DIR.iterdir():
         if not child.is_dir() or child.name == "packages":
             continue
-        if (child / "packages" / normalized).exists() or (child / "packages" / slugged).exists():
+        if (child / "packages" / slugged).exists():
             return child
     return None
 

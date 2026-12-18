@@ -44,6 +44,56 @@ def test_non_go_binary(tmp_path):
     assert res["format"] == "pe"
 
 
+def test_go_inspect_rejects_directory_and_oversized(tmp_path):
+    dir_res = inspect_go_binary(str(tmp_path))
+    assert dir_res["is_go"] is False
+    assert "Not a regular file" in dir_res["error"]
+
+    big = tmp_path / "big.bin"
+    big.write_bytes(b"\x00" * 64)
+    cap_res = inspect_go_binary(str(big), max_file_bytes=32)
+    assert cap_res["is_go"] is False
+    assert "exceeds limit" in cap_res["error"]
+
+
+def test_go_inspect_pe_uses_e_lfanew_over_decoy(tmp_path):
+    # Place a decoy PE\x00\x00 (x86) in the DOS stub, and real PE\x00\x00 (arm64) at e_lfanew=0x500
+    buf = bytearray(0x600)
+    buf[0:2] = b"MZ"
+    buf[0x3C:0x40] = (0x500).to_bytes(4, "little")
+    buf[0x80:0x86] = b"PE\x00\x00" + (0x14C).to_bytes(2, "little")
+    buf[0x500:0x506] = b"PE\x00\x00" + (0xAA64).to_bytes(2, "little")
+    pe_file = tmp_path / "arm64.exe"
+    pe_file.write_bytes(bytes(buf))
+
+    res = inspect_go_binary(str(pe_file))
+    assert res["format"] == "pe"
+    assert res["architecture"] == "arm64"
+
+
+@pytest.mark.parametrize(
+    ("ei_class", "e_machine", "expected_arch"),
+    [
+        (2, 183, "arm64"),
+        (2, 62, "x64"),
+        (1, 3, "x86"),
+        (1, 40, "arm"),
+    ],
+)
+def test_go_inspect_elf_e_machine(tmp_path, ei_class, e_machine, expected_arch):
+    hdr = bytearray(64)
+    hdr[0:4] = b"\x7fELF"
+    hdr[4] = ei_class
+    hdr[5] = 1  # little-endian
+    hdr[18:20] = e_machine.to_bytes(2, "little")
+    elf_file = tmp_path / f"sample_{expected_arch}.elf"
+    elf_file.write_bytes(bytes(hdr))
+
+    res = inspect_go_binary(str(elf_file))
+    assert res["format"] == "elf"
+    assert res["architecture"] == expected_arch
+
+
 @pytest.mark.skipif(shutil.which("go") is None, reason="Go compiler not installed")
 def test_live_go_compilation_and_triage(tmp_path):
     src = tmp_path / "main.go"

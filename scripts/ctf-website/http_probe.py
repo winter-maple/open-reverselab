@@ -65,7 +65,13 @@ def probe(url: str, timeout: float = 8.0, method: str = "GET") -> dict:
                 "body_preview_text": body[:512].decode("utf-8", errors="replace"),
             }
     except urllib.error.HTTPError as exc:
-        body = exc.read(4096)
+        try:
+            body = exc.read(4096)
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
         return {
             "ok": False,
             "url": url,
@@ -84,8 +90,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--timeout", type=float, default=8.0)
     parser.add_argument("--method", default="GET")
     args = parser.parse_args(argv)
-    print(json.dumps(probe(args.url, args.timeout, args.method), ensure_ascii=False, indent=2))
-    return 0
+    result = probe(args.url, args.timeout, args.method)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result.get("ok") else 1
 
 
 if __name__ == "__main__":

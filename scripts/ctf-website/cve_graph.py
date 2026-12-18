@@ -266,6 +266,10 @@ def mermaid_id(node_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", node_id)
 
 
+def mermaid_label(text: Any) -> str:
+    return str(text).replace("\\", "\\\\").replace('"', "'").replace("\n", " ")
+
+
 def render_markdown(graph: dict[str, Any], facts: list[CveFact]) -> str:
     lines: list[str] = []
     lines.append("# CVE Correlation Graph")
@@ -302,8 +306,8 @@ def render_markdown(graph: dict[str, Any], facts: list[CveFact]) -> str:
         if src["kind"] not in wanted_kinds or dst["kind"] not in wanted_kinds:
             continue
         lines.append(
-            f'  {mermaid_id(src["id"])}["{src["label"]}"] -- "{edge["relation"]}" --> '
-            f'{mermaid_id(dst["id"])}["{dst["label"]}"]'
+            f'  {mermaid_id(src["id"])}["{mermaid_label(src["label"])}"] -- "{mermaid_label(edge["relation"])}" --> '
+            f'{mermaid_id(dst["id"])}["{mermaid_label(dst["label"])}"]'
         )
     lines.append("```")
     lines.append("")

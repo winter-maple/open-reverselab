@@ -516,7 +516,7 @@ Phase 4 — CDN 节点耗尽:
 |------|------|------|
 | DNS 历史/CT | `http_probe` | 探测域名 DNS 和证书信息 |
 | 缓存行为探测 | `http_probe` | 发送变体请求看缓存命中情况 |
-| 技术搜索 | `kb_router` | 搜索 cache / cdn / poison / busting |
+| 技术搜索与读取 | `kb_router` / `kb_read_file` | 搜索并读取 cache / cdn / poison / busting 文档 |
 
 ## Evidence
 

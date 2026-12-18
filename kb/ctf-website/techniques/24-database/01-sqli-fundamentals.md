@@ -580,7 +580,7 @@ Evidence 最少要保留三组：`schema_rank.json`、`critical_row_extract.json
 
 | 攻击步骤 | MCP 工具 | 说明 |
 |---------|---------|------|
-| 知识检索 | `kb_router` | 按 SQLi、blind、error-based、union 信号搜索 |
+| 知识检索与读取 | `kb_router` / `kb_read_file` | 按 SQLi、blind、error-based、union 信号检索并读取文档 |
 | HTTP 对比 | `http_probe` | 比较 True/False/Time payload 的响应差异 |
 | 自动化验证 | `run_ctf_tool` | 调用 sqlmap 或自定义脚本做可控验证 |
 | 证据落盘 | `workspace_write_text` | 保存请求响应、payload 与结论 |

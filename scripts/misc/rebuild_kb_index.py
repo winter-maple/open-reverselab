@@ -19,13 +19,12 @@ import json
 import sys
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import KB_BOARDS  # noqa: E402
+from reverselab_core.frontmatter import parse_frontmatter  # noqa: E402
 
 KB_ROOT = ROOT / "kb"
 BOARDS = KB_BOARDS
@@ -47,17 +46,7 @@ STOPWORDS = {
 
 def frontmatter(path: Path) -> dict:
     text = path.read_text(encoding="utf-8", errors="replace")
-    stripped = text.lstrip()
-    if not stripped.startswith("---"):
-        return {}
-    end = stripped.find("---", 3)
-    if end == -1:
-        return {}
-    try:
-        data = yaml.safe_load(stripped[3:end])
-    except yaml.YAMLError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return parse_frontmatter(text)
 
 
 def collect_signals(path: Path) -> tuple[list[str], list[str]]:

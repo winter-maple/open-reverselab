@@ -213,7 +213,29 @@ def is_same_origin(base_url: str, candidate_url: str) -> bool:
         return False
     if not cand_split.netloc:
         return True
+    base_scheme = (base_split.scheme or "http").lower()
+    cand_scheme = (cand_split.scheme or base_scheme).lower()
+    if cand_scheme != base_scheme:
+        return False
     return cand_split.netloc.lower() == base_split.netloc.lower()
+
+
+def _location_targets_host(location: str, redirect_host: str) -> bool:
+    """Verify the Location header actually redirects to `redirect_host` (not a query/path echo)."""
+    raw = (location or "").strip()
+    target = (redirect_host or "").strip().lower()
+    if not raw or not target:
+        return False
+    normalized = raw.replace("\\", "/")
+    parsed = urllib.parse.urlsplit(normalized)
+    host = (parsed.hostname or "").lower()
+    if not host and normalized.startswith("//"):
+        host = (urllib.parse.urlsplit("https:" + normalized).hostname or "").lower()
+    if not host:
+        decoded = urllib.parse.unquote(normalized)
+        if decoded != normalized:
+            host = (urllib.parse.urlsplit(decoded).hostname or "").lower()
+    return host == target or host.endswith("." + target)
 
 
 def same_origin_links(manifest: dict[str, Any]) -> list[str]:
@@ -403,7 +425,7 @@ def probe_open_redirect(manifest: dict[str, Any], manifest_path: Path, *, redire
                     break
             record = {"url": url, "parameter": key, "payload": payload, "status": resp.get("status"), "location": location}
             tested.append(record)
-            if redirect_host in location:
+            if _location_targets_host(location, redirect_host):
                 findings.append(record)
     out = output_dir(manifest, manifest_path, "open-redirect")
     artifact = out / "open-redirect.json"
@@ -540,6 +562,8 @@ def main(argv: list[str] | None = None) -> int:
     probes = ["routes", "javascript", "cors", "sqli", "ssrf", "open_redirect", "lfi", "xss"] if args.all else (args.probe or [])
     if not probes:
         parser.error("provide --probe or --all")
+    if args.limit < 0:
+        parser.error("--limit must be >= 0")
     ssrf_targets = args.ssrf_target or ["http://127.0.0.1/", "http://localhost/", "http://169.254.169.254/"]
     lfi_payloads = args.lfi_payload or ["../../../etc/passwd", "..%2f..%2f..%2fetc%2fpasswd", "../../../windows/win.ini", "WEB-INF/web.xml", ".env"]
     result = execute(

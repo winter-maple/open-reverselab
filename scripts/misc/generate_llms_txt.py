@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from datetime import datetime, UTC
@@ -26,65 +27,62 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import KB_BOARD_META, KB_BOARDS, kb_board_dirs  # noqa: E402
+from reverselab_core.frontmatter import parse_frontmatter, strip_frontmatter  # noqa: E402
 
 PUBLIC = ROOT / "site" / "public"
 
 # 站点的 canonical 域名与 config.mts 的 sitemap.hostname 保持一致。
 # VitePress 生成的页面 URL 是 `<path>.html` 或 `<path>`（无尾斜杠），
 # 这里必须给 LLM 爬虫可直接 200 的地址，否则 llms.txt 里的链接全是 308/404。
-SITE = "https://reverselab.int0.cc"
+DEFAULT_SITE = "https://reverselab.int0.cc"
+SITE = (os.environ.get("VITEPRESS_SITE_URL") or DEFAULT_SITE).strip().rstrip("/") or DEFAULT_SITE
 BOARDS = kb_board_dirs(ROOT)
 BOARD_NAMES = {board: KB_BOARD_META[board]["llms_name"] for board in KB_BOARDS}
 
 
+def _resolve_site_url() -> str:
+    env_url = os.environ.get("VITEPRESS_SITE_URL", "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    return SITE.rstrip("/") or DEFAULT_SITE
+
+
 def _strip_frontmatter(text: str) -> str:
-    t = text.lstrip()
-    if t.startswith("---"):
-        end = t.find("---", 3)
-        if end != -1:
-            return t[end + 3:].lstrip()
-    return text
-
-
-# YAML 块标量指示符（summary: > / |- 等）：值在后续缩进行里，不在同一行。
-_BLOCK_SCALAR_RE = re.compile(r"^[>|][+-]?$")
+    return strip_frontmatter(text)
 
 
 def _get_frontmatter_field(text: str, field: str) -> str:
-    """从 frontmatter 中提取字段值，支持单行值与 `>`/`|` 块标量。
+    """从 frontmatter 中提取字段值，支持单行值、单双引号与 `>`/`|` 块标量。"""
+    fm = parse_frontmatter(text)
+    raw = fm.get(field)
+    if raw is None:
+        return ""
+    if isinstance(raw, list):
+        return ", ".join(str(item).strip() for item in raw if str(item).strip())
+    return " ".join(str(raw).split())
 
-    块标量必须走收集分支：若单行分支先命中 `summary: >`，会把指示符本身
-    `>` 当值返回——llms.txt 曾因此输出 191 条空摘要，且 --check 因两侧
-    同样坏而恒等通过（两边都是同一个生成器写的）。
-    """
-    t = text.lstrip()
-    if not t.startswith("---"):
-        return ""
-    end = t.find("---", 3)
-    if end == -1:
-        return ""
-    lines = t[3:end].splitlines()
-    for idx, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped.startswith(f"{field}:"):
-            continue
-        raw = stripped[len(f"{field}:"):].strip()
-        if not _BLOCK_SCALAR_RE.match(raw):
-            return raw.strip('"')
-        # 块标量：收集后续缩进行；列 0 的行 = 下一个键，停止。
-        collected = []
-        for cont in lines[idx + 1:]:
-            if not cont.strip():
-                continue
-            if cont[0] not in " \t":
-                break
-            collected.append(cont.strip())
-        return " ".join(collected)
-    return ""
+
+def _is_ascii_word(ch: str) -> bool:
+    return bool(ch) and ch.isascii() and (ch.isalnum() or ch == "_")
+
+
+def _truncate_summary(summary: str, max_len: int = 200) -> str:
+    """按词边界截断摘要并附带省略号 `…`，避免在英文单词中间截断。"""
+    clean = " ".join(summary.split())
+    if len(clean) <= max_len:
+        return clean
+    budget = max(1, max_len - 1)
+    prefix = clean[:budget]
+    if _is_ascii_word(clean[budget]) and prefix and _is_ascii_word(prefix[-1]):
+        boundary = re.search(r"[^A-Za-z0-9_]+(?=[A-Za-z0-9_]+$)", prefix)
+        if boundary and boundary.start() > 0:
+            prefix = prefix[: boundary.start()]
+    return prefix.rstrip(" ,;:-—") + "…"
 
 
 def collect_articles() -> list[dict]:
     """收集所有技术文章的基本信息。"""
+    site_url = _resolve_site_url()
     articles = []
     for board, root in BOARDS.items():
         if not root.exists():
@@ -110,7 +108,7 @@ def collect_articles() -> list[dict]:
             rel = path.relative_to(root).as_posix()
             slug = rel.replace(".md", "")
             # 与线上 canonical 一致：/kb/<board>/techniques/<slug>，无尾斜杠。
-            url = f"{SITE}/kb/{board}/techniques/{slug}"
+            url = f"{site_url}/kb/{board}/techniques/{slug}"
 
             articles.append({
                 "board": board,
@@ -128,6 +126,7 @@ def collect_articles() -> list[dict]:
 
 def generate_llms_txt(articles: list[dict]) -> str:
     """生成紧凑 llms.txt。"""
+    site_url = _resolve_site_url()
     lines = []
     lines.append("# ReverseLab — Open-Source Reverse Engineering Lab & MCP Tool Ecosystem")
     lines.append("")
@@ -135,12 +134,12 @@ def generate_llms_txt(articles: list[dict]) -> str:
     lines.append("> Agent-native architecture. Covers CTF, APK, PE, cryptography, game cheating, and more.")
     lines.append("")
     lines.append("## Quick Links")
-    lines.append(f"- Landing Page: {SITE}/")
-    lines.append(f"- Knowledge Base: {SITE}/kb/README")
-    lines.append(f"- MCP Tools: {SITE}/mcp-tools")
-    lines.append(f"- FAQ: {SITE}/faq")
+    lines.append(f"- Landing Page: {site_url}/")
+    lines.append(f"- Knowledge Base: {site_url}/kb/README")
+    lines.append(f"- MCP Tools: {site_url}/mcp-tools")
+    lines.append(f"- FAQ: {site_url}/faq")
     lines.append("- GitHub: https://github.com/LING71671/open-reverselab")
-    lines.append(f"- Full LLM dump: {SITE}/llms-full.txt")
+    lines.append(f"- Full LLM dump: {site_url}/llms-full.txt")
     lines.append("")
 
     # 按板块分组
@@ -160,7 +159,7 @@ def generate_llms_txt(articles: list[dict]) -> str:
             summary = a["summary_en"] or a["summary"]
             lines.append(f"- [{title}]({a['url']})")
             if summary:
-                lines.append(f"  {summary[:200]}")
+                lines.append(f"  {_truncate_summary(summary, 200)}")
         lines.append("")
 
     lines.append("---")
@@ -220,7 +219,8 @@ GENERATED_DATE_RE = re.compile(r"^Generated: \d{4}-\d{2}-\d{2}$", re.MULTILINE)
 
 
 def _comparable(text: str) -> str:
-    return GENERATED_DATE_RE.sub("Generated: <date>", text)
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return GENERATED_DATE_RE.sub("Generated: <date>", normalized)
 
 
 def _configure_stdio() -> None:

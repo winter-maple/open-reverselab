@@ -1,8 +1,18 @@
-import { defineConfig } from 'vitepress'
+import { defineConfig, type HeadConfig } from 'vitepress'
 import { sidebar } from './sidebar'
 
 const base = process.env.VITEPRESS_BASE || '/'
 const baseNoSlash = base === '/' ? '' : base.replace(/\/+$/, '')
+const siteUrl = (process.env.VITEPRESS_SITE_URL || 'https://reverselab.int0.cc').replace(/\/+$/, '')
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
 
 /**
  * English sidebar derived from the auto-generated Chinese sidebar.
@@ -156,9 +166,9 @@ export default defineConfig({
     ['meta', { name: 'author', content: 'ReverseLab' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'ReverseLab' }],
-    ['meta', { property: 'og:image', content: 'https://reverselab.int0.cc/assets/social-preview.png' }],
+    ['meta', { property: 'og:image', content: `${siteUrl}/assets/social-preview.png` }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['meta', { name: 'twitter:image', content: 'https://reverselab.int0.cc/assets/social-preview.png' }],
+    ['meta', { name: 'twitter:image', content: `${siteUrl}/assets/social-preview.png` }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${baseNoSlash}/assets/favicon.svg` }],
   ],
 
@@ -169,8 +179,6 @@ export default defineConfig({
       title: 'ReverseLab',
       description: '开源逆向工程实验环境：204 篇可执行知识库 + 100+ MCP 自动化工具。Agent 原生，目录即约定。',
       head: [
-        ['meta', { property: 'og:title', content: 'ReverseLab — 开源逆向工程实验环境' }],
-        ['meta', { property: 'og:description', content: '204 篇可执行知识库文章 + 100+ MCP 自动化工具，覆盖 CTF/APK/PE/加密/游戏作弊全领域。' }],
         ['meta', { property: 'og:locale', content: 'zh_CN' }],
       ],
       themeConfig: zhThemeConfig,
@@ -182,8 +190,6 @@ export default defineConfig({
       title: 'ReverseLab',
       description: 'Open-source reverse engineering lab: 204 executable knowledge-base articles + 100+ MCP automation tools. Agent-native, conventions as contracts.',
       head: [
-        ['meta', { property: 'og:title', content: 'ReverseLab — Open-Source Reverse Engineering Lab' }],
-        ['meta', { property: 'og:description', content: '204 executable knowledge-base articles + 100+ MCP automation tools across CTF, Android APK, Windows PE, crypto, and game security.' }],
         ['meta', { property: 'og:locale', content: 'en_US' }],
       ],
       themeConfig: enThemeConfig,
@@ -211,7 +217,7 @@ export default defineConfig({
           const extra = [fm.title, fm.title_en, fm.description, fm.summary_en]
             .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
             .join(' ')
-          return extra ? `<p>${extra}</p>\n${html}` : html
+          return extra ? `<p>${escapeHtml(extra)}</p>\n${html}` : html
         },
       },
     },
@@ -236,7 +242,7 @@ export default defineConfig({
       const render = md.renderer.render.bind(md.renderer)
       md.renderer.render = (tokens, options, env) => {
         let html = render(tokens, options, env)
-        const rel = String(env?.relativePath || env?.path || '')
+        const rel = String(env?.relativePath || env?.path || '').replace(/\\/g, '/')
         if (rel.startsWith('kb/') || rel.startsWith('en/kb/')) {
           html = html
             .replace(/\{\{/g, '&#123;&#123;')
@@ -247,8 +253,52 @@ export default defineConfig({
     },
   },
 
-  transformHead() {
-    return [['script', {}, languageDetectScript]]
+  transformHead(ctx) {
+    const rel = String(ctx.pageData?.relativePath || ctx.page || '').replace(/\\/g, '/')
+    const is404 = rel === '404.md' || rel === 'en/404.md'
+    const isEn = rel === 'en' || rel.startsWith('en/')
+    const fm = ctx.pageData?.frontmatter || {}
+
+    const head: HeadConfig[] = []
+    if (!is404) {
+      head.push(['script', {}, languageDetectScript])
+    }
+
+    const rawTitle =
+      (typeof fm.title === 'string' && fm.title.trim()) ||
+      (typeof ctx.pageData?.title === 'string' && ctx.pageData.title.trim()) ||
+      ''
+    const ogTitle = rawTitle
+      ? rawTitle.includes('ReverseLab')
+        ? rawTitle
+        : `${rawTitle} | ReverseLab`
+      : isEn
+        ? 'ReverseLab — Open-Source Reverse Engineering Lab'
+        : 'ReverseLab — 开源逆向工程实验环境'
+
+    const rawDesc =
+      (typeof fm.description === 'string' && fm.description.trim()) ||
+      (isEn && typeof fm.summary_en === 'string' && fm.summary_en.trim()) ||
+      (typeof fm.summary === 'string' && fm.summary.trim()) ||
+      (typeof ctx.pageData?.description === 'string' && ctx.pageData.description.trim()) ||
+      ''
+    const ogDesc =
+      rawDesc ||
+      (isEn
+        ? '204 executable knowledge-base articles + 100+ MCP automation tools across CTF, Android APK, Windows PE, crypto, and game security.'
+        : '204 篇可执行知识库文章 + 100+ MCP 自动化工具，覆盖 CTF/APK/PE/加密/游戏作弊全领域。')
+
+    head.push(['meta', { property: 'og:title', content: ogTitle }])
+    head.push(['meta', { property: 'og:description', content: ogDesc }])
+
+    if (!is404 && rel) {
+      const urlPath = '/' + rel.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+      const canonical = `${siteUrl}${urlPath}`
+      head.push(['link', { rel: 'canonical', href: canonical }])
+      head.push(['meta', { property: 'og:url', content: canonical }])
+    }
+
+    return head
   },
 
   // kb/ 文章里的相对链接可能指向仓库内站点范围之外的文件
@@ -263,7 +313,7 @@ export default defineConfig({
 
   sitemap: {
     // Trailing slash ensures relative URLs retain any sub-path deployment prefix.
-    hostname: `${(process.env.VITEPRESS_SITE_URL || 'https://reverselab.int0.cc').replace(/\/$/, '')}/`,
+    hostname: `${siteUrl}/`,
     transformItems: (items) => items.filter((item) => item.url !== '404.html' && item.url !== 'en/404.html'),
   },
 

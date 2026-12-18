@@ -19,7 +19,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 PROTOCOL_VERSION = 1
 TTL_DAYS = 7
@@ -40,6 +42,10 @@ SAFE_ENV_KEYS = (
     "LANG",
     "HTTP_PROXY",
     "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
     "REVERSELAB_DATA_ROOT",
     "REVERSELAB_TOOLS_ROOT",
     "REVERSELAB_STATIC_BACKEND",
@@ -81,7 +87,6 @@ RE_TOOLS: tuple[tuple[str, tuple[str, ...], list[str]], ...] = (
     ("diec", ("tools/windows/die/diec.exe",), ["--version"]),
     ("jadx", ("tools/android/jadx/bin/jadx.bat",), ["--version"]),
     ("apktool", ("tools/android/apktool/apktool.bat",), ["--version"]),
-    ("adb", ("tools/android/platform-tools/adb.exe",), ["version"]),
     ("frida", (), ["--version"]),
     ("sqlmap", ("tools/ctf-website/sqlmap/sqlmap.py",), ["--version"]),
 )
@@ -318,7 +323,19 @@ def redact_env_value(name: str, value: str) -> str:
     if SECRET_NAME_RE.search(name):
         return "已设置(脱敏)"
     if name.upper() in {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"}:
-        cleaned = re.sub(r"://[^/@]+@", "://***:***@", value)
+        has_scheme = "://" in value
+        probe = value if has_scheme else f"http://{value}"
+        try:
+            parts = urlsplit(probe)
+            if "@" in parts.netloc:
+                _, hostport = parts.netloc.rsplit("@", 1)
+                redacted_netloc = f"***:***@{hostport}"
+                rebuilt = urlunsplit((parts.scheme, redacted_netloc, parts.path, parts.query, parts.fragment))
+                cleaned = rebuilt if has_scheme else rebuilt.removeprefix("http://")
+            else:
+                cleaned = value
+        except ValueError:
+            cleaned = "***:***@<redacted-proxy>"
         return f"已设置 ({cleaned})"
     return value
 
@@ -429,6 +446,33 @@ def collect_snapshot() -> str:
     )
 
 
+def _atomic_write_text(target: Path, content: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(content)
+            fh.flush()
+        if os.name != "nt":
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--force", action="store_true", help="ignore 7-day TTL and re-probe immediately")
@@ -446,8 +490,7 @@ def main() -> int:
         return 0
 
     content = collect_snapshot()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    _atomic_write_text(target, content)
     print(json.dumps({"env_path": str(target), "status": "updated", "fresh": True}, ensure_ascii=False))
     return 0
 

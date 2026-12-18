@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import threading
 from typing import Any
@@ -65,7 +66,7 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
         with _SUMMARY_CACHE_LOCK:
             cached = _SUMMARY_CACHE.get(cache_key)
             if cached is not None:
-                return path, cached
+                return path, copy.deepcopy(cached)
 
     data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     if not isinstance(data, dict):
@@ -90,7 +91,7 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
         with _SUMMARY_CACHE_LOCK:
             if len(_SUMMARY_CACHE) >= _SUMMARY_CACHE_MAX:
                 _SUMMARY_CACHE.pop(next(iter(_SUMMARY_CACHE)), None)
-            _SUMMARY_CACHE[cache_key] = data
+            _SUMMARY_CACHE[cache_key] = copy.deepcopy(data)
 
     return path, data
 

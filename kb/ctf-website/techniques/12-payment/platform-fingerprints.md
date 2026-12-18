@@ -12,7 +12,7 @@ summary_en: >
 board: "ctf-website"
 category: "12-payment"
 signals: ["platform fingerprint", "平台指纹", "发卡系统", "acg-faka", "dujiaoka", "XYCMS", "CMS识别", "ready.js"]
-mcp_tools: ["http_probe", "kb_router"]
+mcp_tools: ["http_probe", "kb_router", "jshook"]
 keywords: ["发卡平台指纹", "acg-faka", "dujiaoka", "XYCMS", "Emlog", "CMS识别", "平台特征", "电商指纹", "订单查询", "卡密"]
 difficulty: "advanced"
 tags: ["fingerprint", "platform", "cms", "php", "e-commerce", "recon"]

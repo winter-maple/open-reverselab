@@ -19,8 +19,11 @@ signals:
 mcp_tools:
   - "kb_router"
   - "kb_read_file"
+  - "pcap_summary"
+  - "pcap_extract_http"
   - "triage_pe"
   - "die_scan"
+  - "static_headless_analyze"
   - "ghidra_headless_analyze"
   - "ghidra_summary_call_focus"
   - "python_re_tool_install"
@@ -872,9 +875,11 @@ binwalk --entropy unknown.bin
 |---------|---------|------|
 | 协议逆向知识检索 | `kb_router` | 按协议特征（魔数、熵值）搜索知识库 |
 | 知识库文件阅读 | `kb_read_file` | 阅读匹配的协议分析方案 |
+| PCAP 流量概要统计 | `pcap_summary` | 提取抓包会话统计、协议分层与元数据（`tshark`/`capinfos`） |
+| PCAP HTTP 会话提取 | `pcap_extract_http` | 从抓包提取 HTTP 请求/响应与明文负载 |
 | PCAP 中 PE 分析 | `triage_pe` | 分析 PCAP 中提取的 PE 样本（如果协议传输了恶意软件） |
 | DiE 扫描 | `die_scan` | 扫描提取的二进制段识别算法/类型 |
-| Ghidra 深度分析 | `ghidra_headless_analyze` | 分析实现该协议的二进制文件 |
+| 静态深度分析（IDA-first / Ghidra） | `static_headless_analyze` / `ghidra_headless_analyze` | 分析实现该协议的二进制文件（默认 IDA 优先、自动回落 Ghidra） |
 | Ghidra 函数聚焦 | `ghidra_summary_call_focus` | 聚焦协议处理相关函数 |
 | 分析工具安装 | `python_re_tool_install` | 安装 scapy、crcmod 等协议分析库 |
 

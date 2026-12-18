@@ -587,6 +587,32 @@ def run_round(
     }
 
 
+def _manifest_progress_signature(manifest: dict[str, Any]) -> str:
+    """Stable digest of meaningful manifest state (excluding timestamps/autopilot bookkeeping)."""
+    snapshot = {
+        "baseline": manifest.get("baseline"),
+        "parsed": manifest.get("parsed"),
+        "evidence": manifest.get("evidence"),
+        "dead_ends": manifest.get("dead_ends"),
+        "fingerprints": manifest.get("fingerprints"),
+        "cve_reports": manifest.get("cve_reports"),
+        "hypotheses": manifest.get("hypotheses"),
+        "next_actions": manifest.get("next_actions"),
+        "next_round_focus": manifest.get("next_round_focus"),
+        "loop_status": manifest.get("loop_status"),
+    }
+    return json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _executed_action_count(round_result: dict[str, Any]) -> int:
+    actions = (round_result.get("round") or {}).get("actions") or []
+    return sum(
+        1
+        for item in actions
+        if (item.get("execution") or {}).get("status") == "executed"
+    )
+
+
 def run_loop(
     manifest_path: Path,
     *,
@@ -599,6 +625,12 @@ def run_loop(
 ) -> dict[str, Any]:
     rounds: list[dict[str, Any]] = []
     stop_reason = "max_rounds"
+    idle_streak = 0
+
+    try:
+        prev_sig = _manifest_progress_signature(load_manifest(manifest_path))
+    except Exception:
+        prev_sig = ""
 
     index = 0
     while max_rounds <= 0 or index < max_rounds:
@@ -617,6 +649,15 @@ def run_loop(
             loop_state = str((latest.get("loop_status") or {}).get("status") or "").upper()
             if loop_state in {"DONE", "EXHAUSTED"}:
                 stop_reason = loop_state.lower()
+                break
+            curr_sig = _manifest_progress_signature(latest)
+            if _executed_action_count(result) == 0 and curr_sig == prev_sig:
+                idle_streak += 1
+            else:
+                idle_streak = 0
+            prev_sig = curr_sig
+            if idle_streak >= 2:
+                stop_reason = "no_executable_actions"
                 break
         except Exception:
             pass

@@ -155,7 +155,7 @@ def load_index_meta_cached(index_path: Path) -> tuple[str, list[dict[str, Any]],
         with _KB_INDEX_CACHE_LOCK:
             cached = _KB_INDEX_CACHE.get(key)
             if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-                return cached[2], [dict(item) if isinstance(item, dict) else item for item in cached[3]], ""
+                return cached[2], copy.deepcopy(cached[3]), ""
         with open(index_path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as exc:
@@ -169,7 +169,7 @@ def load_index_meta_cached(index_path: Path) -> tuple[str, list[dict[str, Any]],
     version = str(data.get("version", ""))
     with _KB_INDEX_CACHE_LOCK:
         _KB_INDEX_CACHE[key] = (st.st_mtime_ns, st.st_size, version, copy.deepcopy(entries))
-    return version, [dict(item) if isinstance(item, dict) else item for item in entries], ""
+    return version, copy.deepcopy(entries), ""
 
 
 def load_index_cached(index_path: Path) -> tuple[list[dict[str, Any]], str]:

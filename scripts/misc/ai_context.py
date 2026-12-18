@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +31,7 @@ REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
 PLAYBOOK = ROOT / "tools" / "ai-tool-playbook.json"
 FINDINGS = ROOT / "kb" / "ai-findings" / "findings.jsonl"
 OUT_DIR = ROOT / "reports" / "misc" / "ai-context"
+SHORT_TECH_TERMS = frozenset({"pe", "go", "js", "so", "c2", "ad", "vm", "io", "db", "ip"})
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -39,11 +41,34 @@ def load_json(path: Path) -> dict[str, Any]:
 def load_findings() -> list[dict[str, Any]]:
     if not FINDINGS.exists():
         return []
-    rows = []
-    for line in FINDINGS.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            rows.append(json.loads(line))
+    rows: list[dict[str, Any]] = []
+    for line in FINDINGS.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            rows.append(item)
     return rows
+
+
+def extract_query_terms(task: str) -> list[str]:
+    """Extract search terms, keeping 2+ char CJK words and short tech terms (pe/go/js)."""
+    terms: list[str] = []
+    seen: set[str] = set()
+    for token in re.findall(r"[a-z0-9_+#.-]+|[\u4e00-\u9fff]{2,}", task.lower()):
+        if token in seen:
+            continue
+        if any("\u4e00" <= ch <= "\u9fff" for ch in token):
+            if len(token) >= 2:
+                seen.add(token)
+                terms.append(token)
+        elif len(token) >= 3 or token in SHORT_TECH_TERMS:
+            seen.add(token)
+            terms.append(token)
+    return terms
 
 
 def score_text(hay: str, terms: list[str]) -> int:
@@ -58,7 +83,7 @@ def build_context(task: str, board: str = "", limit: int = 6) -> dict[str, Any]:
         else load_json(REGISTRY)
     )
     playbook = load_json(PLAYBOOK)
-    terms = [t for t in task.lower().split() if len(t) >= 3]
+    terms = extract_query_terms(task)
 
     rule_hits = []
     for rule in playbook.get("rules", []):

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -199,7 +200,14 @@ public class ReverseLabExportSummary extends GhidraScript {
 		}
 
 		File outputFile = new File(args[0]);
-		File temporaryFile = new File(outputFile.getPath() + ".tmp");
+		String safeRunId = (runId == null ? "" : runId).replaceAll("[^A-Za-z0-9_-]", "");
+		if (safeRunId.length() > 32) {
+			safeRunId = safeRunId.substring(0, 32);
+		}
+		String uniqueSuffix = (safeRunId.isEmpty() ? "" : safeRunId + ".")
+				+ ProcessHandle.current().pid() + "."
+				+ UUID.randomUUID().toString().substring(0, 8);
+		File temporaryFile = new File(outputFile.getPath() + "." + uniqueSuffix + ".tmp");
 		File parent = outputFile.getParentFile();
 		if (parent != null) {
 			parent.mkdirs();
@@ -210,210 +218,251 @@ public class ReverseLabExportSummary extends GhidraScript {
 		int importLimit = parseLimit(args, 3, 300);
 
 		Gson gson = new GsonBuilder().setPrettyPrinting().create();
-		JsonWriter writer = new JsonWriter(Files.newBufferedWriter(temporaryFile.toPath()));
-		writer.setIndent("  ");
+		JsonWriter writer = null;
+		DecompInterface decompiler = null;
+		boolean moved = false;
+		try {
+			writer = new JsonWriter(Files.newBufferedWriter(temporaryFile.toPath()));
+			writer.setIndent("  ");
 
-		Listing listing = currentProgram.getListing();
-		ReferenceManager refs = currentProgram.getReferenceManager();
-		SymbolTable symtab = currentProgram.getSymbolTable();
+			Listing listing = currentProgram.getListing();
+			ReferenceManager refs = currentProgram.getReferenceManager();
+			SymbolTable symtab = currentProgram.getSymbolTable();
 
-		Map<String, Symbol> importSymbolsByAddress = new LinkedHashMap<>();
-		List<Symbol> collectedImports = new ArrayList<>();
-		SymbolIterator externalSymbols = symtab.getExternalSymbols();
-		int importTotal = 0;
-		while (externalSymbols.hasNext() && !monitor.isCancelled()) {
-			Symbol symbol = externalSymbols.next();
-			if (symbol.getSymbolType() != SymbolType.FUNCTION) {
-				continue;
-			}
-			importTotal++;
-			importSymbolsByAddress.put(symbolKey(symbol), symbol);
-			if (collectedImports.size() < importLimit) {
-				collectedImports.add(symbol);
-			}
-		}
-
-		Map<String, Map<String, Object>> stringsByAddress = new LinkedHashMap<>();
-		List<Map<String, Object>> collectedStrings = new ArrayList<>();
-		int stringTotal = 0;
-		for (Data data : DefinedStringIterator.forProgram(currentProgram, currentSelection)) {
-			if (monitor.isCancelled()) {
-				break;
-			}
-			StringDataInstance instance = StringDataInstance.getStringDataInstance(data);
-			String value = instance.getStringValue();
-			if (value == null) {
-				continue;
-			}
-			stringTotal++;
-			Map<String, Object> item = stringRef(data, value);
-			stringsByAddress.put(addr(data.getAddress()), item);
-			if (collectedStrings.size() < stringLimit) {
-				collectedStrings.add(item);
-			}
-		}
-
-		DecompInterface decompiler = new DecompInterface();
-		DecompileOptions options = new DecompileOptions();
-		decompiler.setOptions(options);
-		decompiler.openProgram(currentProgram);
-
-		writer.beginObject();
-		writer.name("export_schema").value("reverselab-ghidra-summary-v2");
-		if (runId != null && !runId.isEmpty()) {
-			writer.name("run_id").value(runId);
-		}
-		if (importedSha256 != null && !importedSha256.isEmpty()) {
-			writer.name("target_sha256").value(importedSha256.toLowerCase(Locale.ROOT));
-		}
-
-		writer.name("program").beginObject();
-		writer.name("name").value(currentProgram.getName());
-		writer.name("executable_path").value(currentProgram.getExecutablePath());
-		writer.name("format").value(currentProgram.getExecutableFormat());
-		writer.name("language").value(currentProgram.getLanguageID().getIdAsString());
-		writer.name("compiler_spec").value(currentProgram.getCompilerSpec().getCompilerSpecID().getIdAsString());
-		writer.name("image_base").value(addr(currentProgram.getImageBase()));
-		writer.name("min_address").value(addr(currentProgram.getMinAddress()));
-		writer.name("max_address").value(addr(currentProgram.getMaxAddress()));
-		writer.endObject();
-
-		writer.name("memory_blocks").beginArray();
-		for (MemoryBlock block : currentProgram.getMemory().getBlocks()) {
-			writer.beginObject();
-			writer.name("name").value(block.getName());
-			writer.name("start").value(addr(block.getStart()));
-			writer.name("end").value(addr(block.getEnd()));
-			writer.name("size").value(block.getSize());
-			writer.name("read").value(block.isRead());
-			writer.name("write").value(block.isWrite());
-			writer.name("execute").value(block.isExecute());
-			writer.name("initialized").value(block.isInitialized());
-			writer.endObject();
-		}
-		writer.endArray();
-
-		int functionTotal = currentProgram.getFunctionManager().getFunctionCount();
-		writer.name("functions_total").value(functionTotal);
-		writer.name("functions").beginArray();
-		int functionCount = 0;
-		FunctionIterator functions = listing.getFunctions(true);
-		while (functions.hasNext() && !monitor.isCancelled()) {
-			Function f = functions.next();
-			if (functionCount++ >= functionLimit) {
-				break;
-			}
-
-			List<Map<String, Object>> importRefs = new ArrayList<>();
-			Set<String> seenImports = new LinkedHashSet<>();
-			List<Map<String, Object>> stringRefs = new ArrayList<>();
-			Set<String> seenStrings = new LinkedHashSet<>();
-			InstructionIterator instructions = listing.getInstructions(f.getBody(), true);
-			while (instructions.hasNext() && !monitor.isCancelled()) {
-				Instruction instruction = instructions.next();
-				for (Reference ref : refs.getReferencesFrom(instruction.getAddress())) {
-					String to = addr(ref.getToAddress());
-					if (importSymbolsByAddress.containsKey(to)) {
-						Map<String, Object> item = importRef(importSymbolsByAddress.get(to));
-						item.put("from", addr(ref.getFromAddress()));
-						item.put("type", ref.getReferenceType().toString());
-						addUniqueMap(importRefs, seenImports, to, item, MAX_FUNCTION_IMPORT_REFS);
-					}
-					if (stringsByAddress.containsKey(to)) {
-						Map<String, Object> item = new LinkedHashMap<>(stringsByAddress.get(to));
-						item.put("from", addr(ref.getFromAddress()));
-						item.put("type", ref.getReferenceType().toString());
-						addUniqueMap(stringRefs, seenStrings, to, item, MAX_FUNCTION_STRING_REFS);
-					}
+			Map<String, Symbol> importSymbolsByAddress = new LinkedHashMap<>();
+			List<Symbol> collectedImports = new ArrayList<>();
+			SymbolIterator externalSymbols = symtab.getExternalSymbols();
+			int importTotal = 0;
+			while (externalSymbols.hasNext() && !monitor.isCancelled()) {
+				Symbol symbol = externalSymbols.next();
+				if (symbol.getSymbolType() != SymbolType.FUNCTION) {
+					continue;
+				}
+				importTotal++;
+				importSymbolsByAddress.put(symbolKey(symbol), symbol);
+				if (collectedImports.size() < importLimit) {
+					collectedImports.add(symbol);
 				}
 			}
 
-			writer.beginObject();
-			writer.name("name").value(f.getName());
-			writer.name("entry").value(addr(f.getEntryPoint()));
-			writer.name("body_size").value(f.getBody().getNumAddresses());
-			writer.name("parameter_count").value(f.getParameterCount());
-			writer.name("calling_convention").value(f.getCallingConventionName());
-			writer.name("thunk").value(f.isThunk());
-			writer.name("external").value(f.isExternal());
-			writer.name("signature").value(f.getSignature().getPrototypeString(false));
-			writer.name("callers").jsonValue(gson.toJson(callersFor(f, refs, MAX_FUNCTION_EDGES)));
-			writer.name("callees").jsonValue(gson.toJson(calleesFor(f, refs, listing, MAX_FUNCTION_EDGES)));
-			writer.name("import_refs").jsonValue(gson.toJson(importRefs));
-			writer.name("string_refs").jsonValue(gson.toJson(stringRefs));
-			writer.name("decompile").jsonValue(gson.toJson(decompilePreview(f, decompiler)));
-			writer.endObject();
-		}
-		writer.endArray();
-		writer.name("functions_returned").value(Math.min(functionLimit, functionTotal));
-
-		writer.name("imports").beginArray();
-		int importCount = 0;
-		for (Symbol symbol : collectedImports) {
-			List<Map<String, Object>> xrefs = new ArrayList<>();
-			Set<String> seen = new LinkedHashSet<>();
-			ReferenceIterator iter = refs.getReferencesTo(symbol.getAddress());
-			while (iter.hasNext() && xrefs.size() < 32 && !monitor.isCancelled()) {
-				Reference ref = iter.next();
-				Function fromFunc = currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
-				Map<String, Object> xref = new LinkedHashMap<>();
-				xref.put("from", addr(ref.getFromAddress()));
-				xref.put("type", ref.getReferenceType().toString());
-				xref.put("function", fromFunc == null ? "" : fromFunc.getName());
-				xref.put("function_entry", fromFunc == null ? "" : addr(fromFunc.getEntryPoint()));
-				addUniqueMap(xrefs, seen, addr(ref.getFromAddress()), xref, 32);
+			Map<String, Map<String, Object>> stringsByAddress = new LinkedHashMap<>();
+			List<Map<String, Object>> collectedStrings = new ArrayList<>();
+			int stringTotal = 0;
+			for (Data data : DefinedStringIterator.forProgram(currentProgram, currentSelection)) {
+				if (monitor.isCancelled()) {
+					break;
+				}
+				StringDataInstance instance = StringDataInstance.getStringDataInstance(data);
+				String value = instance.getStringValue();
+				if (value == null) {
+					continue;
+				}
+				stringTotal++;
+				Map<String, Object> item = stringRef(data, value);
+				stringsByAddress.put(addr(data.getAddress()), item);
+				if (collectedStrings.size() < stringLimit) {
+					collectedStrings.add(item);
+				}
 			}
-			writer.beginObject();
-			writer.name("name").value(symbol.getName());
-			writer.name("address").value(addr(symbol.getAddress()));
-			writer.name("namespace").value(symbol.getParentNamespace().getName(true));
-			writer.name("reference_count").value(symbol.getReferenceCount());
-			writer.name("xrefs").jsonValue(gson.toJson(xrefs));
-			writer.endObject();
-			importCount++;
-		}
-		writer.endArray();
-		writer.name("imports_total").value(importTotal);
-		writer.name("imports_returned").value(importCount);
 
-		writer.name("strings").beginArray();
-		int stringCount = 0;
-		for (Map<String, Object> item : collectedStrings) {
-			List<Map<String, Object>> xrefs = new ArrayList<>();
-			Set<String> seen = new LinkedHashSet<>();
-			Address stringAddress = currentProgram.getAddressFactory().getAddress((String)item.get("address"));
-			ReferenceIterator iter = refs.getReferencesTo(stringAddress);
-			while (iter.hasNext() && xrefs.size() < 32 && !monitor.isCancelled()) {
-				Reference ref = iter.next();
-				Function fromFunc = currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
-				Map<String, Object> xref = new LinkedHashMap<>();
-				xref.put("from", addr(ref.getFromAddress()));
-				xref.put("type", ref.getReferenceType().toString());
-				xref.put("function", fromFunc == null ? "" : fromFunc.getName());
-				xref.put("function_entry", fromFunc == null ? "" : addr(fromFunc.getEntryPoint()));
-				addUniqueMap(xrefs, seen, addr(ref.getFromAddress()), xref, 32);
+			decompiler = new DecompInterface();
+			DecompileOptions options = new DecompileOptions();
+			decompiler.setOptions(options);
+			decompiler.openProgram(currentProgram);
+
+			writer.beginObject();
+			writer.name("export_schema").value("reverselab-ghidra-summary-v2");
+			if (runId != null && !runId.isEmpty()) {
+				writer.name("run_id").value(runId);
 			}
-			writer.beginObject();
-			writer.name("address").value((String)item.get("address"));
-			writer.name("length").value(((Number)item.get("length")).intValue());
-			writer.name("value").value((String)item.get("value"));
-			writer.name("xrefs").jsonValue(gson.toJson(xrefs));
-			writer.endObject();
-			stringCount++;
-		}
-		writer.endArray();
-		writer.name("strings_total").value(stringTotal);
-		writer.name("strings_returned").value(stringCount);
-		writer.name("analysis_complete").value(!monitor.isCancelled());
+			if (importedSha256 != null && !importedSha256.isEmpty()) {
+				writer.name("target_sha256").value(importedSha256.toLowerCase(Locale.ROOT));
+			}
 
-		writer.endObject();
-		writer.close();
-		decompiler.dispose();
-		try {
-			Files.move(temporaryFile.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			writer.name("program").beginObject();
+			writer.name("name").value(currentProgram.getName());
+			writer.name("executable_path").value(currentProgram.getExecutablePath());
+			writer.name("format").value(currentProgram.getExecutableFormat());
+			writer.name("language").value(currentProgram.getLanguageID().getIdAsString());
+			writer.name("compiler_spec").value(currentProgram.getCompilerSpec().getCompilerSpecID().getIdAsString());
+			writer.name("image_base").value(addr(currentProgram.getImageBase()));
+			writer.name("min_address").value(addr(currentProgram.getMinAddress()));
+			writer.name("max_address").value(addr(currentProgram.getMaxAddress()));
+			writer.endObject();
+
+			writer.name("memory_blocks").beginArray();
+			for (MemoryBlock block : currentProgram.getMemory().getBlocks()) {
+				writer.beginObject();
+				writer.name("name").value(block.getName());
+				writer.name("start").value(addr(block.getStart()));
+				writer.name("end").value(addr(block.getEnd()));
+				writer.name("size").value(block.getSize());
+				writer.name("read").value(block.isRead());
+				writer.name("write").value(block.isWrite());
+				writer.name("execute").value(block.isExecute());
+				writer.name("initialized").value(block.isInitialized());
+				writer.endObject();
+			}
+			writer.endArray();
+
+			int functionTotal = currentProgram.getFunctionManager().getFunctionCount();
+			writer.name("functions_total").value(functionTotal);
+			writer.name("functions").beginArray();
+			int functionCount = 0;
+			FunctionIterator functions = listing.getFunctions(true);
+			while (functions.hasNext() && !monitor.isCancelled()) {
+				if (functionCount >= functionLimit) {
+					break;
+				}
+				Function f = functions.next();
+
+				List<Map<String, Object>> importRefs = new ArrayList<>();
+				Set<String> seenImports = new LinkedHashSet<>();
+				List<Map<String, Object>> stringRefs = new ArrayList<>();
+				Set<String> seenStrings = new LinkedHashSet<>();
+				InstructionIterator instructions = listing.getInstructions(f.getBody(), true);
+				while (instructions.hasNext() && !monitor.isCancelled()) {
+					Instruction instruction = instructions.next();
+					for (Reference ref : refs.getReferencesFrom(instruction.getAddress())) {
+						String to = addr(ref.getToAddress());
+						if (importSymbolsByAddress.containsKey(to)) {
+							Map<String, Object> item = importRef(importSymbolsByAddress.get(to));
+							item.put("from", addr(ref.getFromAddress()));
+							item.put("type", ref.getReferenceType().toString());
+							addUniqueMap(importRefs, seenImports, to, item, MAX_FUNCTION_IMPORT_REFS);
+						}
+						if (stringsByAddress.containsKey(to)) {
+							Map<String, Object> item = new LinkedHashMap<>(stringsByAddress.get(to));
+							item.put("from", addr(ref.getFromAddress()));
+							item.put("type", ref.getReferenceType().toString());
+							addUniqueMap(stringRefs, seenStrings, to, item, MAX_FUNCTION_STRING_REFS);
+						}
+					}
+				}
+
+				writer.beginObject();
+				writer.name("name").value(f.getName());
+				writer.name("entry").value(addr(f.getEntryPoint()));
+				writer.name("body_size").value(f.getBody().getNumAddresses());
+				writer.name("parameter_count").value(f.getParameterCount());
+				writer.name("calling_convention").value(f.getCallingConventionName());
+				writer.name("thunk").value(f.isThunk());
+				writer.name("external").value(f.isExternal());
+				writer.name("signature").value(f.getSignature().getPrototypeString(false));
+				writer.name("callers").jsonValue(gson.toJson(callersFor(f, refs, MAX_FUNCTION_EDGES)));
+				writer.name("callees").jsonValue(gson.toJson(calleesFor(f, refs, listing, MAX_FUNCTION_EDGES)));
+				writer.name("import_refs").jsonValue(gson.toJson(importRefs));
+				writer.name("string_refs").jsonValue(gson.toJson(stringRefs));
+				writer.name("decompile").jsonValue(gson.toJson(decompilePreview(f, decompiler)));
+				writer.endObject();
+				functionCount++;
+			}
+			writer.endArray();
+			writer.name("functions_returned").value(functionCount);
+
+			writer.name("imports").beginArray();
+			int importCount = 0;
+			for (Symbol symbol : collectedImports) {
+				if (monitor.isCancelled()) {
+					break;
+				}
+				List<Map<String, Object>> xrefs = new ArrayList<>();
+				Set<String> seen = new LinkedHashSet<>();
+				ReferenceIterator iter = refs.getReferencesTo(symbol.getAddress());
+				while (iter.hasNext() && xrefs.size() < 32 && !monitor.isCancelled()) {
+					Reference ref = iter.next();
+					Function fromFunc = currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
+					Map<String, Object> xref = new LinkedHashMap<>();
+					xref.put("from", addr(ref.getFromAddress()));
+					xref.put("type", ref.getReferenceType().toString());
+					xref.put("function", fromFunc == null ? "" : fromFunc.getName());
+					xref.put("function_entry", fromFunc == null ? "" : addr(fromFunc.getEntryPoint()));
+					addUniqueMap(xrefs, seen, addr(ref.getFromAddress()), xref, 32);
+				}
+				writer.beginObject();
+				writer.name("name").value(symbol.getName());
+				writer.name("address").value(addr(symbol.getAddress()));
+				writer.name("namespace").value(symbol.getParentNamespace().getName(true));
+				writer.name("reference_count").value(symbol.getReferenceCount());
+				writer.name("xrefs").jsonValue(gson.toJson(xrefs));
+				writer.endObject();
+				importCount++;
+			}
+			writer.endArray();
+			writer.name("imports_total").value(importTotal);
+			writer.name("imports_returned").value(importCount);
+
+			writer.name("strings").beginArray();
+			int stringCount = 0;
+			for (Map<String, Object> item : collectedStrings) {
+				if (monitor.isCancelled()) {
+					break;
+				}
+				List<Map<String, Object>> xrefs = new ArrayList<>();
+				Set<String> seen = new LinkedHashSet<>();
+				Address stringAddress = currentProgram.getAddressFactory().getAddress((String)item.get("address"));
+				ReferenceIterator iter = refs.getReferencesTo(stringAddress);
+				while (iter.hasNext() && xrefs.size() < 32 && !monitor.isCancelled()) {
+					Reference ref = iter.next();
+					Function fromFunc = currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
+					Map<String, Object> xref = new LinkedHashMap<>();
+					xref.put("from", addr(ref.getFromAddress()));
+					xref.put("type", ref.getReferenceType().toString());
+					xref.put("function", fromFunc == null ? "" : fromFunc.getName());
+					xref.put("function_entry", fromFunc == null ? "" : addr(fromFunc.getEntryPoint()));
+					addUniqueMap(xrefs, seen, addr(ref.getFromAddress()), xref, 32);
+				}
+				writer.beginObject();
+				writer.name("address").value((String)item.get("address"));
+				writer.name("length").value(((Number)item.get("length")).intValue());
+				writer.name("value").value((String)item.get("value"));
+				writer.name("xrefs").jsonValue(gson.toJson(xrefs));
+				writer.endObject();
+				stringCount++;
+			}
+			writer.endArray();
+			writer.name("strings_total").value(stringTotal);
+			writer.name("strings_returned").value(stringCount);
+			writer.name("analysis_complete").value(!monitor.isCancelled());
+
+			writer.endObject();
+			writer.close();
+			writer = null;
+			decompiler.dispose();
+			decompiler = null;
+			try {
+				Files.move(temporaryFile.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			}
+			catch (AtomicMoveNotSupportedException e) {
+				Files.move(temporaryFile.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			}
+			moved = true;
 		}
-		catch (AtomicMoveNotSupportedException e) {
-			Files.move(temporaryFile.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+		finally {
+			if (decompiler != null) {
+				try {
+					decompiler.dispose();
+				}
+				catch (Exception ignored) {
+					// best-effort cleanup
+				}
+			}
+			if (writer != null) {
+				try {
+					writer.close();
+				}
+				catch (Exception ignored) {
+					// best-effort cleanup
+				}
+			}
+			if (!moved) {
+				try {
+					Files.deleteIfExists(temporaryFile.toPath());
+				}
+				catch (Exception ignored) {
+					// best-effort cleanup
+				}
+			}
 		}
 
 		println("ReverseLab summary written to " + outputFile.getAbsolutePath());

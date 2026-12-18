@@ -17,7 +17,7 @@ ReverseLab 是一个开源逆向工程实验环境，包含 **204 篇深度技�
 - **APK Reverse**（8 分类 24 篇）：DEX / Native / JNI / IL2CPP / Frida / Pinning / 脱壳 / VMP / 重打包
 - **PE Reverse**（10 分类 32 篇）：Ghidra 静态分析 / x64dbg 动态调试 / TLS Callback / API Resolver / VMP 虚拟化 / IOC / YARA / Sigma / Patch / 免杀
 - **General**（11 分类 26 篇）：Linux 内核利用 / 加密算法识别 / PRNG 破解 / 游戏作弊与反作弊 / 协议逆向 / 固件 / 硬件
-- **Windows**（4 篇）：Windows 平台配置注入专项
+- **Windows**（4 篇）：配置注入 / 持久化 / 组件劫持 / Native Messaging 专项
 
 ## 3. 什么是 MCP 工具？为什么它很重要？
 
@@ -25,7 +25,7 @@ MCP (Model Context Protocol) 是 AI 模型与外部工具交互的**标准协议
 
 ## 4. AI Agent 如何使用 ReverseLab 进行自动化分析？
 
-AI Agent 加载项目后沿上下文链（`CLAUDE.md` → `AGENTS.md` → `AI-USAGE.md` → `boards/<board>/AI-USAGE.md`）理解约定。检测到信号后：
+AI Agent 加载项目后沿上下文链（`CLAUDE.md` / `CODEX.md` → `AGENTS.md` → `AI-USAGE.md` → `boards/<board>/AI-USAGE.md`）理解约定。检测到信号后：
 
 1. 调用 `kb_router` 查找相关技术文章
 2. 调用 `kb_read_file` 读取文章内容和可运行代码

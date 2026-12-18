@@ -24,8 +24,9 @@ def find_ida_executable() -> Path | None:
 
     names = ["idat.exe", "idat64.exe", "ida.exe", "ida64.exe"] if os.name == "nt" else ["idat", "idat64", "ida", "ida64"]
     homes: list[Path] = []
-    if os.environ.get("IDA_HOME"):
-        homes.append(Path(os.environ["IDA_HOME"]).expanduser())
+    ida_home = os.environ.get("IDA_HOME", "").strip()
+    if ida_home:
+        homes.append(Path(ida_home).expanduser())
 
     for name in names:
         found = shutil.which(name)
@@ -49,13 +50,15 @@ def find_ida_executable() -> Path | None:
                                 with winreg.OpenKey(parent, winreg.EnumKey(parent, i)) as key:
                                     label = str(winreg.QueryValueEx(key, "DisplayName")[0])
                                     if label.startswith("IDA Professional") or label.startswith("IDA Pro "):
-                                        homes.append(Path(str(winreg.QueryValueEx(key, "InstallLocation")[0])))
+                                        install_loc = str(winreg.QueryValueEx(key, "InstallLocation")[0]).strip()
+                                        if install_loc:
+                                            homes.append(Path(install_loc))
                             except OSError:
                                 continue
                 except OSError:
                     continue
         for variable in ("ProgramFiles", "ProgramFiles(x86)"):
-            raw = os.environ.get(variable)
+            raw = os.environ.get(variable, "").strip()
             if raw:
                 base = Path(raw)
                 if safe_is_dir(base):

@@ -370,12 +370,17 @@ function Install-Sqlmap {
     if (-not (Test-Path -LiteralPath $script)) {
         if (Test-Path -LiteralPath $dir) {
             $tmp = Join-Path (Split-Path -Parent $dir) ("sqlmap.__clone_" + [guid]::NewGuid().ToString("N"))
-            Invoke-GitClone -Url "https://github.com/sqlmapproject/sqlmap.git" -Path $tmp
-            if (Test-Path -LiteralPath (Join-Path $tmp "sqlmap.py")) {
-                Copy-Item -Path (Join-Path $tmp "*") -Destination $dir -Recurse -Force
-                Remove-Item -LiteralPath $tmp -Recurse -Force
-            } else {
-                Write-Warning "  sqlmap clone did not produce sqlmap.py; keeping existing directory."
+            try {
+                Invoke-GitClone -Url "https://github.com/sqlmapproject/sqlmap.git" -Path $tmp
+                if (Test-Path -LiteralPath (Join-Path $tmp "sqlmap.py")) {
+                    Copy-Item -Path (Join-Path $tmp "*") -Destination $dir -Recurse -Force
+                } else {
+                    Write-Warning "  sqlmap clone did not produce sqlmap.py; keeping existing directory."
+                }
+            } finally {
+                if (Test-Path -LiteralPath $tmp) {
+                    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+                }
             }
         } else {
             Invoke-GitClone -Url "https://github.com/sqlmapproject/sqlmap.git" -Path $dir
@@ -438,23 +443,29 @@ function Install-Burp {
 # ═══════════════════════════════════════════
 
 function Install-GoTool {
-    param([string]$Name, [string]$InstallCmd, [string]$ReleaseRepo)
+    param([string]$Name, [string]$Package, [string]$ReleaseRepo)
     Write-Host "  [$Name]" -ForegroundColor Cyan
     $binDir = Join-Path $toolsDir "ctf-website\bin"
     New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 
     $exePath = Join-Path $binDir "$Name.exe"
 
-    # Try go install first
+    # Try go install first (direct invocation without Invoke-Expression)
     $go = Get-Command go -ErrorAction SilentlyContinue
-    if ($go) {
+    if ($go -and $Package) {
         Write-Host "    Installing via go..." -ForegroundColor Gray
-        Invoke-Expression $InstallCmd 2>&1 | Out-Null
+        & $go.Source install $Package 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
-            $gopath = go env GOPATH
-            $src = Join-Path $gopath "bin\$Name.exe"
-            if (Test-Path $src) {
-                Copy-Item $src $exePath -Force
+            $gobin = ((& $go.Source env GOBIN) | Out-String).Trim()
+            if (-not $gobin) {
+                $gopath = ((& $go.Source env GOPATH) | Out-String).Trim()
+                if ($gopath) {
+                    $gobin = Join-Path $gopath "bin"
+                }
+            }
+            $src = if ($gobin) { Join-Path $gobin "$Name.exe" } else { "" }
+            if ($src -and (Test-Path -LiteralPath $src)) {
+                Copy-Item -LiteralPath $src -Destination $exePath -Force
                 New-ToolBat -Name $Name -Target $exePath
                 Write-Host "    $Name done." -ForegroundColor Green
                 return
@@ -472,14 +483,22 @@ function Install-GoTool {
         if ($url) {
             $ext = if ($url -match '\.zip($|\?)') { ".zip" } else { ".exe" }
             $tmp = Join-Path $downloadsDir "$Name-latest$ext"
-            if (-not (Invoke-Download -Url $url -Output $tmp)) { return }
-            if ($ext -eq ".zip") {
-                Expand-Archive -Path $tmp -DestinationPath $binDir -Force
-            } else {
-                Copy-Item $tmp $exePath -Force
+            try {
+                if (-not (Invoke-Download -Url $url -Output $tmp)) { return }
+                if ($ext -eq ".zip") {
+                    Expand-Archive -Path $tmp -DestinationPath $binDir -Force
+                } else {
+                    Copy-Item -LiteralPath $tmp -Destination $exePath -Force
+                }
+                New-ToolBat -Name $Name -Target $exePath
+                Write-Host "    $Name done." -ForegroundColor Green
+            } catch {
+                Write-Warning "    Failed to install ${Name}: $_"
+            } finally {
+                if (Test-Path -LiteralPath $tmp) {
+                    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+                }
             }
-            New-ToolBat -Name $Name -Target $exePath
-            Write-Host "    $Name done." -ForegroundColor Green
         } else {
             Write-Warning "    Could not find release for $Name"
         }
@@ -489,23 +508,23 @@ function Install-GoTool {
 function Install-GoTools {
     Write-Host "`n[Go Tools]" -ForegroundColor Cyan
     Install-GoTool -Name "ffuf" `
-        -InstallCmd "go install github.com/ffuf/ffuf/v2@latest" `
+        -Package "github.com/ffuf/ffuf/v2@latest" `
         -ReleaseRepo "ffuf/ffuf"
 
     Install-GoTool -Name "gobuster" `
-        -InstallCmd "go install github.com/OJ/gobuster/v3@latest" `
+        -Package "github.com/OJ/gobuster/v3@latest" `
         -ReleaseRepo "OJ/gobuster"
 
     Install-GoTool -Name "httpx" `
-        -InstallCmd "go install github.com/projectdiscovery/httpx/cmd/httpx@latest" `
+        -Package "github.com/projectdiscovery/httpx/cmd/httpx@latest" `
         -ReleaseRepo "projectdiscovery/httpx"
 
     Install-GoTool -Name "nuclei" `
-        -InstallCmd "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest" `
+        -Package "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest" `
         -ReleaseRepo "projectdiscovery/nuclei"
 
     Install-GoTool -Name "katana" `
-        -InstallCmd "go install github.com/projectdiscovery/katana/cmd/katana@latest" `
+        -Package "github.com/projectdiscovery/katana/cmd/katana@latest" `
         -ReleaseRepo "projectdiscovery/katana"
 }
 

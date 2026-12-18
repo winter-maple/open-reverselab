@@ -396,7 +396,12 @@ def cmd_replay(args: argparse.Namespace) -> int:
     print(f"[replay] target: {args.target or '(original hosts)'}", file=sys.stderr)
 
     try:
-        ret = _run_mitmdump(addon_path, args.port, listen_host=listen_host)
+        ret = _run_mitmdump(
+            addon_path,
+            args.port,
+            timeout=args.timeout if args.timeout > 0 else None,
+            listen_host=listen_host,
+        )
     finally:
         try:
             os.unlink(addon_path)
@@ -434,17 +439,21 @@ def _build_replay_url(target_override: str, flow: dict) -> str:
 
 def _replay_direct(flows: list[dict], args: argparse.Namespace) -> int:
     """Direct HTTP replay using urllib (no mitmproxy needed)."""
-    import urllib.request
     import ssl
+    import urllib.error
+    import urllib.request
 
+    no_verify = bool(getattr(args, "no_verify", False))
     ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    if no_verify:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     opener = urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=ctx),
         SafeRedirectHandler(),
     )
 
+    max_body = getattr(args, "max_body", 102400)
     results = []
     for i, flow in enumerate(flows):
         method = flow.get("method", "GET").upper()
@@ -473,10 +482,58 @@ def _replay_direct(flows: list[dict], args: argparse.Namespace) -> int:
             req = urllib.request.Request(url, data=data, headers=headers, method=method)
             with opener.open(req, timeout=args.timeout or 15) as resp:
                 status = resp.status
-                resp_body = resp.read(args.max_body if hasattr(args, "max_body") else 102400).decode("utf-8", errors="replace")
+                resp_headers = dict(resp.headers)
+                resp_body = resp.read(max_body).decode("utf-8", errors="replace")
             elapsed = round((time.time() - start) * 1000, 1)
-            results.append({"i": i, "url": url, "method": method, "status": status, "elapsed_ms": elapsed, "body_preview": resp_body[:500]})
+            results.append(
+                {
+                    "i": i,
+                    "url": url,
+                    "method": method,
+                    "status": status,
+                    "elapsed_ms": elapsed,
+                    "headers": resp_headers,
+                    "body_preview": resp_body[:500],
+                }
+            )
             print(f"[replay] {i+1}/{len(flows)} {method} {url} -> {status} ({elapsed}ms)", file=sys.stderr)
+        except urllib.error.HTTPError as exc:
+            elapsed = round((time.time() - start) * 1000, 1)
+            try:
+                err_body = exc.read(max_body).decode("utf-8", errors="replace")
+            except Exception:
+                err_body = ""
+            err_headers = dict(exc.headers) if exc.headers else {}
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if exc.code < 400:
+                results.append(
+                    {
+                        "i": i,
+                        "url": url,
+                        "method": method,
+                        "status": exc.code,
+                        "error": str(exc),
+                        "elapsed_ms": elapsed,
+                        "headers": err_headers,
+                    }
+                )
+                print(f"[replay] {i+1}/{len(flows)} {method} {url} -> ERR: {exc}", file=sys.stderr)
+            else:
+                results.append(
+                    {
+                        "i": i,
+                        "url": url,
+                        "method": method,
+                        "status": exc.code,
+                        "elapsed_ms": elapsed,
+                        "headers": err_headers,
+                        "body_preview": err_body[:500],
+                    }
+                )
+                print(f"[replay] {i+1}/{len(flows)} {method} {url} -> {exc.code} ({elapsed}ms)", file=sys.stderr)
         except Exception as exc:
             elapsed = round((time.time() - start) * 1000, 1)
             results.append({"i": i, "url": url, "method": method, "error": str(exc), "elapsed_ms": elapsed})
@@ -489,8 +546,9 @@ def _replay_direct(flows: list[dict], args: argparse.Namespace) -> int:
 
 def cmd_craft(args: argparse.Namespace) -> int:
     """构造发包: 从 JSON 模板构造 HTTP 请求并发送。"""
-    import urllib.request
     import ssl
+    import urllib.error
+    import urllib.request
 
     if args.data:
         raw_data = args.data
@@ -549,12 +607,16 @@ def cmd_craft(args: argparse.Namespace) -> int:
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = "ReverseLab-Craft/1.0"
 
-        body = req.get("body", "")
-        if isinstance(body, (dict, list)):
-            body = json.dumps(body, ensure_ascii=False)
+        body = req.get("body", None)
+        if body is None or body == "":
+            data = None
+        elif isinstance(body, (dict, list, bool, int, float)):
+            serialized = json.dumps(body, ensure_ascii=False)
             if not any(k.lower() == "content-type" for k in headers):
                 headers["Content-Type"] = "application/json"
-        data = str(body).encode("utf-8", errors="replace") if body else None
+            data = serialized.encode("utf-8", errors="replace")
+        else:
+            data = str(body).encode("utf-8", errors="replace")
 
         start = time.time()
         try:
@@ -567,6 +629,43 @@ def cmd_craft(args: argparse.Namespace) -> int:
             result = {"i": i, "url": url, "method": method, "status": status, "elapsed_ms": elapsed, "headers": resp_headers, "body_preview": resp_body[:args.max_body]}
             results.append(result)
             print(f"[craft] {i+1}/{len(requests_list)} {method} {url} -> {status} ({elapsed}ms)", file=sys.stderr)
+        except urllib.error.HTTPError as exc:
+            elapsed = round((time.time() - start) * 1000, 1)
+            try:
+                err_body = exc.read(args.max_body).decode("utf-8", errors="replace")
+            except Exception:
+                err_body = ""
+            err_headers = dict(exc.headers) if exc.headers else {}
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if exc.code < 400:
+                results.append(
+                    {
+                        "i": i,
+                        "url": url,
+                        "method": method,
+                        "status": exc.code,
+                        "error": str(exc),
+                        "elapsed_ms": elapsed,
+                        "headers": err_headers,
+                    }
+                )
+                print(f"[craft] {i+1}/{len(requests_list)} {method} {url} -> ERR: {exc}", file=sys.stderr)
+            else:
+                results.append(
+                    {
+                        "i": i,
+                        "url": url,
+                        "method": method,
+                        "status": exc.code,
+                        "elapsed_ms": elapsed,
+                        "headers": err_headers,
+                        "body_preview": err_body[: args.max_body],
+                    }
+                )
+                print(f"[craft] {i+1}/{len(requests_list)} {method} {url} -> {exc.code} ({elapsed}ms)", file=sys.stderr)
         except Exception as exc:
             elapsed = round((time.time() - start) * 1000, 1)
             results.append({"i": i, "url": url, "method": method, "error": str(exc), "elapsed_ms": elapsed})
@@ -651,6 +750,7 @@ Examples:
     p.add_argument("--limit", type=int, default=0, help="最多重放 N 个 flow (0=全部)")
     p.add_argument("-p", "--port", type=int, default=8080, help="代理端口 (非 --direct 模式)")
     p.add_argument("-t", "--timeout", type=float, default=15, help="请求超时(秒)")
+    p.add_argument("--no-verify", action="store_true", help="跳过 SSL 证书验证 (--direct 模式)")
     p.add_argument("--max-body", type=int, default=102400, help="响应体最大读取长度 (默认: 100KB)")
     p.set_defaults(func=cmd_replay)
 

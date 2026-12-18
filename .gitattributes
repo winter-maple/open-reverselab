@@ -3,6 +3,7 @@
 
 # POSIX shell scripts must always use LF
 *.sh text eol=lf
+tools/bin/ai_* text eol=lf
 
 # Windows batch and PowerShell scripts use CRLF
 *.bat text eol=crlf

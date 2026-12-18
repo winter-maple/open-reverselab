@@ -130,6 +130,7 @@ def test_spill_failure_does_not_break_truncation(tmp_path, monkeypatch):
         raise OSError("disk full")
 
     monkeypatch.setattr(Path, "write_text", boom)
+    monkeypatch.setattr(Path, "open", boom)
     payload = {"stdout": "x" * (MAX_RESPONSE_CHARS * 2)}
 
     clipped = utils.clip_response(payload)

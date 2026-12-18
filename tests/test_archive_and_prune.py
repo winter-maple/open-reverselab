@@ -164,3 +164,26 @@ def test_main_refuses_tracked_non_placeholder_files(tmp_path, monkeypatch, capsy
 
     assert prune.main() == 1
     assert "git-tracked non-placeholder" in json.loads(capsys.readouterr().out)["failures"][0]
+
+
+def test_resolve_target_rejects_reparse_ancestor_and_dangling_junction_unlinks(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "exports").mkdir(parents=True)
+    external = tmp_path / "external_data"
+    (external / "nested").mkdir(parents=True)
+    (external / "nested" / "keep.txt").write_text("precious", encoding="utf-8")
+
+    junc = repo / "exports" / "ext-link"
+    make_dir_link(junc, external)
+    monkeypatch.setattr(prune, "ROOT", repo)
+
+    resolved, err = prune.resolve_target("exports/ext-link/nested")
+    assert resolved is None
+    assert err and "junction/symlink" in err
+
+    # Remove external target to create a dangling junction/symlink, then verify unlink removes it cleanly.
+    (external / "nested" / "keep.txt").unlink()
+    (external / "nested").rmdir()
+    external.rmdir()
+    assert prune.unlink_reparse_points([junc]) == []
+    assert not prune.is_reparse_point(junc) and not junc.exists()

@@ -24,14 +24,14 @@ $tools = [ordered]@{
 function Resolve-ToolCandidate {
     param([string]$Candidate)
 
-    $expanded = Join-Path $root $Candidate
+    $expanded = if ([IO.Path]::IsPathRooted($Candidate)) { $Candidate } else { Join-Path $root $Candidate }
     if ($Candidate -match '\*') {
         $hit = Get-ChildItem -Path (Split-Path $expanded -Parent) -Filter (Split-Path $expanded -Leaf) -ErrorAction SilentlyContinue |
             Select-Object -First 1
         if ($hit) { return $hit.FullName }
         return $null
     }
-    if (Test-Path $expanded) { return $expanded }
+    if (Test-Path -LiteralPath $expanded) { return $expanded }
     return $null
 }
 

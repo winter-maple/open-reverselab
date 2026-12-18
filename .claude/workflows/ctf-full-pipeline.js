@@ -113,6 +113,54 @@ ${recon.search || '(无)'}
   { label: '数据提取', phase: '阶段一：资产发现' },
 )
 
+function parseJsonOutput(raw) {
+  if (!raw || typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidate = fenced ? fenced[1].trim() : trimmed
+  try {
+    return JSON.parse(candidate)
+  } catch (_) {
+    const start = candidate.indexOf('{')
+    const end = candidate.lastIndexOf('}')
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1))
+      } catch (_) {
+        return null
+      }
+    }
+    return null
+  }
+}
+
+function normalizeHostList(items, baseDomain) {
+  const out = []
+  const seen = new Set()
+  for (const item of items || []) {
+    const raw = String(item || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
+    if (!raw) continue
+    const fqdn = raw.includes('.') ? raw : `${raw}.${baseDomain}`
+    const key = fqdn.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      out.push(fqdn)
+    }
+  }
+  return out
+}
+
+const extractedRecon = parseJsonOutput(reconExtraction) || {}
+const normalizedSubdomains = normalizeHostList(extractedRecon.subdomains, domain)
+const normalizedDosTargets = Array.isArray(extractedRecon.targets)
+  ? extractedRecon.targets
+      .filter((t) => t && typeof t === 'object' && t.host)
+      .map((t) => {
+        const rawHost = String(t.host).trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
+        return { ...t, host: rawHost.includes('.') ? rawHost : `${rawHost}.${domain}` }
+      })
+  : []
+
 // ================================================================
 // 阶段二：DoS 攻击面评估（13 种技术 → 全目标映射）
 // ================================================================
@@ -120,19 +168,12 @@ let dosResult = null
 if (!skipDos) {
   phase('阶段二：DoS 攻击面评估')
 
-  let dosTargets = []
-  let dosFingerprints = {}
-  try {
-    const extracted = JSON.parse(reconExtraction)
-    dosTargets = extracted.targets || []
-    dosFingerprints = extracted.tech_stack || {}
-  } catch (_) {
-    // 提取失败时使用空数据，workflow 内部有默认值兜底
-  }
+  const dosTargets = normalizedDosTargets
+  const dosFingerprints = extractedRecon.tech_stack || {}
 
   dosResult = await workflow('ctf-dos-assessment', {
     domain,
-    targets: dosTargets,
+    targets: dosTargets.length > 0 ? dosTargets : undefined,
     fingerprints: dosFingerprints,
     caseDir,
     ...sharedOptions,
@@ -144,11 +185,7 @@ if (!skipDos) {
 // ================================================================
 phase('阶段三：全面漏洞挖掘')
 
-let subdomainsForVuln = []
-try {
-  const extracted = JSON.parse(reconExtraction)
-  subdomainsForVuln = extracted.subdomains || []
-} catch (_) {}
+const subdomainsForVuln = normalizedSubdomains
 
 const vuln = await workflow('ctf-vuln-discovery', {
   domain,
@@ -164,7 +201,7 @@ let verifyResult = null
 if (!skipVerify) {
   phase('阶段四：漏洞逐条验证')
 
-  let verifyTargets =
+  const verifyTargets =
     subdomainsForVuln.length > 0
       ? subdomainsForVuln
       : [domain, `www.${domain}`, `mail.${domain}`, `cas.${domain}`]

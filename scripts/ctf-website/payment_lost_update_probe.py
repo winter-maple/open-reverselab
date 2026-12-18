@@ -43,7 +43,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--xff", action="store_true",
                    help="仅在已确认反代信任边界后使用随机 XFF；默认关闭")
     p.add_argument("--insecure", action="store_true", help="关闭 TLS 证书校验")
-    p.add_argument("--out", default="lost_update_evidence.json")
+    p.add_argument("--out", default="reports/ctf-website/lost_update_evidence.json")
     return p.parse_args()
 
 
@@ -206,11 +206,13 @@ def main() -> int:
     with ThreadPoolExecutor(max_workers=args.shield_workers) as pool:
         jobs = [pool.submit(shield_worker, args, i, update_body, stop, stats, lock)
                 for i in range(args.shield_workers)]
-        time.sleep(args.warmup)
-        race_results = run_triggers(args)
-        stop.set()
-        for job in jobs:
-            job.result()
+        try:
+            time.sleep(args.warmup)
+            race_results = run_triggers(args)
+        finally:
+            stop.set()
+            for job in jobs:
+                job.result()
 
     time.sleep(args.settle)
     race_after = get_self(args)

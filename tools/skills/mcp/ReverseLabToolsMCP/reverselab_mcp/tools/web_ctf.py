@@ -22,6 +22,9 @@ from reverselab_core.http_safety import (
     SafeRedirectHandler as _SafeRedirectHandler,
     validate_http_url as _validate_http_url,
 )
+from reverselab_core.manifest import (
+    resolve_manifest_path as _core_resolve_manifest_path,
+)
 from reverselab_core.shell_safety import (
     windows_cmd_unsafe_reason as _windows_cmd_unsafe_reason,
 )
@@ -372,18 +375,28 @@ def ctf_new_challenge(name: str, url: str = "") -> dict[str, Any]:
     }
 
 
+_CTF_AUTOPILOT_MIN_ACTIONS = 1
+_CTF_AUTOPILOT_MAX_ACTIONS = 20
+_CTF_AUTOPILOT_MIN_TIMEOUT = 1
+_CTF_AUTOPILOT_MAX_TIMEOUT = 600
+
+
 def _resolve_manifest_file(manifest_path: str) -> Path:
-    if not manifest_path:
+    if not manifest_path or not manifest_path.strip():
         raise ValueError("manifest_path is required")
-    resolved = Path(manifest_path).expanduser()
-    if not resolved.is_absolute():
-        resolved = REVERSE_ROOT / resolved
-    resolved = resolved.resolve(strict=True)
-    ensure_under(resolved, ALLOWED_ROOTS, "manifest path")
+    try:
+        resolved = _core_resolve_manifest_path(manifest_path, REVERSE_ROOT)
+    except ValueError as exc:
+        if "outside workspace root" not in str(exc):
+            raise
+        candidate = Path(manifest_path).expanduser()
+        if not candidate.is_absolute():
+            candidate = REVERSE_ROOT / candidate
+        resolved = ensure_under(candidate.resolve(strict=True), ALLOWED_ROOTS, "manifest path")
+    else:
+        resolved = ensure_under(resolved, ALLOWED_ROOTS, "manifest path")
     if not resolved.is_file():
         raise ValueError(f"not a file: {resolved}")
-    if resolved.name != "ai_manifest.json":
-        raise ValueError(f"expected ai_manifest.json, got: {resolved}")
     return resolved
 
 
@@ -403,14 +416,17 @@ def ctf_autopilot_round(
     except Exception as e:
         return {"error": str(e)}
 
+    clamped_actions = max(_CTF_AUTOPILOT_MIN_ACTIONS, min(max_actions, _CTF_AUTOPILOT_MAX_ACTIONS))
+    clamped_timeout = max(_CTF_AUTOPILOT_MIN_TIMEOUT, min(timeout, _CTF_AUTOPILOT_MAX_TIMEOUT))
+
     cmd = [
         sys.executable,
         str(CTF_AUTOPILOT),
         str(resolved),
         "--max-actions",
-        str(max_actions),
+        str(clamped_actions),
         "--command-timeout",
-        str(timeout),
+        str(clamped_timeout),
     ]
     if execute:
         cmd.append("--execute")
@@ -418,9 +434,9 @@ def ctf_autopilot_round(
         cmd.append("--allow-network-cve")
 
     try:
-        exit_code, stdout, stderr = _runner_run(cmd, timeout=max(timeout + 30, 60))
+        exit_code, stdout, stderr = _runner_run(cmd, timeout=max(clamped_timeout + 30, 60))
     except subprocess.TimeoutExpired:
-        return {"error": f"timeout after {timeout}s", "manifest": str(resolved)}
+        return {"error": f"timeout after {clamped_timeout}s", "manifest": str(resolved)}
 
     try:
         payload: dict[str, Any] = json.loads(stdout)

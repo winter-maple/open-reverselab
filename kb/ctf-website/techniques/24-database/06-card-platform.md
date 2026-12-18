@@ -396,7 +396,7 @@ Evidence 新增 `card_action_matrix.json`、`card_order_ledger.csv`、`card_call
 
 | 攻击步骤 | MCP 工具 | 说明 |
 |---------|---------|------|
-| 知识检索 | `kb_router` | 按 card platform、IDOR、payment callback、DOM-XSS 搜索 |
+| 知识检索与读取 | `kb_router` / `kb_read_file` | 按 card platform、IDOR、payment callback、DOM-XSS 检索并读取文档 |
 | HTTP 探测 | `http_probe` | 验证 show/query/order/getcount/pay notify 接口差异 |
 | 工具执行 | `run_ctf_tool` | 调用枚举脚本、Playwright/XSS 验证或 Burp 导出复放 |
 | 证据记录 | `workspace_write_text` | 保存订单、CDK 字段、请求响应与约束对比 |

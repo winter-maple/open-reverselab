@@ -1,0 +1,970 @@
+"""P2 Core / MCP runtime quality regression tests."""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import lzma
+import struct
+import subprocess
+import sys
+import types
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import patch_android_everywhere
+
+from reverselab_core.electron_inspect import ElectronScanner, inspect_electron_app
+from reverselab_core.go_inspect import inspect_go_binary
+from reverselab_core.http_safety import validate_http_url
+from reverselab_core.kb_search import load_index_cached
+from reverselab_mcp import audit as mcp_audit
+from reverselab_mcp import config as mcp_config
+from reverselab_mcp import paths as mcp_paths
+from reverselab_mcp import pe as mcp_pe
+from reverselab_mcp import profiles as mcp_profiles
+from reverselab_mcp import registry as mcp_registry
+from reverselab_mcp import utils as mcp_utils
+from reverselab_mcp.effects import tool_name_from_ast
+from reverselab_mcp.errors import ToolError
+from reverselab_mcp.tools import (
+    android_mumu,
+    dotnet,
+    ghidra_summary,
+    mcp_update,
+    mutations,
+    rizin_write,
+    sample_crud,
+    toolbox,
+    web_ctf,
+    workflow,
+)
+from reverselab_mcp.tools.android_mumu import _frida_runtime, _paths as android_paths
+from reverselab_mcp.tools.unpack_intake import _carve, _solver
+
+
+# ── 1. Core security scanning, cache immutability, HTTP URL & Go parsing ──
+
+
+def test_electron_scanner_detects_second_insecure_browser_window():
+    code = """
+    const safeWin = new BrowserWindow({
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    });
+    const unsafeWin = new BrowserWindow({
+      webPreferences: {
+        nodeIntegration: true,
+        contextIsolation: false,
+        webSecurity: false,
+      },
+    });
+    """
+    scanner = ElectronScanner()
+    scanner.scan_code("main.js", code)
+    found_settings = {f["setting"] for f in scanner.security_findings}
+    assert {"nodeIntegration", "contextIsolation", "webSecurity"} <= found_settings
+    for finding in scanner.security_findings:
+        assert finding["line"] > 1
+
+
+def test_electron_scanner_dedupes_same_line_and_skips_oversized_file(tmp_path, monkeypatch):
+    from reverselab_core import electron_inspect
+
+    scanner = ElectronScanner()
+    scanner.scan_code("dup.js", "const x = { nodeIntegration: true, nodeIntegration: true };\n")
+    assert len([f for f in scanner.security_findings if f["setting"] == "nodeIntegration"]) == 1
+
+    monkeypatch.setattr(electron_inspect, "MAX_SCAN_FILE_BYTES", 64)
+    app_dir = tmp_path / "electron_app"
+    app_dir.mkdir()
+    (app_dir / "package.json").write_text(
+        json.dumps({"name": "demo", "dependencies": {"electron": "^30.0.0"}}),
+        encoding="utf-8",
+    )
+    (app_dir / "small.js").write_text("nodeIntegration: true\n", encoding="utf-8")
+    (app_dir / "huge.js").write_text("webSecurity: false\n" + ("a" * 200), encoding="utf-8")
+
+    result = inspect_electron_app(str(app_dir))
+    assert result["is_electron"] is True
+    assert result["scanned_code_files"] == 1
+    assert {f["setting"] for f in result["security_findings"]} == {"nodeIntegration"}
+
+
+def test_kb_search_cache_returns_deep_copy(tmp_path):
+    idx = tmp_path / "kb-index.json"
+    idx.write_text(
+        json.dumps(
+            {
+                "version": "1",
+                "entries": [
+                    {
+                        "id": "demo",
+                        "signals": ["jwt", "auth"],
+                        "files": ["demo.md"],
+                        "priority": 10,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    entries1, err1 = load_index_cached(idx)
+    assert err1 == ""
+    entries1[0]["signals"].append("poisoned")
+    entries1[0]["files"].append("evil.md")
+
+    entries2, err2 = load_index_cached(idx)
+    assert err2 == ""
+    assert entries2[0]["signals"] == ["jwt", "auth"]
+    assert entries2[0]["files"] == ["demo.md"]
+
+
+@pytest.mark.parametrize("bad_url", ["http://", "https://", "http:///path", "https://:8080"])
+def test_validate_http_url_rejects_empty_netloc(bad_url):
+    err = validate_http_url(bad_url)
+    assert err is not None
+    assert "host" in err or "netloc" in err
+
+
+def test_go_inspect_arm64_elf_and_pe_e_lfanew(tmp_path):
+    elf = bytearray(64)
+    elf[0:4] = b"\x7fELF"
+    elf[4] = 2  # 64-bit
+    elf[5] = 1  # little endian
+    elf[18:20] = (183).to_bytes(2, "little")  # EM_AARCH64
+    elf_path = tmp_path / "bin_arm64"
+    elf_path.write_bytes(bytes(elf))
+
+    res = inspect_go_binary(str(elf_path))
+    assert res["format"] == "elf"
+    assert res["architecture"] == "arm64"
+
+
+# ── 2. MCP Registry / Profiles / Paths / Utils / Config / Effects / mcp_update ──
+
+
+def test_registry_active_profile_normalization_and_priority(tmp_path, monkeypatch):
+    local_file = tmp_path / "mcp-profile"
+    local_file.write_text("windows\n", encoding="utf-8")
+    monkeypatch.setattr(mcp_registry, "LOCAL_PROFILE_FILE", local_file)
+
+    # Local file normalized
+    monkeypatch.setattr(sys, "argv", ["server.py"])
+    monkeypatch.delenv("REVERSELAB_MCP_PROFILE", raising=False)
+    assert mcp_registry._active_profile() == "pe"
+
+    # Env overrides local file and normalizes alias
+    monkeypatch.setenv("REVERSELAB_MCP_PROFILE", "apk-reverse")
+    assert mcp_registry._active_profile() == "android"
+
+    # CLI --profile overrides env and normalizes alias
+    monkeypatch.setattr(sys, "argv", ["server.py", "--profile", "web"])
+    assert mcp_registry._active_profile() == "ctf"
+
+    monkeypatch.setattr(sys, "argv", ["server.py", "--profile=minimal"])
+    assert mcp_registry._active_profile() == "core"
+
+    # Explicit overrides everything
+    assert mcp_registry._active_profile("admin") == "ops"
+
+
+def test_unknown_profile_fails_closed_to_core(capsys):
+    mcp_profiles._WARNED_UNKNOWN_PROFILES.discard("typo_prof_xyz")
+    assert mcp_profiles.is_tool_in_profile("kb_router", "typo_prof_xyz") is True
+    assert mcp_profiles.is_tool_in_profile("delete_sample", "typo_prof_xyz") is False
+    err = capsys.readouterr().err
+    assert "typo_prof_xyz" in err
+    assert "core" in err
+
+
+def test_mcp_tool_graph_active_reads_registry_active_profile(monkeypatch):
+    monkeypatch.setattr(mcp_registry, "_ACTIVE_PROFILE", "core")
+    graph_core = mcp_update.mcp_tool_graph(profile="active")
+    monkeypatch.setattr(mcp_registry, "_ACTIVE_PROFILE", "pe")
+    graph_pe = mcp_update.mcp_tool_graph(profile="active")
+    assert graph_pe["counts"]["edges"] > graph_core["counts"]["edges"]
+
+
+def test_pypi_view_validates_name_and_bounds_response(monkeypatch):
+    bad = mcp_update._pypi_view("../evil/path")
+    assert "invalid PyPI package name" in bad["error"]
+
+    class _HugeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class _FakeOpener:
+        def open(self, url, timeout=20):
+            return _HugeResp(b"x" * (mcp_update._MAX_PYPI_RESPONSE_BYTES + 10))
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a, **kw: _FakeOpener())
+    oversized = mcp_update._pypi_view("requests")
+    assert "exceeded" in oversized["error"]
+
+    class _BadRedirectOpener:
+        def open(self, url, timeout=20):
+            raise urllib.error.URLError("refusing redirect to unsupported scheme: file")
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a, **kw: _BadRedirectOpener())
+    redir = mcp_update._pypi_view("requests")
+    assert "unsupported scheme" in redir["error"]
+
+
+def test_project_skills_status_includes_exa_pool_and_os_jshook(monkeypatch):
+    monkeypatch.setattr(mcp_update, "IS_WINDOWS", True)
+    win_status = mcp_update.project_skills_status()
+    assert "exa_pool" in win_status["skills"]
+    assert win_status["total"] == 4
+    assert "&&" not in win_status["skills"]["jshook"]["install"]
+    assert "Push-Location" in win_status["skills"]["jshook"]["install"]
+
+    monkeypatch.setattr(mcp_update, "IS_WINDOWS", False)
+    posix_status = mcp_update.project_skills_status()
+    assert "tail -n 1" in posix_status["skills"]["jshook"]["install"]
+    assert not hasattr(mcp_update, "mcp_update_report")
+
+
+def test_paths_no_existence_oracle_outside_roots_and_wraps_os_errors(tmp_path, monkeypatch):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside_existing = tmp_path / "outside_exists.bin"
+    outside_existing.write_bytes(b"secret")
+    outside_missing = tmp_path / "outside_missing.bin"
+
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [allowed])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", allowed)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+
+    # Both existing and non-existing outside paths produce the same outside-roots error
+    with pytest.raises(ToolError, match="outside allowed roots"):
+        mcp_paths.resolve_file(str(outside_existing))
+    with pytest.raises(ToolError, match="outside allowed roots"):
+        mcp_paths.resolve_file(str(outside_missing))
+
+    # RuntimeError (symlink loop) / PermissionError wrapped as ToolError
+    orig_resolve = Path.resolve
+
+    def _raise_loop(self, strict=False):
+        if self.name == "loop.bin":
+            raise RuntimeError("Symlink loop from loop.bin")
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", _raise_loop)
+    with pytest.raises(ToolError, match="cannot resolve"):
+        mcp_paths.resolve_file(str(allowed / "loop.bin"))
+
+
+def test_utils_slug_avoids_windows_reserved_names_and_spill_uses_unique_files(tmp_path, monkeypatch):
+    for reserved in ("CON", "prn", "Aux.txt", "NUL", "com1", "LPT9.bin"):
+        out = mcp_utils.slug(reserved)
+        assert out.split(".", 1)[0].upper() not in {"CON", "PRN", "AUX", "NUL", "COM1", "LPT9"}
+        assert out.startswith("safe_")
+
+    monkeypatch.setattr(mcp_utils, "_SPILL_ROOT_FALLBACK", tmp_path)
+    p1 = mcp_utils._spill_oversized({"k": "v1"})
+    p2 = mcp_utils._spill_oversized({"k": "v2"})
+    assert p1 and p2 and p1 != p2
+    assert (tmp_path / p1).is_file()
+    assert (tmp_path / p2).is_file()
+
+
+def test_config_discover_ghidra_picks_newest_and_falls_back_to_env(tmp_path, monkeypatch):
+    tools_common = tmp_path / "common"
+    (tools_common / "ghidra_11.1_PUBLIC" / "support").mkdir(parents=True)
+    (tools_common / "ghidra_11.4_PUBLIC" / "support").mkdir(parents=True)
+    (tools_common / "ghidra_11.4_PUBLIC" / "support" / "analyzeHeadless.bat").write_text("", encoding="utf-8")
+
+    monkeypatch.delenv("GHIDRA_HEADLESS_BAT", raising=False)
+    monkeypatch.delenv("GHIDRA_INSTALL_DIR", raising=False)
+    root, bat = mcp_config._discover_ghidra(tools_common_dir=tools_common, is_windows=True)
+    assert root.name == "ghidra_11.4_PUBLIC"
+    assert bat.name == "analyzeHeadless.bat"
+
+    empty_dir = tmp_path / "empty_common"
+    empty_dir.mkdir()
+    custom_ghidra = tmp_path / "custom_ghidra"
+    (custom_ghidra / "support").mkdir(parents=True)
+    (custom_ghidra / "support" / "analyzeHeadless").write_text("", encoding="utf-8")
+    monkeypatch.setenv("GHIDRA_INSTALL_DIR", str(custom_ghidra))
+    root2, bat2 = mcp_config._discover_ghidra(tools_common_dir=empty_dir, is_windows=False)
+    assert root2 == custom_ghidra
+    assert bat2 == custom_ghidra / "support" / "analyzeHeadless"
+
+
+def test_effects_tool_name_from_ast_supports_keyword_name():
+    src = """
+@_tool(name="custom_public_name", audit=True)
+def _internal_impl():
+    pass
+"""
+    fn = ast.parse(src).body[0]
+    assert tool_name_from_ast(fn) == "custom_public_name"
+
+
+# ── 3. Real pycryptodome cipher solver tests (AES-CBC / AES-ECB / RC4) ──
+
+
+def test_solve_crypto_from_evidence_real_pycryptodome_aes_cbc_ecb_rc4(tmp_path, monkeypatch):
+    aes_mod = pytest.importorskip("Crypto.Cipher.AES")
+    arc4_mod = pytest.importorskip("Crypto.Cipher.ARC4")
+
+    from reverselab_mcp.tools import unpack_intake as ui_pkg
+    from reverselab_mcp.tools.unpack_intake import _common as ui_common
+
+    exports_dir = tmp_path / "exports" / "unpack"
+    exports_dir.mkdir(parents=True)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(ui_common, "UNPACK_EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(ui_pkg, "UNPACK_EXPORTS_DIR", exports_dir)
+
+    key = b"0123456789abcdef"  # 16-byte AES-128 & RC4 key
+    iv = b"fedcba9876543210"
+    plaintext = b"SECRET_FLAG_PAYLOAD!"  # 20 bytes
+    pad_len = 16 - (len(plaintext) % 16)
+    padded = plaintext + bytes([pad_len]) * pad_len
+
+    cbc_ct = aes_mod.new(key, aes_mod.MODE_CBC, iv).encrypt(padded)
+    ecb_ct = aes_mod.new(key, aes_mod.MODE_ECB).encrypt(padded)
+    rc4_ct = arc4_mod.new(key).encrypt(plaintext)
+
+    # Direct transform candidate checks
+    cands_cbc, errs_cbc = _solver._crypto_transform_candidates([key], [iv], [cbc_ct])
+    assert not errs_cbc
+    assert any(
+        c["label"] == "AES-CBC-pkcs7" and bytes.fromhex(c["hex"]) == plaintext
+        for c in cands_cbc
+    )
+
+    cands_ecb, errs_ecb = _solver._crypto_transform_candidates([key], [], [ecb_ct])
+    assert not errs_ecb
+    assert any(
+        c["label"] == "AES-ECB-pkcs7" and bytes.fromhex(c["hex"]) == plaintext
+        for c in cands_ecb
+    )
+
+    cands_rc4, errs_rc4 = _solver._crypto_transform_candidates([key], [], [rc4_ct])
+    assert not errs_rc4
+    assert any(
+        c["label"] == "ARC4" and bytes.fromhex(c["hex"]) == plaintext
+        for c in cands_rc4
+    )
+
+    # Full end-to-end solve_crypto_from_evidence with real Frida-style evidence JSON
+    evidence_file = tmp_path / "frida_crypto_result.json"
+    evidence_payload: dict[str, Any] = {
+        "messages": [
+            {"payload": {"buffer_role": "crypto_key", "event": "Cipher.init"}, "data_hex": key.hex()},
+            {"payload": {"buffer_role": "crypto_iv", "event": "IvParameterSpec"}, "data_hex": iv.hex()},
+            {"payload": {"buffer_role": "crypto_input", "event": "Cipher.doFinal.cbc"}, "data_hex": cbc_ct.hex()},
+            {"payload": {"buffer_role": "crypto_input", "event": "Cipher.doFinal.ecb"}, "data_hex": ecb_ct.hex()},
+            {"payload": {"buffer_role": "crypto_input", "event": "RC4.in"}, "data_hex": rc4_ct.hex()},
+            {"payload": {"buffer_role": "crypto_output", "event": "Cipher.doFinal.out"}, "data_hex": plaintext.hex()},
+        ]
+    }
+    evidence_file.write_text(json.dumps(evidence_payload), encoding="utf-8")
+
+    solved = _solver.solve_crypto_from_evidence(str(evidence_file), carve_matches=False)
+    matched_labels = {m["label"] for m in solved["matches"]}
+    assert "AES-CBC-pkcs7" in matched_labels
+    assert "AES-ECB-pkcs7" in matched_labels
+    assert "ARC4" in matched_labels
+    assert solved["match_count"] >= 3
+    assert len(solved["materialized_outputs"]) >= 3
+    for item in solved["materialized_outputs"]:
+        assert Path(item["path"]).read_bytes() == plaintext
+
+
+# ── 4. MCP tool quality fixes (ghidra_summary, sample_crud, workflow, rizin_write, PE/dotnet/carve, toolbox, web_ctf, android_mumu) ──
+
+
+def _compact_pe32_bytes(
+    *,
+    opt_size: int = 0x60,
+    image_base: int = 0x00400000,
+    text_rva: int = 0x1000,
+    text_raw_ptr: int = 0x100,
+    text_bytes: bytes = b"\x90\x90\xC3\x00",
+    with_cli_dir: bool = False,
+) -> bytes:
+    """Build a valid compact PE32 with a custom SizeOfOptionalHeader (e.g. 0x60 != 0xE0)."""
+    e_lfanew = 0x40
+    min_header_end = e_lfanew + 24 + opt_size + 40
+    size_of_headers = max(text_raw_ptr, min_header_end)
+    total_size = size_of_headers + max(0x40, len(text_bytes))
+    buf = bytearray(total_size)
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, e_lfanew)
+    buf[e_lfanew : e_lfanew + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, e_lfanew + 4, 0x014C, 1, 0, 0, 0, opt_size, 0x0102)
+    opt = e_lfanew + 24
+    struct.pack_into("<H", buf, opt, 0x10B)
+    struct.pack_into("<I", buf, opt + 28, image_base)
+    struct.pack_into("<I", buf, opt + 56, 0x2000)
+    struct.pack_into("<I", buf, opt + 60, size_of_headers)
+    if with_cli_dir and opt_size >= 96:
+        struct.pack_into("<I", buf, opt + 92, 0)
+    sec = opt + opt_size
+    buf[sec : sec + 5] = b".text"
+    struct.pack_into(
+        "<IIII",
+        buf,
+        sec + 8,
+        max(0x40, len(text_bytes)),
+        text_rva,
+        max(0x40, len(text_bytes)),
+        size_of_headers,
+    )
+    buf[size_of_headers : size_of_headers + len(text_bytes)] = text_bytes
+    return bytes(buf)
+
+
+def _patch_sample_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    samples_dir = tmp_path / "samples"
+    quarantine_dir = samples_dir / "_quarantine"
+    patches_dir = tmp_path / "patches"
+    inbox_dir = tmp_path / "inbox"
+    for d in (samples_dir, quarantine_dir, patches_dir, inbox_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    allowed = [tmp_path]
+    monkeypatch.setattr(mcp_config, "ALLOWED_ROOTS", allowed)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", allowed)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "PATCHES_DIR", patches_dir)
+    monkeypatch.setattr(sample_crud, "ALLOWED_ROOTS", allowed)
+    monkeypatch.setattr(sample_crud, "SAMPLES_DIR", samples_dir)
+    monkeypatch.setattr(sample_crud, "SAMPLE_QUARANTINE_DIR", quarantine_dir)
+    monkeypatch.setattr(sample_crud, "DATA_ROOT", None)
+    monkeypatch.setattr(mutations, "PATCHES_DIR", patches_dir)
+    monkeypatch.setattr(rizin_write, "PATCHES_DIR", patches_dir)
+    return {
+        "samples": samples_dir,
+        "quarantine": quarantine_dir,
+        "patches": patches_dir,
+        "inbox": inbox_dir,
+    }
+
+
+def test_ghidra_load_summary_returns_isolated_deepcopy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary_file = tmp_path / "demo-ghidra-summary.json"
+    summary_file.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v2",
+                "program": {"name": "demo.exe"},
+                "functions": [{"name": "main", "entry": "0x1000", "callees": ["sub_1"]}],
+                "imports": [{"name": "CreateFileW"}],
+                "strings": [{"value": "hello"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ghidra_summary, "resolve_summary", lambda _p="": summary_file)
+
+    _, first = ghidra_summary.load_summary(str(summary_file))
+    first["functions"][0]["name"] = "MUTATED"
+    first["functions"][0]["callees"].append("injected")
+    first["imports"].clear()
+
+    _, second = ghidra_summary.load_summary(str(summary_file))
+    assert second is not first
+    assert second["functions"][0]["name"] == "main"
+    assert second["functions"][0]["callees"] == ["sub_1"]
+    assert second["imports"] == [{"name": "CreateFileW"}]
+
+    second["strings"].append({"value": "poison"})
+    _, third = ghidra_summary.load_summary(str(summary_file))
+    assert third["strings"] == [{"value": "hello"}]
+
+
+def test_sample_crud_lifecycle_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dirs = _patch_sample_env(tmp_path, monkeypatch)
+    src = dirs["inbox"] / "alpha.bin"
+    src.write_bytes(b"PAYLOAD-ALPHA")
+
+    imported = sample_crud.import_sample(str(src), destination_subdir="batch1")
+    imported_path = Path(imported["destination_path"])
+    assert imported_path == (dirs["samples"] / "batch1" / "alpha.bin").resolve()
+    assert imported_path.read_bytes() == b"PAYLOAD-ALPHA"
+    assert src.exists()
+
+    copied = sample_crud.copy_sample(
+        str(imported_path), destination_name="beta.bin", destination_subdir="batch2"
+    )
+    copied_path = Path(copied["destination_path"])
+    assert copied_path == (dirs["samples"] / "batch2" / "beta.bin").resolve()
+    assert copied_path.read_bytes() == b"PAYLOAD-ALPHA"
+
+    moved = sample_crud.move_sample(
+        str(copied_path), destination_name="gamma.bin", destination_subdir="batch3"
+    )
+    moved_path = Path(moved["destination_path"])
+    assert not copied_path.exists()
+    assert moved_path == (dirs["samples"] / "batch3" / "gamma.bin").resolve()
+
+    for bad_name in ("", "   ", ".", "..", "a/b.bin", r"a\b.bin", "/abs.bin", r"C:\abs.bin"):
+        with pytest.raises(ToolError):
+            sample_crud.rename_sample(str(moved_path), bad_name)
+    assert moved_path.exists()
+
+    for bad_subdir in ("..", "../escape", "ok/../escape", ".", "/abs/dir", r"C:\abs\dir"):
+        with pytest.raises(ToolError):
+            sample_crud._sample_destination("ok.bin", bad_subdir)
+    for bad_name in ("", "  ", "..", ".", "sub/ok.bin"):
+        with pytest.raises(ToolError):
+            sample_crud._sample_destination(bad_name, "safe")
+
+    renamed = sample_crud.rename_sample(str(moved_path), "delta.bin")
+    renamed_path = Path(renamed["destination_path"])
+    assert not moved_path.exists()
+    assert renamed_path.name == "delta.bin"
+    assert renamed_path.read_bytes() == b"PAYLOAD-ALPHA"
+
+    dry = sample_crud.delete_sample(str(renamed_path), dry_run=True)
+    assert dry["dry_run"] is True and dry["deleted"] is False
+    assert renamed_path.exists()
+
+    real_del = sample_crud.delete_sample(str(renamed_path), dry_run=False)
+    assert real_del["dry_run"] is False and real_del["deleted"] is True
+    assert not renamed_path.exists()
+
+
+def test_sample_autopilot_round_propagates_new_summary_within_same_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reports_dir = tmp_path / "reports"
+    reports_dir.mkdir(parents=True)
+    manifest_file = reports_dir / "demo-battleplan-20260101-000000.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "sample_path": str(tmp_path / "demo.exe"),
+                "summary_path": "",
+                "steps": {},
+                "completed_actions": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(workflow, "REPORTS_DIR", reports_dir)
+
+    generated_summary = str(tmp_path / "demo-ghidra-summary.json")
+    seen_calls: list[tuple[str, str]] = []
+
+    def fake_execute(action: dict[str, Any]) -> dict[str, Any]:
+        kind = str(action["kind"])
+        summary_arg = str(action.get("params", {}).get("summary_path", ""))
+        seen_calls.append((kind, summary_arg))
+        if kind == "sample_full_workup":
+            return {"status": "ok", "summary_path": generated_summary}
+        return {"status": "ok"}
+
+    monkeypatch.setattr(workflow, "_execute_action", fake_execute)
+
+    res = workflow.sample_autopilot_round(str(manifest_file), max_actions=3, execute=True)
+    assert res["summary_path"] == generated_summary
+    assert seen_calls[0] == ("sample_full_workup", "")
+    assert len(seen_calls) >= 2
+    for _kind, summary_arg in seen_calls[1:]:
+        assert summary_arg == generated_summary
+
+
+def test_rizin_write_bytes_rejects_write_past_eof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dirs = _patch_sample_env(tmp_path, monkeypatch)
+    sample = dirs["samples"] / "tiny.bin"
+    sample.write_bytes(b"\x01\x02\x03\x04")
+
+    monkeypatch.setattr(rizin_write, "check_tool", lambda *_a, **_kw: None)
+    with pytest.raises(ToolError, match="exceeds file size"):
+        rizin_write.rizin_write_bytes(str(sample), offset=2, new_bytes_hex="909090")
+
+    with pytest.raises(ToolError, match="exceeds file size"):
+        rizin_write.rizin_write_bytes(str(sample), offset=4, new_bytes_hex="90")
+
+
+def test_compact_pe32_headers_and_patch_pe_bytes_boundaries_and_audit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dirs = _patch_sample_env(tmp_path, monkeypatch)
+    compact_bytes = _compact_pe32_bytes(
+        opt_size=0x60,
+        image_base=0x00400000,
+        text_rva=0x1000,
+        text_raw_ptr=0x100,
+        text_bytes=b"\x55\x8B\xEC\xC3",
+        with_cli_dir=True,
+    )
+    assert len(compact_bytes) < 0x40 + 0x108
+    sample = dirs["samples"] / "compact32.exe"
+    sample.write_bytes(compact_bytes)
+
+    info = mcp_pe.pe_info(sample)
+    assert info["bits"] == 32
+    assert info["size_of_optional_header"] == 0x60
+    assert info["image_base"] == 0x00400000
+    assert info["sections"][0]["name"] == ".text"
+    assert info["sections"][0]["pointer_to_raw_data"] == 0x100
+
+    dn = dotnet.dotnet_metadata(str(sample))
+    assert dn["ok"] is True
+    assert dn["findings"]["is_managed"] is False
+
+    carved = _carve._pe_candidate_size(compact_bytes, 0)
+    assert carved is not None
+    carved_size, carved_meta = carved
+    assert carved_size == len(compact_bytes)
+    assert carved_meta["bits"] == 32
+    assert carved_meta["sections"][0]["name"] == ".text"
+
+    rva_map = mutations.pe_address_to_offset(str(sample), "0x1001", address_type="rva")
+    assert rva_map["file_offset"] == 0x101
+    assert rva_map["section"] == ".text"
+
+    va_map = mutations.pe_address_to_offset(str(sample), "0x00401002", address_type="va")
+    assert va_map["file_offset"] == 0x102
+    assert va_map["section"] == ".text"
+
+    with pytest.raises(ToolError, match="below image base"):
+        mutations.pe_address_to_offset(str(sample), "0x00100000", address_type="va")
+    with pytest.raises(ToolError, match="not mapped"):
+        mutations.pe_address_to_offset(str(sample), "0x9000", address_type="rva")
+
+    patched = mutations.patch_pe_bytes(
+        str(sample),
+        address="0x00401000",
+        new_bytes_hex="9090",
+        address_type="va",
+    )
+    patched_path = Path(patched["destination_path"])
+    assert sample.read_bytes()[0x100:0x104] == b"\x55\x8B\xEC\xC3"
+    assert patched_path.read_bytes()[0x100:0x104] == b"\x90\x90\xEC\xC3"
+    assert patched["old_bytes_hex"] == "558B"
+    assert patched["new_bytes_hex"] == "9090"
+
+    audit_lines = [
+        json.loads(line)
+        for line in mcp_audit.audit_log_path().read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    pe_audits = [rec for rec in audit_lines if rec.get("action") == "patch_pe_bytes"]
+    assert len(pe_audits) == 1
+    assert pe_audits[0]["file_offset"] == 0x100
+    assert pe_audits[0]["old_bytes_hex"] == "558B"
+    assert pe_audits[0]["new_bytes_hex"] == "9090"
+
+
+def test_toolbox_list_uses_safe_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[Path] = []
+
+    def fake_safe_exists(p: Path) -> bool:
+        calls.append(p)
+        return False
+
+    monkeypatch.setattr(toolbox, "safe_exists", fake_safe_exists)
+    res = toolbox.toolbox_list()
+    assert res["tool_count"] == len(toolbox.TOOLBOX)
+    assert res["available_count"] == 0
+    assert len(calls) == len(toolbox.TOOLBOX)
+
+
+def test_procmon_export_csv_terminates_proc_on_timeout_and_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pml = tmp_path / "capture.pml"
+    pml.write_bytes(b"PML")
+    out_csv = tmp_path / "out.csv"
+    fake_exe = tmp_path / "Procmon64.exe"
+    fake_exe.write_bytes(b"MZ")
+
+    spec = toolbox.ToolSpec("procmon64", fake_exe, "dynamic", "gui", True, False, platforms=("all",))
+    monkeypatch.setattr(toolbox, "_spec", lambda _id: spec)
+    monkeypatch.setattr(toolbox, "check_tool", lambda *_a, **_kw: None)
+    monkeypatch.setattr(toolbox, "PROCMON_EXPORTS_DIR", tmp_path)
+    monkeypatch.setattr(toolbox, "_procmon_processes", lambda: [])
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+
+    class FakeProc:
+        def __init__(self, *, resist_terminate: bool = False) -> None:
+            self.terminated = False
+            self.killed = False
+            self.waits = 0
+            self.rc: int | None = None
+            self._resist = resist_terminate
+
+        def poll(self) -> int | None:
+            return self.rc
+
+        def terminate(self) -> None:
+            self.terminated = True
+            if not self._resist:
+                self.rc = -15
+
+        def kill(self) -> None:
+            self.killed = True
+            self.rc = -9
+
+        def wait(self, timeout: float | None = None) -> int:
+            self.waits += 1
+            if self.rc is None:
+                raise subprocess.TimeoutExpired(cmd="procmon", timeout=timeout or 1)
+            return self.rc
+
+    proc_timeout = FakeProc(resist_terminate=True)
+    monkeypatch.setattr(toolbox, "spawn", lambda *_a, **_kw: proc_timeout)
+    ticks = iter([0.0, 0.0, 2.0])
+    monkeypatch.setattr(toolbox.time, "time", lambda: next(ticks, 2.0))
+    monkeypatch.setattr(toolbox.time, "sleep", lambda _s: None)
+
+    res = toolbox.procmon_export_csv(
+        str(pml), output_path=str(out_csv), terminate_when_done=False, wait_timeout=1
+    )
+    assert res["timed_out"] is True
+    assert proc_timeout.terminated is True
+    assert proc_timeout.killed is True
+    assert proc_timeout.waits >= 2
+
+    proc_exc = FakeProc()
+    monkeypatch.setattr(toolbox, "spawn", lambda *_a, **_kw: proc_exc)
+    ticks_exc = iter([0.0, 0.0])
+    monkeypatch.setattr(toolbox.time, "time", lambda: next(ticks_exc, 0.0))
+    monkeypatch.setattr(
+        toolbox.time,
+        "sleep",
+        lambda _s: (_ for _ in ()).throw(RuntimeError("sleep interrupted")),
+    )
+    with pytest.raises(RuntimeError, match="sleep interrupted"):
+        toolbox.procmon_export_csv(
+            str(pml), output_path=str(out_csv), terminate_when_done=False, wait_timeout=5
+        )
+    assert proc_exc.terminated is True
+    assert proc_exc.waits >= 1
+
+
+def test_ctf_autopilot_round_clamps_timeout_and_max_actions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = tmp_path / "cases" / "demo" / "ai_manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("{}", encoding="utf-8")
+    controller = tmp_path / "ctf_autopilot.py"
+    controller.write_text("# stub\n", encoding="utf-8")
+
+    monkeypatch.setattr(web_ctf, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(web_ctf, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(web_ctf, "CTF_AUTOPILOT", controller)
+
+    seen: list[tuple[list[str], int]] = []
+
+    def fake_run(cmd: list[str], timeout: int = 60, env: Any = None) -> tuple[int, str, str]:
+        seen.append((list(cmd), timeout))
+        return 0, '{"ok": true}', ""
+
+    monkeypatch.setattr(web_ctf, "_runner_run", fake_run)
+
+    web_ctf.ctf_autopilot_round(str(manifest), max_actions=0, timeout=-5)
+    cmd_low, _t_low = seen[-1]
+    assert cmd_low[cmd_low.index("--max-actions") + 1] == "1"
+    assert cmd_low[cmd_low.index("--command-timeout") + 1] == "1"
+
+    web_ctf.ctf_autopilot_round(str(manifest), max_actions=999, timeout=99999)
+    cmd_high, t_high = seen[-1]
+    assert cmd_high[cmd_high.index("--max-actions") + 1] == "20"
+    assert cmd_high[cmd_high.index("--command-timeout") + 1] == "600"
+    assert t_high == 630
+
+    bad_file = tmp_path / "other.json"
+    bad_file.write_text("{}", encoding="utf-8")
+    err_res = web_ctf.ctf_autopilot_round(str(bad_file))
+    assert "error" in err_res and "ai_manifest.json" in err_res["error"]
+
+
+def test_frida_decompress_xz_bounded_rejects_truncated_stream(tmp_path: Path) -> None:
+    valid_xz = lzma.compress(b"A" * 8192)
+    truncated = tmp_path / "truncated.xz"
+    truncated.write_bytes(valid_xz[:-16])
+    with pytest.raises(ToolError, match="truncated or incomplete"):
+        _frida_runtime._decompress_xz_bounded(truncated, max_bytes=1024 * 1024)
+
+
+def test_frida_server_adb_start_redirects_stdin_dev_null(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_bin = tmp_path / "frida-server"
+    fake_bin.write_bytes(b"\x7fELF")
+    shell_cmds: list[str] = []
+
+    monkeypatch.setattr(_frida_runtime, "_frida_binary", lambda _v, _a: fake_bin)
+    monkeypatch.setattr(_frida_runtime, "check_tool", lambda *_a, **_kw: None)
+    monkeypatch.setattr(_frida_runtime, "_adb", lambda *_a, **_kw: (0, "", ""))
+    monkeypatch.setattr(_frida_runtime.time, "sleep", lambda _s: None)
+
+    def fake_shell(cmd: str, **_kw: Any) -> dict[str, Any]:
+        shell_cmds.append(cmd)
+        return {"returncode": 0, "stdout": "frida-server", "stderr": ""}
+
+    monkeypatch.setattr(_frida_runtime, "_shell", fake_shell)
+    _frida_runtime._android_frida_ensure_server_adb(
+        "emulator-5554", "17.17.0", "android-x86_64", "/data/local/tmp/frida-server"
+    )
+    nohup_cmds = [c for c in shell_cmds if "nohup " in c]
+    assert len(nohup_cmds) == 1
+    assert "</dev/null >/dev/null 2>&1 &" in nohup_cmds[0]
+
+
+def test_frida_run_script_generated_on_message_has_lock_and_sidecar_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", tmp_path)
+    patch_android_everywhere(monkeypatch, "_serial", lambda s="": s.strip() or "127.0.0.1:16384")
+    patch_android_everywhere(monkeypatch, "append_audit", lambda _p: {"operation_id": "op-1"})
+    monkeypatch.setattr(_frida_runtime, "MAX_FRIDA_SIDECAR_BYTES", 10)
+
+    captured: dict[str, str] = {}
+
+    def fake_host_frida_json(source: str) -> dict[str, Any]:
+        captured["source"] = source
+        fake_frida = types.ModuleType("frida")
+
+        class _ScriptObj:
+            def __init__(self) -> None:
+                self.cb: Any = None
+
+            def on(self, _ev: str, cb: Any) -> None:
+                self.cb = cb
+
+            def load(self) -> None:
+                assert self.cb is not None
+                self.cb({"type": "send", "payload": {"seq": 1}}, b"01234567")
+                self.cb({"type": "send", "payload": {"seq": 2}}, b"ABCDEF")
+
+            def unload(self) -> None:
+                pass
+
+        class _Session:
+            def create_script(self, _src: str) -> _ScriptObj:
+                return _ScriptObj()
+
+            def detach(self) -> None:
+                pass
+
+        class _Dev:
+            id = "127.0.0.1:16384"
+            name = "MuMu"
+            type = "usb"
+
+            def attach(self, _pid: int) -> _Session:
+                return _Session()
+
+        class _Mgr:
+            def enumerate_devices(self) -> list[_Dev]:
+                return [_Dev()]
+
+        fake_frida.get_device_manager = lambda: _Mgr()  # type: ignore[attr-defined]
+
+        printed: list[str] = []
+        ns: dict[str, Any] = {"print": lambda s: printed.append(s)}
+        orig_frida = sys.modules.get("frida")
+        orig_sleep = _frida_runtime.time.sleep
+        sys.modules["frida"] = fake_frida
+        try:
+            import time as _time_mod
+
+            _time_mod.sleep = lambda _s: None
+            exec(compile(source, "<frida-helper>", "exec"), ns)  # noqa: S102
+        finally:
+            import time as _time_mod
+
+            _time_mod.sleep = orig_sleep
+            if orig_frida is None:
+                sys.modules.pop("frida", None)
+            else:
+                sys.modules["frida"] = orig_frida
+        return json.loads(printed[-1])
+
+    monkeypatch.setattr(_frida_runtime, "_host_frida_json", fake_host_frida_json)
+    out = _frida_runtime.android_frida_run_script(
+        target="1234", script_source="console.log('hi');", duration_seconds=1
+    )
+
+    assert "threading.Lock()" in captured["source"]
+    payload = out["result"]
+    assert payload["sidecar_bytes"] == 8
+    assert payload["sidecar_dropped"] == 1
+    assert payload["sidecar_truncated"] is True
+    assert "data_file" in payload["messages"][0]
+    assert "data_file" not in payload["messages"][1]
+    assert payload["messages"][1]["data_file_dropped"] is True
+
+
+def test_android_app_baseline_infers_package_from_before_after_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    android_out = tmp_path / "exports" / "android"
+    android_out.mkdir(parents=True)
+    patch_android_everywhere(
+        monkeypatch,
+        "_app_output_path",
+        lambda pkg, subdir, stem, suffix=".json", explicit="": android_out / f"{pkg}-{subdir}-{stem}{suffix}",
+    )
+    patch_android_everywhere(monkeypatch, "android_install_apk", lambda *_a, **_kw: {"returncode": 0})
+    patch_android_everywhere(monkeypatch, "android_clear_logcat", lambda *_a, **_kw: {"returncode": 0})
+    patch_android_everywhere(monkeypatch, "android_start_package", lambda *_a, **_kw: {"returncode": 0})
+    patch_android_everywhere(monkeypatch, "android_current_activity", lambda *_a, **_kw: {"lines": []})
+    patch_android_everywhere(monkeypatch, "android_package_paths", lambda pkg, *_a, **_kw: {"paths": []})
+    patch_android_everywhere(
+        monkeypatch, "android_package_info", lambda pkg, *_a, **_kw: {"output_path": ""}
+    )
+    patch_android_everywhere(
+        monkeypatch, "android_logcat_dump", lambda *_a, **_kw: {"output_path": ""}
+    )
+    patch_android_everywhere(
+        monkeypatch, "android_frida_processes", lambda *_a, **_kw: {"processes": []}
+    )
+    monkeypatch.setattr(android_mumu._recipes.time, "sleep", lambda _s: None)
+
+    pm_outputs = iter(
+        [
+            {"stdout": "package:com.beta.existing\npackage:com.zeta.old\n"},
+            {"stdout": "package:com.alpha.new\npackage:com.beta.existing\npackage:com.zeta.old\n"},
+        ]
+    )
+    patch_android_everywhere(monkeypatch, "_shell", lambda *_a, **_kw: next(pm_outputs))
+
+    res = android_mumu.android_app_baseline(
+        apk_path=str(tmp_path / "new.apk"),
+        serial="127.0.0.1:16384",
+        launch=True,
+    )
+    assert res["package_name"] == "com.alpha.new"
+
+
+def test_find_existing_app_output_dir_matches_slugged_name_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(android_paths, "ANDROID_EXPORTS_DIR", tmp_path)
+    victim = tmp_path / "appA"
+    (victim / "packages").mkdir(parents=True)
+    (tmp_path / "appA" / "secret").mkdir()
+    assert android_paths._find_existing_app_output_dir("../secret") is None
+
+    app_dir = tmp_path / "custom_label"
+    (app_dir / "packages" / "com.demo.app").mkdir(parents=True)
+    assert android_paths._find_existing_app_output_dir("com.demo.app") == app_dir

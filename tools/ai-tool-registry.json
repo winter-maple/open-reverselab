@@ -524,11 +524,11 @@
         "windows"
       ],
       "launch_mode": "gui",
-      "command": "tools/windows/Cutter-*/**/cutter.exe",
+      "command": "tools/windows/Cutter/**/cutter.exe",
       "args": [],
       "safe_probe": {
         "type": "file",
-        "path": "tools/windows/Cutter-*/**/cutter.exe"
+        "path": "tools/windows/Cutter/**/cutter.exe"
       },
       "ai_callable": false,
       "notes": "GUI reverse engineering frontend; automatic AI checks only verify file exists."

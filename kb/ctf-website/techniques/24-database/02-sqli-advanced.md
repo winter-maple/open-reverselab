@@ -536,7 +536,7 @@ print(prioritize(sample))
 
 | 攻击步骤 | MCP 工具 | 说明 |
 |---------|---------|------|
-| 知识检索 | `kb_router` | 按 WAF bypass、second-order、OOB SQLi 搜索 |
+| 知识检索与读取 | `kb_router` / `kb_read_file` | 按 WAF bypass、second-order、OOB SQLi 检索并读取文档 |
 | HTTP 探测 | `http_probe` | 验证 payload 差异、延迟和状态码 |
 | 工具执行 | `run_ctf_tool` | 调用 sqlmap tamper、dnslog/自定义脚本 |
 | 证据记录 | `workspace_write_text` | 保存绕过矩阵和外带日志 |

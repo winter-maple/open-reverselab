@@ -9,10 +9,12 @@ pre-commit hook 是隐私门禁的第一道自动闸：`.gitignore` 只能挡已
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -179,17 +181,70 @@ def test_remove_uninstalls_own_hook(tmp_path, monkeypatch):
     assert not (fake_hooks / "pre-commit").exists()
 
 
-def test_staged_gate_is_invocable_on_empty_index():
-    """暂存区为空时门禁要明确报"空"，而不是静默通过。
+def test_staged_gate_is_invocable_on_empty_index(tmp_path):
+    """在隔离 git 仓库中真实运行 public_release_check.py --staged --root。
 
-    （CI 上跑的是全量模式，但 hook 走 --staged；空索引必须可区分。）
+    验证三件事：
+      1. 空索引明确失败并报 `release candidate is empty`（绝不静默通过）；
+      2. 暂存干净文件时通过（返回码 0）；
+      3. 暂存含密钥字面量文件时精准拦截（返回非零且标明命中规则与文件）。
     """
-    result = subprocess.run(
-        ["git", "-C", str(ROOT), "diff", "--cached", "--name-only"],
+    repo = tmp_path / "staged_gate_repo"
+    repo.mkdir()
+
+    def run_git(*args: str) -> subprocess.CompletedProcess[str]:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, f"git {' '.join(args)} failed: {proc.stderr}"
+        return proc
+
+    run_git("init")
+    run_git("config", "user.name", "reverselab-test")
+    run_git("config", "user.email", "test@users.noreply.github.com")
+    (repo / "README.md").write_text("# isolated repo\n", encoding="utf-8")
+    run_git("add", "README.md")
+    run_git("commit", "-m", "initial")
+
+    gate_script = ROOT / "scripts" / "misc" / "public_release_check.py"
+
+    # 1. 空索引必须明确拒绝
+    empty_proc = subprocess.run(
+        [sys.executable, str(gate_script), "--staged", "--root", str(repo)],
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, "git 不可用？"
+    assert empty_proc.returncode != 0, f"空索引不应放行: {empty_proc.stdout}"
+    empty_report = json.loads(empty_proc.stdout)
+    assert empty_report["overall"] == "FAIL"
+    assert any("release candidate is empty" in item for item in empty_report["failures"])
+
+    # 2. 暂存干净文件应通过
+    (repo / "clean.txt").write_text("benign staged change\n", encoding="utf-8")
+    run_git("add", "clean.txt")
+    clean_proc = subprocess.run(
+        [sys.executable, str(gate_script), "--staged", "--root", str(repo)],
+        capture_output=True,
+        text=True,
+    )
+    assert clean_proc.returncode == 0, f"干净暂存文件被误拦截: {clean_proc.stdout}\n{clean_proc.stderr}"
+    assert json.loads(clean_proc.stdout)["overall"] == "PASS"
+
+    # 3. 暂存含密钥文件必须拦截（拆段拼接，避免本测试源码自身命中门禁）
+    synthetic_leak = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+    (repo / "leaked.txt").write_text(f"sample={synthetic_leak}\n", encoding="utf-8")
+    run_git("add", "leaked.txt")
+    leak_proc = subprocess.run(
+        [sys.executable, str(gate_script), "--staged", "--root", str(repo)],
+        capture_output=True,
+        text=True,
+    )
+    assert leak_proc.returncode != 0, f"含密钥文件未被拦截: {leak_proc.stdout}"
+    leak_report = json.loads(leak_proc.stdout)
+    assert leak_report["overall"] == "FAIL"
+    assert any("GitHub token" in item and "leaked.txt" in item for item in leak_report["failures"])
 
 
 # ── pre-push：完整 CI 门禁 ──

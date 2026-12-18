@@ -146,10 +146,68 @@ def test_exec_shell_mumu_fallback_as_root(monkeypatch):
 
 # ── 5. Shell quoting & chunk size in _transfer ──
 
-def test_transfer_chunk_size():
-    assert _transfer._push_via_mumu_shell.__code__.co_consts  # verify module compiles
-    # Check that chunk_size=32768 is in bytecode / constants
-    assert 32768 in _transfer._push_via_mumu_shell.__code__.co_consts
+def test_transfer_chunk_size(tmp_path, monkeypatch):
+    import base64
+    import re
+
+    raw = bytes(range(256)) * 200  # 51,200 bytes -> 68,268 base64 chars -> 3 chunks (32768 + 32768 + 2732)
+    source = tmp_path / "payload.bin"
+    source.write_bytes(raw)
+    remote_path = "/data/local/tmp/payload.bin"
+    remote_b64 = f"{remote_path}.reverselab.b64"
+
+    captured_calls: list[tuple[str, bool]] = []
+
+    def fake_mumu_cli(args, timeout=30, check=True):
+        cmd = args[args.index("--cmd") + 1]
+        captured_calls.append((cmd, check))
+        return 0, "", ""
+
+    monkeypatch.setattr(_transfer, "_mumu_vmindex", lambda: "0")
+    monkeypatch.setattr(_transfer, "_mumu_cli", fake_mumu_cli)
+
+    _transfer._push_via_mumu_shell(source, remote_path, timeout=60)
+
+    # 1 setup + 3 append chunks + 1 finalize
+    assert len(captured_calls) == 5
+    setup_cmd = captured_calls[0][0]
+    append_cmds = [cmd for cmd, _ in captured_calls[1:-1]]
+    finalize_cmd = captured_calls[-1][0]
+
+    assert "mkdir -p" in setup_cmd and remote_b64 in setup_cmd
+    assert "base64 -d" in finalize_cmd and "rm -f" in finalize_cmd and remote_b64 in finalize_cmd
+
+    reconstructed_chunks: list[str] = []
+    for cmd in append_cmds:
+        assert "printf %s" in cmd and ">>" in cmd
+        # _su_cmd wraps the inner shell command in single quotes, escaping inner quotes as '\''
+        m = re.search(r"printf %s '\\''([A-Za-z0-9+/=]+)'\\'' >>", cmd)
+        assert m is not None, f"unexpected append command format: {cmd[:120]}"
+        reconstructed_chunks.append(m.group(1))
+
+    assert [len(c) for c in reconstructed_chunks] == [32768, 32768, 2732]
+    assert base64.b64decode("".join(reconstructed_chunks)) == raw
+
+    # Failure mid-stream must trigger best-effort cleanup of the remote temporary .reverselab.b64 file
+    cleanup_calls: list[tuple[str, bool]] = []
+
+    def failing_mumu_cli(args, timeout=30, check=True):
+        cmd = args[args.index("--cmd") + 1]
+        cleanup_calls.append((cmd, check))
+        if len(cleanup_calls) == 3:
+            raise RuntimeError("simulated chunk write failure")
+        return 0, "", ""
+
+    monkeypatch.setattr(_transfer, "_mumu_cli", failing_mumu_cli)
+
+    with pytest.raises(RuntimeError, match="simulated chunk write failure"):
+        _transfer._push_via_mumu_shell(source, remote_path, timeout=60)
+
+    # 1 setup + 1st chunk + 2nd chunk (raises) + 1 cleanup rm -f
+    assert len(cleanup_calls) == 4
+    cleanup_cmd, cleanup_check = cleanup_calls[-1]
+    assert cleanup_check is False
+    assert "rm -f" in cleanup_cmd and remote_b64 in cleanup_cmd
 
 
 # ── 6. Subprocess timeout deadlock guard in runner.py ──

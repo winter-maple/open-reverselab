@@ -446,7 +446,7 @@ notify.raw > notify.sign > notify.created_at
 
 | 攻击步骤 | MCP 工具 | 说明 |
 |---------|---------|------|
-| 知识检索 | `kb_router` | 按 MongoDB、Redis、Elasticsearch、NoSQL injection 搜索 |
+| 知识检索与读取 | `kb_router` / `kb_read_file` | 按 MongoDB、Redis、Elasticsearch、NoSQL injection 检索并读取文档 |
 | 端点探测 | `http_probe` | 探测 HTTP API 型 NoSQL 服务 |
 | 工具执行 | `run_ctf_tool` | 调用 nc/redis-cli/curl/自定义探测脚本 |
 | 证据记录 | `workspace_write_text` | 保存服务指纹、未授权证据和字段样例 |

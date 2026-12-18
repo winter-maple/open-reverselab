@@ -336,15 +336,32 @@ function Push-Binary {
 # 设备上已有同哈希的二进制时跳过整份推送。推送是 adb root 重启 adbd 之后最容易
 # 掉线的一步（105 MB 分块 + 逐块 stat 校验），内容一致时纯属浪费；而推送本身
 # 正是「客户端 20-30s 超时 + 服务端管道阻塞」这一串故障的触发源。
+$procName = Split-Path -Leaf $RemotePath
+$procFirst = $procName.Substring(0, 1)
+$procRest = if ($procName.Length -gt 1) { $procName.Substring(1) } else { "" }
+$procGrepPattern = "[${procFirst}]${procRest}"
+$procRegex = [regex]::Escape($procName)
+
+function Get-RunningFridaProcess {
+    # 优先使用 pidof（精确进程名，无 grep 自匹配），缺失时回退到 `[f]rida-server` 防自匹配模式。
+    $pids = (Invoke-RootShell "pidof $procName 2>/dev/null" | Out-String).Trim()
+    if ($pids -match '^\d+(?:\s+\d+)*$') {
+        $psMatched = (Invoke-RootShell "ps -A 2>/dev/null | grep -E '$procGrepPattern'" | Out-String).Trim()
+        if ($psMatched) { return $psMatched }
+        return "$procName pid=$pids"
+    }
+    return (Invoke-RootShell "ps -A 2>/dev/null | grep -E '$procGrepPattern'" | Out-String).Trim()
+}
+
 $localHash = Get-LocalHash $binaryPath
 $remoteHash = (Invoke-RootShell "sha256sum $RemotePath 2>/dev/null" | Out-String).Trim().Split()[0]
-$runningNow = (Invoke-RootShell "ps -A | grep frida-server" | Out-String).Trim()
+$runningNow = Get-RunningFridaProcess
 
 # 幂等快速返回：二进制一致且服务端已在跑时无事可做。整个序列（sha256sum + pkill +
 # 启动 + 存活轮询）要 25-35s，正好越过 MCP 客户端默认的 30s 超时；这条早退把它压到
 # 几秒，让「重复调用 ensure_server」变成安全的廉价操作。
-if (-not $Force -and $remoteHash -eq $localHash -and $runningNow -match "frida-server") {
-    Write-Output "frida-server already running on device with matching binary; nothing to do"
+if (-not $Force -and $remoteHash -eq $localHash -and $runningNow -match $procRegex) {
+    Write-Output "$procName already running on device with matching binary; nothing to do"
     Write-Output ("reused size={0} sha256={1}" -f (Get-Item -LiteralPath $binaryPath).Length, $localHash)
     Write-Output $runningNow
     exit 0
@@ -352,7 +369,7 @@ if (-not $Force -and $remoteHash -eq $localHash -and $runningNow -match "frida-s
 
 if (-not $Force -and $remoteHash -eq $localHash) {
     Invoke-RootShell "chmod 755 $RemotePath" | Out-Null
-    Write-Output ("frida-server already up to date on device (sha256={0}); push skipped" -f $localHash)
+    Write-Output ("{0} already up to date on device (sha256={1}); push skipped" -f $procName, $localHash)
     $pushMeta = @{ size = (Get-Item -LiteralPath $binaryPath).Length; sha256 = $localHash; skipped = $true }
 } else {
     $pushMeta = Push-Binary -LocalPath $binaryPath -RemoteTarget $RemotePath
@@ -360,23 +377,23 @@ if (-not $Force -and $remoteHash -eq $localHash) {
 
 # Stop any prior instance before launching the new binary, then give it a
 # moment to bind its port before we assert liveness.
-Invoke-RootShell "pkill -9 -f frida-server >/dev/null 2>&1 || true" | Out-Null
+Invoke-RootShell "pkill -9 -x $procName >/dev/null 2>&1 || pkill -9 -f $RemotePath >/dev/null 2>&1 || true" | Out-Null
 Start-Sleep -Seconds 2
 # 输出落到 $remoteLog：旧实现重定向到 /dev/null，导致下面失败分支 tail 的日志
 # 永远是空的——最需要诊断信息的时刻反而没有信息。
 Invoke-RootShell "rm -f $remoteLog" | Out-Null
-Invoke-RootShell "nohup $RemotePath > $remoteLog 2>&1 &" | Out-Null
+Invoke-RootShell "nohup $RemotePath </dev/null > $remoteLog 2>&1 &" | Out-Null
 
 $psOut = ""
 for ($i = 1; $i -le 10; $i++) {
     Start-Sleep -Seconds 2
-    $psOut = Invoke-RootShell "ps -A | grep frida-server"
-    if ($psOut -match "frida-server") { break }
+    $psOut = Get-RunningFridaProcess
+    if ($psOut -match $procRegex) { break }
 }
 
 Write-Output $psOut
 Write-Output ("{0} size={1} sha256={2}" -f $(if ($pushMeta.skipped) { "reused" } else { "pushed" }), $pushMeta.size, $pushMeta.sha256)
-if ($psOut -notmatch "frida-server") {
+if ($psOut -notmatch $procRegex) {
     $logTail = Invoke-RootShell "tail -n 20 $remoteLog 2>/dev/null"
-    throw "frida-server did not stay running on $Serial (root method: $(if ($adbdRooted) { 'adb root' } else { $suForm })); log: $logTail"
+    throw "$procName did not stay running on $Serial (root method: $(if ($adbdRooted) { 'adb root' } else { $suForm })); log: $logTail"
 }

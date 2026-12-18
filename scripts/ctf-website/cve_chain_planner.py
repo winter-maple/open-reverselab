@@ -103,7 +103,9 @@ def first_cvss(summary: dict[str, Any]) -> tuple[float | None, str]:
 def parse_cpe(criteria: str) -> tuple[str | None, str | None]:
     parts = criteria.split(":")
     if len(parts) >= 5 and parts[0] == "cpe" and parts[1] == "2.3":
-        return parts[3].replace("_", " ").lower(), parts[4].replace("_", " ").lower()
+        vendor = parts[3].replace("\\", "").replace("_", " ").lower()
+        product = parts[4].replace("\\", "").replace("_", " ").lower()
+        return vendor, product
     return None, None
 
 
@@ -237,16 +239,15 @@ def build_chain_candidates(nodes: list[CveNode], max_len: int = 3) -> list[dict[
             "validation_steps": validation_steps([n]),
         })
 
-    # Pair and triple candidates.
+    # Pair and triple candidates (i < j < k avoids redundant permutations).
     for i, a in enumerate(sorted_nodes):
-        for b in sorted_nodes[i + 1:]:
+        for j in range(i + 1, len(sorted_nodes)):
+            b = sorted_nodes[j]
             group = [a, b]
             add_candidate_if_pattern(candidates, group)
             if max_len >= 3:
-                for c in sorted_nodes:
-                    if c.cve in {a.cve, b.cve}:
-                        continue
-                    add_candidate_if_pattern(candidates, [a, b, c])
+                for k in range(j + 1, len(sorted_nodes)):
+                    add_candidate_if_pattern(candidates, [a, b, sorted_nodes[k]])
 
     # Deduplicate by ordered CVE set + pattern name.
     seen: set[tuple[str, tuple[str, ...]]] = set()
@@ -297,6 +298,8 @@ def order_group_for_pattern(group: list[CveNode], primitives: list[str]) -> list
         picked = max(candidates, key=node_priority)
         ordered.append(picked)
         remaining.remove(picked)
+    if remaining:
+        ordered.extend(sorted(remaining, key=node_priority, reverse=True))
     return ordered
 
 
@@ -385,13 +388,15 @@ def render_md(nodes: list[CveNode], candidates: list[dict[str, Any]], generated_
     lines.append("")
     lines.append("```mermaid")
     lines.append("graph LR")
-    for cand in candidates[:8]:
+    for idx, cand in enumerate(candidates[:8], 1):
         prev = None
-        cid = re.sub(r"[^A-Za-z0-9_]", "_", cand["name"])[:48]
-        lines.append(f'  subgraph {cid}["{cand["name"]}"]')
+        safe_name = str(cand["name"]).replace('"', "'")
+        cid = f"c{idx}_" + re.sub(r"[^A-Za-z0-9_]", "_", cand["name"])[:40]
+        lines.append(f'  subgraph {cid}["{safe_name}"]')
         for cve in cand["cves"]:
-            node_id = re.sub(r"[^A-Za-z0-9_]", "_", cve)
-            lines.append(f'    {node_id}["{cve}"]')
+            node_id = f"c{idx}_" + re.sub(r"[^A-Za-z0-9_]", "_", cve)
+            safe_cve = str(cve).replace('"', "'")
+            lines.append(f'    {node_id}["{safe_cve}"]')
             if prev:
                 lines.append(f"    {prev} --> {node_id}")
             prev = node_id

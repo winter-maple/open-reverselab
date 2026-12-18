@@ -42,6 +42,24 @@ def is_relative_to(path: Path, root: Path) -> bool:
     return False
 
 
+def _safe_resolve(path: Path, *, strict: bool, label: str, display: str | Path | None = None) -> Path:
+    """Resolve `path`, wrapping missing/permission/symlink-loop/OS failures as ToolError."""
+    shown = path if display is None else display
+    try:
+        return path.resolve(strict=strict)
+    except FileNotFoundError as exc:
+        raise ToolError(f"{label} does not exist: {shown}") from exc
+    except (PermissionError, RuntimeError, OSError) as exc:
+        raise ToolError(f"cannot resolve {label} path {shown}: {exc}") from exc
+
+
+def _check_under_roots(resolved: Path, roots: list[Path], label: str) -> None:
+    allowed = any(is_relative_to(resolved, root.resolve()) for root in roots)
+    if not allowed:
+        allowed_text = ", ".join(str(root) for root in roots)
+        raise ToolError(f"{label} is outside allowed roots: {resolved}; allowed roots: {allowed_text}")
+
+
 def ensure_child_path(root: Path, *parts: str, label: str) -> Path:
     """Join untrusted path segments under root, rejecting escapes.
 
@@ -53,49 +71,46 @@ def ensure_child_path(root: Path, *parts: str, label: str) -> Path:
     for part in parts:
         if not part or part != part.strip() or "/" in part or "\\" in part or part in {".", ".."}:
             raise ToolError(f"{label} contains an invalid path segment: {part!r}")
-    candidate = root.joinpath(*parts).resolve()
+    candidate = _safe_resolve(root.joinpath(*parts), strict=False, label=label)
     if not is_relative_to(candidate, root.resolve()):
         raise ToolError(f"{label} escapes its root: {candidate}; root: {root}")
     return candidate
 
 
 def _resolve_existing(path: str | Path, label: str) -> Path:
-    """resolve(strict=True) but report a missing path as ToolError.
+    """resolve(strict=True) but report a missing/unresolvable path as ToolError.
 
-    The raw FileNotFoundError escapes the documented ToolError contract; callers
-    that catch ToolError (and tests) would miss it.
+    The raw FileNotFoundError/PermissionError/RuntimeError escapes the documented
+    ToolError contract; callers that catch ToolError (and tests) would miss it.
     """
     anchored = anchor_path(path)
-    try:
-        return anchored.resolve(strict=True)
-    except FileNotFoundError as exc:
-        raise ToolError(f"{label} does not exist: {path}") from exc
+    return _safe_resolve(anchored, strict=True, label=label, display=path)
 
 
 def resolve_file(path: str) -> Path:
     if not path:
         raise ToolError("file path is required")
 
+    preliminary = _safe_resolve(anchor_path(path), strict=False, label="file", display=path)
+    _check_under_roots(preliminary, ALLOWED_ROOTS, "path")
+
     resolved = _resolve_existing(path, "file")
+    _check_under_roots(resolved, ALLOWED_ROOTS, "path")
     if not resolved.is_file():
         raise ToolError(f"not a file: {resolved}")
 
-    allowed = any(is_relative_to(resolved, root.resolve()) for root in ALLOWED_ROOTS)
-    if not allowed:
-        allowed_text = ", ".join(str(root) for root in ALLOWED_ROOTS)
-        raise ToolError(f"path is outside allowed roots: {resolved}; allowed roots: {allowed_text}")
-
     return resolved
+
+
 def resolve_target(path: str) -> Path:
     if not path:
         raise ToolError("target path is required")
-    resolved = _resolve_existing(path, "target")
-    allowed = any(is_relative_to(resolved, root.resolve()) for root in ALLOWED_ROOTS)
-    if not allowed:
-        allowed_text = ", ".join(str(root) for root in ALLOWED_ROOTS)
-        raise ToolError(f"path is outside allowed roots: {resolved}; allowed roots: {allowed_text}")
-    return resolved
+    preliminary = _safe_resolve(anchor_path(path), strict=False, label="target", display=path)
+    _check_under_roots(preliminary, ALLOWED_ROOTS, "path")
 
+    resolved = _resolve_existing(path, "target")
+    _check_under_roots(resolved, ALLOWED_ROOTS, "path")
+    return resolved
 
 
 def check_tool(path: Path, name: str) -> None:
@@ -104,18 +119,15 @@ def check_tool(path: Path, name: str) -> None:
 
 
 def ensure_under(path: Path, roots: list[Path], label: str) -> Path:
-    resolved = anchor_path(path).resolve()
-    allowed = any(is_relative_to(resolved, root.resolve()) for root in roots)
-    if not allowed:
-        allowed_text = ", ".join(str(root) for root in roots)
-        raise ToolError(f"{label} is outside allowed roots: {resolved}; allowed roots: {allowed_text}")
+    resolved = _safe_resolve(anchor_path(path), strict=False, label=label, display=path)
+    _check_under_roots(resolved, roots, label)
     return resolved
 
 
 def resolve_patch_output(path: str) -> Path:
     if not path:
         raise ToolError("output path is required")
-    resolved = anchor_path(path).resolve()
+    resolved = _safe_resolve(anchor_path(path), strict=False, label="patch output", display=path)
     if not is_relative_to(resolved, PATCHES_DIR.resolve()):
         raise ToolError(f"patch output path is outside patches directory: {resolved}")
     return resolved
@@ -140,16 +152,21 @@ def is_root_itself(resolved: Path, roots: list[Path]) -> bool:
 
 
 def resolve_existing_under(path: str | Path, roots: list[Path], label: str) -> Path:
-    """Anchor, resolve(strict=True) as ToolError, and enforce `ensure_under`."""
+    """Validate root boundary first (no existence oracle), then resolve(strict=True) as ToolError."""
+    preliminary = _safe_resolve(anchor_path(path), strict=False, label=label, display=path)
+    _check_under_roots(preliminary, roots, label)
     resolved = _resolve_existing(path, label)
-    return ensure_under(resolved, roots, label)
+    _check_under_roots(resolved, roots, label)
+    return resolved
 
 
 def resolve_generated_artifact(path: str) -> Path:
     if not path:
         raise ToolError("artifact path is required")
+    preliminary = _safe_resolve(anchor_path(path), strict=False, label="artifact", display=path)
+    _check_under_roots(preliminary, GENERATED_ROOTS, "artifact path")
     resolved = _resolve_existing(path, "artifact")
-    ensure_under(resolved, GENERATED_ROOTS, "artifact path")
+    _check_under_roots(resolved, GENERATED_ROOTS, "artifact path")
     if is_root_itself(resolved, GENERATED_ROOTS):
         raise ToolError(f"refusing to operate on generated root itself: {resolved}")
     return resolved
@@ -182,6 +199,11 @@ def resolve_summary(summary_path: str = "") -> Path:
 
     allowed_summary_roots = [GHIDRA_EXPORTS_DIR.resolve(), IDA_EXPORTS_DIR.resolve()]
     if summary_path:
+        preliminary = _safe_resolve(anchor_path(summary_path), strict=False, label="summary", display=summary_path)
+        if not any(is_relative_to(preliminary, root) for root in allowed_summary_roots):
+            raise ToolError(
+                f"summary path is outside exports\\windows\\ghidra or exports\\windows\\ida: {preliminary}"
+            )
         resolved = _resolve_existing(summary_path, "summary")
     else:
         candidates = _collect_summary_candidates(GHIDRA_EXPORTS_DIR, IDA_EXPORTS_DIR)

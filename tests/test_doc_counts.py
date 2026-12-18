@@ -116,3 +116,34 @@ def test_claim_helper_requires_a_claim(tmp_path, monkeypatch):
     failures: list[str] = []
     checker._claim(failures, "doc.md", r"(\d+) 篇文章", 204, "articles")
     assert failures and "no claim matched" in failures[0]
+
+
+def test_check_doc_counts_fix_mode_updates_drifted_files(tmp_path, monkeypatch):
+    """--fix 模式应自动把漂移的手写计数刷新为 real_counts()。"""
+    (tmp_path / "site" / "en").mkdir(parents=True)
+    (tmp_path / "boards" / "android").mkdir(parents=True)
+    (tmp_path / "site" / "index.md").write_text("收录 12 篇文章\n", encoding="utf-8")
+    (tmp_path / "site" / "en" / "index.md").write_text("Contains 12 articles\n", encoding="utf-8")
+    (tmp_path / "boards" / "android" / "AI-USAGE.md").write_text(
+        "APK 逆向知识库位于 `kb/apk-reverse/`，5 个分类 10 篇技术文件。\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(checker, "ROOT", tmp_path)
+    counts = {
+        "articles": 250,
+        "registry_tools": 38,
+        "mcp_tools": 141,
+        "per_board": {
+            "ctf-website": {"categories": 25, "articles": 150},
+            "apk-reverse": {"categories": 8, "articles": 24},
+            "pe-reverse": {"categories": 9, "articles": 29},
+            "general": {"categories": 10, "articles": 43},
+            "windows": {"categories": 0, "articles": 4},
+        },
+    }
+    modified = checker.fix_doc_counts(counts)
+    assert "site/index.md" in modified
+    assert "site/en/index.md" in modified
+    assert "boards/android/AI-USAGE.md" in modified
+    assert "250 篇文章" in (tmp_path / "site" / "index.md").read_text(encoding="utf-8")
+    assert "250 articles" in (tmp_path / "site" / "en" / "index.md").read_text(encoding="utf-8")
+    assert "8 个分类 24 篇技术文件" in (tmp_path / "boards" / "android" / "AI-USAGE.md").read_text(encoding="utf-8")

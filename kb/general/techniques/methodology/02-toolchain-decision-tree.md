@@ -23,10 +23,19 @@ mcp_tools:
   - "rizin_sections"
   - "rizin_imports"
   - "rizin_strings"
+  - "static_backend_status"
+  - "static_headless_analyze"
+  - "ida_headless_analyze"
   - "ghidra_headless_analyze"
   - "ghidra_summary_functions"
   - "ghidra_summary_imports"
   - "ghidra_summary_strings"
+  - "dotnet_metadata"
+  - "dotnet_list_types"
+  - "dotnet_decompile_type"
+  - "pcap_summary"
+  - "pcap_extract_http"
+  - "wasm_info"
   - "kb_router"
   - "kb_read_file"
   - "kb_catalog"
@@ -98,9 +107,12 @@ flowchart TD
     Start([样本/信号输入]) --> FileType{文件类型}
     
     FileType -->|PE/EXE/DLL/SYS| PE[PE 分析板]
+    FileType -->|.NET/CLR PE| DotNet[.NET 适配器: dotnet_metadata/list_types/decompile_type]
     FileType -->|APK/AAB| APK[Android 分析板]
     FileType -->|ELF| ELF[ELF 分析板]
     FileType -->|Mach-O| MachO[Mach-O 分析板]
+    FileType -->|WASM| WASM[WASM 适配器: wasm_info]
+    FileType -->|PCAP/PCAPNG| PCAP[PCAP 适配器: pcap_summary/extract_http]
     FileType -->|未知| Raw[Raw 十六进制分析]
     
     PE --> Packed{加壳?}
@@ -127,11 +139,11 @@ flowchart TD
     Behavior -->|加密密文| CryptoAnalysis[加密/解密分析]
     Behavior -->|文件操作| FileIOAnalysis[文件 I/O 监控]
     
-    MemoryHack --> Tools1
-    PacketIntercept --> Tools2
-    ESPRender --> Tools3
-    SpeedHack --> Tools4
-    ACBypass --> Tools5
+    MemoryHack --> Tools1["Cheat Engine / Frida / ReClass"]
+    PacketIntercept --> Tools2["pcap_summary / pcap_extract_http / Wireshark / Frida"]
+    ESPRender --> Tools3["RenderDoc / DirectX Hook / ImGui"]
+    SpeedHack --> Tools4["QueryPerformanceCounter / RDTSC Hook"]
+    ACBypass --> Tools5["x64dbg + ScyllaHide / 内核回调排查"]
     
     CryptoAnalysis --> CryptoPath{Crypto 算法}
     CryptoPath -->|已知算法| PythonReplay[Python 重放: AES/RSA/HMAC]
@@ -428,13 +440,22 @@ Obfuscation 类型:
 | 节区分析 | `rizin_sections` | 所有节区名/权限/大小/熵 |
 | 导入表 | `rizin_imports` | 按 DLL 过滤, 排序 |
 | 字符串 | `rizin_strings` | 原始字符串列表 |
-| 全自动反编译 | `ghidra_headless_analyze` | 导入+分析+JSON 导出 |
+| 静态后端探测 | `static_backend_status` | 检测本机 IDA Pro / Ghidra 后端可用性与优先级 |
+| 无头静态反编译（自动优选） | `static_headless_analyze` | 默认 IDA-first，缺失或失败自动回落 Ghidra 输出同构 JSON 摘要 |
+| IDA 无头反编译 | `ida_headless_analyze` | 显式指定 IDA Pro (`idat`/`ida`) 无头反编译导出摘要 |
+| Ghidra 无头反编译 | `ghidra_headless_analyze` | 显式指定 Ghidra 导入+分析+JSON 导出 |
 | 函数阅读焦点 | `ghidra_summary_call_focus` | 按行为推荐阅读优先级 |
 | 函数详情 | `ghidra_summary_function_detail` | 含反编译 |
 | 函数列表 | `ghidra_summary_functions` | 按名/签名字符过滤 |
 | 导入过滤 | `ghidra_summary_imports` | 按库/名/引用数过滤 |
 | 字符串过滤 | `ghidra_summary_strings` | 按内容/长度过滤 |
-| 知识库搜索 | `kb_router` | 信号匹配技术文档 |
+| .NET 元数据解析 | `dotnet_metadata` | 零依赖解析 CLR 头、Assembly/Module 元数据与节区 |
+| .NET 类型枚举 | `dotnet_list_types` | 枚举托管程序集命名空间与类型列表（`ilspycmd`） |
+| .NET 类型反编译 | `dotnet_decompile_type` | 按类型名反编译 C# 源码 |
+| PCAP 流量摘要 | `pcap_summary` | 提取抓包会话/协议统计与文件元信息（`tshark`/`capinfos`） |
+| PCAP HTTP 提取 | `pcap_extract_http` | 从抓包提取 HTTP 请求/响应与端点线索 |
+| WASM 模块剖析 | `wasm_info` | 解析 WebAssembly 节区/导入/导出与反汇编概要（`wasm-objdump`/`wasm2wat`） |
+| 知识库搜索与读取 | `kb_router` / `kb_read_file` | 按信号匹配并读取对应技术文档 |
 | 知识库目录 | `kb_catalog` | 浏览所有分类 |
 | 特征码定位 | `search_pattern` | 十六进制 pattern 搜索 |
 | 地址转换 | `pe_address_to_offset` | VA/RVA/file offset 互转 |

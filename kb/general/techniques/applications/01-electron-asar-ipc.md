@@ -24,6 +24,7 @@ mcp_tools:
   - "analyze_electron_app"
   - "inspect_analysis_view"
   - "workspace_read_text"
+  - "wasm_info"
 keywords:
   - "Electron"
   - "ASAR"
@@ -128,3 +129,4 @@ python scripts/electron/inspect_electron.py resources/app.asar --json
 | **一键 Electron 应用分析** | `analyze_electron_app` | `path: "samples/app.asar", extract_to: ""` | 产出 package 元数据、安全项清单、IPC 通道图及 `evidence_id` |
 | **分页查看 IPC 通道映射** | `inspect_analysis_view` | `source_ref: "ev_...", facet: "ipc_channels", limit: 20` | 按通道分页阅读主进程与渲染进程调用点 |
 | **查看特定 JS 源代码** | `workspace_read_text` | `path: "exports/unpacked_app/main.js", max_chars: 8000` | 对重点 IPC 处理器逻辑进行源码研判 |
+| **内嵌 WASM 模块剖析** | `wasm_info` | `path: "exports/unpacked_app/core.wasm"` | 提取 Electron/渲染层携带的 `.wasm` 节区、导入导出表与关键函数 |

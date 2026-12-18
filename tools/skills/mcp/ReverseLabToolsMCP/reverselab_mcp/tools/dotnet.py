@@ -35,15 +35,15 @@ def _u32(data: bytes, offset: int) -> int:
 
 
 def _layout(data: bytes) -> dict[str, Any]:
-    if len(data) < 0x100 or data[:2] != b"MZ":
+    if len(data) < 0x40 or data[:2] != b"MZ":
         raise ToolError("not a PE/MZ file")
     pe_offset = _u32(data, 0x3C)
-    if pe_offset + 0x108 > len(data) or data[pe_offset : pe_offset + 4] != b"PE\x00\x00":
+    if pe_offset + 24 > len(data) or data[pe_offset : pe_offset + 4] != b"PE\x00\x00":
         raise ToolError("invalid PE signature")
     file_header = pe_offset + 4
     section_count = _u16(data, file_header + 2)
-    optional_size = _u16(data, file_header + 16)
-    optional = file_header + 20
+    optional_size = _u16(data, pe_offset + 20)
+    optional = pe_offset + 24
     optional_end = optional + optional_size
     if optional_size < 2 or optional_end > len(data):
         raise ToolError("PE optional header is truncated")

@@ -62,8 +62,9 @@ KB_BOARD_META: dict[str, dict[str, str]] = {
         "name": "Windows",
         "zh": "Windows 专项",
         "llms_name": "Windows — 系统安全专项",
-        "hue": "280",
-        "blurb": "配置注入 / 权限提升 / 进程注入等 Windows 平台专项。",
+        # 310°（紫灰偏梅）与 ctf-website 的 278°（靛）拉开 ≥30° 色相差，见 DESIGN.md 板块徽章。
+        "hue": "310",
+        "blurb": "配置注入 / 持久化 / 组件劫持 / Native Messaging 等 Windows 平台专项。",
     },
 }
 

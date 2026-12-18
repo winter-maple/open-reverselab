@@ -300,26 +300,79 @@ def test_ghidra_summary_edges_declare_the_real_export_schema():
     )
 
 
-def test_format_gating_rejects_unknown_schemas():
-    """`load_summary` 必须拒绝未知格式，而不是尽力解析。
+def test_format_gating_rejects_unknown_schemas(tmp_path, monkeypatch):
+    """`load_summary` 必须真实拒绝未知 schema 与缺失必需字段的 JSON，而不是尽力解析。
 
     静默用 v2 的读法解析 v3 的文件，最可能的结局是返回错数据。
     """
     import importlib
+    import json
 
     sys.path.insert(0, str(MCP_ROOT))
     ghidra = importlib.import_module("reverselab_mcp.tools.ghidra_summary")
+    errors_mod = importlib.import_module("reverselab_mcp.errors")
 
-    assert hasattr(ghidra, "KNOWN_EXPORT_SCHEMAS")
-    assert hasattr(ghidra, "load_summary")
-    src = Path(ghidra.__file__).read_text(encoding="utf-8")
-    assert "unknown summary export schema" in src, (
-        "load_summary 没有未知格式的拒绝分支"
+    monkeypatch.setattr(ghidra, "resolve_summary", lambda p: Path(p).resolve())
+
+    # 1. 未知 export_schema 必须抛 ToolError
+    unknown_schema = tmp_path / "unknown-schema-summary.json"
+    unknown_schema.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v99",
+                "functions": [],
+                "imports": [],
+                "strings": [],
+            }
+        ),
+        encoding="utf-8",
     )
-    assert "REQUIRED_SUMMARY_KEYS" in src, (
-        "load_summary 没有必需字段校验 —— 缺字段会静默返回空列表，"
-        "调用方会把「格式不兼容」误读成「样本没有导入表」"
+    with pytest.raises(errors_mod.ToolError, match="unknown summary export schema"):
+        ghidra.load_summary(str(unknown_schema))
+
+    # 2. 缺失必需数组键（imports/strings）必须抛 ToolError
+    missing_keys = tmp_path / "missing-keys-summary.json"
+    missing_keys.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v2",
+                "functions": [],
+            }
+        ),
+        encoding="utf-8",
     )
+    with pytest.raises(errors_mod.ToolError, match="缺少必需的数组字段"):
+        ghidra.load_summary(str(missing_keys))
+
+    # 3. 必需键类型错误（非 list）也必须抛 ToolError
+    wrong_type = tmp_path / "wrong-type-summary.json"
+    wrong_type.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v2",
+                "functions": {},
+                "imports": [],
+                "strings": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(errors_mod.ToolError, match="缺少必需的数组字段"):
+        ghidra.load_summary(str(wrong_type))
+
+    # 4. 合法 schema + 必需键齐全时应正常加载
+    valid_summary = tmp_path / "valid-summary.json"
+    valid_payload = {
+        "export_schema": "reverselab-ghidra-summary-v2",
+        "functions": [{"name": "entry", "address": "0x1000"}],
+        "imports": [],
+        "strings": [],
+    }
+    valid_summary.write_text(json.dumps(valid_payload), encoding="utf-8")
+    loaded_path, loaded_data = ghidra.load_summary(str(valid_summary))
+    assert loaded_path == valid_summary.resolve()
+    assert loaded_data["export_schema"] == "reverselab-ghidra-summary-v2"
+    assert len(loaded_data["functions"]) == 1
 
 
 def test_static_and_ida_summary_edges_cover_shared_consumers_and_ida_format():

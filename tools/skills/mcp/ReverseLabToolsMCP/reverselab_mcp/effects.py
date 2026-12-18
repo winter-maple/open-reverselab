@@ -497,6 +497,11 @@ def tool_name_from_ast(node: Any) -> str:
             value = dec.args[0].value
             if isinstance(value, str) and value:
                 return value
+        for kw in dec.keywords:
+            if kw.arg == "name" and isinstance(kw.value, ast.Constant):
+                value = kw.value.value
+                if isinstance(value, str) and value:
+                    return value
     return getattr(node, "name", "")
 
 

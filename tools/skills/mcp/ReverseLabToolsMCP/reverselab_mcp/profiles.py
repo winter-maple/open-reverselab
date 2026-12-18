@@ -278,9 +278,9 @@ def is_tool_in_profile(tool_name: str, profile: str) -> bool:
             _WARNED_UNKNOWN_PROFILES.add(canonical)
             print(
                 f"[reverse_lab_tools] WARNING: unknown MCP profile {profile!r}; "
-                f"falling back to 'all'. Valid: {', '.join(sorted(VALID_PROFILES))}, all",
+                f"falling back to 'core' (fail-closed). Valid: {', '.join(sorted(VALID_PROFILES))}, all",
                 file=sys.stderr,
                 flush=True,
             )
-        return True
+        return "core" in declared
     return canonical in declared

@@ -364,7 +364,7 @@ Evidence 保存 `config_pivot.json`、`db_min_sample.jsonl`、`payment_secret_pr
 
 | 攻击步骤 | MCP 工具 | 说明 |
 |---------|---------|------|
-| 知识检索 | `kb_router` | 按 .env、config leak、phpinfo、connection string 搜索 |
+| 知识检索与读取 | `kb_router` / `kb_read_file` | 按 .env、config leak、phpinfo、connection string 检索并读取文档 |
 | HTTP 探测 | `http_probe` | 验证配置文件、debug 页面和状态码 |
 | 工具执行 | `run_ctf_tool` | 调用目录扫描、git-dumper、curl 等工具 |
 | 证据记录 | `workspace_write_text` | 保存配置字段样例和验证结果 |

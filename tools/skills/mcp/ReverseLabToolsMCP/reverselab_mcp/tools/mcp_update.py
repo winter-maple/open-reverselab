@@ -10,9 +10,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.http_safety import SafeRedirectHandler
+
 from ..artifact_edges import ARTIFACT_EDGES
-from ..config import REPORTS_DIR, REVERSE_ROOT
-from ..paths import anchor_path, is_relative_to
+from ..config import IS_WINDOWS, REVERSE_ROOT
 from ..registry import _tool
 from ..runner import run
 from ..schemas import ToolGraphResult
@@ -21,6 +22,8 @@ from ..schemas import ToolGraphResult
 NPM_TIMEOUT = 45
 GIT_TIMEOUT = 60
 PYPI_TIMEOUT = 20
+_MAX_PYPI_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB
+_PYPI_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SAFE_GIT_URL_PREFIXES = ("https://", "http://", "ssh://", "git@")
 
 
@@ -153,11 +156,20 @@ def _pypi_view(package: str) -> dict[str, Any]:
     pkg_name = _strip_pypi_spec(package)
     if not pkg_name:
         return {"error": "missing PyPI package"}
+    if not _PYPI_NAME_RE.fullmatch(pkg_name):
+        return {"package": pkg_name, "error": f"invalid PyPI package name: {pkg_name!r}"}
     url = f"https://pypi.org/pypi/{pkg_name}/json"
+    opener = urllib.request.build_opener(SafeRedirectHandler)
     try:
-        with urllib.request.urlopen(url, timeout=PYPI_TIMEOUT) as response:
-            data = json.loads(response.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        with opener.open(url, timeout=PYPI_TIMEOUT) as response:
+            raw = response.read(_MAX_PYPI_RESPONSE_BYTES + 1)
+            if len(raw) > _MAX_PYPI_RESPONSE_BYTES:
+                return {
+                    "package": pkg_name,
+                    "error": f"PyPI response exceeded {_MAX_PYPI_RESPONSE_BYTES} bytes limit",
+                }
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
         return {"package": pkg_name, "error": str(exc)}
     info = data.get("info", {}) if isinstance(data, dict) else {}
     return {
@@ -338,71 +350,6 @@ def mcp_update_audit(include_global: bool = True, include_workspace: bool = True
     }
 
 
-def _report_output_path(output_path: str = "") -> Path:
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    if output_path:
-        resolved = anchor_path(output_path).resolve()
-        if not is_relative_to(resolved, REPORTS_DIR.resolve()):
-            raise ValueError(f"report output must be under {REPORTS_DIR}: {resolved}")
-        if resolved.suffix.lower() != ".md":
-            raise ValueError(f"report output must use .md suffix: {resolved}")
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        return resolved
-    from datetime import datetime
-
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    return REPORTS_DIR / f"mcp-update-audit-{stamp}.md"
-
-
-def _entry_line(entry: dict[str, Any]) -> str:
-    name = str(entry.get("name", ""))
-    source = str(entry.get("source", ""))
-    status = str(entry.get("status", ""))
-    evidence = ""
-    action = str(entry.get("recommendation", ""))
-    if entry.get("latest"):
-        latest = entry["latest"]
-        evidence = str(latest.get("version", latest.get("error", "")))
-        if latest.get("deprecated") and not action:
-            action = "replace deprecated package"
-    elif entry.get("git"):
-        git = entry["git"]
-        evidence = f"remote={git.get('remote_head', '')} tag={git.get('latest_tag', '')}".strip()
-        if git.get("up_to_date") is False:
-            action = "review upstream update"
-    elif entry.get("local_project"):
-        project = entry["local_project"]
-        evidence = f"{project.get('name', '')} {project.get('version', '')}".strip()
-    elif entry.get("url"):
-        evidence = str(entry.get("url", ""))
-    if not action:
-        action = str(entry.get("note", "")) or "none"
-    return f"| `{name}` | {source} | {status} | {evidence} | {action} |"
-
-
-def mcp_update_report(output_path: str = "", include_global: bool = True, include_workspace: bool = True) -> dict[str, Any]:
-    audit = mcp_update_audit(include_global=include_global, include_workspace=include_workspace)
-    output = _report_output_path(output_path)
-    lines = [
-        "# MCP Update Audit",
-        "",
-        f"- Workspace root: `{audit['workspace_root']}`",
-        f"- Checked entries: `{audit['checked_count']}`",
-        f"- Deprecated packages: `{audit['deprecated_count']}`",
-        f"- Git behind count: `{audit['git_behind_count']}`",
-        f"- Error count: `{audit['error_count']}`",
-        "",
-        "| Name | Source | Status | Evidence | Action |",
-        "|---|---|---|---|---|",
-    ]
-    lines.extend(_entry_line(entry) for entry in audit["entries"])
-    output.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return {
-        "output_path": str(output),
-        "audit": audit,
-    }
-
-
 @_tool()
 def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
     """返回工具之间的产物接线图：哪个工具产出的键可以喂给哪个工具的哪个参数。
@@ -418,13 +365,13 @@ def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
     格式标识对应产物的 `export_schema` 字段 —— 例如 Ghidra summary 是
     `reverselab-ghidra-summary-v2`，读取方会拒绝未知格式而不是尽力解析。
     """
+    from .. import registry as _registry
     from ..profiles import is_tool_in_profile
-    from ..registry import _active_profile
 
     query = tool.strip()
     prof = profile.strip().lower()
     if prof == "active":
-        prof = _active_profile()
+        prof = _registry._ACTIVE_PROFILE
 
     selected = (
         [e for e in ARTIFACT_EDGES if e.from_tool == query or e.to_tool == query]
@@ -469,6 +416,18 @@ def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
 def project_skills_status() -> dict[str, Any]:
     """查看项目级 skills/MCP 安装状态和推荐安装命令。"""
     skills_dir = REVERSE_ROOT / "tools" / "skills" / "mcp"
+    jshook_install = (
+        "Push-Location tools/skills/mcp/JSHookLocal; "
+        "$t = (npm pack @ai-jshook/mcp 2>$null | Select-Object -Last 1); "
+        "if ($t) { tar -xzf $t --strip-components=1; Remove-Item $t }; "
+        "Pop-Location"
+        if IS_WINDOWS
+        else (
+            "cd tools/skills/mcp/JSHookLocal && "
+            't=$(npm pack @ai-jshook/mcp 2>/dev/null | tail -n 1) && '
+            'tar -xzf "$t" --strip-components=1 && rm -f "$t"'
+        )
+    )
     status = {
         "ghidra_mcp": {
             "path": str((skills_dir / "GhidraMCP" / "bridge_mcp_ghidra.py").relative_to(REVERSE_ROOT)),
@@ -480,12 +439,17 @@ def project_skills_status() -> dict[str, Any]:
             "installed": (skills_dir / "JSHookLocal" / "dist" / "index.js").exists(),
             # 2026-07: 上游 GitHub 仓库 wuji1/jshook-reverse-tool 已删除 (404)，
             # 项目迁移至 npm：npm pack @ai-jshook/mcp + tar 解压即可恢复本目录结构。
-            "install": "cd tools/skills/mcp/JSHookLocal && $t = npm pack @ai-jshook/mcp 2>$null | Select-Object -Last 1 && tar -xzf $t --strip-components=1 && Remove-Item $t",
+            "install": jshook_install,
         },
         "reverse_lab_tools": {
             "path": str((skills_dir / "ReverseLabToolsMCP" / "reverse_lab_tools_mcp.py").relative_to(REVERSE_ROOT)),
             "installed": (skills_dir / "ReverseLabToolsMCP" / "reverse_lab_tools_mcp.py").exists(),
-            "install": "cd tools/skills/mcp/ReverseLabToolsMCP && uv sync",
+            "install": "uv sync --project tools/skills/mcp/ReverseLabToolsMCP",
+        },
+        "exa_pool": {
+            "path": str((skills_dir / "ExaPoolMCP" / "exa_pool_mcp.py").relative_to(REVERSE_ROOT)),
+            "installed": (skills_dir / "ExaPoolMCP" / "exa_pool_mcp.py").exists(),
+            "install": "uv sync --project tools/skills/mcp/ExaPoolMCP",
         },
     }
     installed = sum(1 for s in status.values() if s["installed"])

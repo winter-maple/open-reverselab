@@ -261,7 +261,7 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击步骤：
 |---------|---------|------|
 | Host header 注入探测 | `http_probe` | HTTP GET 探测，验证 Host header 篡改效果 |
 | 路由绕过验证 | `http_probe` | 探测 X-Forwarded-Host/X-Real-IP 等 header 效果 |
-| 按信号路由 | `kb_router` | 命中 OAuth、SSRF、Cache、支付回调后跳转文档 |
+| 按信号路由与读取 | `kb_router` / `kb_read_file` | 命中 OAuth、SSRF、Cache、支付回调后检索并读取对应文档 |
 | 执行脚本 | `run_ctf_tool` | 跑 Host oracle、缓存差分、回调 URL 变体 |
 
 ## Evidence

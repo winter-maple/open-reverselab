@@ -199,4 +199,5 @@ python3 exploit/exploit.py --host 127.0.0.1 --port 80 --no-tls \
 | 攻击步骤 | MCP 工具 | 说明 |
 |---------|---------|------|
 | HTTP/2 攻击探测 | `http_probe` | HTTP GET 探测 HTTP/2 协议差异 |
+| 自定义协议脚本 | `run_ctf_tool` | 运行 H2C / Request Smuggling / Rapid Reset PoC 脚本 |
 | 知识检索 | `kb_router` | 按 HTTP/2 攻击信号搜索知识库 |

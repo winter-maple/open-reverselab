@@ -26,3 +26,20 @@ def test_cve_fixture_render_contains_mermaid():
 
     assert "# Multi-CVE Chain Plan" in markdown
     assert "```mermaid" in markdown
+    assert "subgraph c1_" in markdown
+    assert "c1_CVE_" in markdown
+
+
+def test_order_group_appends_remaining_and_parse_cpe_strips_backslashes():
+    n1 = cve_chain_planner.CveNode(cve="CVE-2026-0001", description="auth bypass", cvss=9.0, primitives={"auth_bypass"})
+    n2 = cve_chain_planner.CveNode(cve="CVE-2026-0002", description="rce", cvss=9.8, primitives={"rce"})
+    n3 = cve_chain_planner.CveNode(cve="CVE-2026-0003", description="info leak", cvss=5.0, primitives={"info_leak"})
+    ordered = cve_chain_planner.order_group_for_pattern([n1, n2, n3], ["auth_bypass", "rce"])
+    assert [n.cve for n in ordered] == ["CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003"]
+
+    vendor, product = cve_chain_planner.parse_cpe(r"cpe:2.3:a:vendor\:inc:my\_app:1.0:*:*:*:*:*:*:*")
+    assert vendor == "vendor"
+    assert product == "inc"
+    vendor2, product2 = cve_chain_planner.parse_cpe(r"cpe:2.3:a:acme_corp:web\_server:2.0:*:*:*:*:*:*:*")
+    assert vendor2 == "acme corp"
+    assert product2 == "web server"

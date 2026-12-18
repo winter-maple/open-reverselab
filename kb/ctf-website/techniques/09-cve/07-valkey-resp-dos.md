@@ -130,6 +130,7 @@ python3 exploit/exp.py
 |---------|---------|------|
 | 知识检索 | `kb_router` | 按 Valkey / RESP / DoS 信号搜索 |
 | 端口探测 | `http_probe` | 确认 Valkey 端口可达 |
+| RESP 负载复现 | `run_ctf_tool` | 执行 RESP 畸形命令 / 连接洪泛复现脚本 |
 | 写分析笔记 | `workspace_write_text` | 记录复现结果 |
 
 ## 参考资料

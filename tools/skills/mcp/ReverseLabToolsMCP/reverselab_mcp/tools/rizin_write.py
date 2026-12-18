@@ -78,11 +78,12 @@ def rizin_write_bytes(
     source = resolve_file(path)
     if offset < 0:
         raise ToolError("offset must be >= 0")
-    check_tool(RIZIN_EXE, "rizin")
     compact = _normalize_hex_bytes(new_bytes_hex)
+    write_len = len(compact) // 2
     size = source.stat().st_size
-    if offset > size:
-        raise ToolError(f"offset {offset} exceeds file size {size}")
+    if offset > size or offset + write_len > size:
+        raise ToolError(f"write range [{offset}, {offset + write_len}) exceeds file size {size}")
+    check_tool(RIZIN_EXE, "rizin")
     destination = _copy_to_output(source, output_path, case_name or f"{source.stem}_rizin_wx_{offset:x}", overwrite)
     old_bytes_hex = _read_old_bytes(destination, offset, len(compact) // 2)
     run_result = _run_rizin_write(destination, offset, f"wx {compact}", timeout)

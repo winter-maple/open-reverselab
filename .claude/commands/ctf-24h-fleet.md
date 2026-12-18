@@ -1,7 +1,7 @@
 ---
 description: 24h unattended multi-target Web CTF fleet loop runner
 argument-hint: <target1,target2,...> [fleet-name]
-allowed-tools: Bash, Read, Write, Edit, MultiEdit, Glob, Grep, LS, WebFetch, WebSearch
+allowed-tools: Bash, Read, Write, Edit, Glob, Grep, WebFetch, WebSearch, mcp__reverse_lab_tools__*
 ---
 
 # /ctf-24h-fleet
@@ -30,8 +30,9 @@ allowed-tools: Bash, Read, Write, Edit, MultiEdit, Glob, Grep, LS, WebFetch, Web
    - 第二个参数：fleetName；缺省时由 targets 派生，可用参数覆盖。
 2. 确保无人值守 runner 已配置：
    ```bash
-   python3 scripts/misc/setup_unattended_ctf_runner.py --overwrite
+   python scripts/misc/setup_unattended_ctf_runner.py --overwrite
    ```
+   （Windows 用 `python`，Linux/macOS 视环境用 `python` 或 `python3`。）
 3. 调用 workflow：
    ```text
    workflow: ctf-24h-fleet

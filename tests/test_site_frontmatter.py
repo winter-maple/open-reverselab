@@ -8,6 +8,7 @@ vitepress build 在 frontmatter 解析失败时会直接终止整站构建：
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,10 @@ yaml = pytest.importorskip("yaml", reason="校验 frontmatter 需要 pyyaml")
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
+FRONTMATTER_RE = re.compile(
+    r"\A\ufeff?[ \t]*\n*---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)",
+    re.S,
+)
 
 
 def site_pages() -> list[Path]:
@@ -47,13 +52,16 @@ def test_site_frontmatter_is_valid_yaml():
 
     for page in site_pages():
         text = page.read_text(encoding="utf-8")
-        if not text.startswith("---"):
+        if not re.match(r"\A\ufeff?[ \t]*\n*---[ \t]*(?:\r?\n|\Z)", text):
             continue
-        chunks = text.split("---")
-        if len(chunks) < 3:
+        match = FRONTMATTER_RE.match(text)
+        if not match:
+            invalid.append((page.relative_to(ROOT).as_posix(), "unclosed frontmatter block"))
             continue
         try:
-            yaml.safe_load(chunks[1])
+            parsed = yaml.safe_load(match.group(1))
+            if not isinstance(parsed, dict):
+                invalid.append((page.relative_to(ROOT).as_posix(), "frontmatter must be a YAML mapping"))
         except yaml.YAMLError as exc:
             invalid.append((page.relative_to(ROOT).as_posix(), str(exc).splitlines()[0]))
 

@@ -332,16 +332,31 @@ def main(argv=None) -> int:
 
     if args.list:
         healthy = 0
-        _emit("")
+        board_rows = []
         for board in BOARDS:
             try:
                 count = len(load_index(board))
             except (IndexUnavailable, ValueError) as exc:
-                _emit(f"  [--]  {board:<12} UNAVAILABLE  {exc}")
+                board_rows.append({"board": board, "available": False, "entries": 0, "error": str(exc)})
                 continue
             healthy += 1
-            _emit(f"  [OK]  {board:<12} {count} entries")
-        _emit("")
+            board_rows.append({"board": board, "available": True, "entries": count})
+        if args.json:
+            payload = {
+                "default_board": DEFAULT_BOARD,
+                "healthy": healthy,
+                "total": len(board_rows),
+                "boards": board_rows,
+            }
+            _emit(json.dumps(payload, ensure_ascii=True, indent=2))
+        else:
+            _emit("")
+            for row in board_rows:
+                if row["available"]:
+                    _emit(f"  [OK]  {row['board']:<12} {row['entries']} entries")
+                else:
+                    _emit(f"  [--]  {row['board']:<12} UNAVAILABLE  {row['error']}")
+            _emit("")
         return EXIT_OK if healthy else EXIT_INDEX
 
     if args.all:

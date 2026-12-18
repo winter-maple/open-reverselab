@@ -18,6 +18,9 @@ signals:
   - "偏移推断"
   - "Frida dump"
 mcp_tools:
+  - static_backend_status
+  - static_headless_analyze
+  - ida_headless_analyze
   - ghidra_headless_analyze
   - ghidra_summary_function_detail
 keywords:
@@ -248,5 +251,6 @@ AI Agent 可调用以下 MCP 工具自动完成或加速上述攻击链步骤：
 
 | 攻击链步骤 | MCP 工具 | 说明 |
 |-----------|---------|------|
-| Ghidra 自动分析生成 decompiled code | `ghidra_headless_analyze` | Ghidra 自动分析生成 decompiled code |
+| 静态后端探测 | `static_backend_status` | 检查本机 IDA Pro 与 Ghidra 无头后端可用状态 |
+| IDA-first / Ghidra 同构反编译 | `static_headless_analyze` / `ida_headless_analyze` / `ghidra_headless_analyze` | 优先 IDA Pro 无头分析，缺失时自动回落 Ghidra 生成同构反编译摘要 |
 | 读单个函数 callers/callees/decompile | `ghidra_summary_function_detail` | 读单个函数的 callers/callees/decompile 证据，观察 `*(this+0xXX)` 模式 |

@@ -154,7 +154,7 @@ manifest 恢复点
 | 初始化 case | `ctf_intake.py` / `ctf_new_challenge` |
 | 单轮 checkpoint | `ctf_autopilot.py` / `ctf_autopilot_round` |
 | 状态判定 | `ctf_loop_status.py` |
-| KB 路由 | `kb_router` |
+| KB 路由与全文读取 | `kb_router` / `kb_read_file` |
 | HTTP baseline | `http_probe` |
 | SQLi request replay | `ctf_save_request` + `run_sqlmap_request` |
 | CVE graph/chain | `fingerprint_cve_pipeline.py` |

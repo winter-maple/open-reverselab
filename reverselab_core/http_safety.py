@@ -11,9 +11,12 @@ ALLOWED_HTTP_SCHEMES = frozenset({"http", "https"})
 
 def validate_http_url(url: str) -> str | None:
     """Return an error string if `url` does not use http:// or https://, else None."""
-    scheme = urllib.parse.urlsplit(url.strip()).scheme.lower()
+    parts = urllib.parse.urlsplit(url.strip())
+    scheme = parts.scheme.lower()
     if scheme not in ALLOWED_HTTP_SCHEMES:
         return f"unsupported URL scheme: {scheme or '(none)'}; http and https only"
+    if not parts.netloc or not parts.hostname:
+        return "URL has no host (empty netloc)"
     return None
 
 

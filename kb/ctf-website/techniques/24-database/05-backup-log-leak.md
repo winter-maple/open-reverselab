@@ -470,7 +470,7 @@ def build_graph(path):
 
 | 攻击步骤 | MCP 工具 | 说明 |
 |---------|---------|------|
-| 知识检索 | `kb_router` | 按 backup leak、log leak、git exposure 搜索 |
+| 知识检索与读取 | `kb_router` / `kb_read_file` | 按 backup leak、log leak、git exposure 检索并读取文档 |
 | HTTP 探测 | `http_probe` | 批量验证候选备份/日志路径 |
 | 工具执行 | `run_ctf_tool` | 调用 git-dumper、目录枚举、解包/解析脚本 |
 | 证据记录 | `workspace_write_text` | 保存文件哈希、字段样例和恢复清单 |

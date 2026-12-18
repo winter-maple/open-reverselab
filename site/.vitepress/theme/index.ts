@@ -20,6 +20,7 @@ export default {
     // First-visit auto-detection is handled by the inline script in
     // config.mts (transformHead); this persists manual switches so the
     // auto-redirect does not override them.
+    const prevAfterRouteChange = router.onAfterRouteChange
     router.onAfterRouteChange = (to) => {
       try {
         const rawBase = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '')
@@ -29,6 +30,7 @@ export default {
       } catch {
         /* storage unavailable — ignore */
       }
+      return prevAfterRouteChange?.(to)
     }
   },
 } satisfies Theme

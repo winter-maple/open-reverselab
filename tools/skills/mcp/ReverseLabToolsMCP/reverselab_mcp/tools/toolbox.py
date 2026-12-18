@@ -295,7 +295,7 @@ def toolbox_list() -> dict[str, Any]:
             {
                 "tool_id": spec.tool_id,
                 "path": str(spec.path),
-                "exists": spec.path.exists(),
+                "exists": safe_exists(spec.path),
                 "supported": _supported_on_current_platform(spec),
                 "platforms": list(spec.platforms),
                 "category": spec.category,
@@ -487,6 +487,25 @@ def procmon_stop_capture(timeout: int = 30) -> dict[str, Any]:
     }
 
 
+def _terminate_export_proc(proc: subprocess.Popen[Any]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        proc.kill()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
+    except OSError:
+        pass
+
+
 @_tool()
 def procmon_export_csv(
     pml_path: str,
@@ -529,68 +548,71 @@ def procmon_export_csv(
     stdout = ""
     stderr = ""
     export_proc = spawn(args, visible=False, cwd=spec.path.parent)
-
-    deadline = time.time() + max(1, wait_timeout)
-    exported = False
-    observed_size = 0
-    last_size = -1
-    stable_ticks = 0
-    while time.time() < deadline:
-        proc_rc = export_proc.poll()
-        if output.exists():
-            current_size = output.stat().st_size
-            if proc_rc is not None and current_size > 0:
-                code = proc_rc
-                observed_size = current_size
-                exported = True
-                break
-            if current_size > 0 and current_size == last_size:
-                stable_ticks += 1
-                if stable_ticks >= 3:
+    try:
+        deadline = time.time() + max(1, wait_timeout)
+        exported = False
+        observed_size = 0
+        last_size = -1
+        stable_ticks = 0
+        while time.time() < deadline:
+            proc_rc = export_proc.poll()
+            if output.exists():
+                current_size = output.stat().st_size
+                if proc_rc is not None and current_size > 0:
+                    code = proc_rc
                     observed_size = current_size
                     exported = True
                     break
-            else:
-                stable_ticks = 0
-            last_size = current_size
+                if current_size > 0 and current_size == last_size:
+                    stable_ticks += 1
+                    if stable_ticks >= 3:
+                        observed_size = current_size
+                        exported = True
+                        break
+                else:
+                    stable_ticks = 0
+                last_size = current_size
+                time.sleep(0.5)
+                continue
+            if proc_rc is not None:
+                code = proc_rc
+                break
             time.sleep(0.5)
-            continue
-        if proc_rc is not None:
-            code = proc_rc
-            break
-        time.sleep(0.5)
-    if code is None:
-        code = export_proc.poll()
-    if not exported:
-        timed_out = True
+        if code is None:
+            code = export_proc.poll()
+        if not exported:
+            timed_out = True
 
-    auto_terminated = False
-    terminate_result: Any = None
-    force_kill_result: dict[str, Any] | None = None
-    existing_after = _procmon_processes()
-    if terminate_when_done and not existing_before and (export_proc.poll() is None or existing_after):
-        time.sleep(0.5)
-        terminate_result = procmon_stop_capture(timeout=30)
-        auto_terminated = bool(terminate_result and terminate_result.get("returncode") == 0)
-        if export_proc.poll() is None:
-            try:
-                export_proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                export_proc.terminate()
-                try:
-                    export_proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    export_proc.kill()
+        auto_terminated = False
+        terminate_result: Any = None
+        force_kill_result: dict[str, Any] | None = None
         existing_after = _procmon_processes()
-        if existing_after:
-            kill_code, kill_stdout, kill_stderr = run(["taskkill", "/IM", "Procmon64.exe", "/F"], timeout=30)
-            force_kill_result = {
-                "returncode": kill_code,
-                "stdout": kill_stdout,
-                "stderr": kill_stderr,
-            }
+        if terminate_when_done and not existing_before and (export_proc.poll() is None or existing_after):
             time.sleep(0.5)
+            terminate_result = procmon_stop_capture(timeout=30)
+            auto_terminated = bool(terminate_result and terminate_result.get("returncode") == 0)
+            if export_proc.poll() is None:
+                try:
+                    export_proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    _terminate_export_proc(export_proc)
             existing_after = _procmon_processes()
+            if existing_after:
+                kill_code, kill_stdout, kill_stderr = run(["taskkill", "/IM", "Procmon64.exe", "/F"], timeout=30)
+                force_kill_result = {
+                    "returncode": kill_code,
+                    "stdout": kill_stdout,
+                    "stderr": kill_stderr,
+                }
+                time.sleep(0.5)
+                existing_after = _procmon_processes()
+        if timed_out:
+            _terminate_export_proc(export_proc)
+            if code is None:
+                code = export_proc.poll()
+    except BaseException:
+        _terminate_export_proc(export_proc)
+        raise
 
     note = (
         "Procmon CSV export completed."

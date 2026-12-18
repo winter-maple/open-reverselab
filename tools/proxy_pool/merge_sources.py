@@ -20,7 +20,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("inputs", nargs="+", help="Source config JSON files to merge")
     ap.add_argument("--output", "-o", default="tools/proxy_pool/proxy_sources.merged.json")
     ap.add_argument("--override", nargs="*", default=[], help="key=value overrides for top-level fields")
-    ap.add_argument("--dedup", action="store_true", default=True, help="Deduplicate sources by id")
+    ap.add_argument(
+        "--dedup",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Deduplicate sources by non-empty id (use --no-dedup to keep duplicates)",
+    )
     args = ap.parse_args(argv)
 
     merged: dict = {"schema": "reverselab.proxy_sources.v1", "test_url": "", "validation": {}, "pool": {}, "sources": []}
@@ -41,11 +46,12 @@ def main(argv: list[str]) -> int:
                     merged[key] = cfg[key]
         # Merge sources
         for src in cfg.get("sources", []):
-            sid = src.get("id", "")
-            if args.dedup and sid in seen_ids:
+            sid = str(src.get("id") or "").strip()
+            if args.dedup and sid and sid in seen_ids:
                 print(f"[info] dedup: skipped duplicate source '{sid}'", file=sys.stderr)
                 continue
-            seen_ids.add(sid)
+            if sid:
+                seen_ids.add(sid)
             merged["sources"].append(src)
 
     # Apply overrides

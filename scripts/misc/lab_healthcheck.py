@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import py_compile
 import subprocess
 import sys
 import warnings
@@ -94,21 +93,44 @@ def should_compile_python_file(rel_path: Path) -> bool:
 
 
 
+def _should_descend(rel_dir: Path) -> bool:
+    if any(_is_under(rel_dir, scratch) for scratch in GITIGNORED_SCRATCH_DIRS):
+        return False
+    if rel_dir.parts and rel_dir.parts[0] == "tools":
+        if rel_dir == Path("tools"):
+            return True
+        return any(
+            _is_under(rel_dir, repo_dir) or _is_under(repo_dir, rel_dir)
+            for repo_dir in TOOLS_REPO_CODE_DIRS
+        )
+    return True
+
+
 def iter_python_files(root: Path):
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = [
-            d for d in dirnames
-            if d not in {".git", ".venv", "venv", "node_modules"}
-            and not _is_junction(os.path.join(dirpath, d))
-        ]
+        current = Path(dirpath)
+        kept: list[str] = []
+        for d in dirnames:
+            if d in {".git", ".venv", "venv", "node_modules"}:
+                continue
+            full_child = current / d
+            if _is_junction(str(full_child)):
+                continue
+            rel_child = full_child.relative_to(root)
+            if not _should_descend(rel_child):
+                continue
+            kept.append(d)
+        dirnames[:] = kept
         for f in filenames:
             if f.endswith(".py"):
-                yield Path(dirpath) / f
+                yield current / f
+
 
 def compile_python_file(path: Path) -> None:
+    source = path.read_bytes()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
-        py_compile.compile(str(path), doraise=True)
+        compile(source, str(path), "exec")
 
 
 def skip_worktree_drift() -> list[str]:
@@ -182,11 +204,17 @@ def main() -> int:
 
     tool_result = None
     if args.strict_tools:
-        tool_result = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/misc/ai_toolcheck.py")], cwd=ROOT
-        ).returncode
+        tool_proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/misc/ai_toolcheck.py")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        tool_result = tool_proc.returncode
         if tool_result:
-            failures.append("strict tool availability check failed")
+            failures.append(f"strict tool availability check failed (exit={tool_result})")
 
     drifted = skip_worktree_drift()
     if drifted:

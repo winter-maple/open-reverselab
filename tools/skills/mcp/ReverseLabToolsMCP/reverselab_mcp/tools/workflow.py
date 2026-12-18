@@ -724,8 +724,17 @@ execute=False（默认）只规划、列出将要执行的动作，不产生副�
         )
         completed_set = set(completed_list)
         manifest_updated = False
+        current_summary = str(manifest.get("summary_path", "")).strip()
         for action in action_queue:
             if action.get("executable", True):
+                params = action.get("params")
+                if (
+                    current_summary
+                    and isinstance(params, dict)
+                    and "summary_path" in params
+                    and not str(params.get("summary_path") or "").strip()
+                ):
+                    params["summary_path"] = current_summary
                 result = _execute_action(action)
                 executed.append({"action": action, "result": result})
                 if result.get("status") == "ok":
@@ -737,6 +746,7 @@ execute=False（默认）只规划、列出将要执行的动作，不产生副�
                     new_summary = str(result.get("summary_path", "")).strip()
                     if new_summary and not manifest.get("summary_path"):
                         manifest["summary_path"] = new_summary
+                        current_summary = new_summary
                         manifest_updated = True
         if manifest_updated:
             manifest["completed_actions"] = completed_list

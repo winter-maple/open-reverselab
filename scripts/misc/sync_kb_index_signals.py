@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -14,6 +13,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import KB_BOARDS  # noqa: E402
+from reverselab_core.frontmatter import parse_frontmatter  # noqa: E402
 
 BOARDS = KB_BOARDS
 
@@ -39,45 +39,12 @@ EXTRA_BOARD_SIGNALS: dict[tuple[str, str], list[str]] = {
 
 
 def _extract_frontmatter_signals(md_path: Path) -> list[str]:
-    text = md_path.read_text(encoding="utf-8", errors="replace").lstrip()
-    if not text.startswith("---"):
-        return []
-    end = text.find("---", 3)
-    if end == -1:
-        return []
-    fm = text[3:end]
-    try:
-        import yaml
-
-        data = yaml.safe_load(fm)
-        if isinstance(data, dict):
-            raw = data.get("signals")
-            if isinstance(raw, list):
-                return [str(item).strip() for item in raw if isinstance(item, str) and item.strip()]
-            return []
-    except Exception:
-        pass
-    lines = fm.splitlines()
-    signals: list[str] = []
-    in_signals = False
-    for line in lines:
-        if re.match(r"^signals:\s*\[", line):
-            inline = re.findall(r"""['"]([^'"]+)['"]""", line)
-            signals.extend(s.strip() for s in inline if s.strip())
-            in_signals = False
-            continue
-        if re.match(r"^signals:\s*$", line):
-            in_signals = True
-            continue
-        if in_signals:
-            m = re.match(r"^\s*-\s*(.+?)\s*$", line)
-            if m:
-                val = m.group(1).strip().strip("'\"")
-                if val:
-                    signals.append(val)
-            elif re.match(r"^[A-Za-z0-9_-]+:", line):
-                in_signals = False
-    return signals
+    text = md_path.read_text(encoding="utf-8", errors="replace")
+    data = parse_frontmatter(text)
+    raw = data.get("signals")
+    if isinstance(raw, list):
+        return [str(item).strip() for item in raw if isinstance(item, str) and item.strip()]
+    return []
 
 
 def sync_board(board: str, check: bool = False) -> int:

@@ -74,7 +74,8 @@ def scan_tree(root: Path) -> tuple[list[Path], list[Path], list[Path], int]:
     while stack:
         current = stack.pop()
         try:
-            entries = list(os.scandir(current))
+            with os.scandir(current) as it:
+                entries = list(it)
         except OSError:
             continue
         for entry in entries:
@@ -99,10 +100,17 @@ def unlink_reparse_points(links: list[Path]) -> list[str]:
     problems: list[str] = []
     for link in links:
         try:
-            if link.is_dir():
-                os.rmdir(link)  # junction / directory symlink
+            if os.name == "nt":
+                # Dangling Windows directory junctions report is_dir() == False, so
+                # prefer os.rmdir first and fall back to os.unlink for file symlinks.
+                try:
+                    os.rmdir(link)
+                except OSError:
+                    os.unlink(link)
+            elif link.is_dir() and not link.is_symlink():
+                os.rmdir(link)
             else:
-                os.unlink(link)  # file symlink
+                os.unlink(link)
         except OSError as exc:
             problems.append(f"{link}: {exc}")
     return problems
@@ -116,7 +124,9 @@ def create_archive(root: Path, files: list[Path], dirs: list[Path], dest: Path) 
             archive.write(path, path.relative_to(root).as_posix())
         # Preserve empty directories; `writestr` on a trailing-slash name does it.
         for path in dirs:
-            if not any(child for child in os.scandir(path)):
+            with os.scandir(path) as it:
+                has_child = any(True for _ in it)
+            if not has_child:
                 archive.writestr(path.relative_to(root).as_posix() + "/", b"")
 
 
@@ -211,15 +221,34 @@ def unexpected_leftovers(root: Path, preserved: set[str]) -> list[Path]:
     return [p for p in files + dirs + links if path_key(p) not in preserved and path_key(p) not in keep_dirs]
 
 
+def _find_reparse_ancestor(raw_target: Path, repo_root: Path) -> Path | None:
+    """Check `raw_target` and every ancestor segment below `repo_root` for reparse points/symlinks."""
+    normalized = Path(os.path.abspath(str(raw_target)))
+    root_abs = Path(os.path.abspath(str(repo_root)))
+    if normalized.is_symlink() or is_reparse_point(normalized):
+        return normalized
+    try:
+        rel_parts = normalized.relative_to(root_abs).parts
+    except ValueError:
+        return None
+    cur = root_abs
+    for part in rel_parts:
+        cur = cur / part
+        if cur.is_symlink() or is_reparse_point(cur):
+            return cur
+    return None
+
+
 def resolve_target(raw: str) -> tuple[Path | None, str | None]:
     """Validate the target and return (absolute_path, error)."""
     target = Path(raw)
     if not target.is_absolute():
         target = ROOT / target
-    # Check for a junction *before* resolving: `resolve()` would silently turn
-    # `exports/<board>` into its external data-root target and lose the reason we refuse.
-    if is_reparse_point(target):
-        return None, f"target is itself a junction/symlink: {target}"
+    # Check target AND every ancestor segment below ROOT *before* resolving: `resolve()`
+    # would silently turn `exports/<junction>/sub` into an external data-root path.
+    reparse_hit = _find_reparse_ancestor(target, ROOT)
+    if reparse_hit is not None:
+        return None, f"target or ancestor is a junction/symlink: {reparse_hit}"
     try:
         target = target.resolve(strict=False)
     except OSError as exc:
@@ -300,7 +329,7 @@ def main() -> int:
 
     archive_dir = args.archive_dir or os.environ.get("REVERSELAB_ARCHIVE_DIR")
     archive_dir = Path(archive_dir).expanduser() if archive_dir else ROOT / ".work" / "prune-archive"
-    stamp = datetime.now().strftime("%Y%m%d")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = archive_dir / f"{rel.replace('/', '-')}-{stamp}.zip"
     report["archive"] = str(dest)
 

@@ -159,17 +159,52 @@ def _first_existing(*candidates: Path) -> Path:
     return next((candidate for candidate in candidates if _safe_exists(candidate)), candidates[0])
 
 
-# Ghidra (version-flexible)
-try:
-    GHIDRA_ROOT = _find_glob(TOOLS_COMMON_DIR, "ghidra_*_PUBLIC", "Ghidra")
-    GHIDRA_HEADLESS_BAT = _first_existing(
-        GHIDRA_ROOT / "support" / ("analyzeHeadless.bat" if IS_WINDOWS else "analyzeHeadless"),
-        GHIDRA_ROOT / "support" / "analyzeHeadless",
-        GHIDRA_ROOT / "support" / "analyzeHeadless.bat",
-    )
-except FileNotFoundError:
-    GHIDRA_ROOT = TOOLS_COMMON_DIR / "ghidra_placeholder"
-    GHIDRA_HEADLESS_BAT = GHIDRA_ROOT / "support" / ("analyzeHeadless.bat" if IS_WINDOWS else "analyzeHeadless")
+def _discover_ghidra(
+    tools_common_dir: Path = TOOLS_COMMON_DIR,
+    is_windows: bool = IS_WINDOWS,
+) -> tuple[Path, Path]:
+    """Discover Ghidra root & analyzeHeadless: env override -> latest local glob -> GHIDRA_INSTALL_DIR -> PATH."""
+    primary_name = "analyzeHeadless.bat" if is_windows else "analyzeHeadless"
+    secondary_name = "analyzeHeadless" if is_windows else "analyzeHeadless.bat"
+
+    env_headless = os.environ.get("GHIDRA_HEADLESS_BAT", "").strip()
+    if env_headless:
+        headless = Path(env_headless).expanduser()
+        root = headless.parent.parent if headless.parent.name.lower() == "support" else headless.parent
+        return root, headless
+
+    try:
+        root = _find_glob(tools_common_dir, "ghidra_*_PUBLIC", "Ghidra", reverse=True)
+        headless = _first_existing(
+            root / "support" / primary_name,
+            root / "support" / secondary_name,
+        )
+        return root, headless
+    except FileNotFoundError:
+        pass
+
+    env_install_dir = os.environ.get("GHIDRA_INSTALL_DIR", "").strip()
+    if env_install_dir:
+        root = Path(env_install_dir).expanduser()
+        headless = _first_existing(
+            root / "support" / primary_name,
+            root / "support" / secondary_name,
+        )
+        return root, headless
+
+    for candidate_name in (primary_name, secondary_name):
+        which_hit = shutil.which(candidate_name)
+        if which_hit:
+            headless = Path(which_hit)
+            root = headless.parent.parent if headless.parent.name.lower() == "support" else headless.parent
+            return root, headless
+
+    placeholder = tools_common_dir / "ghidra_placeholder"
+    return placeholder, placeholder / "support" / primary_name
+
+
+# Ghidra (version-flexible; picks newest local version, falls back to GHIDRA_INSTALL_DIR / PATH)
+GHIDRA_ROOT, GHIDRA_HEADLESS_BAT = _discover_ghidra()
 
 # Cutter / Rizin (version-flexible; supports both Cutter/Cutter-v* and Cutter-*/Cutter-*)
 try:
@@ -283,11 +318,14 @@ else:
         else Path.home() / "Android" / "Sdk"
     ) / "platform-tools"
 _ADB_NAME = "adb.exe" if IS_WINDOWS else "adb"
-ADB_EXE = Path(
-    str(TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME)
-    if _safe_is_file(TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME)
-    else (shutil.which("adb") or str(ANDROID_SDK_PLATFORM_TOOLS / _ADB_NAME))
-)
+if _ANDROID_PLATFORM_TOOLS_ENV:
+    ADB_EXE = ANDROID_SDK_PLATFORM_TOOLS / _ADB_NAME
+elif _safe_is_file(TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME):
+    ADB_EXE = TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME
+elif _which_adb := shutil.which("adb"):
+    ADB_EXE = Path(_which_adb)
+else:
+    ADB_EXE = ANDROID_SDK_PLATFORM_TOOLS / _ADB_NAME
 MUMU_DEFAULT_SERIAL = os.environ.get("MUMU_SERIAL", "127.0.0.1:16384")
 
 

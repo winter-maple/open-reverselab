@@ -53,6 +53,22 @@ def _configured_mcp_json_profile() -> str:
         return ""
 
 
+def _clear_mcp_json_profile_env() -> bool:
+    """Remove REVERSELAB_MCP_PROFILE from .mcp.json if present. Returns True when modified."""
+    if not MCP_JSON.is_file():
+        return False
+    data = json.loads(MCP_JSON.read_text(encoding="utf-8"))
+    srv = data.get("mcpServers", {}).get("reverse_lab_tools", {})
+    env = srv.get("env")
+    if isinstance(env, dict) and "REVERSELAB_MCP_PROFILE" in env:
+        env.pop("REVERSELAB_MCP_PROFILE", None)
+        if not env:
+            srv.pop("env", None)
+        MCP_JSON.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return True
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--list", action="store_true", help="list available profiles and tool counts")
@@ -66,13 +82,32 @@ def main() -> int:
         action="store_true",
         help="also write REVERSELAB_MCP_PROFILE into .mcp.json (mutates tracked file)",
     )
+    parser.add_argument(
+        "--clear-mcp-json-env",
+        action="store_true",
+        help="remove REVERSELAB_MCP_PROFILE from .mcp.json so .reverselab-local/mcp-profile takes effect",
+    )
     args = parser.parse_args()
+
+    if args.clear_mcp_json_env and not args.profile and not args.list:
+        cleared = _clear_mcp_json_profile_env()
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "cleared_mcp_json_env": cleared,
+                    "mcp_json": str(MCP_JSON.relative_to(ROOT)).replace("\\", "/"),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
 
     if args.list or not args.profile:
         summary = _load_profile_summary()
         mcp_json_prof = _configured_mcp_json_profile()
         active = mcp_json_prof or summary["active_profile"]
-        compact = {
+        compact: dict[str, object] = {
             "active_profile": active,
             "total_tool_count": summary["total_tool_count"],
             "profiles": {
@@ -84,6 +119,8 @@ def main() -> int:
                 for k, v in summary["profiles"].items()
             },
         }
+        if mcp_json_prof:
+            compact["mcp_json_env_profile"] = mcp_json_prof
         print(json.dumps(compact, ensure_ascii=False, indent=2))
         return 0
 
@@ -105,6 +142,9 @@ def main() -> int:
         "profile_file": str(LOCAL_PROFILE_FILE.relative_to(ROOT)).replace("\\", "/"),
     }
 
+    if args.clear_mcp_json_env:
+        result["cleared_mcp_json_env"] = _clear_mcp_json_profile_env()
+
     if args.write_mcp_json and MCP_JSON.is_file():
         data = json.loads(MCP_JSON.read_text(encoding="utf-8"))
         srv = data.setdefault("mcpServers", {}).setdefault("reverse_lab_tools", {})
@@ -115,6 +155,17 @@ def main() -> int:
             env["REVERSELAB_MCP_PROFILE"] = profile
         MCP_JSON.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         result["mcp_json"] = str(MCP_JSON.relative_to(ROOT)).replace("\\", "/")
+    else:
+        shadow_prof = _configured_mcp_json_profile()
+        if shadow_prof:
+            warn_msg = (
+                f".mcp.json sets REVERSELAB_MCP_PROFILE={shadow_prof!r}, which shadows "
+                f".reverselab-local/mcp-profile ({profile!r}). "
+                "Re-run with --clear-mcp-json-env (or --write-mcp-json) to resolve."
+            )
+            result["shadowed_by_mcp_json"] = shadow_prof
+            result["warning"] = warn_msg
+            print(f"[WARN] {warn_msg}", file=sys.stderr)
 
     print(json.dumps(result, ensure_ascii=False))
     return 0

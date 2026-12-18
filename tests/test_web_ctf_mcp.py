@@ -18,7 +18,8 @@ def test_split_args_preserves_quoted_url():
 
 
 def test_ctf_save_request_writes_under_exports(tmp_path, monkeypatch):
-    monkeypatch.setattr(web_ctf, "CTF_EXPORTS_DIR", tmp_path / "exports" / "ctf-website")
+    exports_dir = (tmp_path / "exports" / "ctf-website").resolve()
+    monkeypatch.setattr(web_ctf, "CTF_EXPORTS_DIR", exports_dir)
 
     result = web_ctf.ctf_save_request(
         "GET /vuln?id=1 HTTP/1.1\nHost: example.test\n\n",
@@ -30,8 +31,15 @@ def test_ctf_save_request_writes_under_exports(tmp_path, monkeypatch):
     written = Path(result["path"])
     if not written.is_absolute():
         written = ROOT / written
+    written = written.resolve()
+    assert written.is_file(), f"expected saved request file at {written}"
+    assert written.is_relative_to(exports_dir), f"saved request escaped isolated dir: {written} not under {exports_dir}"
     assert written.name == "request.raw.txt"
     assert ".." not in result["path"]
+    content = written.read_text(encoding="utf-8")
+    assert "GET /vuln?id=1 HTTP/1.1" in content
+    assert "Host: example.test" in content
+    assert str(written) in result["sqlmap_args"]
 
 
 def test_burp_status_is_file_probe_only(tmp_path, monkeypatch):

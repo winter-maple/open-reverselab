@@ -452,7 +452,7 @@
           ],
           "note": "JWT 弱密钥字典可复用于签名爆破"
         },
-        "mapping_ref": "tools\\ctf-website\\payloads\\TOOL-PAYLOAD-MAP.md"
+        "mapping_ref": "kb/ctf-website/techniques/12-payment/payment-logic.md"
       },
       "kb_files": [
         "12-payment/payment-logic.md",
@@ -462,7 +462,7 @@
         "12-payment/payment-subscription.md",
         "12-payment/payment-digital-goods.md"
       ],
-      "method": "先查 TOOL-PAYLOAD-MAP.md 看哪些工具 payload 可用。金额/状态/签名/方法字段用 ffuf + sqlmap字典做参数fuzz。签名爆破复用 jwt_tool 弱密钥字典。",
+      "method": "先查 kb/ctf-website/techniques/12-payment/payment-logic.md 梳理支付面与可用字典。金额/状态/签名/方法字段用 ffuf + sqlmap字典做参数fuzz。签名爆破复用 jwt_tool 弱密钥字典。",
       "evidence": "bypass payload, response diff, order state change, flag"
     },
     {
@@ -505,7 +505,7 @@
         "ctf.ffuf": {
           "note": "用 sqlmap smalldict 做 sign_type/sign_method/algorithm 字段 fuzz"
         },
-        "mapping_ref": "tools\\ctf-website\\payloads\\TOOL-PAYLOAD-MAP.md"
+        "mapping_ref": "kb/ctf-website/techniques/13-signature/00-overview.md"
       },
       "kb_files": [
         "13-signature/00-overview.md",
@@ -516,7 +516,7 @@
         "13-signature/05-length-extension.md",
         "13-signature/06-replay-nonce.md"
       ],
-      "method": "先跑 signature_surface_probe.py 识别签名类型。JWT类用 jwt_tool；支付回调类复用 jwt_tool字典+sqlmap字典做参数fuzz。算法降级/编码攻击用 ffuf 批量测。",
+      "method": "先查 kb/ctf-website/techniques/13-signature/00-overview.md 识别签名类型与攻击面。JWT类用 jwt_tool；支付回调类复用 jwt_tool字典+sqlmap字典做参数fuzz。算法降级/编码攻击用 ffuf 批量测。",
       "evidence": "signature type, bypass method, forged payload, verification result, flag"
     },
     {

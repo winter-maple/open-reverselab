@@ -296,15 +296,22 @@ path
 （server 写管道时我们没在读，缓冲写满后响应被丢）。改用 `Popen` + 读线程边写边读。
 **如果不修，脚本会把自己的 bug 报成工具的问题。**
 
-### pre-commit（`scripts/misc/install_git_hooks.py`）
+### Git Hooks：`pre-commit` 与 `pre-push`（`scripts/misc/install_git_hooks.py`）
+
+`install_git_hooks.py` 同时安装两道本地 Git hook（`--check` 可检查状态、`--remove` 卸载）：
 
 ```sh
+# pre-commit（每次提交，快速 fail-closed）
 Gate 1  public_release_check.py --staged     每次都跑，~0.2s
-Gate 2  lab_metadata_check.py               只在动了 MCP 文件时跑，~2.5s
+Gate 2  lab_metadata_check.py               只在动了 MCP / core / config 文件时跑，~2.5s
+
+# pre-push（推送前跑完整 CI 门禁，通过 scripts/misc/prepush_check.py）
+Full CI public_release_check / lab_healthcheck / kb_doc_audit / sync_kb_index_signals
+        / seo_audit / check_doc_counts / check_dead_links / lab_metadata_check
+        / pytest / VitePress site build (+ verify-links)
 ```
 
-条件触发而非每次都跑：无关提交没必要付这个成本，而且拖慢会让人习惯性
-`--no-verify`，反而让门禁失效。
+条件触发而非每次提交都跑全量门禁：无关提交没必要为 `pre-push` 的完整 CI 集合（含站点构建）付成本，而且拖慢会让人习惯性 `--no-verify`，反而让门禁失效。
 
 ---
 
@@ -361,6 +368,8 @@ Gate 2  lab_metadata_check.py               只在动了 MCP 文件时跑，~2.5
 | `catalogIdentity.ts` | `gen_mcp_tool_catalog.py` |
 | `AnalysisErrorProjection` | `error_projection.py` |
 
-**没借的**：完整 Evidence 模型（内容哈希 `evidence_id`、`confidence × authority`、
-强制的 `limitations[]`）。那是面向「向第三方交付可审计证据」的产品目标；lab 是
-自用，audit log 的「只记路径不记内容」是刻意的隐私边界。
+**已落地的轻量化 Evidence 账本与保留边界**：仓库现已通过 `reverselab_mcp/evidence_ledger.py`
+实现了**内容哈希 `evidence_id`**（`ev_<sha256[:16]>`，按内容去重并落盘至 `exports/_evidence/`，
+支持 `inspect_analysis_view` 分页切片读取 Go/Electron 等大型分析产物，避免大 JSON 撑爆上下文）。
+仍**有意未借的**是面向外部合规交付的重型审计模型（`confidence × authority` 评分体系与强制
+`limitations[]` 声明）；audit log 的「只记路径不记内容」依然是刻意的隐私边界。

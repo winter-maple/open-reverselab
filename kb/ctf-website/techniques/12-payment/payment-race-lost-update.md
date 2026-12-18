@@ -11,7 +11,7 @@ summary_en: >
 board: "ctf-website"
 category: "12-payment"
 signals: ["lost update", "余额扣减", "竞态条件", "read-modify-write", "TOCTOU", "quota", "并发一致性", "差分实验"]
-mcp_tools: ["kb_router", "http_probe"]
+mcp_tools: ["kb_router", "http_probe", "jshook"]
 keywords: ["lost update", "余额丢失", "竞态条件", "race condition", "TOCTOU", "并发一致性", "余额扣减绕过", "quota bypass"]
 difficulty: "advanced"
 tags: ["payment", "race-condition", "database", "concurrency", "ledger", "ctf"]

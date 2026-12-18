@@ -7,7 +7,11 @@ requires-python = ">=3.11"
 dependencies = [
   "mcp>=1.2.0,<2",
   "pycryptodome>=3.20.0,<4",
+  "open-reverselab",
 ]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+open-reverselab = { path = "../../../..", editable = true }

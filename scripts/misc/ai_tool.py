@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,11 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+_MISC_DIR = str(Path(__file__).resolve().parent)
+if _MISC_DIR not in sys.path:
+    sys.path.insert(0, _MISC_DIR)
 
+import ai_finding  # noqa: E402
 from reverselab_core.shell_safety import (  # noqa: E402, F401
     CMD_METACHARS as _CMD_METACHARS,
     reject_cmd_metachars as _reject_cmd_metachars,
@@ -38,6 +43,41 @@ from reverselab_core.toolchain import (  # noqa: E402
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
 PLAYBOOK = ROOT / "tools" / "ai-tool-playbook.json"
 FINDINGS = ROOT / "kb" / "ai-findings" / "findings.jsonl"
+SHORT_TECH_TERMS = frozenset({"pe", "go", "js", "so", "c2", "ad", "vm", "io", "db", "ip"})
+
+
+def extract_query_terms(text: str) -> list[str]:
+    """Extract search terms, keeping 2+ char CJK words and key 2-letter tech tokens (pe/go/js)."""
+    terms: list[str] = []
+    seen: set[str] = set()
+    for token in re.findall(r"[a-z0-9_+#.-]+|[\u4e00-\u9fff]{2,}", text.lower()):
+        if token in seen:
+            continue
+        if any("\u4e00" <= ch <= "\u9fff" for ch in token):
+            if len(token) >= 2:
+                seen.add(token)
+                terms.append(token)
+        elif len(token) >= 3 or token in SHORT_TECH_TERMS:
+            seen.add(token)
+            terms.append(token)
+    return terms
+
+
+def load_findings_safe(path: Path | None = None) -> list[dict[str, Any]]:
+    target = path if path is not None else FINDINGS
+    if not target.exists():
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in target.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            rows.append(item)
+    return rows
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -148,18 +188,14 @@ def plan_tools(args: argparse.Namespace) -> int:
             plans.append((score, rule))
     plans.sort(key=lambda x: (-x[0], x[1].get("id", "")))
     related_findings = []
-    if FINDINGS.exists():
-        terms = [t for t in task.split() if len(t) >= 3]
-        for line in FINDINGS.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            item = json.loads(line)
-            if item.get("status") == "superseded":
-                continue
-            hay = json.dumps(item, ensure_ascii=False).lower()
-            score = sum(1 for term in terms if term in hay)
-            if score:
-                related_findings.append((score, item))
+    terms = extract_query_terms(task)
+    for item in load_findings_safe(FINDINGS):
+        if item.get("status") == "superseded":
+            continue
+        hay = json.dumps(item, ensure_ascii=False).lower()
+        score = sum(1 for term in terms if term in hay)
+        if score:
+            related_findings.append((score, item))
     related_findings.sort(key=lambda x: (x[0], x[1].get("time", "")), reverse=True)
 
     payload = {
@@ -235,6 +271,7 @@ def run_tool(args: argparse.Namespace) -> int:
             "board": tool.get("board"),
             "title": args.record_finding,
             "trigger": "ai_tool.py run",
+            "finding": f"{args.tool_id} exited with code {proc.returncode}",
             "tools": [args.tool_id],
             "evidence": {
                 "argv": argv,
@@ -246,10 +283,7 @@ def run_tool(args: argparse.Namespace) -> int:
             "reuse": "Review this observation before repeating the same tool path.",
             "confidence": "medium",
         }
-        findings = ROOT / "kb" / "ai-findings" / "findings.jsonl"
-        findings.parent.mkdir(parents=True, exist_ok=True)
-        with findings.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(finding, ensure_ascii=False) + "\n")
+        ai_finding.save_finding(finding, findings_path=FINDINGS, redact=True)
     return proc.returncode
 
 

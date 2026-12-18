@@ -19,6 +19,7 @@ signals:
   - "Google webcache"
 mcp_tools:
   - "http_probe"
+  - "jshook"
   - "kb_router"
   - "kb_read_file"
 keywords:
@@ -705,4 +706,4 @@ if __name__ == '__main__':
 |---|---|---|
 | 真实浏览器运行时分析 | `jshook` | 观察 DOM、脚本、Storage、请求与 paywall 状态 |
 | HTTP 差分 | `http_probe` | 比较匿名、登录、UA/Referer/Cookie 变体 |
-| 知识路由 | `kb_router` | 按 paywall 平台与提取信号选择技术文件 |
+| 知识路由与读取 | `kb_router` / `kb_read_file` | 按 paywall 平台与提取信号检索并读取技术文件 |

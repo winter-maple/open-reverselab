@@ -17,16 +17,33 @@ const domain = typeof args === 'string' ? args : args?.domain || args?.target ||
 if (!domain) {
   throw new Error('ctf-dos-assessment requires args.domain/args.target or string domain')
 }
-const targets = (typeof args === 'object' && args?.targets) ? args.targets : [
+const defaultTargets = [
   { host: domain, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
   { host: `www.${domain}`, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
   { host: `api.${domain}`, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
   { host: `admin.${domain}`, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
   { host: `auth.${domain}`, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
 ]
-const DNS_NS = (typeof args === 'object' && args?.dnsNs) ? args.dnsNs : []
-const geofenced = (typeof args === 'object' && args?.geofenced) ? args.geofenced : [`cas.${domain}`, `idp.${domain}`, `vpn.${domain}`, `webvpn.${domain}`]
-const unprobed = (typeof args === 'object' && args?.unprobed) ? args.unprobed : [`dev.${domain}`, `test.${domain}`, `staging.${domain}`, `internal.${domain}`]
+const targets =
+  typeof args === 'object' && Array.isArray(args?.targets) && args.targets.length > 0
+    ? args.targets
+    : defaultTargets
+const fingerprints =
+  typeof args === 'object' && args?.fingerprints && typeof args.fingerprints === 'object'
+    ? args.fingerprints
+    : {}
+const fingerprintSummary = Object.keys(fingerprints).length
+  ? JSON.stringify(fingerprints, null, 2)
+  : '(no prior tech-stack fingerprints provided; infer from HTTP responses)'
+const DNS_NS = (typeof args === 'object' && Array.isArray(args?.dnsNs)) ? args.dnsNs : []
+const geofenced =
+  typeof args === 'object' && Array.isArray(args?.geofenced) && args.geofenced.length > 0
+    ? args.geofenced
+    : [`cas.${domain}`, `idp.${domain}`, `vpn.${domain}`, `webvpn.${domain}`]
+const unprobed =
+  typeof args === 'object' && Array.isArray(args?.unprobed) && args.unprobed.length > 0
+    ? args.unprobed
+    : [`dev.${domain}`, `test.${domain}`, `staging.${domain}`, `internal.${domain}`]
 
 const targetsList = targets.map(t => `https://${t.host}`).join('\n')
 const targetDetails = JSON.stringify(targets, null, 2)
@@ -273,13 +290,16 @@ const DEEP_PROBE_PROMPT = [
   targetsList,
   '',
   '## Phase 2 results',
+  '=== Fingerprints ===',
+  fingerprintSummary,
+  '',
   '=== App Layer ===',
   appLayerResult || '(none)',
   '',
   '### Tasks',
   '',
   '### 1. CMS / framework specific endpoints',
-  'Based on fingerprintResult, adapt paths for Java/PHP/.NET/Node/Python stacks:',
+  'Based on the fingerprints and App Layer results above, adapt paths for Java/PHP/.NET/Node/Python stacks:',
   '- /admin, /admin/login, /system, /manage, /console',
   '- /api, /api/v1, /api/v2, /graphql, /graphiql',
   '- /swagger-ui.html, /api-docs, /v2/api-docs, /v3/api-docs',

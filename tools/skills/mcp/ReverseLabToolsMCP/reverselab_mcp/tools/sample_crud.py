@@ -36,10 +36,41 @@ def _resolve_sample_path(path: str) -> Path:
     return resolved
 
 
+def _validate_name_component(raw: str, label: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned:
+        raise ToolError(f"{label} must not be empty")
+    if (
+        cleaned in {".", ".."}
+        or "/" in cleaned
+        or "\\" in cleaned
+        or Path(cleaned).is_absolute()
+        or (len(cleaned) >= 2 and cleaned[1] == ":")
+    ):
+        raise ToolError(f"invalid {label}: {raw!r}")
+    return slug(cleaned)
+
+
 def _sample_destination(name: str, subdir: str = "") -> Path:
-    parts = [segment for segment in subdir.replace("\\", "/").split("/") if segment.strip()]
-    safe_parts = [slug(segment) for segment in parts]
-    destination = SAMPLES_DIR.joinpath(*safe_parts, slug(name))
+    safe_name = _validate_name_component(name, "destination name")
+    safe_parts: list[str] = []
+    raw_subdir = subdir.strip()
+    if raw_subdir:
+        if (
+            raw_subdir.startswith("/")
+            or raw_subdir.startswith("\\")
+            or Path(raw_subdir).is_absolute()
+            or (len(raw_subdir) >= 2 and raw_subdir[1] == ":")
+        ):
+            raise ToolError(f"invalid sample subdir (absolute path not allowed): {subdir!r}")
+        for raw_segment in raw_subdir.replace("\\", "/").split("/"):
+            segment = raw_segment.strip()
+            if not segment:
+                continue
+            if segment in {".", ".."} or (len(segment) >= 2 and segment[1] == ":"):
+                raise ToolError(f"invalid path segment {segment!r} in sample subdir: {subdir!r}")
+            safe_parts.append(slug(segment))
+    destination = SAMPLES_DIR.joinpath(*safe_parts, safe_name)
     return ensure_under(destination, [SAMPLES_DIR], "sample destination")
 
 
@@ -185,7 +216,8 @@ def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
 def rename_sample(path: str, new_name: str, overwrite: bool = False) -> dict[str, Any]:
     """重命名 samples 下的样本文件。"""
     source = _resolve_sample_path(path)
-    destination = ensure_under(source.with_name(slug(new_name)), [SAMPLES_DIR], "renamed sample")
+    safe_new_name = _validate_name_component(new_name, "new_name")
+    destination = ensure_under(source.with_name(safe_new_name), [SAMPLES_DIR], "renamed sample")
     if source.resolve() == destination.resolve():
         raise ToolError("new_name resolves to the same path")
     _copy_or_move(source, destination, overwrite=overwrite, move=True)

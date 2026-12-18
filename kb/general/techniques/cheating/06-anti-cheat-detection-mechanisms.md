@@ -401,6 +401,7 @@ ML 检测不是单一特征，而是把大量事件组合成特征向量：
 | 分析步骤 | MCP 工具 | 说明 |
 |---|---|---|
 | 反作弊样本初筛 | `triage_pe` | 类型、哈希、节区、导入、字符串 |
+| 无头静态反编译 | `ghidra_headless_analyze` | 导出反编译函数、字符串与交叉引用摘要 |
 | 回调/扫描逻辑定位 | `ghidra_summary_call_focus` | 按 behavior 定位检测函数 |
 | 关键 API 导入确认 | `rizin_imports` | 过滤 ETW/回调/句柄 API |
 | 特征码定位 | `search_pattern` | 定位 hook 检测、扫描循环 |

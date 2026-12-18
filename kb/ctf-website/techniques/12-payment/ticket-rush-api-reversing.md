@@ -12,7 +12,7 @@ summary_en: >
 board: "ctf-website"
 category: "12-payment"
 signals: ["ticket rush", "抢票", "状态机", "token逆向", "ctoken", "prepare create", "风控参数", "JSHook"]
-mcp_tools: ["http_probe", "kb_router"]
+mcp_tools: ["http_probe", "kb_router", "jshook"]
 keywords: ["票务逆向", "抢票API", "token结构", "ctoken", "状态机分析", "bilibili", "API逆向", "风控绕过"]
 difficulty: "advanced"
 tags: ["reversing", "api", "ticketing", "state-machine", "token-analysis", "payment"]

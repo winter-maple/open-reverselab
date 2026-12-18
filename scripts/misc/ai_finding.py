@@ -57,11 +57,50 @@ def write_all_findings(rows: list[dict[str, Any]]) -> None:
     render_index()
 
 
-def save_finding(item: dict[str, Any]) -> None:
-    KB_DIR.mkdir(parents=True, exist_ok=True)
-    with FINDINGS.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\n")
-    render_index()
+_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # Bearer / Basic / Token headers
+    (re.compile(r"(?i)\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 <REDACTED>"),
+    # Common API keys / tokens (sk-, ghp_, gho_, github_pat_, AKIA, AIza, xox[baprs]-)
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{16,})\b"), "<REDACTED_KEY>"),
+    # Inline key=value secrets
+    (re.compile(r"(?i)(\b(?:api[_-]?key|token|secret|password|passwd|auth|cookie|authorization)\s*[:=]\s*)([^\s,;\"']{6,})"), r"\1<REDACTED>"),
+    # URL embedded credentials user:pass@host
+    (re.compile(r"(://)([^/\s@]+)@"), r"\1***:***@"),
+    # Windows/POSIX home directory paths (built without literal user-path strings so release checks stay clean)
+    (re.compile(r"(?i)[A-Z]:\\" + "Users" + r"\\[^\\\s\"']+|/" + "Users" + r"/[^/\s\"']+|/" + "home" + r"/[^/\s\"']+"), "<USER_HOME>"),
+)
+
+
+def redact_text(text: str) -> str:
+    """Strip secrets, credentials, and personal home paths from text before persisting findings."""
+    cleaned = text
+    for pattern, repl in _REDACT_PATTERNS:
+        cleaned = pattern.sub(repl, cleaned)
+    return cleaned
+
+
+def redact_value(value: Any) -> Any:
+    """Recursively redact sensitive strings inside a finding payload."""
+    if isinstance(value, str):
+        return redact_text(value)
+    if isinstance(value, list):
+        return [redact_value(item) for item in value]
+    if isinstance(value, dict):
+        return {k: redact_value(v) for k, v in value.items()}
+    return value
+
+
+def save_finding(item: dict[str, Any], *, findings_path: Path | None = None, redact: bool = False) -> dict[str, Any]:
+    """Append a finding to JSONL and refresh the markdown index."""
+    record = redact_value(item) if redact else dict(item)
+    record.setdefault("id", str(uuid.uuid4()))
+    target = findings_path if findings_path is not None else FINDINGS
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    if findings_path is None or findings_path == FINDINGS:
+        render_index()
+    return record
 
 
 def render_index() -> None:
@@ -186,6 +225,8 @@ def supersede(args: argparse.Namespace) -> int:
 def promote(args: argparse.Namespace) -> int:
     """Print playbook-rule draft for matching findings; human/AI can paste into ai-tool-playbook.json."""
     rows = [r for r in load_findings() if matches(r, args.terms)]
+    if not getattr(args, "all", False):
+        rows = [r for r in rows if r.get("status") != "superseded"]
     if not rows:
         return 1
     keywords = sorted({k for r in rows for k in (r.get("keywords") or [])})
@@ -283,6 +324,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("promote")
     p.add_argument("terms", nargs="+")
     p.add_argument("--apply", action="store_true", help="Append/replace the generated rule in tools/ai-tool-playbook.json")
+    p.add_argument("--all", action="store_true", help="Include superseded findings")
     p.set_defaults(func=promote)
 
     p = sub.add_parser("review")

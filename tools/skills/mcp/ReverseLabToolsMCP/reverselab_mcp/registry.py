@@ -36,7 +36,7 @@ from .config import REVERSE_ROOT, SERVER_NAME
 from .effects import annotations_for
 from .errors import enrich_error_dict, error_response
 from .input_guard import make_structured_error_tool_manager
-from .profiles import PROFILE_DESCRIPTIONS, VALID_PROFILES, is_tool_in_profile
+from .profiles import PROFILE_DESCRIPTIONS, VALID_PROFILES, is_tool_in_profile, normalize_profile
 from .utils import clip_response
 
 LOCAL_PROFILE_FILE = REVERSE_ROOT / ".reverselab-local" / "mcp-profile"
@@ -45,20 +45,24 @@ _PROFILE_DISPLAY_ORDER = ("core", "ctf", "ops", "general", "android", "pe", "and
 
 def _active_profile(explicit: str | None = None) -> str:
     if explicit is not None and explicit.strip():
-        return explicit.strip().lower()
-    env_profile = os.environ.get("REVERSELAB_MCP_PROFILE", "").strip().lower()
-    if env_profile:
-        return env_profile
+        return normalize_profile(explicit)
     for i, arg in enumerate(sys.argv):
         if arg == "--profile" and i + 1 < len(sys.argv):
-            return sys.argv[i + 1].strip().lower()
+            cli_prof = sys.argv[i + 1].strip()
+            if cli_prof:
+                return normalize_profile(cli_prof)
         if arg.startswith("--profile="):
-            return arg.split("=", 1)[1].strip().lower()
+            cli_prof = arg.split("=", 1)[1].strip()
+            if cli_prof:
+                return normalize_profile(cli_prof)
+    env_profile = os.environ.get("REVERSELAB_MCP_PROFILE", "").strip()
+    if env_profile:
+        return normalize_profile(env_profile)
     try:
         if LOCAL_PROFILE_FILE.is_file():
-            local_prof = LOCAL_PROFILE_FILE.read_text(encoding="utf-8", errors="replace").strip().lower()
+            local_prof = LOCAL_PROFILE_FILE.read_text(encoding="utf-8", errors="replace").strip()
             if local_prof:
-                return local_prof
+                return normalize_profile(local_prof)
     except OSError:
         pass
     return "all"
@@ -73,7 +77,7 @@ def _is_tool_in_profile(tool_name: str, profile: str) -> bool:
 
 def tool_meta(name: str, profile: str | None = None) -> dict[str, Any]:
     """该工具的接线图；按激活 profile 过滤悬空边，没有上下游时返回空 dict。"""
-    active = _active_profile() if profile is None else profile.strip().lower()
+    active = _active_profile() if profile is None else normalize_profile(profile)
     upstream = [e for e in edges_to(name) if _is_tool_in_profile(e.from_tool, active)]
     downstream = [e for e in edges_from(name) if _is_tool_in_profile(e.to_tool, active)]
     edges: dict[str, Any] = {}

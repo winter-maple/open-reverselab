@@ -1,7 +1,7 @@
 ---
 description: 24h unattended Web CTF loop runner
 argument-hint: <target-url-or-domain> [case-name]
-allowed-tools: Bash, Read, Write, Edit, MultiEdit, Glob, Grep, LS, WebFetch, WebSearch
+allowed-tools: Bash, Read, Write, Edit, Glob, Grep, WebFetch, WebSearch, mcp__reverse_lab_tools__*
 ---
 
 # /ctf-24h
@@ -19,8 +19,9 @@ allowed-tools: Bash, Read, Write, Edit, MultiEdit, Glob, Grep, LS, WebFetch, Web
 如果本地还没配置无人值守 runner，先在仓库根目录执行：
 
 ```bash
-python3 scripts/misc/setup_unattended_ctf_runner.py --overwrite
+python scripts/misc/setup_unattended_ctf_runner.py --overwrite
 ```
+（Linux/macOS 若未提供 `python` 别名，改用 `python3`。）
 
 该命令会生成本地 `.codex/` 配置和 `.claude/settings.local.json`。
 
@@ -50,8 +51,9 @@ python3 scripts/misc/setup_unattended_ctf_runner.py --overwrite
    - `kb/ctf-website/techniques/attack-network.md`
 3. 初始化 case（如不存在）：
    ```bash
-   python3 scripts/ctf-website/ctf_intake.py "$CASE_NAME" --url "$TARGET" --root .
+   python scripts/ctf-website/ctf_intake.py "$CASE_NAME" --url "$TARGET" --case-dir "cases/$CASE_NAME" --case-name "$CASE_NAME" --root .
    ```
+   （Windows 用 `python`，Linux/macOS 视环境用 `python` 或 `python3`；传 `--case-dir` 可确保落盘路径固定在 `cases/<case>/ai_manifest.json` 而不附加年月前缀。）
 4. 然后调用单轮 workflow：
    ```text
    workflow: ctf-24h-round

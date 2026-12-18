@@ -17,6 +17,7 @@ from .winlinks import has_reparse_ancestor, is_reparse_point, safe_walk
 
 DEFAULT_MAX_EXTRACT_BYTES = 256 * 1024 * 1024  # 256 MiB
 DEFAULT_MAX_EXTRACT_FILES = 10_000
+MAX_SCAN_FILE_BYTES = 16 * 1024 * 1024  # 16 MiB per scanned source file
 
 
 class AsarArchive:
@@ -230,17 +231,23 @@ class ElectronScanner:
                 })
 
         for pref_key, risky_val, severity, description in self.SECURITY_PREFS:
-            m = re.search(rf"\b{pref_key}\s*:\s*(true|false)\b", content)
-            if m:
+            seen_lines: set[int] = set()
+            for m in re.finditer(rf"\b{pref_key}\s*:\s*(true|false)\b", content):
                 val = m.group(1) == "true"
-                if val == risky_val:
-                    self.security_findings.append({
-                        "file": file_path,
-                        "setting": pref_key,
-                        "value": val,
-                        "severity": severity,
-                        "description": description,
-                    })
+                if val != risky_val:
+                    continue
+                line_no = content.count("\n", 0, m.start()) + 1
+                if line_no in seen_lines:
+                    continue
+                seen_lines.add(line_no)
+                self.security_findings.append({
+                    "file": file_path,
+                    "setting": pref_key,
+                    "value": val,
+                    "severity": severity,
+                    "description": description,
+                    "line": line_no,
+                })
 
 
 def inspect_electron_app(
@@ -284,6 +291,8 @@ def inspect_electron_app(
             if any(rel.endswith(ext) for ext in (".js", ".cjs", ".mjs", ".ts", ".html")):
                 if "node_modules" in rel and not rel.endswith("package.json"):
                     continue
+                if asar.files[rel][1] > MAX_SCAN_FILE_BYTES:
+                    continue
                 content_bytes = asar.read_file(rel)
                 if content_bytes:
                     try:
@@ -312,6 +321,8 @@ def inspect_electron_app(
                     full_p = os.path.join(root, fname)
                     rel_p = os.path.relpath(full_p, target_path).replace("\\", "/")
                     try:
+                        if os.path.getsize(full_p) > MAX_SCAN_FILE_BYTES:
+                            continue
                         with open(full_p, encoding="utf-8", errors="replace") as f:
                             file_map[rel_p] = f.read()
                         scanned_count += 1
