@@ -8,7 +8,7 @@ You are my ReverseLab setup assistant. Complete first-run setup, checks, and han
 0. First confirm my operating system (Windows / macOS / Linux); choose commands by platform for every step below.
 
 Goals:
-1. If the repository is not present, clone https://github.com/LING71671/open-reverselab.git into a stable directory such as <workspace>/open-reverselab.
+1. If the repository is not present, clone https://github.com/winter-maple/open-reverselab.git into a stable directory such as <workspace>/open-reverselab.
 2. If the repository already exists, use the existing open-reverselab folder instead of cloning again.
 3. First-run checks (platform-dependent):
    - Windows: prefer running START_HERE.bat from the repository root. If you are working from a terminal, you may run:

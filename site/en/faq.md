@@ -35,7 +35,7 @@ After loading the project, the agent walks the context chain (`CLAUDE.md` / `COD
 ## 5. How do I install and use ReverseLab?
 
 ```powershell
-git clone https://github.com/LING71671/open-reverselab.git
+git clone https://github.com/winter-maple/open-reverselab.git
 cd open-reverselab
 
 # 1-minute zero-dependency walkthrough (no IDA/Ghidra/MuMu required)
@@ -64,4 +64,4 @@ ReverseLab is a **knowledge base and automation orchestration layer** — it int
 
 ## 8. How can I contribute to ReverseLab?
 
-See [.github/CONTRIBUTING.md](https://github.com/LING71671/open-reverselab/blob/main/.github/CONTRIBUTING.md). After adding or changing content, run `public_release_check.py`, `lab_healthcheck.py`, and `kb_doc_audit.py` to keep the directory structure, indexes, and documentation consistent.
+See [.github/CONTRIBUTING.md](https://github.com/winter-maple/open-reverselab/blob/main/.github/CONTRIBUTING.md). After adding or changing content, run `public_release_check.py`, `lab_healthcheck.py`, and `kb_doc_audit.py` to keep the directory structure, indexes, and documentation consistent.

@@ -64,11 +64,9 @@ jobs:
         run: npm run build
 
       - name: Deploy to Cloudflare Pages
-        # 只有持有 Cloudflare 项目与 secret 的上游仓库才部署。
-        # fork 上这一步会因为缺少 CLOUDFLARE_API_TOKEN 直接报红叉，但它并不代表代码有问题；
-        # 用 if 跳过即可——构建步骤在 fork 上照常运行，起到"站点能否构建"的校验作用。
-        # fork 若想自行部署：把下面的仓库名改成自己的，或设置仓库变量 ENABLE_SITE_DEPLOY=true。
-        if: github.event_name != 'pull_request' && (github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true')
+        # 仅在显式开启仓库变量 ENABLE_CLOUDFLARE_DEPLOY=true 且配置对应 Secrets 时部署；
+        # 未配置时仅执行上方 Build site，作为站点构建与全量内链校验门禁。
+        if: github.event_name != 'pull_request' && vars.ENABLE_CLOUDFLARE_DEPLOY == 'true'
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -78,8 +76,8 @@ jobs:
 
   github-pages-build:
     # PR 阶段的站点构建校验已由只读权限的 cloudflare-pages job 完成；
-    # 持有 pages: write / id-token: write 的 job 仅在非 PR 且允许部署的仓库上执行。
-    if: github.event_name != 'pull_request' && (github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true')
+    # 持有 pages: write / id-token: write 的 job 仅在非 PR 且显式开启 ENABLE_SITE_DEPLOY 时执行。
+    if: github.event_name != 'pull_request' && vars.ENABLE_SITE_DEPLOY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -104,9 +102,7 @@ jobs:
 
       - name: Setup Pages
         id: pages
-        # fork 上没有 Pages 站点，enablement 还会尝试去"启用 Pages"（多余副作用）；
-        # 跳过它，构建步骤会用下面的 '/open-reverselab/' 回退值，fork 仍能得到构建校验。
-        if: github.event_name != 'pull_request' && (github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true')
+        if: github.event_name != 'pull_request' && vars.ENABLE_SITE_DEPLOY == 'true'
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
         with:
           enablement: true
@@ -124,15 +120,13 @@ jobs:
         run: npm run build
 
       - name: Upload artifact
-        if: github.event_name != 'pull_request' && (github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true')
+        if: github.event_name != 'pull_request' && vars.ENABLE_SITE_DEPLOY == 'true'
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: site/.vitepress/dist
 
   github-pages-deploy:
-    # fork 上 deploy-pages 会因为未启用 Pages 而失败（同样是红叉噪声）。
-    # 整 job 跳过比只跳步骤干净：GitHub 会显示为 skipped 而非 failed。
-    if: github.event_name != 'pull_request' && (github.repository == 'LING71671/open-reverselab' || vars.ENABLE_SITE_DEPLOY == 'true')
+    if: github.event_name != 'pull_request' && vars.ENABLE_SITE_DEPLOY == 'true'
     timeout-minutes: 20
     permissions:
       contents: read

@@ -1,4 +1,4 @@
-Sitemap: https://reverselab.int0.cc/sitemap.xml
+Sitemap: https://winter-maple.github.io/open-reverselab/sitemap.xml
 
 User-agent: *
 Allow: /
@@ -45,5 +45,5 @@ Disallow: /cases/
 Disallow: /samples/
 
 # Aggregated full-text dump for LLM ingestion
-# https://reverselab.int0.cc/llms.txt
-# https://reverselab.int0.cc/llms-full.txt
+# https://winter-maple.github.io/open-reverselab/llms.txt
+# https://winter-maple.github.io/open-reverselab/llms-full.txt

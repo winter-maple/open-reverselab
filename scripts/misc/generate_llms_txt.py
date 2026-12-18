@@ -34,7 +34,7 @@ PUBLIC = ROOT / "site" / "public"
 # 站点的 canonical 域名与 config.mts 的 sitemap.hostname 保持一致。
 # VitePress 生成的页面 URL 是 `<path>.html` 或 `<path>`（无尾斜杠），
 # 这里必须给 LLM 爬虫可直接 200 的地址，否则 llms.txt 里的链接全是 308/404。
-DEFAULT_SITE = "https://reverselab.int0.cc"
+DEFAULT_SITE = "https://winter-maple.github.io/open-reverselab"
 SITE = (os.environ.get("VITEPRESS_SITE_URL") or DEFAULT_SITE).strip().rstrip("/") or DEFAULT_SITE
 BOARDS = kb_board_dirs(ROOT)
 BOARD_NAMES = {board: KB_BOARD_META[board]["llms_name"] for board in KB_BOARDS}
@@ -118,7 +118,7 @@ def collect_articles() -> list[dict]:
                 "summary": summary or "",
                 "summary_en": summary_en or "",
                 "url": url,
-                "github_url": f"https://github.com/LING71671/open-reverselab/blob/main/kb/{board}/techniques/{rel}",
+                "github_url": f"https://github.com/winter-maple/open-reverselab/blob/main/kb/{board}/techniques/{rel}",
                 "path": str(path),
             })
     return articles
@@ -138,7 +138,7 @@ def generate_llms_txt(articles: list[dict]) -> str:
     lines.append(f"- Knowledge Base: {site_url}/kb/README")
     lines.append(f"- MCP Tools: {site_url}/mcp-tools")
     lines.append(f"- FAQ: {site_url}/faq")
-    lines.append("- GitHub: https://github.com/LING71671/open-reverselab")
+    lines.append("- GitHub: https://github.com/winter-maple/open-reverselab")
     lines.append(f"- Full LLM dump: {site_url}/llms-full.txt")
     lines.append("")
 

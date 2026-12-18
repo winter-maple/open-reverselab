@@ -14,8 +14,8 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 <br />
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/LING71671/open-reverselab)
-[![License: GPL-3.0](https://img.shields.io/github/license/LING71671/open-reverselab?style=flat-square&color=blue)](LICENSE)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/winter-maple/open-reverselab)
+[![License: GPL-3.0](https://img.shields.io/github/license/winter-maple/open-reverselab?style=flat-square&color=blue)](LICENSE)
 [![Sponsor: Sentry](https://img.shields.io/badge/sponsored%20by-Sentry-362D59?style=flat-square&logo=sentry&logoColor=white)](#赞助方)
 
 [English](README.md) · **简体中文**
@@ -271,3 +271,5 @@ ReverseLab 的持续运营靠的是为基础设施、工具、审稿时间投入
 ## 许可协议
 
 **GPL-3.0-only。** 详见 [LICENSE](LICENSE)。贡献即表示你同意你的贡献以相同条款授权。
+
+> **上游致谢**：本项目最初基于 GPL-3.0-only 许可衍生自 `LING71671/open-reverselab`，现已于 `winter-maple/open-reverselab` 独立演进维护。

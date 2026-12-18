@@ -8,7 +8,7 @@
 0. 先确认我的操作系统（Windows / macOS / Linux），后续所有安装命令按平台选择执行。
 
 目标：
-1. 如果我还没有仓库，请把 https://github.com/LING71671/open-reverselab.git 克隆到一个稳定目录，例如 <workspace>/open-reverselab。
+1. 如果我还没有仓库，请把 https://github.com/winter-maple/open-reverselab.git 克隆到一个稳定目录，例如 <workspace>/open-reverselab。
 2. 如果我已经有仓库，请直接使用现有的 open-reverselab 文件夹，不要重复克隆。
 3. 首次安装检查（按平台）：
    - Windows：优先运行根目录的 START_HERE.bat；如果你在终端环境里操作，也可以运行：

@@ -80,6 +80,8 @@ def test_llms_article_urls_are_canonical_and_resolvable_shape(tmp_path, monkeypa
         assert not url.endswith(".html"), url
         assert url in text
     assert "ling71671.github.io" not in text
+    assert "reverselab.int0.cc" not in text
+    assert "https://winter-maple.github.io/open-reverselab" in text
 
 
 def test_check_doc_counts_cli_exits_zero_on_clean_tree():

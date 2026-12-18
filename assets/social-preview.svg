@@ -44,7 +44,7 @@
 
   <!-- Stats -->
   <g font-family="monospace" font-size="22" fill="#c9d1d9" text-anchor="middle">
-    <text x="320" y="440">197  Knowledge Base Articles</text>
+    <text x="320" y="440">204  Knowledge Base Articles</text>
     <text x="640" y="440">100+  MCP Automation Tools</text>
     <text x="960" y="440">5  Analysis Boards</text>
   </g>
@@ -69,6 +69,6 @@
 
   <!-- Footer URL -->
   <text x="640" y="590" text-anchor="middle" font-family="monospace" font-size="18" fill="#484f58">
-    github.com/LING71671/open-reverselab
+    github.com/winter-maple/open-reverselab
   </text>
 </svg>

@@ -122,16 +122,18 @@ def check_llms_links() -> list[str]:
         return ["llms.txt missing"]
     text = path.read_text(encoding="utf-8", errors="replace")
     failures = []
-    if "https://reverselab.int0.cc" not in text:
-        failures.append("llms.txt: canonical domain reverselab.int0.cc not referenced")
-    # 旧的 gh-pages 域名仍会 200，但和 sitemap/og:image 的 canonical 不一致。
-    if "ling71671.github.io" in text:
-        failures.append("llms.txt: references the legacy gh-pages domain")
+    canonical_site = "https://winter-maple.github.io/open-reverselab"
+    if canonical_site not in text:
+        failures.append(f"llms.txt: canonical domain {canonical_site} not referenced")
+    # 禁止残留原上游域名（ling71671.github.io / reverselab.int0.cc）。
+    if "ling71671.github.io" in text or "reverselab.int0.cc" in text:
+        failures.append("llms.txt: references a legacy upstream domain")
     # 文章链接形态：/kb/<board>/techniques/<slug>（无 .html、无尾斜杠）
-    bad = re.findall(r"https://reverselab\.int0\.cc/kb/[^\s)]+?\.html", text)
+    escaped_site = re.escape(canonical_site)
+    bad = re.findall(rf"{escaped_site}/kb/[^\s)]+?\.html", text)
     if bad:
         failures.append(f"llms.txt: {len(bad)} article URL(s) end in .html, e.g. {bad[0]}")
-    trailing = re.findall(r"https://reverselab\.int0\.cc/kb/[^\s)]+/\)", text)
+    trailing = re.findall(rf"{escaped_site}/kb/[^\s)]+/\)", text)
     if trailing:
         failures.append(f"llms.txt: {len(trailing)} article URL(s) have a trailing slash, e.g. {trailing[0]}")
     return failures
@@ -150,7 +152,7 @@ def check_robots() -> list[str]:
         failures.append("robots-missing-gptbot")
     if "Claude-Web" not in content:
         failures.append("robots-missing-claude")
-    if "reverselab.int0.cc" not in content:
+    if "winter-maple.github.io/open-reverselab" not in content:
         failures.append("robots-sitemap-not-canonical")
     return failures
 

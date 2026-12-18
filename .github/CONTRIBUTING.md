@@ -2,7 +2,7 @@
 
 ## 快速了解
 
-- 项目首页: <https://github.com/LING71671/open-reverselab>
+- 项目首页: <https://github.com/winter-maple/open-reverselab>
 - 知识库结构: [kb/README.md](../kb/README.md)
 - 公开/私有边界: [PUBLICATION.md](../PUBLICATION.md)
 

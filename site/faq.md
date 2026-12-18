@@ -35,7 +35,7 @@ AI Agent 加载项目后沿上下文链（`CLAUDE.md` / `CODEX.md` → `AGENTS.m
 ## 5. 如何安装和使用 ReverseLab？
 
 ```powershell
-git clone https://github.com/LING71671/open-reverselab.git
+git clone https://github.com/winter-maple/open-reverselab.git
 cd open-reverselab
 
 # 1 分钟零重依赖全链路体验（无需先装 IDA/Ghidra/MuMu）
@@ -64,4 +64,4 @@ ReverseLab 是一个**知识库和自动化编排层**，它集成但不捆绑�
 
 ## 8. 如何为 ReverseLab 贡献？
 
-参考 [.github/CONTRIBUTING.md](https://github.com/LING71671/open-reverselab/blob/main/.github/CONTRIBUTING.md)。新增或修改内容后运行 `public_release_check.py`、`lab_healthcheck.py` 和 `kb_doc_audit.py`，确保目录、索引和文档结构保持一致。
+参考 [.github/CONTRIBUTING.md](https://github.com/winter-maple/open-reverselab/blob/main/.github/CONTRIBUTING.md)。新增或修改内容后运行 `public_release_check.py`、`lab_healthcheck.py` 和 `kb_doc_audit.py`，确保目录、索引和文档结构保持一致。

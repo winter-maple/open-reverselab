@@ -116,8 +116,8 @@ def main() -> None:
     # Footer line + url
     d.line([72, H - 70, W - 72, H - 70], fill=LINE, width=1)
     url_f = font(22, bold=False)
-    d.text((74, H - 54), "reverselab.int0.cc", font=url_f, fill=PRIMARY)
-    d.text((W - 410, H - 54), "github.com/LING71671/open-reverselab", font=url_f, fill=MUTED)
+    d.text((74, H - 54), "winter-maple.github.io/open-reverselab", font=url_f, fill=PRIMARY)
+    d.text((W - 445, H - 54), "github.com/winter-maple/open-reverselab", font=url_f, fill=MUTED)
 
     for out_path in (SITE_OUT, REPO_OUT):
         out_path.parent.mkdir(parents=True, exist_ok=True)

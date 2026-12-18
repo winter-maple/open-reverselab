@@ -3,7 +3,7 @@ import { sidebar } from './sidebar'
 
 const base = process.env.VITEPRESS_BASE || '/'
 const baseNoSlash = base === '/' ? '' : base.replace(/\/+$/, '')
-const siteUrl = (process.env.VITEPRESS_SITE_URL || 'https://reverselab.int0.cc').replace(/\/+$/, '')
+const siteUrl = (process.env.VITEPRESS_SITE_URL || 'https://winter-maple.github.io/open-reverselab').replace(/\/+$/, '')
 
 function escapeHtml(value: string): string {
   return value
@@ -65,7 +65,7 @@ const zhThemeConfig = {
     { text: 'Windows', link: '/kb/windows/README' },
     { text: 'MCP 工具', link: '/mcp-tools', activeMatch: '/mcp-tools' },
     { text: 'FAQ', link: '/faq', activeMatch: '/faq' },
-    { text: 'GitHub', link: 'https://github.com/LING71671/open-reverselab' },
+    { text: 'GitHub', link: 'https://github.com/winter-maple/open-reverselab' },
   ],
   sidebar,
   outline: { level: [2, 3], label: '本页目录' },
@@ -104,7 +104,7 @@ const enThemeConfig = {
     { text: 'Windows', link: '/en/kb/windows/README' },
     { text: 'MCP Tools', link: '/en/mcp-tools', activeMatch: '/en/mcp-tools' },
     { text: 'FAQ', link: '/en/faq', activeMatch: '/en/faq' },
-    { text: 'GitHub', link: 'https://github.com/LING71671/open-reverselab' },
+    { text: 'GitHub', link: 'https://github.com/winter-maple/open-reverselab' },
   ],
   sidebar: enSidebar,
   outline: { level: [2, 3], label: 'On this page' },

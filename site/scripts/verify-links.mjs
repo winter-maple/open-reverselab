@@ -74,7 +74,7 @@ for (const page of kbPages) {
 console.log(`Checked article headings in both locales for ${kbPages.length} KB pages.`)
 
 // Verify sitemap.xml URLs retain canonical prefix and resolve to built pages.
-const publicRoot = `${(process.env.VITEPRESS_SITE_URL || 'https://reverselab.int0.cc').replace(/\/$/, '')}/`
+const publicRoot = `${(process.env.VITEPRESS_SITE_URL || 'https://winter-maple.github.io/open-reverselab').replace(/\/$/, '')}/`
 const sitemap = readFileSync(path.join(root, 'sitemap.xml'), 'utf8')
 const sitemapUrls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>|<xhtml:link\b[^>]*?\bhref="([^"]+)"/g)].map(
   (m) => m[1] || m[2]
