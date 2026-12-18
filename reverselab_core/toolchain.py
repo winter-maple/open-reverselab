@@ -545,7 +545,7 @@ def describe_ida_executable(
 
     homes: list[tuple[Path, str]] = []
     if win:
-        if include_registry:
+        if include_registry and sys.platform == "win32":
             try:
                 import winreg
 
