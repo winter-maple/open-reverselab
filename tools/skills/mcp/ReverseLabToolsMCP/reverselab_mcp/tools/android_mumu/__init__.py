@@ -8,12 +8,12 @@
 门面上的名字是转口副本，patch 门面不影响子模块内部的同名解析。
 """
 
+from typing import TYPE_CHECKING, Any
+
+from ... import config as _config
 from ...config import (  # noqa: F401
-    ADB_EXE,
     ANDROID_EXPORTS_DIR,
-    HOST_PYTHON_EXE,
     IS_WINDOWS,
-    MUMU_CLI_EXE,
     MUMU_DEFAULT_SERIAL,
     REVERSE_ROOT,
 )
@@ -119,3 +119,16 @@ from ._recipes import (  # noqa: F401
     android_pull_artifact_recipe,
     android_runtime_file_watch_recipe,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    ADB_EXE: Path
+    HOST_PYTHON_EXE: Path
+    MUMU_CLI_EXE: Path
+
+
+def __getattr__(name: str) -> Any:
+    if name in ("ADB_EXE", "HOST_PYTHON_EXE", "MUMU_CLI_EXE"):
+        return getattr(_config, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

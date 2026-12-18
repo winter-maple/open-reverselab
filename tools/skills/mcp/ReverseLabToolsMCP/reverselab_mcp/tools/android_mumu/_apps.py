@@ -273,7 +273,7 @@ def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(audit=True)
 def android_logcat_dump(serial: str = "", output_path: str = "", clear_before: bool = False, max_lines: int = 2000) -> dict[str, Any]:
     """导出当前设备 logcat 到 exports\\android。"""
     target = _serial(serial)
@@ -308,7 +308,7 @@ def android_logcat_dump(serial: str = "", output_path: str = "", clear_before: b
     }
 
 
-@_tool()
+@_tool(audit=True)
 def android_clear_logcat(serial: str = "") -> dict[str, Any]:
     """清空当前设备 logcat 缓冲区。
 
@@ -424,7 +424,7 @@ def android_pull_package_apk(package_name: str, serial: str = "") -> dict[str, A
     }
 
 
-@_tool()
+@_tool(audit=True)
 def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[str, Any]:
     """抓取当前设备屏幕截图。"""
     target = _serial(serial)
@@ -459,7 +459,7 @@ def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[
     }
 
 
-@_tool()
+@_tool(audit=True)
 def android_package_info(package_name: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
     """导出 dumpsys package 结果，便于分析权限、组件和安装状态。"""
     if not package_name.strip():

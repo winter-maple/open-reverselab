@@ -10,13 +10,19 @@ from typing import Any
 
 from reverselab_core.winlinks import safe_is_file
 
-from ..config import GHIDRA_HEADLESS_BAT
+from .. import config as _config
 from ..contracts.envelope import Coverage, fail
 from ..errors import ToolError
 from ..paths import resolve_file
 from ..registry import _tool
 from ..static_config import find_ida_executable
 from . import ghidra_headless, ida_headless
+
+GHIDRA_HEADLESS_BAT: Path | None = None
+
+
+def _ghidra_headless_bat() -> Path:
+    return GHIDRA_HEADLESS_BAT if GHIDRA_HEADLESS_BAT is not None else _config.get_ghidra_headless()
 
 
 def _resolve_requested_backend(backend: str = "") -> str:
@@ -28,6 +34,7 @@ def _resolve_requested_backend(backend: str = "") -> str:
 def static_backend_status() -> dict[str, Any]:
     """只读检查本地静态分析后端（IDA Pro / Ghidra）路径可用性与默认路由策略。"""
     ida = find_ida_executable()
+    ghidra_bat = _ghidra_headless_bat()
     return {
         "default_backend": _resolve_requested_backend(),
         "auto_order": ["ida", "ghidra"],
@@ -37,8 +44,8 @@ def static_backend_status() -> dict[str, Any]:
             "probe": "file_exists_only",
         },
         "ghidra": {
-            "available": safe_is_file(GHIDRA_HEADLESS_BAT),
-            "executable": str(GHIDRA_HEADLESS_BAT),
+            "available": safe_is_file(ghidra_bat),
+            "executable": str(ghidra_bat),
             "probe": "file_exists_only",
         },
         "note": "Availability checks executable existence only; run a synthetic smoke test to confirm IDAPython/Hex-Rays/Java readiness.",

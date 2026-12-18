@@ -26,55 +26,6 @@ TOOL_DEFS = registered_tool_defs(TOOLS_DIR)
 
 AUDIT_REQUIRED_EFFECTS = ("writes_filesystem", "destroys_device_state", "may_discard_data")
 
-# Strictly non-growing legacy allowlist for tools declaring writes_filesystem /
-# destroys_device_state / may_discard_data that do not yet pass @_tool(audit=True).
-# Any newly added write/destructive tool without audit=True fails CI immediately;
-# whenever an allowlisted tool gains audit=True or is removed, tighten this list.
-EXPLICIT_UNAUDITED_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        # Tools writing domain-specific audit records directly via append_audit()
-        "copy_sample",
-        "copy_sample_to_patches",
-        "delete_generated_artifact",
-        "delete_sample",
-        "import_sample",
-        "move_sample",
-        "patch_bytes",
-        "patch_pattern",
-        "patch_pe_bytes",
-        "quarantine_sample",
-        "rename_sample",
-        "rizin_assemble_patch",
-        "rizin_write_bytes",
-        "workspace_copy_artifact",
-        "workspace_delete_artifact",
-        "workspace_move_artifact",
-        "workspace_write_text",
-        # Tracked legacy unaudited tools (must never grow)
-        "android_app_baseline",
-        "android_capture_screenshot",
-        "android_clear_logcat",
-        "android_crypto_unpack_recipe",
-        "android_force_stop",
-        "android_frida_ensure_server",
-        "android_frida_run_script",
-        "android_http_observation_recipe",
-        "android_install_apk",
-        "android_logcat_dump",
-        "android_package_fs_recipe",
-        "android_package_info",
-        "android_pull_artifact_recipe",
-        "android_pull_file",
-        "android_pull_package_apk",
-        "android_push_file",
-        "android_runtime_file_watch_recipe",
-        "android_uninstall_package",
-        "procmon_export_csv",
-        "procmon_start_capture",
-        "python_re_tool_install",
-    }
-)
-
 
 def _tool_audit_flags(node: ast.FunctionDef) -> list[object]:
     flags: list[object] = []
@@ -89,6 +40,19 @@ def _tool_audit_flags(node: ast.FunctionDef) -> list[object]:
 
 def _has_audit_true(node: ast.FunctionDef) -> bool:
     return any(flag is True for flag in _tool_audit_flags(node))
+
+
+def _calls_append_audit(node: ast.FunctionDef) -> bool:
+    """Return True if the tool implementation calls `append_audit(...)` directly."""
+    for child in ast.walk(node):
+        if not isinstance(child, ast.Call):
+            continue
+        func = child.func
+        if isinstance(func, ast.Name) and func.id == "append_audit":
+            return True
+        if isinstance(func, ast.Attribute) and func.attr == "append_audit":
+            return True
+    return False
 
 
 def _load_registry():
@@ -174,8 +138,8 @@ def test_audit_flag_extractor_rejects_audit_false():
 
 def test_file_producing_tools_request_audit():
     """Every tool declaring writes_filesystem / destroys_device_state / may_discard_data
-    in EFFECTS must pass @_tool(audit=True), unless explicitly grandfathered in the
-    strictly non-growing EXPLICIT_UNAUDITED_ALLOWLIST."""
+    in EFFECTS must be audited either via `@_tool(audit=True)` or via a direct
+    domain-specific `append_audit(...)` call in its body (zero unaudited allowlist)."""
     by_name = {tool_name: node for tool_name, _mod, _fn, node in TOOL_DEFS}
     required_tools = {
         name
@@ -186,23 +150,19 @@ def test_file_producing_tools_request_audit():
     # New IDA-first static backends must be dynamically covered and strictly audited.
     for static_tool in ("ida_headless_analyze", "static_headless_analyze", "ghidra_headless_analyze"):
         assert static_tool in required_tools
-        assert static_tool not in EXPLICIT_UNAUDITED_ALLOWLIST
+        assert _has_audit_true(by_name[static_tool]), f"{static_tool} must pass @_tool(audit=True)"
 
     missing_from_ast = sorted(required_tools - set(by_name))
     assert not missing_from_ast, f"EFFECTS mutating tools missing from AST: {missing_from_ast}"
 
-    audited = {name for name in required_tools if _has_audit_true(by_name[name])}
-    unaudited = required_tools - audited
-
-    unexpected_unaudited = sorted(unaudited - EXPLICIT_UNAUDITED_ALLOWLIST)
-    assert not unexpected_unaudited, (
-        f"mutating/file-writing tools without @_tool(audit=True): {unexpected_unaudited}"
+    unaudited = sorted(
+        name
+        for name in required_tools
+        if not (_has_audit_true(by_name[name]) or _calls_append_audit(by_name[name]))
     )
-
-    stale_allowlist = sorted(EXPLICIT_UNAUDITED_ALLOWLIST - unaudited)
-    assert not stale_allowlist, (
-        "EXPLICIT_UNAUDITED_ALLOWLIST has stale/now-audited entries; tighten it: "
-        f"{stale_allowlist}"
+    assert not unaudited, (
+        "mutating/file-writing tools without @_tool(audit=True) or direct append_audit(): "
+        f"{unaudited}"
     )
 
 

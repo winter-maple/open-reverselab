@@ -34,9 +34,11 @@ import tempfile
 from pathlib import Path
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _winlinks import is_link_or_junction as _is_link_or_junction  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from reverselab_core.winlinks import is_link_or_junction as _is_link_or_junction  # noqa: E402
 STATE_DIR = ROOT / ".work" / "av-watch"
 MANIFEST = STATE_DIR / "manifest.json"
 

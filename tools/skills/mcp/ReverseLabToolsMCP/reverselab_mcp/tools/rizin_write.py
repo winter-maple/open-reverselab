@@ -5,13 +5,25 @@ from pathlib import Path
 from typing import Any
 
 from ..audit import append_audit, audit_log_path
-from ..config import PATCHES_DIR, RIZIN_EXE, RZ_ASM_EXE
+from .. import config as _config
+from ..config import PATCHES_DIR
 from ..errors import ToolError
 from ..paths import check_tool, resolve_file, resolve_patch_output
 from ..runner import run
 from ..utils import slug
 from .triage import hashes
 from ..registry import _tool
+
+RIZIN_EXE: Path | None = None
+RZ_ASM_EXE: Path | None = None
+
+
+def _rizin_exe() -> Path:
+    return RIZIN_EXE if RIZIN_EXE is not None else _config.get_rizin_exe()
+
+
+def _rz_asm_exe() -> Path:
+    return RZ_ASM_EXE if RZ_ASM_EXE is not None else _config.get_rz_asm_exe()
 
 
 def _case_output(source: Path, case_name: str, suffix: str = "") -> Path:
@@ -49,10 +61,11 @@ def _read_old_bytes(path: Path, offset: int, size: int) -> str:
 
 
 def _run_rizin_write(path: Path, offset: int, command: str, timeout: int) -> dict[str, Any]:
-    check_tool(RIZIN_EXE, "rizin")
+    rizin = _rizin_exe()
+    check_tool(rizin, "rizin")
     if offset < 0:
         raise ToolError("offset must be >= 0")
-    args = [str(RIZIN_EXE), "-n", "-q", "-w", "-c", f"s {offset}; {command}", str(path)]
+    args = [str(rizin), "-n", "-q", "-w", "-c", f"s {offset}; {command}", str(path)]
     code, stdout, stderr = run(args, timeout=max(5, timeout))
     if code != 0 or "ERROR:" in stderr.upper():
         raise ToolError(f"rizin write failed: returncode={code}; stderr={stderr or stdout}")
@@ -83,7 +96,7 @@ def rizin_write_bytes(
     size = source.stat().st_size
     if offset > size or offset + write_len > size:
         raise ToolError(f"write range [{offset}, {offset + write_len}) exceeds file size {size}")
-    check_tool(RIZIN_EXE, "rizin")
+    check_tool(_rizin_exe(), "rizin")
     destination = _copy_to_output(source, output_path, case_name or f"{source.stem}_rizin_wx_{offset:x}", overwrite)
     old_bytes_hex = _read_old_bytes(destination, offset, len(compact) // 2)
     run_result = _run_rizin_write(destination, offset, f"wx {compact}", timeout)
@@ -123,13 +136,14 @@ def rizin_assemble_bytes(
     syntax: str = "",
 ) -> dict[str, Any]:
     """调用 rz-asm 把汇编文本转成机器码。"""
-    check_tool(RZ_ASM_EXE, "rz-asm")
+    rz_asm = _rz_asm_exe()
+    check_tool(rz_asm, "rz-asm")
     cleaned = assembly.strip()
     if not cleaned:
         raise ToolError("assembly is required")
     if cleaned.startswith("-"):
         raise ToolError("assembly must not start with '-' (option injection guard)")
-    args = [str(RZ_ASM_EXE), "-a", arch, "-b", str(bits)]
+    args = [str(rz_asm), "-a", arch, "-b", str(bits)]
     if cpu.strip():
         args.extend(["-c", cpu.strip()])
     if syntax.strip():

@@ -11,8 +11,9 @@ import sys
 import warnings
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _winlinks import is_junction as _is_junction  # noqa: E402
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from reverselab_core.winlinks import is_junction as _is_junction  # noqa: E402
 REQUIRED_DIRS = [
     "boards", "cases", "exports", "kb", "logs", "notes", "patches",
     "projects", "reports", "samples", "scripts", "templates", "tools", "tmp",

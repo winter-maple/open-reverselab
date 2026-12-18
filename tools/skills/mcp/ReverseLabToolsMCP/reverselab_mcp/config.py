@@ -2,8 +2,25 @@ from __future__ import annotations
 
 import os
 import shutil
-import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from reverselab_core.toolchain import (
+    discover_data_root,
+    discover_host_python,
+    discover_mumu_cli,
+    find_android_platform_tools,
+    find_cutter_root,
+    find_diec_exe,
+    find_executable_in_dir,
+    find_first_glob_entry,
+    find_ghidra,
+    find_glob_entry,
+    find_pe_bear_exe,
+    find_rizin_exe as _core_find_rizin_exe,
+    find_x64dbg_root,
+)
+from reverselab_core.winlinks import safe_exists as _safe_exists
 
 
 SERVER_NAME = "reverse_lab_tools"
@@ -41,21 +58,6 @@ def _discover_root() -> Path:
 _env_root = os.environ.get("REVERSELAB_ROOT")
 REVERSE_ROOT = Path(_env_root).resolve() if _env_root else _discover_root()
 
-_root_str = str(REVERSE_ROOT)
-if _root_str not in sys.path:
-    sys.path.append(_root_str)
-
-from reverselab_core.toolchain import (  # noqa: E402
-    discover_data_root,
-    discover_host_python,
-    discover_mumu_cli,
-)
-from reverselab_core.winlinks import (  # noqa: E402
-    safe_exists as _safe_exists,
-    safe_is_dir as _safe_is_dir,
-    safe_is_file as _safe_is_file,
-)
-
 
 # ── Linked worktree awareness ──
 # 主检出的 .git 是目录；linked worktree 的 .git 是指向 <主仓库>/.git/worktrees/<name> 的文本文件。
@@ -81,11 +83,14 @@ def linked_worktree_notice(root: Path = REVERSE_ROOT, overridden: bool = REVERSE
     )
 
 
-# ── Directory shortcuts ──
+# ── Directory shortcuts (pure Path math, zero disk scans) ──
 TOOLS_DIR = REVERSE_ROOT / "tools"
 TOOLS_COMMON_DIR = TOOLS_DIR / "common"
 TOOLS_WINDOWS_DIR = TOOLS_DIR / "windows"
 TOOLS_ANDROID_DIR = TOOLS_DIR / "android"
+STANDALONE_RIZIN_ROOT = TOOLS_WINDOWS_DIR / "rizin"
+DIE_ROOT = TOOLS_WINDOWS_DIR / "die"
+PROCMON_ROOT = TOOLS_WINDOWS_DIR / "ProcessMonitor"
 
 EXPORTS_DIR = REVERSE_ROOT / "exports" / "windows" / "triage"
 EXPORTS_ROOT = REVERSE_ROOT / "exports"
@@ -108,51 +113,20 @@ DEBUG_SCRIPTS_DIR = REVERSE_ROOT / "scripts" / "windows" / "debug"
 PROCMON_FILTERS_DIR = REVERSE_ROOT / "scripts" / "windows" / "procmon"
 SCRIPTS_DIR = REVERSE_ROOT / "scripts"
 NOTES_DIR = REVERSE_ROOT / "notes"
+MUMU_DEFAULT_SERIAL = os.environ.get("MUMU_SERIAL", "127.0.0.1:16384")
 
 
-# ── Tool autodiscovery ──
+# ── Tool autodiscovery wrappers (delegated to reverselab_core.toolchain) ──
 def _find_glob(dir_path: Path, pattern: str, name: str, *, reverse: bool = False) -> Path:
-    """Find first match for glob pattern, raise if not found."""
-    try:
-        candidates = sorted(dir_path.glob(pattern), reverse=reverse)
-    except OSError:
-        candidates = []
-    if not candidates:
-        raise FileNotFoundError(
-            f"{name} not found at {dir_path / pattern}. "
-            f"Run install_tools.ps1 on Windows or install the native tool on PATH for macOS/Linux."
-        )
-    return candidates[0]
+    return find_glob_entry(dir_path, pattern, name, reverse=reverse)
 
 
 def _find_first_glob(dir_path: Path, patterns: tuple[str, ...], name: str, *, reverse: bool = True) -> Path:
-    """Try multiple glob patterns in order; return the first matching directory/file."""
-    for pattern in patterns:
-        try:
-            candidates = sorted(dir_path.glob(pattern), reverse=reverse)
-        except OSError:
-            candidates = []
-        if candidates:
-            return candidates[0]
-    raise FileNotFoundError(
-        f"{name} not found under {dir_path} (patterns: {', '.join(patterns)}). "
-        f"Run install_tools.ps1 on Windows or install the native tool on PATH for macOS/Linux."
-    )
+    return find_first_glob_entry(dir_path, patterns, name, reverse=reverse)
 
 
 def _find_exe(base: Path, names: list[str], label: str) -> Path:
-    """Find executable by trying multiple possible names."""
-    for name in names:
-        candidate = base / name
-        if _safe_exists(candidate):
-            return candidate
-        path_candidate = shutil.which(name)
-        if path_candidate:
-            return Path(path_candidate)
-    raise FileNotFoundError(
-        f"{label} not found in {base}. Tried: {names}. "
-        f"Run install_tools.ps1 on Windows or install the native tool on PATH for macOS/Linux."
-    )
+    return find_executable_in_dir(base, names, label, which_fn=shutil.which)
 
 
 def _first_existing(*candidates: Path) -> Path:
@@ -163,63 +137,12 @@ def _discover_ghidra(
     tools_common_dir: Path = TOOLS_COMMON_DIR,
     is_windows: bool = IS_WINDOWS,
 ) -> tuple[Path, Path]:
-    """Discover Ghidra root & analyzeHeadless: env override -> latest local glob -> GHIDRA_INSTALL_DIR -> PATH."""
-    primary_name = "analyzeHeadless.bat" if is_windows else "analyzeHeadless"
-    secondary_name = "analyzeHeadless" if is_windows else "analyzeHeadless.bat"
-
-    env_headless = os.environ.get("GHIDRA_HEADLESS_BAT", "").strip()
-    if env_headless:
-        headless = Path(env_headless).expanduser()
-        root = headless.parent.parent if headless.parent.name.lower() == "support" else headless.parent
-        return root, headless
-
-    try:
-        root = _find_glob(tools_common_dir, "ghidra_*_PUBLIC", "Ghidra", reverse=True)
-        headless = _first_existing(
-            root / "support" / primary_name,
-            root / "support" / secondary_name,
-        )
-        return root, headless
-    except FileNotFoundError:
-        pass
-
-    env_install_dir = os.environ.get("GHIDRA_INSTALL_DIR", "").strip()
-    if env_install_dir:
-        root = Path(env_install_dir).expanduser()
-        headless = _first_existing(
-            root / "support" / primary_name,
-            root / "support" / secondary_name,
-        )
-        return root, headless
-
-    for candidate_name in (primary_name, secondary_name):
-        which_hit = shutil.which(candidate_name)
-        if which_hit:
-            headless = Path(which_hit)
-            root = headless.parent.parent if headless.parent.name.lower() == "support" else headless.parent
-            return root, headless
-
-    placeholder = tools_common_dir / "ghidra_placeholder"
-    return placeholder, placeholder / "support" / primary_name
-
-
-# Ghidra (version-flexible; picks newest local version, falls back to GHIDRA_INSTALL_DIR / PATH)
-GHIDRA_ROOT, GHIDRA_HEADLESS_BAT = _discover_ghidra()
-
-# Cutter / Rizin (version-flexible; supports both Cutter/Cutter-v* and Cutter-*/Cutter-*)
-try:
-    CUTTER_ROOT = _find_first_glob(
-        TOOLS_WINDOWS_DIR,
-        ("Cutter/Cutter-*", "Cutter-*/Cutter-*"),
-        "Cutter",
-        reverse=True,
+    return find_ghidra(
+        REVERSE_ROOT,
+        tools_common_dir=tools_common_dir,
+        is_windows=is_windows,
+        which_fn=shutil.which,
     )
-except FileNotFoundError:
-    CUTTER_ROOT = TOOLS_WINDOWS_DIR / "Cutter" / "Cutter-placeholder"
-
-# rizin 有两种来源：Cutter 内置的 rizin，或官方 standalone 包
-# （Windows shared/static zip 解压后 bin/ 下即 rz-*.exe）。
-STANDALONE_RIZIN_ROOT = TOOLS_WINDOWS_DIR / "rizin"
 
 
 def find_rizin_exe(
@@ -231,30 +154,14 @@ def find_rizin_exe(
 ) -> Path:
     """Discover a rizin binary: standalone package -> Cutter bundle -> PATH."""
     rizin_root = STANDALONE_RIZIN_ROOT if standalone_root is None else standalone_root
-    cutter = CUTTER_ROOT if cutter_root is None else cutter_root
-    for name in names:
-        # 仓库内 standalone 包优先，保证 `rizin_*` 工具用的版本可控；
-        # 没有时回退 Cutter 内置 rizin，最后才用 PATH。
-        direct = rizin_root / "bin" / name
-        if _safe_is_file(direct):
-            return direct
-        if _safe_is_dir(rizin_root):
-            try:
-                hits = sorted((p for p in rizin_root.rglob(name) if _safe_is_file(p)), reverse=True)
-            except OSError:
-                hits = []
-            if hits:
-                return hits[0]
-        candidate = cutter / name
-        if _safe_exists(candidate):
-            return candidate
-        path_candidate = shutil.which(name)
-        if path_candidate:
-            return Path(path_candidate)
-    raise FileNotFoundError(
-        f"{label} not found in {cutter} or {rizin_root}. "
-        f"Install Cutter, a standalone rizin release under {rizin_root}, "
-        "or put it on PATH."
+    cutter = get_cutter_root() if cutter_root is None else cutter_root
+    return _core_find_rizin_exe(
+        names,
+        label,
+        reverse_root=REVERSE_ROOT,
+        standalone_root=rizin_root,
+        cutter_root=cutter,
+        which_fn=shutil.which,
     )
 
 
@@ -267,88 +174,186 @@ def _resolve_rizin_optional(names: list[str], label: str, fallback_base: str) ->
     try:
         return find_rizin_exe(names, label)
     except FileNotFoundError:
-        return CUTTER_ROOT / (f"{fallback_base}.exe" if IS_WINDOWS else fallback_base)
-
-
-RIZIN_EXE = _resolve_rizin_optional(["rizin.exe", "rizin"], "rizin", "rizin")
-RZ_BIN_EXE = _resolve_rizin_optional(["rz-bin.exe", "rz-bin", "rizin.exe", "rizin"], "rz-bin", "rz-bin")
-RZ_HASH_EXE = _resolve_rizin_optional(["rz-hash.exe", "rz-hash"], "rz-hash", "rz-hash")
-RZ_ASM_EXE = _resolve_rizin_optional(["rz-asm.exe", "rz-asm"], "rz-asm", "rz-asm")
-
-# DiE (version-flexible)
-DIE_ROOT = TOOLS_WINDOWS_DIR / "die"
-try:
-    DIEC_EXE = _find_exe(DIE_ROOT, ["diec.exe", "diec"], "diec")
-except FileNotFoundError:
-    DIEC_EXE = DIE_ROOT / ("diec.exe" if IS_WINDOWS else "diec")
-
-# PE-bear (version-flexible)
-try:
-    PE_BEAR_EXE = _find_glob(
-        TOOLS_WINDOWS_DIR / "PE-bear", "PE-bear*.exe", "PE-bear"
-    )
-except FileNotFoundError:
-    PE_BEAR_EXE = TOOLS_WINDOWS_DIR / "PE-bear" / "PE-bear.exe"
-
-# Procmon
-PROCMON_ROOT = TOOLS_WINDOWS_DIR / "ProcessMonitor"
-
-# x64dbg (version-flexible)
-try:
-    X64DBG_ROOT = _find_glob(TOOLS_WINDOWS_DIR, "x64dbg/release", "x64dbg")
-except FileNotFoundError:
-    X64DBG_ROOT = TOOLS_WINDOWS_DIR / "x64dbg" / "release"
-
-# Android
-_ANDROID_PLATFORM_TOOLS_ENV = os.environ.get("ANDROID_SDK_PLATFORM_TOOLS", "").strip()
-_ANDROID_SDK_ENV = (
-    os.environ.get("ANDROID_SDK_ROOT", "").strip()
-    or os.environ.get("ANDROID_HOME", "").strip()
-)
-if _ANDROID_PLATFORM_TOOLS_ENV:
-    ANDROID_SDK_PLATFORM_TOOLS = Path(_ANDROID_PLATFORM_TOOLS_ENV).expanduser()
-elif _safe_is_dir(TOOLS_ANDROID_DIR / "platform-tools"):
-    ANDROID_SDK_PLATFORM_TOOLS = TOOLS_ANDROID_DIR / "platform-tools"
-elif _ANDROID_SDK_ENV:
-    ANDROID_SDK_PLATFORM_TOOLS = Path(_ANDROID_SDK_ENV).expanduser() / "platform-tools"
-else:
-    ANDROID_SDK_PLATFORM_TOOLS = (
-        Path(r"C:\Program Files (x86)\Android\android-sdk")
-        if IS_WINDOWS
-        else Path.home() / "Android" / "Sdk"
-    ) / "platform-tools"
-_ADB_NAME = "adb.exe" if IS_WINDOWS else "adb"
-if _ANDROID_PLATFORM_TOOLS_ENV:
-    ADB_EXE = ANDROID_SDK_PLATFORM_TOOLS / _ADB_NAME
-elif _safe_is_file(TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME):
-    ADB_EXE = TOOLS_ANDROID_DIR / "platform-tools" / _ADB_NAME
-elif _which_adb := shutil.which("adb"):
-    ADB_EXE = Path(_which_adb)
-else:
-    ADB_EXE = ANDROID_SDK_PLATFORM_TOOLS / _ADB_NAME
-MUMU_DEFAULT_SERIAL = os.environ.get("MUMU_SERIAL", "127.0.0.1:16384")
+        return get_cutter_root() / (f"{fallback_base}.exe" if IS_WINDOWS else fallback_base)
 
 
 def _discover_mumu_cli(reverse_root: Path = REVERSE_ROOT, is_windows: bool = IS_WINDOWS) -> Path:
     return discover_mumu_cli(reverse_root, is_windows=is_windows, which_fn=shutil.which)
 
 
-MUMU_CLI_EXE = _discover_mumu_cli()
-
-
-# ── Host Python discovery ──
 def _discover_host_python(is_windows: bool = IS_WINDOWS) -> Path:
     return discover_host_python(is_windows=is_windows)
 
 
-HOST_PYTHON_EXE = _discover_host_python()
-
-
-# ── Security: allow-listed roots ──
 def _discover_data_root(reverse_root: Path = REVERSE_ROOT) -> Path | None:
     return discover_data_root(reverse_root)
 
 
+# ── Lazy tool discovery (PEP 562) ──
+# Zero tool directory globs / PATH scans run at `import reverselab_mcp.config` time.
+# Attributes are computed on first access and cached; callers/tests can reset via
+# `reset_discovery_cache()` or monkeypatch `config.<ATTR>` directly.
+_LAZY_TOOL_CACHE: dict[str, Path] = {}
+
+
+def _resolve_lazy_tool(name: str) -> Path:
+    if name in _LAZY_TOOL_CACHE:
+        return _LAZY_TOOL_CACHE[name]
+    if name in ("GHIDRA_ROOT", "GHIDRA_HEADLESS_BAT"):
+        root, bat = _discover_ghidra()
+        _LAZY_TOOL_CACHE["GHIDRA_ROOT"] = root
+        _LAZY_TOOL_CACHE["GHIDRA_HEADLESS_BAT"] = bat
+    elif name == "CUTTER_ROOT":
+        _LAZY_TOOL_CACHE[name] = find_cutter_root(REVERSE_ROOT, tools_windows_dir=TOOLS_WINDOWS_DIR)
+    elif name == "RIZIN_EXE":
+        _LAZY_TOOL_CACHE[name] = _resolve_rizin_optional(["rizin.exe", "rizin"], "rizin", "rizin")
+    elif name == "RZ_BIN_EXE":
+        _LAZY_TOOL_CACHE[name] = _resolve_rizin_optional(
+            ["rz-bin.exe", "rz-bin", "rizin.exe", "rizin"], "rz-bin", "rz-bin"
+        )
+    elif name == "RZ_HASH_EXE":
+        _LAZY_TOOL_CACHE[name] = _resolve_rizin_optional(["rz-hash.exe", "rz-hash"], "rz-hash", "rz-hash")
+    elif name == "RZ_ASM_EXE":
+        _LAZY_TOOL_CACHE[name] = _resolve_rizin_optional(["rz-asm.exe", "rz-asm"], "rz-asm", "rz-asm")
+    elif name == "DIEC_EXE":
+        _LAZY_TOOL_CACHE[name] = find_diec_exe(REVERSE_ROOT, is_windows=IS_WINDOWS, which_fn=shutil.which)
+    elif name == "PE_BEAR_EXE":
+        _LAZY_TOOL_CACHE[name] = find_pe_bear_exe(REVERSE_ROOT)
+    elif name == "X64DBG_ROOT":
+        _LAZY_TOOL_CACHE[name] = find_x64dbg_root(REVERSE_ROOT)
+    elif name in ("ANDROID_SDK_PLATFORM_TOOLS", "ADB_EXE"):
+        platform_tools, adb = find_android_platform_tools(
+            REVERSE_ROOT, is_windows=IS_WINDOWS, which_fn=shutil.which
+        )
+        _LAZY_TOOL_CACHE["ANDROID_SDK_PLATFORM_TOOLS"] = platform_tools
+        _LAZY_TOOL_CACHE["ADB_EXE"] = adb
+    elif name == "MUMU_CLI_EXE":
+        _LAZY_TOOL_CACHE[name] = _discover_mumu_cli()
+    elif name == "HOST_PYTHON_EXE":
+        _LAZY_TOOL_CACHE[name] = _discover_host_python()
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _LAZY_TOOL_CACHE[name]
+
+
+_LAZY_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "GHIDRA_ROOT",
+        "GHIDRA_HEADLESS_BAT",
+        "CUTTER_ROOT",
+        "RIZIN_EXE",
+        "RZ_BIN_EXE",
+        "RZ_HASH_EXE",
+        "RZ_ASM_EXE",
+        "DIEC_EXE",
+        "PE_BEAR_EXE",
+        "X64DBG_ROOT",
+        "ANDROID_SDK_PLATFORM_TOOLS",
+        "ADB_EXE",
+        "MUMU_CLI_EXE",
+        "HOST_PYTHON_EXE",
+    }
+)
+
+
+def reset_discovery_cache() -> None:
+    """Clear cached lazy tool discovery results (useful in tests and dynamic reconfiguration)."""
+    _LAZY_TOOL_CACHE.clear()
+    g = globals()
+    for name in _LAZY_TOOL_NAMES:
+        g.pop(name, None)
+
+
+def _get_lazy_attr(name: str) -> Path:
+    if name in globals():
+        return globals()[name]
+    return _resolve_lazy_tool(name)
+
+
+def get_ghidra_root() -> Path:
+    return _get_lazy_attr("GHIDRA_ROOT")
+
+
+def get_ghidra_headless() -> Path:
+    return _get_lazy_attr("GHIDRA_HEADLESS_BAT")
+
+
+def get_cutter_root() -> Path:
+    return _get_lazy_attr("CUTTER_ROOT")
+
+
+def get_rizin_exe() -> Path:
+    return _get_lazy_attr("RIZIN_EXE")
+
+
+def get_rz_bin_exe() -> Path:
+    return _get_lazy_attr("RZ_BIN_EXE")
+
+
+def get_rz_hash_exe() -> Path:
+    return _get_lazy_attr("RZ_HASH_EXE")
+
+
+def get_rz_asm_exe() -> Path:
+    return _get_lazy_attr("RZ_ASM_EXE")
+
+
+def get_diec_exe() -> Path:
+    return _get_lazy_attr("DIEC_EXE")
+
+
+def get_pe_bear_exe() -> Path:
+    return _get_lazy_attr("PE_BEAR_EXE")
+
+
+def get_x64dbg_root() -> Path:
+    return _get_lazy_attr("X64DBG_ROOT")
+
+
+def get_android_platform_tools() -> Path:
+    return _get_lazy_attr("ANDROID_SDK_PLATFORM_TOOLS")
+
+
+def get_adb_exe() -> Path:
+    return _get_lazy_attr("ADB_EXE")
+
+
+def get_mumu_cli_exe() -> Path:
+    return _get_lazy_attr("MUMU_CLI_EXE")
+
+
+def get_host_python_exe() -> Path:
+    return _get_lazy_attr("HOST_PYTHON_EXE")
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_TOOL_NAMES:
+        return _resolve_lazy_tool(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | _LAZY_TOOL_NAMES)
+
+
+if TYPE_CHECKING:
+    GHIDRA_ROOT: Path
+    GHIDRA_HEADLESS_BAT: Path
+    CUTTER_ROOT: Path
+    RIZIN_EXE: Path
+    RZ_BIN_EXE: Path
+    RZ_HASH_EXE: Path
+    RZ_ASM_EXE: Path
+    DIEC_EXE: Path
+    PE_BEAR_EXE: Path
+    X64DBG_ROOT: Path
+    ANDROID_SDK_PLATFORM_TOOLS: Path
+    ADB_EXE: Path
+    MUMU_CLI_EXE: Path
+    HOST_PYTHON_EXE: Path
+
+
+# ── Security: allow-listed roots ──
 DATA_ROOT: Path | None = _discover_data_root()
 
 ALLOWED_ROOTS = [REVERSE_ROOT] + ([DATA_ROOT] if DATA_ROOT is not None and _safe_exists(DATA_ROOT) else [])

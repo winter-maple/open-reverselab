@@ -49,8 +49,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _winlinks import is_reparse_point  # noqa: E402
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from reverselab_core.winlinks import is_reparse_point  # noqa: E402
 # scratch, never repository sources (kb/, scripts/, tools/, ...).
 DEFAULT_PRUNE_ROOTS = frozenset(
     {"cases", "exports", "logs", "notes", "patches", "projects", "reports", "samples", "tmp", "work", ".work"}

@@ -8,10 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from conftest import load_script_module
 from reverselab_core import winlinks as core_winlinks
 
-winlinks = load_script_module("scripts/misc/_winlinks.py", "winlinks_test")
+winlinks = core_winlinks
 
 
 def test_normal_file_and_directory():

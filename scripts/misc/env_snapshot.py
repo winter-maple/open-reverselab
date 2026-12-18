@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, UTC
-import fnmatch
 import importlib.util
 import json
 import os
@@ -29,7 +28,16 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from reverselab_core.winlinks import is_link_or_junction, safe_is_dir, safe_is_file  # noqa: E402
+from reverselab_core.toolchain import (  # noqa: E402
+    bounded_glob as _bounded_glob,
+    describe_ida_executable,
+    find_android_platform_tools,
+    find_diec_exe,
+    find_ghidra,
+    find_rizin_exe,
+    resolve_tool_by_id,
+)
+from reverselab_core.winlinks import safe_is_file  # noqa: E402
 
 SECRET_NAME_RE = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL)", re.I)
 SAFE_ENV_KEYS = (
@@ -69,26 +77,16 @@ DEV_TOOLS: tuple[tuple[str, list[str]], ...] = (
     ("java", ["java", "-version"]),
 )
 
+# Tool specs: (label, optional registry_id_or_patterns, probe_flags).
+# Discovery delegates to `reverselab_core.toolchain` / `tools/ai-tool-registry.json`
+# rather than maintaining hardcoded duplicate globs here.
 RE_TOOLS: tuple[tuple[str, tuple[str, ...], list[str]], ...] = (
-    (
-        "rz-bin",
-        (
-            "tools/windows/rizin/bin/rz-bin.exe",
-            "tools/windows/rizin/rz-bin.exe",
-            "tools/windows/rizin/*/bin/rz-bin.exe",
-            "tools/windows/rizin/*/rz-bin.exe",
-            "tools/windows/Cutter/rz-bin.exe",
-            "tools/windows/Cutter/Cutter-*/rz-bin.exe",
-            "tools/windows/Cutter/Cutter-*/Cutter-*/rz-bin.exe",
-            "tools/windows/Cutter-*/Cutter-*/rz-bin.exe",
-        ),
-        ["-v"],
-    ),
-    ("diec", ("tools/windows/die/diec.exe",), ["--version"]),
-    ("jadx", ("tools/android/jadx/bin/jadx.bat",), ["--version"]),
-    ("apktool", ("tools/android/apktool/apktool.bat",), ["--version"]),
+    ("rz-bin", (), ["-v"]),
+    ("diec", (), ["--version"]),
+    ("jadx", ("android.jadx",), ["--version"]),
+    ("apktool", ("android.apktool",), ["--version"]),
     ("frida", (), ["--version"]),
-    ("sqlmap", ("tools/ctf-website/sqlmap/sqlmap.py",), ["--version"]),
+    ("sqlmap", ("ctf.sqlmap",), ["--version"]),
 )
 
 FORMAT_ENGINES: tuple[tuple[str, str, str, list[str]], ...] = (
@@ -130,49 +128,6 @@ def is_fresh(path: Path) -> bool:
         return False
 
 
-def _bounded_glob(base: Path, rel_pattern: str) -> list[Path]:
-    """Bounded segment-by-segment matcher that forbids `**` and never traverses junctions on wildcards."""
-    parts = Path(rel_pattern).parts
-    if not parts or "**" in parts:
-        return []
-    current: list[Path] = [base]
-    for idx, part in enumerate(parts):
-        is_last = idx == len(parts) - 1
-        has_glob = any(ch in part for ch in "*?[")
-        nxt: list[Path] = []
-        for parent in current:
-            if not has_glob:
-                cand = parent / part
-                if is_last:
-                    if safe_is_file(cand):
-                        nxt.append(cand)
-                elif safe_is_dir(cand):
-                    nxt.append(cand)
-                continue
-            if not safe_is_dir(parent):
-                continue
-            try:
-                with os.scandir(parent) as it:
-                    entries = sorted(it, key=lambda e: e.name, reverse=True)
-            except OSError:
-                continue
-            for entry in entries:
-                if not fnmatch.fnmatch(entry.name, part):
-                    continue
-                if is_link_or_junction(entry):
-                    continue
-                cand = Path(entry.path)
-                if is_last:
-                    if safe_is_file(cand):
-                        nxt.append(cand)
-                elif safe_is_dir(cand):
-                    nxt.append(cand)
-        current = nxt
-        if not current:
-            break
-    return sorted(current, reverse=True)
-
-
 def _resolve_local_tool(patterns: tuple[str, ...]) -> Path | None:
     for rel in patterns:
         if "**" in rel:
@@ -188,63 +143,40 @@ def _resolve_local_tool(patterns: tuple[str, ...]) -> Path | None:
     return None
 
 
+def _resolve_re_tool(label: str, hints: tuple[str, ...]) -> Path | None:
+    if label == "rz-bin":
+        try:
+            cand = find_rizin_exe(
+                ["rz-bin.exe", "rz-bin"] if os.name == "nt" else ["rz-bin"],
+                "rz-bin",
+                reverse_root=ROOT,
+                which_fn=shutil.which,
+            )
+            return cand if safe_is_file(cand) else None
+        except FileNotFoundError:
+            return None
+    if label == "diec":
+        cand = find_diec_exe(ROOT, which_fn=shutil.which)
+        return cand if safe_is_file(cand) else None
+    path_hints: list[str] = []
+    for hint in hints:
+        if "/" not in hint and "\\" not in hint and "." in hint:
+            resolved = resolve_tool_by_id(hint, ROOT)
+            if resolved is not None and safe_is_file(resolved):
+                return resolved
+            continue
+        path_hints.append(hint)
+    return _resolve_local_tool(tuple(path_hints)) if path_hints else None
+
+
 def _probe_ida() -> str:
-    """Detect IDA Pro (`idat`/`idat64`/`ida`/`ida64`) without launching a GUI process."""
-    override = os.environ.get("REVERSELAB_IDA_EXE", "").strip()
-    if override:
-        cand = Path(override).expanduser()
-        if safe_is_file(cand):
-            return f"可用 ({cand.name}, env:REVERSELAB_IDA_EXE)"
-        return f"配置无效 ({cand.name or override}, env:REVERSELAB_IDA_EXE)"
-
-    names = ["idat64.exe", "idat.exe", "ida64.exe", "ida.exe"] if os.name == "nt" else ["idat64", "idat", "ida64", "ida"]
-    ida_home = os.environ.get("IDA_HOME", "").strip()
-    if ida_home:
-        home_dir = Path(ida_home).expanduser()
-        for name in names:
-            cand = home_dir / name
-            if safe_is_file(cand):
-                return f"可用 ({cand.name}, env:IDA_HOME)"
-
-    for name in names:
-        hit = shutil.which(name)
-        if hit:
-            return f"可用 ({Path(hit).name}, PATH)"
-
-    candidate_dirs: list[Path] = []
-    if os.name == "nt":
-        for env_key in ("ProgramFiles", "ProgramFiles(x86)"):
-            raw = os.environ.get(env_key, "").strip()
-            if not raw:
-                continue
-            base = Path(raw)
-            if not safe_is_dir(base):
-                continue
-            try:
-                with os.scandir(base) as it:
-                    for entry in sorted(it, key=lambda e: e.name, reverse=True):
-                        if fnmatch.fnmatch(entry.name, "IDA*") and not is_link_or_junction(entry):
-                            candidate_dirs.append(Path(entry.path))
-            except OSError:
-                continue
-    elif sys.platform == "darwin":
-        apps = Path("/Applications")
-        if safe_is_dir(apps):
-            try:
-                with os.scandir(apps) as it:
-                    for entry in sorted(it, key=lambda e: e.name, reverse=True):
-                        if fnmatch.fnmatch(entry.name, "IDA*.app") and not is_link_or_junction(entry):
-                            candidate_dirs.append(Path(entry.path) / "Contents" / "MacOS")
-            except OSError:
-                pass
-
-    for directory in candidate_dirs:
-        for name in names:
-            cand = directory / name
-            if safe_is_file(cand):
-                return f"可用 ({cand.name}, {directory.name})"
-
-    return "未安装 (可选，静态分析自动回落 Ghidra)"
+    """Detect IDA Pro (`idat`/`idat64`/`ida`/`ida64`) via shared `reverselab_core.toolchain`."""
+    cand, source = describe_ida_executable(which_fn=shutil.which)
+    if cand is None:
+        return "未安装 (可选，静态分析自动回落 Ghidra)"
+    if safe_is_file(cand):
+        return f"可用 ({cand.name}, {source})"
+    return f"配置无效 ({cand.name or cand}, {source})"
 
 
 def _probe_env_or_path_tool(env_var: str, cmd_name: str, flags: list[str]) -> str:
@@ -356,7 +288,7 @@ def collect_snapshot() -> str:
         ida_future = pool.submit(_probe_ida)
         re_futures = {}
         for label, rel_patterns, flags in RE_TOOLS:
-            local_cand = _resolve_local_tool(rel_patterns) if rel_patterns else None
+            local_cand = _resolve_re_tool(label, rel_patterns)
             if local_cand is not None:
                 if local_cand.suffix.lower() == ".py":
                     re_futures[label] = pool.submit(_run_short, [sys.executable, str(local_cand), *flags])
@@ -368,26 +300,21 @@ def collect_snapshot() -> str:
             label: pool.submit(_probe_env_or_path_tool, env_var, cmd_name, flags)
             for label, env_var, cmd_name, flags in FORMAT_ENGINES
         }
-        ghidra_dirs: list[Path] = []
-        common_dir = ROOT / "tools" / "common"
-        if safe_is_dir(common_dir):
-            try:
-                with os.scandir(common_dir) as it:
-                    ghidra_dirs = sorted(
-                        (Path(entry.path) for entry in it if fnmatch.fnmatch(entry.name, "ghidra_*")),
-                        key=lambda p: p.name,
-                    )
-            except OSError:
-                ghidra_dirs = []
-        adb_cand = ROOT / "tools" / "android" / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
-        adb_exe = str(adb_cand) if safe_is_file(adb_cand) else (shutil.which("adb") or "")
+        ghidra_root, ghidra_headless = find_ghidra(ROOT, which_fn=shutil.which)
+        ghidra_line = (
+            f"- **ghidra**: {ghidra_root.name}"
+            if safe_is_file(ghidra_headless)
+            else "- **ghidra**: 未在 tools/common 或 PATH 发现"
+        )
+        _pt_dir, adb_cand = find_android_platform_tools(ROOT, which_fn=shutil.which)
+        adb_exe = str(adb_cand) if safe_is_file(adb_cand) else ""
         adb_future = pool.submit(_probe_adb_devices, adb_exe, 3.0) if adb_exe else None
         git_branch = pool.submit(_run_short, ["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"])
 
         dev_lines = [f"- **{k}**: {f.result()}" for k, f in dev_futures.items()]
         re_lines = [
             f"- **ida**: {ida_future.result()}",
-            f"- **ghidra**: {ghidra_dirs[-1].name}" if ghidra_dirs else "- **ghidra**: 未在 tools/common 发现",
+            ghidra_line,
             *[f"- **{k}**: {f.result()}" for k, f in re_futures.items()],
             *[f"- **{k}**: {f.result()}" for k, f in format_futures.items()],
         ]
@@ -416,7 +343,7 @@ def collect_snapshot() -> str:
             f"host: {host}",
             "---",
             "",
-            "# 本机环境快照 (open-reverseLab)",
+            "# 本机环境快照 (open-reverselab)",
             "",
             "## 系统",
             f"- **OS**: {platform.system()} {platform.release()} ({platform.version()})",

@@ -32,9 +32,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _winlinks import is_junction as _is_junction  # noqa: E402
 from reverselab_core.toolchain import discover_data_root  # noqa: E402
+from reverselab_core.winlinks import is_junction as _is_junction  # noqa: E402
 
 TOOLS_MANIFEST_PATH = ROOT / "scripts" / "misc" / "junctions_manifest.tools.json"
 LOCAL_MANIFEST_PATH = ROOT / "scripts" / "misc" / "junctions_manifest.json"

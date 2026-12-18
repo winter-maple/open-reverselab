@@ -6,15 +6,22 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from typing import Any
 
-from ...config import ADB_EXE
+from ... import config as _config
 from ...errors import ToolError
 from ...paths import check_tool
 from ...registry import _tool
 from ...runner import run
 from ._mumu_cli import _mumu_cli, _mumu_vmindex
 from ._serial import _candidate_serials, _is_default_mumu_serial, _mumu_info, _serial, _tcp_open
+
+ADB_EXE: Path | None = None
+
+
+def _adb_exe() -> Path:
+    return ADB_EXE if ADB_EXE is not None else _config.get_adb_exe()
 
 
 def _online_adb_serials() -> list[str]:
@@ -109,8 +116,9 @@ def _needs_device_serial(args: list[str]) -> bool:
 
 
 def _adb(args: list[str], serial: str = "", timeout: int = 60, check: bool = True) -> tuple[int, str, str]:
-    check_tool(ADB_EXE, "adb")
-    cmd = [str(ADB_EXE)]
+    adb = _adb_exe()
+    check_tool(adb, "adb")
+    cmd = [str(adb)]
     if _needs_device_serial(args):
         cmd.extend(["-s", _serial(serial)])
     cmd.extend(args)

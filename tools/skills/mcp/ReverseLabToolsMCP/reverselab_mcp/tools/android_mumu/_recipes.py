@@ -563,7 +563,7 @@ ANDROID_CRYPTO_UNPACK_TEMPLATES = (
 )
 
 
-@_tool()
+@_tool(audit=True)
 def android_crypto_unpack_recipe(
     package_name: str,
     serial: str = "",

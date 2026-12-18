@@ -18,7 +18,8 @@ from typing import Any
 from reverselab_core.http_safety import SafeRedirectHandler
 
 from ...audit import append_audit, audit_log_path
-from ...config import ADB_EXE, HOST_PYTHON_EXE, IS_WINDOWS, REVERSE_ROOT
+from ... import config as _config
+from ...config import IS_WINDOWS, REVERSE_ROOT
 from ...errors import ToolError
 from ...paths import check_tool, ensure_child_path
 from ...registry import _tool
@@ -28,6 +29,17 @@ from ._exec import _adb, _sh_quote, _shell
 from ._frida_templates import _FRIDA_PRELUDE_MARKER, _frida_bridge_prelude, _frida_export_helper_js
 from ._paths import _android_output_path, _clip_output
 from ._serial import _serial
+
+ADB_EXE: Path | None = None
+HOST_PYTHON_EXE: Path | None = None
+
+
+def _adb_exe() -> Path:
+    return ADB_EXE if ADB_EXE is not None else _config.get_adb_exe()
+
+
+def _host_python_exe() -> Path:
+    return HOST_PYTHON_EXE if HOST_PYTHON_EXE is not None else _config.get_host_python_exe()
 
 
 # frida 的 host client 与 device server 必须 major.minor 相同，否则握手失败。
@@ -249,9 +261,10 @@ def _frida_binary(version: str, arch: str) -> Path:
 
 def _android_frida_ensure_server_adb(serial: str, version: str, arch: str, remote_path: str) -> dict[str, str | int]:
     binary = _frida_binary(version, arch)
-    check_tool(ADB_EXE, "adb")
+    adb = _adb_exe()
+    check_tool(adb, "adb")
     if ":" in serial:
-        run([str(ADB_EXE), "connect", serial], timeout=30)
+        run([str(adb), "connect", serial], timeout=30)
     _shell("pkill frida-server >/dev/null 2>&1 || true", serial=serial, as_root=True, timeout=30)
     push_code, push_stdout, push_stderr = _adb(["push", str(binary), remote_path], serial=serial, timeout=300, check=True)
     chmod_result = _shell(f"chmod 755 {_sh_quote(remote_path)}", serial=serial, as_root=True, timeout=30)
@@ -288,7 +301,7 @@ def _android_frida_ensure_server_blocking(
             "-File",
             str(script),
             "-AdbPath",
-            str(ADB_EXE),
+            str(_adb_exe()),
             "-Serial",
             target,
             "-Version",
@@ -366,7 +379,7 @@ def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
     return snapshot
 
 
-@_tool()
+@_tool(audit=True)
 def android_frida_ensure_server(
     serial: str = "",
     version: str = "",
@@ -444,12 +457,13 @@ def android_frida_install_status(job_id: str = "") -> dict[str, Any]:
 
 
 def _host_frida_json(source: str) -> dict[str, Any]:
-    if not HOST_PYTHON_EXE.exists():
-        raise ToolError(f"host python not found: {HOST_PYTHON_EXE}")
+    host_py = _host_python_exe()
+    if not host_py.exists():
+        raise ToolError(f"host python not found: {host_py}")
     # Pass the helper script over stdin (`python -`) rather than `-c <argv>` so
     # large Frida scripts never hit Windows' 32 KiB CreateProcess argv limit
     # and no temporary script files are written to disk.
-    code, stdout, stderr = run([str(HOST_PYTHON_EXE), "-"], timeout=180, input_text=source)
+    code, stdout, stderr = run([str(host_py), "-"], timeout=180, input_text=source)
     if code != 0:
         raise ToolError(f"host frida helper failed: returncode={code}; stderr={stderr or stdout}")
     try:

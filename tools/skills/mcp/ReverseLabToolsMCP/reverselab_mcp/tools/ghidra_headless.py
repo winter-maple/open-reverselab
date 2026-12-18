@@ -8,12 +8,20 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from ..config import GHIDRA_EXPORTS_DIR, GHIDRA_HEADLESS_BAT, GHIDRA_PROJECTS_DIR, GHIDRA_SCRIPT_DIR
+from .. import config as _config
+from ..config import GHIDRA_EXPORTS_DIR, GHIDRA_PROJECTS_DIR, GHIDRA_SCRIPT_DIR
 from ..errors import ToolError
 from ..paths import check_tool, ensure_child_path, resolve_file
 from ..runner import reject_cmd_metachars, run
 from ..utils import read_text, slug
 from ..registry import _tool
+
+# Optional module-level override (monkeypatch target); resolved lazily from config when None.
+GHIDRA_HEADLESS_BAT: Path | None = None
+
+
+def _ghidra_headless_bat() -> Path:
+    return GHIDRA_HEADLESS_BAT if GHIDRA_HEADLESS_BAT is not None else _config.get_ghidra_headless()
 
 
 def _sha256_file(path: Path) -> str:
@@ -48,18 +56,19 @@ def ghidra_headless_analyze(
     target_sha256 = _sha256_file(target)
     run_id = uuid.uuid4().hex
     run_tag = run_id[:12]
-    check_tool(GHIDRA_HEADLESS_BAT, GHIDRA_HEADLESS_BAT.name)
+    headless_bat = _ghidra_headless_bat()
+    check_tool(headless_bat, headless_bat.name)
 
     script_path = GHIDRA_SCRIPT_DIR / "ReverseLabExportSummary.java"
     check_tool(script_path, "ReverseLabExportSummary.java")
 
     sample_slug = slug(target.stem) or "sample"
     project = slug(project_name) if project_name else f"mcp_{sample_slug}"
-    if GHIDRA_HEADLESS_BAT.suffix.lower() in {".bat", ".cmd"}:
+    if headless_bat.suffix.lower() in {".bat", ".cmd"}:
         rejection = reject_cmd_metachars([str(target), project])
         if rejection:
             raise ToolError(
-                f"refusing to invoke {GHIDRA_HEADLESS_BAT.name} with unsafe path/project: {rejection}"
+                f"refusing to invoke {headless_bat.name} with unsafe path/project: {rejection}"
             )
     GHIDRA_PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     GHIDRA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -87,7 +96,7 @@ def ghidra_headless_analyze(
     )
 
     args = [
-        str(GHIDRA_HEADLESS_BAT),
+        str(headless_bat),
         str(GHIDRA_PROJECTS_DIR),
         project,
         "-import",

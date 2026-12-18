@@ -8,12 +8,24 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from ..config import DIEC_EXE, EXPORTS_DIR, RZ_BIN_EXE
+from .. import config as _config
+from ..config import EXPORTS_DIR
 from ..paths import check_tool, resolve_file
 from ..runner import run
 from ..utils import json_or_text, limited_list, sanitize_line
 from ..registry import _tool
 from ..schemas import ExternalToolResult, HashFileResult, RizinBinInfoResult, RizinImportsResult, RizinSectionsResult, RizinStringsResult, TriagePeResult
+
+DIEC_EXE: Path | None = None
+RZ_BIN_EXE: Path | None = None
+
+
+def _diec_exe() -> Path:
+    return DIEC_EXE if DIEC_EXE is not None else _config.get_diec_exe()
+
+
+def _rz_bin_exe() -> Path:
+    return RZ_BIN_EXE if RZ_BIN_EXE is not None else _config.get_rz_bin_exe()
 
 _TRIAGE_CACHE_LOCK = threading.Lock()
 _TRIAGE_CACHE: dict[tuple[Any, ...], Any] = {}
@@ -86,11 +98,12 @@ def hashes(path: Path) -> Any:
 
 
 def rz_bin_json(path: Path, option: str, timeout: int = 60) -> Any:
-    check_tool(RZ_BIN_EXE, RZ_BIN_EXE.name)
+    rz_bin = _rz_bin_exe()
+    check_tool(rz_bin, rz_bin.name)
     sig = _file_sig(path)
 
     def _compute() -> dict[str, Any]:
-        code, stdout, stderr = run([str(RZ_BIN_EXE), "-j", option, str(path)], timeout=timeout)
+        code, stdout, stderr = run([str(rz_bin), "-j", option, str(path)], timeout=timeout)
         return {
             "tool": "rz-bin",
             "option": option,
@@ -105,11 +118,12 @@ def rz_bin_json(path: Path, option: str, timeout: int = 60) -> Any:
 
 
 def die_json(path: Path, args: list[str], timeout: int = 60) -> Any:
-    check_tool(DIEC_EXE, DIEC_EXE.name)
+    diec = _diec_exe()
+    check_tool(diec, diec.name)
     sig = _file_sig(path)
 
     def _compute() -> dict[str, Any]:
-        code, stdout, stderr = run([str(DIEC_EXE), *args, str(path)], timeout=timeout)
+        code, stdout, stderr = run([str(diec), *args, str(path)], timeout=timeout)
         return {
             "tool": "diec",
             "args": list(args),
@@ -124,11 +138,12 @@ def die_json(path: Path, args: list[str], timeout: int = 60) -> Any:
 
 
 def rz_strings_text(path: Path, limit: int, timeout: int = 60) -> Any:
-    check_tool(RZ_BIN_EXE, RZ_BIN_EXE.name)
+    rz_bin = _rz_bin_exe()
+    check_tool(rz_bin, rz_bin.name)
     sig = _file_sig(path)
 
     def _compute_all_lines() -> tuple[int, list[str], str]:
-        code, stdout, stderr = run([str(RZ_BIN_EXE), "-zz", str(path)], timeout=timeout)
+        code, stdout, stderr = run([str(rz_bin), "-zz", str(path)], timeout=timeout)
         lines = [sanitize_line(line) for line in stdout.splitlines() if line.strip()]
         return code, lines, stderr
 

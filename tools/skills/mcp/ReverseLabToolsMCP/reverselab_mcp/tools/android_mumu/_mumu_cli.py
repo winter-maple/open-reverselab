@@ -5,14 +5,23 @@
 
 from __future__ import annotations
 
-from ...config import IS_WINDOWS, MUMU_CLI_EXE
+from pathlib import Path
+
+from ... import config as _config
+from ...config import IS_WINDOWS
 from ...errors import ToolError
 from ...paths import check_tool
 from ...runner import run
 
+MUMU_CLI_EXE: Path | None = None
+
+
+def _mumu_cli_exe() -> Path:
+    return MUMU_CLI_EXE if MUMU_CLI_EXE is not None else _config.get_mumu_cli_exe()
+
 
 def _mumu_cli_available() -> bool:
-    return IS_WINDOWS and MUMU_CLI_EXE.exists()
+    return IS_WINDOWS and _mumu_cli_exe().exists()
 
 
 def _mumu_vmindex() -> str:
@@ -22,8 +31,9 @@ def _mumu_vmindex() -> str:
 def _mumu_cli(args: list[str], timeout: int = 60, check: bool = True) -> tuple[int, str, str]:
     if not IS_WINDOWS:
         raise ToolError("mumu-cli is Windows-only; use adb with an explicit serial on macOS/Linux.")
-    check_tool(MUMU_CLI_EXE, "mumu-cli")
-    cmd = [str(MUMU_CLI_EXE), *args]
+    mumu_cli = _mumu_cli_exe()
+    check_tool(mumu_cli, "mumu-cli")
+    cmd = [str(mumu_cli), *args]
     code, stdout, stderr = run(cmd, timeout=max(5, timeout))
     if check and code != 0:
         raise ToolError(f"mumu-cli command failed: returncode={code}; stderr={stderr or stdout}")
