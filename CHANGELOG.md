@@ -4,6 +4,16 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-18
+
+独立仓库品牌收口与上游完全脱钩补丁版本（基于 `v2.0.0`）。
+
+### Changed & Removed — 上游完全脱钩与独立部署收口
+
+- `chore(repo)`：将仓库内所有运行期 GitHub 链接（README、VitePress 导航、MCP 更新默认源、`CONTRIBUTING` 等）由原上游切换至 `winter-maple/open-reverselab`，在 `README.md` / `README.zh.md` 保留 GPL-3.0 上游致谢声明
+- `chore(site,ci)`：移除 `.github/workflows/deploy-site.yml` 中的原上游仓库硬编码判断，改为由仓库变量 `ENABLE_SITE_DEPLOY=true`（GitHub Pages）与 `ENABLE_CLOUDFLARE_DEPLOY=true`（Cloudflare Pages）显式开关控制；站点默认 canonical 域名统一为 `https://winter-maple.github.io/open-reverselab`（同步更新 `config.mts`、`robots.txt`、`verify-links.mjs`、`generate_llms_txt.py`、`seo_audit.py` 与社交预览图 `assets/social-preview.{svg,png}` / `site/public/assets/social-preview.png`）
+- `chore(sponsors)`：移除原上游 Sentry 赞助横幅、联系邮箱、`SPONSORS.md` 与 `assets/sponsors/sentry-wordmark-{dark,light}.svg`
+
 ## [2.0.0] - 2026-12-18
 
 单一 release 标签 `v2.0.0`（Pure Agent-First 架构里程碑版本；含移除 `desktop/` 的 Breaking Change）。
