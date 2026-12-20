@@ -61,14 +61,30 @@ def resolve_workspace_path(
     *,
     manifest_path: Path | None = None,
     allow_manifest_parent: bool = False,
+    allowed_subdir: str | tuple[str, ...] | None = None,
 ) -> Path:
     candidate: str | Path = raw_path.strip() if isinstance(raw_path, str) and raw_path.strip() else fallback
     roots = _allowed_manifest_roots()
+    scoped_subdirs = (
+        (allowed_subdir,)
+        if isinstance(allowed_subdir, str)
+        else tuple(allowed_subdir)
+        if allowed_subdir
+        else ()
+    )
     for allowed_root in roots:
         try:
-            return resolve_workspace_subdir(candidate, allowed_root, allow_root=False)
+            resolved = resolve_workspace_subdir(candidate, allowed_root, allow_root=False)
         except ValueError:
             continue
+        if scoped_subdirs:
+            if not any(
+                resolved.is_relative_to((allowed_root / sub).resolve())
+                and resolved != (allowed_root / sub).resolve()
+                for sub in scoped_subdirs
+            ):
+                continue
+        return resolved
     if manifest_path is not None:
         resolved_manifest = manifest_path.resolve()
         if not any(resolved_manifest.is_relative_to(r) for r in roots):
@@ -113,16 +129,19 @@ def ensure_manifest_shape(manifest: dict[str, Any], manifest_path: Path) -> None
         manifest_path.parent,
         manifest_path=manifest_path,
         allow_manifest_parent=True,
+        allowed_subdir="cases",
     )
     resolve_workspace_path(
         str(paths.get("exports") or ""),
         ROOT / "exports" / "ctf-website" / case_slug,
         manifest_path=manifest_path,
+        allowed_subdir="exports",
     )
     resolve_workspace_path(
         str(paths.get("reports") or ""),
         ROOT / "reports" / "ctf-website" / case_slug,
         manifest_path=manifest_path,
+        allowed_subdir="reports",
     )
 
 
@@ -142,6 +161,7 @@ def case_path(manifest: dict[str, Any], manifest_path: Path) -> Path:
         manifest_path.parent,
         manifest_path=manifest_path,
         allow_manifest_parent=True,
+        allowed_subdir="cases",
     )
 
 
@@ -151,6 +171,7 @@ def reports_path(manifest: dict[str, Any], manifest_path: Path) -> Path:
         str(manifest.get("paths", {}).get("reports", "")),
         fallback,
         manifest_path=manifest_path,
+        allowed_subdir="reports",
     )
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -177,6 +198,7 @@ def collect_http_baseline(manifest: dict[str, Any], manifest_path: Path) -> dict
         str(manifest.get("paths", {}).get("exports", "")),
         ROOT / "exports" / "ctf-website" / str(manifest.get("case") or manifest_path.parent.name),
         manifest_path=manifest_path,
+        allowed_subdir="exports",
     )
     exports_dir.mkdir(parents=True, exist_ok=True)
     body_path = exports_dir / "baseline_body.html"
@@ -279,7 +301,8 @@ def run_attack_executor(
         manifest.update(refreshed)
     except Exception:
         pass
-    return {"status": "executed", "handler": "run_attack_executor", "probes": probes, **result}
+    status = "executed" if result.get("exit_code") == 0 else "failed"
+    return {"status": status, "handler": "run_attack_executor", "probes": probes, **result}
 
 
 def run_fingerprint_cve_pipeline(
@@ -330,7 +353,8 @@ def run_fingerprint_cve_pipeline(
             "reports": display_path(report_dir),
         },
     )
-    return {"status": "executed", "handler": "run_fingerprint_cve_pipeline", **result}
+    status = "executed" if result.get("exit_code") == 0 else "failed"
+    return {"status": status, "handler": "run_fingerprint_cve_pipeline", **result}
 
 
 def rebuild_cve_graph_chain(manifest: dict[str, Any], manifest_path: Path, *, timeout: int) -> dict[str, Any]:
@@ -343,6 +367,7 @@ def rebuild_cve_graph_chain(manifest: dict[str, Any], manifest_path: Path, *, ti
         cve_reports,
         report_dir / "cve",
         manifest_path=manifest_path,
+        allowed_subdir=("reports", "exports", "cases"),
     )
     graph_out = report_dir / "cve-graph"
     chain_out = report_dir / "cve-chain"
@@ -377,7 +402,8 @@ def rebuild_cve_graph_chain(manifest: dict[str, Any], manifest_path: Path, *, ti
             "chain_exit_code": chain["exit_code"],
         },
     )
-    return {"status": "executed", "handler": "rebuild_cve_graph_chain", "graph": graph, "chain": chain}
+    status = "executed" if graph.get("exit_code") == 0 and chain.get("exit_code") == 0 else "failed"
+    return {"status": status, "handler": "rebuild_cve_graph_chain", "graph": graph, "chain": chain}
 
 
 def execute_action(

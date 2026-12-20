@@ -113,16 +113,32 @@ ${targets.map((target, index) => `${index + 1}. ${target}`).join('\n') || '(empt
 
 phase('阶段二：批量并行 round')
 
+function dedupeCaseNames(items) {
+  const used = new Set()
+  return items.map(item => {
+    const base = slugify(item.caseName || `${casePrefix}-${slugify(item.target)}`)
+    let candidate = base
+    let seq = 2
+    while (used.has(candidate)) {
+      const suffix = `-${seq}`
+      candidate = `${base.slice(0, Math.max(1, 80 - suffix.length))}${suffix}`
+      seq += 1
+    }
+    used.add(candidate)
+    return { ...item, caseName: candidate }
+  })
+}
+
 function parsePlannedTargets(rawPlan, defaultTargets) {
   const allowedTargets = new Set(
     (Array.isArray(defaultTargets) ? defaultTargets : [])
       .map(t => String(t || '').trim())
       .filter(Boolean),
   )
-  const fallbackList = [...allowedTargets].map(target => ({
+  const fallbackList = dedupeCaseNames([...allowedTargets].map(target => ({
     target,
     caseName: `${casePrefix}-${slugify(target)}`,
-  }))
+  })))
   const text = typeof rawPlan === 'string' ? rawPlan.trim() : JSON.stringify(rawPlan || '')
   const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
   const candidates = [stripped]
@@ -149,7 +165,7 @@ function parsePlannedTargets(rawPlan, defaultTargets) {
               caseName: slugify(item.caseName || `${casePrefix}-${slugify(target)}`),
             })
           }
-          return valid
+          return dedupeCaseNames(valid)
         }
       }
     } catch {
@@ -196,7 +212,7 @@ function computeFleetStatus(outcomes) {
 const enabledTargets = parsePlannedTargets(targetPlan, targets)
 
 const batches = []
-const effectiveBatchSize = batchSize || enabledTargets.length
+const effectiveBatchSize = Math.max(1, batchSize || enabledTargets.length)
 for (let i = 0; i < enabledTargets.length; i += effectiveBatchSize) {
   batches.push(enabledTargets.slice(i, i + effectiveBatchSize))
 }

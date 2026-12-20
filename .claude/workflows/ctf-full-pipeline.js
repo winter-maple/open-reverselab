@@ -18,15 +18,31 @@ export const meta = {
 //   object.skipDos  → 跳过 DoS 阶段（默认 false）
 //   object.skipVerify → 跳过验证阶段（默认 false）
 // ================================================================
-const domain = typeof args === 'string' ? args : args?.domain || args?.target || ''
-if (!domain) {
+function normalizeDomainInput(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!cleaned || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(cleaned) || cleaned.includes('..')) {
+    throw new Error(`ctf-full-pipeline received invalid domain/target: ${raw}`)
+  }
+  return cleaned
+}
+
+const rawDomain = typeof args === 'string' ? args : args?.domain || args?.target || ''
+if (!rawDomain) {
   throw new Error('ctf-full-pipeline requires args.domain/args.target or string domain')
 }
+const domain = normalizeDomainInput(rawDomain)
 const caseRoot = typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases'
+const safeCaseSlug = domain.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'target'
 const caseDir =
   typeof args === 'object' && args?.caseDir
     ? args.caseDir
-    : `${caseRoot}/${domain.replace(/\./g, '-')}`
+    : `${caseRoot}/${safeCaseSlug}`
 const skipDos = typeof args === 'object' && args?.skipDos === true
 const skipVerify = typeof args === 'object' && args?.skipVerify === true
 const sharedOptions = typeof args === 'object' ? {
@@ -134,16 +150,33 @@ function parseJsonOutput(raw) {
   }
 }
 
+function normalizeInScopeHost(rawItem, baseDomain) {
+  const base = String(baseDomain || '').trim().toLowerCase().replace(/\.+$/, '')
+  const raw = String(rawItem || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!raw || /\s/.test(raw) || raw.includes('..') || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(raw)) {
+    return ''
+  }
+  const fqdn = raw.includes('.') ? raw : `${raw}.${base}`
+  if (fqdn !== base && !fqdn.endsWith(`.${base}`)) {
+    return ''
+  }
+  return fqdn
+}
+
 function normalizeHostList(items, baseDomain) {
   const out = []
   const seen = new Set()
   for (const item of items || []) {
-    const raw = String(item || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
-    if (!raw) continue
-    const fqdn = raw.includes('.') ? raw : `${raw}.${baseDomain}`
-    const key = fqdn.toLowerCase()
-    if (!seen.has(key)) {
-      seen.add(key)
+    const fqdn = normalizeInScopeHost(item, baseDomain)
+    if (!fqdn) continue
+    if (!seen.has(fqdn)) {
+      seen.add(fqdn)
       out.push(fqdn)
     }
   }
@@ -155,10 +188,8 @@ const normalizedSubdomains = normalizeHostList(extractedRecon.subdomains, domain
 const normalizedDosTargets = Array.isArray(extractedRecon.targets)
   ? extractedRecon.targets
       .filter((t) => t && typeof t === 'object' && t.host)
-      .map((t) => {
-        const rawHost = String(t.host).trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
-        return { ...t, host: rawHost.includes('.') ? rawHost : `${rawHost}.${domain}` }
-      })
+      .map((t) => ({ ...t, host: normalizeInScopeHost(t.host, domain) }))
+      .filter((t) => Boolean(t.host))
   : []
 
 // ================================================================

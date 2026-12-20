@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,15 +38,29 @@ NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EPSS_URL = "https://api.first.org/data/v1/epss"
 KEV_GITHUB_RAW = "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json"
 
-
 MAX_JSON_BYTES = 32 * 1024 * 1024
+# NVD API 2.0 rate limits: 5 req / 30s unauthenticated, 50 req / 30s with API key.
+NVD_UNAUTH_DELAY_SEC = 6.1
+NVD_AUTH_DELAY_SEC = 0.7
+DEFAULT_KEV_CACHE_TTL_SEC = 6 * 3600
 
 
-def fetch_json(url: str, timeout: float = 20.0) -> dict:
+def nvd_rate_limit_delay() -> float:
+    return NVD_AUTH_DELAY_SEC if os.environ.get("NVD_API_KEY", "").strip() else NVD_UNAUTH_DELAY_SEC
+
+
+def fetch_json(
+    url: str,
+    timeout: float = 20.0,
+    extra_headers: dict[str, str] | None = None,
+) -> dict:
     url_err = validate_http_url(url)
     if url_err:
         raise ValueError(url_err)
-    req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-CTF-CVE/1.0"})
+    headers = {"User-Agent": "ReverseLab-CTF-CVE/1.0"}
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, headers=headers)
     opener = urllib.request.build_opener(SafeRedirectHandler())
     with opener.open(req, timeout=timeout) as resp:
         raw = resp.read(MAX_JSON_BYTES + 1)
@@ -55,7 +71,9 @@ def fetch_json(url: str, timeout: float = 20.0) -> dict:
 
 def nvd_lookup(cve_id: str) -> dict:
     url = f"{NVD_URL}?{urllib.parse.urlencode({'cveIds': cve_id})}"
-    return fetch_json(url)
+    api_key = os.environ.get("NVD_API_KEY", "").strip()
+    extra_headers = {"apiKey": api_key} if api_key else None
+    return fetch_json(url, extra_headers=extra_headers)
 
 
 def epss_lookup(cve_id: str) -> dict:
@@ -63,8 +81,45 @@ def epss_lookup(cve_id: str) -> dict:
     return fetch_json(url)
 
 
-def kev_lookup(cve_id: str) -> dict:
+def load_kev_catalog(
+    cache_path: Path | None = None,
+    cache_ttl: float = DEFAULT_KEV_CACHE_TTL_SEC,
+) -> dict:
+    if cache_path is not None and cache_ttl > 0 and cache_path.is_file():
+        try:
+            age = time.time() - cache_path.stat().st_mtime
+            if 0 <= age <= cache_ttl:
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(cached, dict) and isinstance(cached.get("vulnerabilities"), list):
+                    return cached
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+
     data = fetch_json(KEV_GITHUB_RAW)
+    if cache_path is not None and cache_ttl > 0 and isinstance(data, dict):
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache_path.with_name(
+                f".{cache_path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+            )
+            try:
+                tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, cache_path)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+        except OSError:
+            pass
+    return data
+
+
+def kev_lookup(
+    cve_id: str,
+    *,
+    cache_path: Path | None = None,
+    cache_ttl: float = DEFAULT_KEV_CACHE_TTL_SEC,
+) -> dict:
+    data = load_kev_catalog(cache_path=cache_path, cache_ttl=cache_ttl)
     vulns = data.get("vulnerabilities", [])
     matches = [v for v in vulns if v.get("cveID", "").upper() == cve_id.upper()]
     return {
@@ -170,24 +225,32 @@ def main(argv: list[str]) -> int:
     parser.add_argument("cve")
     parser.add_argument("--out", default="reports/ctf-website/cve")
     parser.add_argument("--no-network", action="store_true", help="Create an empty scaffold without querying APIs")
+    parser.add_argument("--kev-cache", default="", help="Optional path for local CISA KEV cache JSON")
+    parser.add_argument(
+        "--kev-ttl",
+        type=float,
+        default=DEFAULT_KEV_CACHE_TTL_SEC,
+        help="CISA KEV cache TTL in seconds (0 disables caching)",
+    )
     args = parser.parse_args(argv)
 
     cve_id = args.cve.upper()
     if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve_id):
         raise SystemExit(f"invalid CVE id: {args.cve}")
 
+    out_dir = Path(args.out)
     if args.no_network:
         raw = {"nvd": {}, "epss": {}, "kev": {}}
         summary = summarize(cve_id, {}, {}, {})
     else:
+        kev_cache_path = Path(args.kev_cache) if args.kev_cache else (out_dir / ".kev_cache.json")
         nvd = nvd_lookup(cve_id)
-        time.sleep(0.7)  # be polite to public APIs
         epss = epss_lookup(cve_id)
-        kev = kev_lookup(cve_id)
+        kev = kev_lookup(cve_id, cache_path=kev_cache_path, cache_ttl=args.kev_ttl)
         raw = {"nvd": nvd, "epss": epss, "kev": kev}
         summary = summarize(cve_id, nvd, epss, kev)
 
-    written = write_report(Path(args.out), cve_id, summary, raw)
+    written = write_report(out_dir, cve_id, summary, raw)
     print(json.dumps({"summary": summary, "written": written}, ensure_ascii=False, indent=2))
     return 0
 

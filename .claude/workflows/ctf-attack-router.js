@@ -18,19 +18,12 @@ const manifest = typeof args === 'object' && args?.manifest ? args.manifest : ''
 if (!caseName || !manifest) {
   throw new Error('ctf-attack-router requires args.caseName and args.manifest')
 }
-const signals = typeof args === 'object' && args?.signals ? args.signals : []
-const focus = typeof args === 'object' && args?.focus ? args.focus : []
-const maxWorkflows = typeof args === 'object' && args?.maxWorkflows ? Number(args.maxWorkflows) : 0
-const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
-const workerIds = typeof args === 'object' && args?.workerIds ? args.workerIds : []
-const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
-const testOrigin = typeof args === 'object' && args?.testOrigin ? args.testOrigin : undefined
-const redirectProbeHost = typeof args === 'object' && args?.redirectProbeHost ? args.redirectProbeHost : undefined
-const ssrfProbeTargets = typeof args === 'object' && args?.ssrfProbeTargets ? args.ssrfProbeTargets : undefined
-const credentialPairs = typeof args === 'object' && args?.credentialPairs ? args.credentialPairs : undefined
-const forwardedIp = typeof args === 'object' && args?.forwardedIp ? args.forwardedIp : undefined
-const execute = !(typeof args === 'object' && args?.execute === false)
-const allowedWorkerIds = workerIds.length ? workerIds : [
+function toNonNegInt(value, fallback = 0) {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback
+}
+
+const BUILTIN_WORKER_IDS = [
   'recon',
   'auth',
   'injection',
@@ -39,6 +32,27 @@ const allowedWorkerIds = workerIds.length ? workerIds : [
   'api_business',
   'cve_cloud_dos',
 ]
+const BUILTIN_WORKER_SET = new Set(BUILTIN_WORKER_IDS)
+
+const signals = typeof args === 'object' && args?.signals ? args.signals : []
+const focus = typeof args === 'object' && args?.focus ? args.focus : []
+const maxWorkflows = typeof args === 'object' && args?.maxWorkflows !== undefined ? toNonNegInt(args.maxWorkflows, 0) : 0
+const innerIterations = typeof args === 'object' && args?.innerIterations !== undefined ? toNonNegInt(args.innerIterations, 0) : 0
+const rawWorkerIds = typeof args === 'object' && args?.workerIds !== undefined ? args.workerIds : []
+const normalizedWorkerIds = Array.isArray(rawWorkerIds)
+  ? [...new Set(rawWorkerIds.map(id => String(id || '').trim().toLowerCase()).filter(id => BUILTIN_WORKER_SET.has(id)))]
+  : []
+if (Array.isArray(rawWorkerIds) && rawWorkerIds.length > 0 && normalizedWorkerIds.length === 0) {
+  throw new Error(`ctf-attack-router received no recognized built-in workerIds (allowed: ${BUILTIN_WORKER_IDS.join(', ')})`)
+}
+const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
+const testOrigin = typeof args === 'object' && args?.testOrigin ? args.testOrigin : undefined
+const redirectProbeHost = typeof args === 'object' && args?.redirectProbeHost ? args.redirectProbeHost : undefined
+const ssrfProbeTargets = typeof args === 'object' && args?.ssrfProbeTargets ? args.ssrfProbeTargets : undefined
+const credentialPairs = typeof args === 'object' && args?.credentialPairs ? args.credentialPairs : undefined
+const forwardedIp = typeof args === 'object' && args?.forwardedIp ? args.forwardedIp : undefined
+const execute = !(typeof args === 'object' && args?.execute === false)
+const allowedWorkerIds = normalizedWorkerIds.length ? normalizedWorkerIds : BUILTIN_WORKER_IDS
 
 phase('攻击信号路由')
 

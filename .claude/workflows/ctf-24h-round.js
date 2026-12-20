@@ -132,9 +132,46 @@ function parseCheckpointJson(raw) {
   return {}
 }
 
+function extractLoopStatus(rawStatus) {
+  const value = rawStatus && typeof rawStatus === 'object' ? rawStatus.status : rawStatus
+  return String(value || '').trim().toUpperCase()
+}
+
+function resolveSafeManifest(candidate, fallbackManifest, allowedRoot) {
+  const raw = String(candidate || '').trim().replace(/\\/g, '/')
+  if (!raw) return fallbackManifest
+  if (raw === String(fallbackManifest || '').trim().replace(/\\/g, '/')) {
+    return fallbackManifest
+  }
+  if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw) || raw.includes('\0')) {
+    return fallbackManifest
+  }
+  const parts = raw.split('/').filter(Boolean)
+  if (parts.length < 2 || parts.some((p) => p === '.' || p === '..')) {
+    return fallbackManifest
+  }
+  if (parts[parts.length - 1] !== 'ai_manifest.json') {
+    return fallbackManifest
+  }
+  const normRoot = String(allowedRoot || 'cases')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+  const rootParts = normRoot ? normRoot.split('/').filter(Boolean) : ['cases']
+  if (parts.length <= rootParts.length) {
+    return fallbackManifest
+  }
+  for (let i = 0; i < rootParts.length; i += 1) {
+    if (parts[i] !== rootParts[i]) {
+      return fallbackManifest
+    }
+  }
+  return parts.join('/')
+}
+
 const checkpointMeta = parseCheckpointJson(checkpoint)
-const priorLoopStatus = String(checkpointMeta?.loop_status || '').trim().toUpperCase()
-const effectiveManifest = String(checkpointMeta?.manifest || manifest).trim() || manifest
+const priorLoopStatus = extractLoopStatus(checkpointMeta?.loop_status)
+const effectiveManifest = resolveSafeManifest(checkpointMeta?.manifest, manifest, caseRoot)
 if (priorLoopStatus === 'DONE' || (priorLoopStatus === 'EXHAUSTED' && stopOnExhausted)) {
   const shortCircuitFinal = [
     `STATUS: ${priorLoopStatus}`,

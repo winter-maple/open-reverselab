@@ -34,9 +34,9 @@ const credentialPairs = (typeof args === 'object' && args?.credentialPairs) ? ar
   'guest/guest',
 ]
 const targets = (typeof args === 'object' && args?.targets) ? args.targets : [
-  domain, `www.${domain}`, `mail.${domain}`, `cas.${domain}`,
-  `authserver.${domain}`, `vpn.${domain}`, `lib.${domain}`,
-  `jw.${domain}`, `yjs.${domain}`, `zs.${domain}`,
+  domain, `www.${domain}`, `mail.${domain}`, `api.${domain}`,
+  `auth.${domain}`, `sso.${domain}`, `admin.${domain}`,
+  `app.${domain}`, `portal.${domain}`, `dev.${domain}`,
 ]
 
 const TARGETS_LIST = targets.join('\n')

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -68,13 +69,26 @@ class Fingerprint:
 
 MAX_JSON_BYTES = 32 * 1024 * 1024
 CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
+NVD_UNAUTH_DELAY_SEC = 6.1
+NVD_AUTH_DELAY_SEC = 0.7
 
 
-def fetch_json(url: str, timeout: float = 30.0) -> dict[str, Any]:
+def nvd_rate_limit_delay() -> float:
+    return NVD_AUTH_DELAY_SEC if os.environ.get("NVD_API_KEY", "").strip() else NVD_UNAUTH_DELAY_SEC
+
+
+def fetch_json(
+    url: str,
+    timeout: float = 30.0,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     url_err = validate_http_url(url)
     if url_err:
         raise ValueError(url_err)
-    req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-Fingerprint-CVE/1.0"})
+    headers = {"User-Agent": "ReverseLab-Fingerprint-CVE/1.0"}
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, headers=headers)
     opener = urllib.request.build_opener(SafeRedirectHandler())
     with opener.open(req, timeout=timeout) as resp:
         raw = resp.read(MAX_JSON_BYTES + 1)
@@ -123,7 +137,9 @@ def nvd_keyword_search(fp: Fingerprint, limit: int = 20) -> list[dict[str, Any]]
         "resultsPerPage": str(limit),
     }
     url = f"{NVD_URL}?{urllib.parse.urlencode(params)}"
-    data = fetch_json(url)
+    api_key = os.environ.get("NVD_API_KEY", "").strip()
+    extra_headers = {"apiKey": api_key} if api_key else None
+    data = fetch_json(url, extra_headers=extra_headers)
     return data.get("vulnerabilities") or []
 
 
@@ -160,14 +176,17 @@ def version_relevance(fp: Fingerprint, cve_obj: dict[str, Any]) -> tuple[int, li
 
 def collect_candidate_cves(fps: list[Fingerprint], per_fp_limit: int, min_score: int) -> dict[str, dict[str, Any]]:
     candidates: dict[str, dict[str, Any]] = {}
-    for fp in fps:
+    for idx, fp in enumerate(fps):
         print(f"[NVD] keywordSearch={fp.query!r}")
         try:
             vulns = nvd_keyword_search(fp, limit=per_fp_limit)
         except Exception as exc:
             print(f"[WARN] NVD search failed for {fp.query}: {exc}", file=sys.stderr)
+            if idx + 1 < len(fps):
+                time.sleep(nvd_rate_limit_delay())
             continue
-        time.sleep(0.7)
+        if idx + 1 < len(fps):
+            time.sleep(nvd_rate_limit_delay())
         for item in vulns:
             cve_obj = item.get("cve") or {}
             cve_id = str(cve_obj.get("id") or "").strip().upper()
@@ -192,15 +211,20 @@ def run(cmd: list[str], cwd: Path = ROOT) -> None:
 
 def enrich_cves(candidates: dict[str, dict[str, Any]], out_dir: Path, max_cves: int, no_network: bool = False) -> list[str]:
     cves = list(candidates.keys())[:max_cves]
+    queried_network = 0
     for cve in cves:
         target = out_dir / f"{cve}.json"
         if target.exists():
             print(f"[PRESENT] {target}")
             continue
+        if not no_network and queried_network > 0:
+            time.sleep(nvd_rate_limit_delay())
         cmd = [sys.executable, "scripts/ctf-website/cve_lookup.py", cve, "--out", str(out_dir)]
         if no_network:
             cmd.append("--no-network")
         run(cmd)
+        if not no_network:
+            queried_network += 1
     return cves
 
 

@@ -137,3 +137,88 @@ def test_autopilot_rejects_manifest_paths_escaping_workspace(tmp_path, monkeypat
     )
     with pytest.raises(ValueError, match="escapes workspace root"):
         ctf_autopilot.run_round(manifest_path, max_actions=1, execute=False, max_rounds=1)
+
+
+def test_autopilot_blocks_non_data_repo_subdirs_and_untrusted_fingerprints(tmp_path, monkeypatch):
+    import pytest
+    import ctf_ai_next
+
+    monkeypatch.delenv("REVERSELAB_DATA_ROOT", raising=False)
+    workspace = tmp_path / "workspace"
+    case_dir = workspace / "cases" / "scope-test"
+    (workspace / "scripts" / "misc").mkdir(parents=True)
+    (workspace / ".git" / "hooks").mkdir(parents=True)
+    case_dir.mkdir(parents=True)
+    monkeypatch.setattr(ctf_autopilot, "ROOT", workspace)
+    monkeypatch.setattr(ctf_ai_next, "ROOT", workspace)
+
+    # Manifest pointing exports/reports at protected repo subdirs inside ROOT must fail
+    manifest_path = case_dir / "ai_manifest.json"
+    for bad_exports in (str(workspace / ".git" / "hooks"), str(workspace / "scripts" / "misc")):
+        write_manifest(
+            manifest_path,
+            {
+                "schema": "reverselab.ctf_website.ai_manifest.v1",
+                "case": "scope-test",
+                "board": "ctf-website",
+                "target": {"url": "http://example.test/"},
+                "paths": {
+                    "case": str(case_dir),
+                    "exports": bad_exports,
+                    "reports": str(workspace / "reports" / "ctf-website" / "scope-test"),
+                },
+                "baseline": {},
+                "parsed": {"links": [], "scripts": [], "forms": []},
+                "evidence": [],
+                "dead_ends": [],
+            },
+        )
+        with pytest.raises(ValueError, match="escapes workspace root"):
+            ctf_autopilot.run_round(manifest_path, max_actions=1, execute=False, max_rounds=1)
+
+    # existing_fingerprint_path must reject outside files and protected repo files
+    outside_fp = tmp_path / "secret.json"
+    outside_fp.write_text("{}", encoding="utf-8")
+    repo_script = workspace / "scripts" / "misc" / "tool.py"
+    repo_script.write_text("# code\n", encoding="utf-8")
+    valid_fp = case_dir / "fingerprints.json"
+    valid_fp.write_text("{}", encoding="utf-8")
+
+    assert ctf_ai_next.existing_fingerprint_path({"fingerprints": str(outside_fp)}, None) == ""
+    assert ctf_ai_next.existing_fingerprint_path({"fingerprints": str(repo_script)}, None) == ""
+    assert ctf_ai_next.existing_fingerprint_path({"fingerprints": str(valid_fp)}, manifest_path) == str(valid_fp.resolve())
+
+
+def test_autopilot_marks_nonzero_subcommands_as_failed(tmp_path, monkeypatch):
+    manifest_path = tmp_path / "ai_manifest.json"
+    fp_path = tmp_path / "fingerprints.json"
+    fp_path.write_text('{"fingerprints": []}', encoding="utf-8")
+    cve_dir = tmp_path / "reports" / "cve"
+    cve_dir.mkdir(parents=True)
+    manifest = {
+        "case": "fail-status",
+        "target": {"url": "http://example.test/"},
+        "paths": {
+            "case": str(tmp_path),
+            "exports": str(tmp_path / "exports"),
+            "reports": str(tmp_path / "reports"),
+        },
+        "fingerprints": str(fp_path),
+        "cve_reports": str(cve_dir),
+        "evidence": [],
+    }
+    write_manifest(manifest_path, manifest)
+    monkeypatch.setattr(
+        ctf_autopilot,
+        "run_command",
+        lambda cmd, timeout: {"command": cmd, "exit_code": 1, "stdout": "", "stderr": "boom"},
+    )
+
+    r1 = ctf_autopilot.run_attack_executor(manifest, manifest_path, probes=["routes"], timeout=5)
+    assert r1["status"] == "failed"
+
+    r2 = ctf_autopilot.run_fingerprint_cve_pipeline(manifest, manifest_path, no_network_cve=True, timeout=5)
+    assert r2["status"] == "failed"
+
+    r3 = ctf_autopilot.rebuild_cve_graph_chain(manifest, manifest_path, timeout=5)
+    assert r3["status"] == "failed"

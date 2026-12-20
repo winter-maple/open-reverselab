@@ -10,9 +10,42 @@ import json
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.manifest import allowed_manifest_roots as _core_allowed_manifest_roots  # noqa: E402
+from reverselab_core.winlinks import safe_is_file  # noqa: E402
+
+_ALLOWED_FINGERPRINT_TOP_DIRS: frozenset[str] = frozenset(
+    {"cases", "exports", "reports", "tmp", "work"}
+)
+
 
 def load(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _is_allowed_fingerprint_path(candidate: Path, manifest_path: Path | None) -> bool:
+    try:
+        resolved = candidate.expanduser().resolve()
+    except OSError:
+        return False
+    roots = _core_allowed_manifest_roots(ROOT)
+    for allowed_root in roots:
+        if resolved.is_relative_to(allowed_root):
+            rel = resolved.relative_to(allowed_root)
+            if len(rel.parts) >= 2 and rel.parts[0].lower() in _ALLOWED_FINGERPRINT_TOP_DIRS:
+                return True
+            return False
+    if manifest_path is not None:
+        try:
+            manifest_dir = manifest_path.expanduser().resolve().parent
+        except OSError:
+            return False
+        if not any(manifest_dir.is_relative_to(r) for r in roots):
+            return resolved.is_relative_to(manifest_dir) and resolved != manifest_dir
+    return False
 
 
 def existing_fingerprint_path(manifest: dict, manifest_path: Path | None = None) -> str:
@@ -24,17 +57,25 @@ def existing_fingerprint_path(manifest: dict, manifest_path: Path | None = None)
         paths.get("fingerprints"),
     ]:
         if raw:
-            candidates.append(Path(str(raw)))
+            p = Path(str(raw)).expanduser()
+            if not p.is_absolute():
+                p = ROOT / p
+            candidates.append(p)
 
     case_path = paths.get("case")
     if case_path:
-        candidates.append(Path(str(case_path)) / "fingerprints.json")
+        cp = Path(str(case_path)).expanduser()
+        if not cp.is_absolute():
+            cp = ROOT / cp
+        candidates.append(cp / "fingerprints.json")
     if manifest_path:
         candidates.append(manifest_path.parent / "fingerprints.json")
 
     for candidate in candidates:
+        if not _is_allowed_fingerprint_path(candidate, manifest_path):
+            continue
         try:
-            if candidate.exists():
+            if safe_is_file(candidate):
                 return str(candidate.resolve())
         except OSError:
             continue

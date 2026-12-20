@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import html.parser
 import json
+import re
 import ssl
 import sys
 import time
@@ -78,14 +79,20 @@ def workspace_path(
     *,
     manifest_path: Path | None = None,
     allow_manifest_parent: bool = False,
+    allowed_subdir: str | None = None,
 ) -> Path:
     candidate: str | Path = raw_path.strip() if isinstance(raw_path, str) and raw_path.strip() else fallback
     roots = _allowed_manifest_roots()
     for allowed_root in roots:
         try:
-            return resolve_workspace_subdir(candidate, allowed_root, allow_root=False)
+            resolved = resolve_workspace_subdir(candidate, allowed_root, allow_root=False)
         except ValueError:
             continue
+        if allowed_subdir:
+            scoped_base = (allowed_root / allowed_subdir).resolve()
+            if not resolved.is_relative_to(scoped_base) or resolved == scoped_base:
+                continue
+        return resolved
     if manifest_path is not None:
         resolved_manifest = manifest_path.resolve()
         if not any(resolved_manifest.is_relative_to(r) for r in roots):
@@ -184,17 +191,44 @@ def request_url(
         }
 
 
+_PERCENT_ENCODED_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def _encode_query_value(value: str) -> str:
+    parts = _PERCENT_ENCODED_RE.split(value)
+    tokens = _PERCENT_ENCODED_RE.findall(value)
+    out: list[str] = []
+    for idx, part in enumerate(parts):
+        out.append(urllib.parse.quote_plus(part))
+        if idx < len(tokens):
+            out.append(tokens[idx])
+    return "".join(out)
+
+
 def append_query(url: str, params: dict[str, str]) -> str:
     parsed = urllib.parse.urlsplit(url)
-    query = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
-    query.update(params)
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", urllib.parse.urlencode(query), parsed.fragment))
+    existing = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        if k not in params
+    ]
+    pairs = existing + list(params.items())
+    query_str = "&".join(
+        f"{urllib.parse.quote_plus(str(k))}={_encode_query_value(str(v))}"
+        for k, v in pairs
+    )
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", query_str, parsed.fragment))
 
 
 def output_dir(manifest: dict[str, Any], manifest_path: Path, name: str) -> Path:
     paths = manifest.get("paths", {}) or {}
     fallback = ROOT / "exports" / "ctf-website" / str(manifest.get("case") or manifest_path.parent.name)
-    exports_root = workspace_path(str(paths.get("exports") or ""), fallback, manifest_path=manifest_path)
+    exports_root = workspace_path(
+        str(paths.get("exports") or ""),
+        fallback,
+        manifest_path=manifest_path,
+        allowed_subdir="exports",
+    )
     out = resolve_workspace_subdir(Path("attack-executor") / name, exports_root)
     out.mkdir(parents=True, exist_ok=True)
     return out
@@ -205,19 +239,28 @@ def target_url(manifest: dict[str, Any]) -> str:
 
 
 def is_same_origin(base_url: str, candidate_url: str) -> bool:
-    if not base_url:
-        return True
-    base_split = urllib.parse.urlsplit(base_url)
     cand_split = urllib.parse.urlsplit(candidate_url)
     if cand_split.scheme and cand_split.scheme.lower() not in {"http", "https"}:
         return False
     if not cand_split.netloc:
         return True
+    if not base_url:
+        return False
+    base_split = urllib.parse.urlsplit(base_url)
+    if not base_split.netloc:
+        return False
     base_scheme = (base_split.scheme or "http").lower()
     cand_scheme = (cand_split.scheme or base_scheme).lower()
     if cand_scheme != base_scheme:
         return False
-    return cand_split.netloc.lower() == base_split.netloc.lower()
+    try:
+        base_port = base_split.port or (443 if base_scheme == "https" else 80)
+        cand_port = cand_split.port or (443 if cand_scheme == "https" else 80)
+    except ValueError:
+        return False
+    base_host = (base_split.hostname or "").lower()
+    cand_host = (cand_split.hostname or "").lower()
+    return bool(base_host) and base_host == cand_host and base_port == cand_port
 
 
 def _location_targets_host(location: str, redirect_host: str) -> bool:
@@ -346,29 +389,35 @@ def probe_sqli(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> 
     tested: list[dict[str, Any]] = []
     suspicious: list[dict[str, Any]] = []
     for url in candidates:
+        if len(tested) >= limit:
+            break
         parsed = urllib.parse.urlsplit(url)
         params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
         if not params:
             continue
-        if len(tested) >= limit:
-            break
-        name, value = params[0]
         normal = request_url(url, max_body=32 * 1024)
-        quote = request_url(append_query(url, {name: value + "'"}), max_body=32 * 1024)
-        true_probe = request_url(append_query(url, {name: f"{value} AND 1=1"}), max_body=32 * 1024)
-        false_probe = request_url(append_query(url, {name: f"{value} AND 1=2"}), max_body=32 * 1024)
-        record = {
-            "url": url,
-            "parameter": name,
-            "normal_status": normal.get("status"),
-            "quote_status": quote.get("status"),
-            "true_size": true_probe.get("body_size"),
-            "false_size": false_probe.get("body_size"),
-            "quote_error": quote.get("error"),
-        }
-        if quote.get("status") != normal.get("status") or abs((true_probe.get("body_size") or 0) - (false_probe.get("body_size") or 0)) > 128:
-            suspicious.append(record)
-        tested.append(record)
+        seen_names: set[str] = set()
+        for name, value in params:
+            if len(tested) >= limit:
+                break
+            if name in seen_names:
+                continue
+            seen_names.add(name)
+            quote = request_url(append_query(url, {name: value + "'"}), max_body=32 * 1024)
+            true_probe = request_url(append_query(url, {name: f"{value} AND 1=1"}), max_body=32 * 1024)
+            false_probe = request_url(append_query(url, {name: f"{value} AND 1=2"}), max_body=32 * 1024)
+            record = {
+                "url": url,
+                "parameter": name,
+                "normal_status": normal.get("status"),
+                "quote_status": quote.get("status"),
+                "true_size": true_probe.get("body_size"),
+                "false_size": false_probe.get("body_size"),
+                "quote_error": quote.get("error"),
+            }
+            if quote.get("status") != normal.get("status") or abs((true_probe.get("body_size") or 0) - (false_probe.get("body_size") or 0)) > 128:
+                suspicious.append(record)
+            tested.append(record)
     out = output_dir(manifest, manifest_path, "sqli")
     artifact = out / "sqli-differential.json"
     artifact.write_text(json.dumps({"tested": tested, "suspicious": suspicious}, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -508,18 +557,21 @@ def execute(
             manifest_path.parent,
             manifest_path=manifest_path,
             allow_manifest_parent=True,
+            allowed_subdir="cases",
         )
     if paths.get("exports"):
         workspace_path(
             str(paths["exports"]),
             ROOT / "exports" / "ctf-website" / case_slug,
             manifest_path=manifest_path,
+            allowed_subdir="exports",
         )
     if paths.get("reports"):
         workspace_path(
             str(paths["reports"]),
             ROOT / "reports" / "ctf-website" / case_slug,
             manifest_path=manifest_path,
+            allowed_subdir="reports",
         )
     results = []
     for probe in probes:

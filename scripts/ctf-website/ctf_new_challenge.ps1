@@ -7,6 +7,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$AllowedBoards = @("ctf-website", "android", "windows", "general", "misc")
+$Board = $Board.Trim().ToLowerInvariant()
+if ($Board -notin $AllowedBoards) {
+    throw "invalid board '$Board'; expected one of: $($AllowedBoards -join ', ')"
+}
+
 function Convert-Slug {
     param([string]$Text)
     $slug = $Text.ToLowerInvariant() -replace '[^a-z0-9]+','-'

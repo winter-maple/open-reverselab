@@ -11,6 +11,15 @@ manifest/checkpoint/status 这种确定性辅助；攻击执行与长跑调度�
 | `ctf-24h-fleet` | 多目标 fleet：按 batch 并行调度多个 `ctf-24h-round` |
 | `ctf-full-pipeline` | 一次性全流程：资产 → DoS → 漏洞挖掘 → 验证 → 报告 |
 
+## 阶段流水线子工作流（供 `ctf-full-pipeline` 或单独调用）
+
+| Workflow | 作用 |
+|---|---|
+| `ctf-asset-discovery` | 数字资产发现：crt.sh、DNS、WHOIS/ASN、HTTP 指纹、邮件安全与代码暴露 |
+| `ctf-dos-assessment` | DoS 韧性面评估：将 13 类 DoS 技术映射到已发现目标并按参数执行评估 |
+| `ctf-vuln-discovery` | 全面漏洞挖掘：敏感文件、XSS、SQLi、LFI、CMS CVE、认证、SSRF、WAF/走私 |
+| `ctf-vuln-verify` | 漏洞逐条验证：基于先前发现做 PoC、盲注提取、弱口令、会话与中间件确认 |
+
 ## 攻击 worker 层
 
 | Workflow | 覆盖 KB / 攻击面 |
