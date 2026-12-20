@@ -233,5 +233,25 @@ def test_github_governance_templates_and_dependabot_parse_cleanly() -> None:
         parsed = yaml.safe_load((ROOT / ".github" / "ISSUE_TEMPLATE" / tpl).read_text(encoding="utf-8"))
         assert isinstance(parsed, dict) and parsed, f"invalid issue template: {tpl}"
 
-    for doc in ("SECURITY.md", "PULL_REQUEST_TEMPLATE.md"):
-        assert (ROOT / ".github" / doc).is_file(), f"missing .github/{doc}"
+    assert (ROOT / "SECURITY.md").is_file(), "missing root SECURITY.md"
+    assert not (ROOT / ".github" / "SECURITY.md").exists(), (
+        "duplicate .github/SECURITY.md diverges from root SECURITY.md"
+    )
+    assert (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").is_file(), "missing .github/PULL_REQUEST_TEMPLATE.md"
+
+
+def test_mcp_subproject_versions_and_workflows_readme_stay_in_sync() -> None:
+    import tomllib
+
+    root_ver = str(tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])
+    for rel in (
+        "tools/skills/mcp/ReverseLabToolsMCP/pyproject.toml",
+        "tools/skills/mcp/ExaPoolMCP/pyproject.toml",
+    ):
+        sub_ver = str(tomllib.loads((ROOT / rel).read_text(encoding="utf-8"))["project"]["version"])
+        assert sub_ver == root_ver, f"{rel} version {sub_ver} != root {root_ver}"
+
+    wf_dir = ROOT / ".claude" / "workflows"
+    readme = (wf_dir / "README.md").read_text(encoding="utf-8")
+    for wf in sorted(wf_dir.glob("*.js")):
+        assert wf.stem in readme, f"{wf.name} missing from .claude/workflows/README.md"

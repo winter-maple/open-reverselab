@@ -33,7 +33,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Validate tag, version, and public release boundary
+      - name: Install test and lint tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Validate tag, version, tests, lint, and public release boundary
         run: |
           python - <<'PY'
           import os
@@ -48,14 +53,22 @@ jobs:
 
           tag_ver = m.group(1)
           base_ver = tag_ver.split("-", 1)[0].split("+", 1)[0]
-          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-          pkg_ver = str(pyproject["project"]["version"])
-          if pkg_ver != base_ver:
-              raise SystemExit(
-                  f"Tag {tag} (base {base_ver}) does not match pyproject.toml version {pkg_ver}"
-              )
-          print(f"Verified tag {tag} matches pyproject.toml version {pkg_ver}")
+          manifests = [
+              Path("pyproject.toml"),
+              Path("tools/skills/mcp/ReverseLabToolsMCP/pyproject.toml"),
+              Path("tools/skills/mcp/ExaPoolMCP/pyproject.toml"),
+          ]
+          for manifest in manifests:
+              pyproject = tomllib.loads(manifest.read_text(encoding="utf-8"))
+              pkg_ver = str(pyproject["project"]["version"])
+              if pkg_ver != base_ver:
+                  raise SystemExit(
+                      f"Tag {tag} (base {base_ver}) does not match {manifest} version {pkg_ver}"
+                  )
+              print(f"Verified tag {tag} matches {manifest} version {pkg_ver}")
           PY
+          ruff check .
+          python -m pytest -q
           python scripts/misc/public_release_check.py
           python scripts/misc/check_doc_counts.py
 

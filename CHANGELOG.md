@@ -26,8 +26,8 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ### Added & Hardened — IDA-first 静态后端、格式适配器、Profile 瘦身、Demo Walkthrough 与 P0/P1 加固
 
-- `feat(static,formats)`：引入 **IDA-first + Ghidra fallback** 双后端无头静态分析架构（`scripts/_shared/ida/export_summary.py`、`static_config.py`、`static_backend_status`、`ida_headless_analyze`、`static_headless_analyze`），缺失或失败时自动回落 Ghidra 并输出同构 `reverselab-ghidra-summary-v2` 摘要；新增 `.NET`（`dotnet_metadata` / `dotnet_list_types` / `dotnet_decompile_type`）、`PCAP`（`pcap_summary` / `pcap_extract_http`）与 `WASM`（`wasm_info`）原生 MCP 适配器、统一 `reverselab.envelope.v1` 响应契约、`verify_engines.py`、`detect_evasion_indicators.py` 与 VitePress 构建后校验 `verify-links.mjs`（MCP 工具 115 → 124、接线边 28 → 32）
-- `refactor(mcp)`：MCP Profile 瘦身与职责分层 —— `core` 精简为 10 个核心工具、将 20 个运维/写入管理类工具隔离至 `ops` profile、将 Android 拆分为轻量 `android`（49 工具）与全量 `android-full`（71 工具），单会话工具面最高缩减 92%，并为 `switch_mcp_profile.py --list` 与 `McpToolsPage.vue` 补齐 profile 描述与计数
+- `feat(static,formats)`：引入 **IDA-first + Ghidra fallback** 双后端无头静态分析架构（`scripts/_shared/ida/export_summary.py`、`static_config.py`、`static_backend_status`、`ida_headless_analyze`、`static_headless_analyze`），缺失或失败时自动回落 Ghidra 并输出同构 `reverselab-ghidra-summary-v2` 摘要；新增 `.NET`（`dotnet_metadata` / `dotnet_list_types` / `dotnet_decompile_type`）、`PCAP`（`pcap_summary` / `pcap_extract_http`）与 `WASM`（`wasm_info`）原生 MCP 适配器、统一 `reverselab.envelope.v1` 响应契约、`verify_engines.py`、`detect_evasion_indicators.py` 与 VitePress 构建后校验 `verify-links.mjs`（MCP 工具 115 → 124、接线边扩展至 60 条）
+- `refactor(mcp)`：MCP Profile 瘦身与职责分层 —— `core` 精简为 10 个核心工具、将 20 个运维/写入管理类工具隔离至 `ops` profile、将 Android 拆分为轻量 `android`（50 工具）与全量 `android-full`（71 工具），单会话工具面最高缩减 92%，并为 `switch_mcp_profile.py --list` 与 `McpToolsPage.vue` 补齐 profile 描述与计数
 - `feat(onboarding)`：新增零重依赖 1 秒端到端演练脚本 `scripts/misc/demo_walkthrough.py` 与回归测试 `tests/test_demo_walkthrough.py`，在隔离临时目录内无需 IDA/Ghidra/MuMu 即可实测 5 条完整链路（KB 路由、.NET PE 补丁与静态免杀检测、Electron ASAR + Evidence Ledger 分页、Summary → IOC → YARA/Sigma、Frida HMAC-SHA256 求解）
 - `fix(p0,p1)`：集中完成 P0/P1 安全、可靠性与 CI 加固 —— `winlinks` 仅将 `WinError 2/3` 视为缺失并新增 `has_reparse_ancestor`/`safe_walk`/`safe_rmtree` 防 NTFS Junction 穿透；拦截 Windows `.bat`/`.cmd` BatBadBut 双引号与 `cmd /c` 注入；映射 `reverselab.envelope.v1` 错误类别至 `error_projection`；收口 CTF `SafeRedirectHandler` 与 `execute=false` 约束、重写 `pipeline.py` 中继与 SOCKS5 校验；GitHub Actions 全部固定 40 位 SHA 并收敛 PR 权限，`release-check.yml` 启用 `PSNativeCommandUseErrorActionPreference = $true`；`install_git_hooks.py` 同时支持 `pre-commit` 与 `pre-push` 完整 CI 门禁并默认 fail-closed
 
@@ -153,7 +153,7 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `feat(assets)`：新增 `assets/sponsors/sentry-wordmark-light.svg` 与 `sentry-wordmark-dark.svg`（Sentry 品牌色 `#362D59` + 自适配暗色）
 - `docs(readme)`：**中文改为默认语言** —— `README.md` 现为中文版，英文版移至 `README.en.md`，原 `README.zh.md` 移除（与 v1.2.0「后续以中文为主 + EN/ZH 双版并存」的方向一致）；两版顶部均加语言切换行（`简体中文 · English`）
 - `docs(sponsors)`：赞助方表格由 markdown 表格改为 `<table width="100%">` HTML 表格并新增 Logo 列（Sentry wordmark 直接入表），解决宽屏下表格不撑满、内容单薄的问题；`README.md` / `README.en.md` / `SPONSORS.md` 三处同步
-- `docs(sponsors)`：赞助联系邮箱更新为 **belloshehubz@gmail.com**（替换早期历史邮箱），`README.md` / `README.en.md` / `SPONSORS.md` 三处同步
+- `docs(sponsors)`：更新原上游赞助联系邮箱（已于 `v2.0.1` 独立仓库收口时连同 `SPONSORS.md` 一并移除）
 
 ### Fixed
 

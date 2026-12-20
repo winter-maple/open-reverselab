@@ -1,9 +1,25 @@
 # Security and privacy
 
-请通过 GitHub Security Advisory 私下报告仓库自身的安全问题，不要在公开 issue 中
-粘贴真实凭据、目标数据、未公开漏洞或个人信息。
+## 适用范围与授权使用
 
-本仓库只接受可公开复用的框架、模板和合成测试数据。以下内容不得提交：
+`open-reverselab` 是面向**合法授权安全研究、CTF 演练、防御性恶意样本分析与逆向工程教学**的开源逆向实验环境、可执行知识库与 MCP 工具集。公开/私有数据边界详见 [PUBLICATION.md](PUBLICATION.md)。
+
+## 支持版本
+
+安全修复仅合入 `main` 分支上的最新 `2.x` 版本线：
+
+| 版本 | 支持状态 |
+| --- | --- |
+| `2.x`（`main`） | 支持 |
+| `< 2.0` | 不再支持 |
+
+## 漏洞报告与隐私边界
+
+如发现本仓库自身的安全问题（例如路径边界绕过、命令注入、子进程/重定向处理缺陷、NTFS Junction 穿透、VitePress 站点 XSS 等），请**不要在公开 Issue 中披露利用细节**，而是通过 GitHub Security Advisory 私下提交（附最小复现步骤、受影响文件/工具路径与影响说明）：
+
+- <https://github.com/winter-maple/open-reverselab/security/advisories/new>
+
+不要在任何公开 Issue 或 Pull Request 中粘贴真实凭据、目标数据、未公开漏洞或个人信息。本仓库只接受可公开复用的框架、模板和合成测试数据（如 `example.com` / `127.0.0.1` 占位符）。以下内容不得提交：
 
 - `.env`、API key、token、Cookie、私钥、抓包中的认证头；
 - 真实目标域名/IP、客户或比赛私有题目数据；
@@ -27,12 +43,33 @@ python scripts/misc/public_release_check.py
 
 ## Security Policy (English)
 
-Please report security vulnerabilities in this repository privately via
-GitHub Security Advisory. Do not paste real credentials, target data,
-undisclosed vulnerabilities, or personal information into public issues.
+### Scope & Authorized Use
 
-This repository only accepts publicly reusable frameworks, templates, and
-synthetic test data. The following must **never** be committed:
+`open-reverselab` is an open-source reverse-engineering lab, executable knowledge base, and MCP toolset designed strictly for **authorized security research, CTF training, defensive malware analysis, and educational reverse engineering**.
+
+For public/private data boundaries in this repository, see [PUBLICATION.md](PUBLICATION.md).
+
+### Supported Versions
+
+Security fixes are applied to the latest `2.x` release line on `main`:
+
+| Version | Supported |
+| --- | --- |
+| `2.x` (`main`) | Yes |
+| `< 2.0` | No |
+
+### Reporting a Vulnerability
+
+If you discover a security issue in `open-reverselab` itself (for example: path-boundary bypass, command injection, unsafe subprocess/redirect handling, NTFS junction traversal, or VitePress site XSS):
+
+1. **Do not open a public Issue** with working exploit details.
+2. Submit a private report via GitHub Security Advisories:
+   <https://github.com/winter-maple/open-reverselab/security/advisories/new>
+3. Include a minimal reproduction, affected file/tool path, and impact summary.
+
+### Privacy Boundaries
+
+This repository only accepts publicly reusable frameworks, templates, and synthetic test data (using `example.com` / `127.0.0.1` placeholders). The following must **never** be committed or posted in public issues / PRs:
 
 - `.env` files, API keys, tokens, cookies, private keys, authentication headers;
 - Real target domain names / IPs, client or competition proprietary data;
@@ -46,7 +83,7 @@ Before committing, run:
 python scripts/misc/public_release_check.py
 ```
 
-## Abuse reporting
+### Abuse Reporting
 
 If you find that this project or its knowledge-base content is being used for
 unauthorized access, denial-of-service, malware deployment, or is being

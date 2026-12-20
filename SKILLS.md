@@ -24,11 +24,11 @@
 claude plugins list
 ```
 
-> **区分说明**：上述 `claude plugins` 属于 Claude Code 外部插件；而 `reverse_lab_tools` MCP 内置的 `project_skills_status()` 检查的是仓库 `tools/skills/mcp/` 下 3 个本地项目级 MCP 服务（`GhidraMCP`、`JSHookLocal`、`ReverseLabToolsMCP`）的落地状态。
+> **区分说明**：上述 `claude plugins` 属于 Claude Code 外部插件；而 `reverse_lab_tools` MCP 内置的 `project_skills_status()` 检查的是仓库 `tools/skills/mcp/` 下 4 个本地项目级 MCP 服务（`GhidraMCP`、`JSHookLocal`、`ReverseLabToolsMCP`、`ExaPoolMCP`）的落地状态。
 > **Profile 归属**：`project_skills_status` 与 `mcp_update_audit` 归属 `ops` / `all` profile（裁剪为 `core`/`ctf`/`android`/`pe`/`general` 时不会暴露）；全 profile 通用的只读接线图自省请用 `mcp_tool_graph`（属 `core`）。如需调用 `project_skills_status`，先用 `python scripts/misc/switch_mcp_profile.py --profile ops`（或 `all`）切换。
 
 ```bash
-# 切换至 ops 或 all profile 后，让 AI 调用 project_skills_status（核验 tools/skills/mcp/ 下 3 个本地 MCP 服务）
+# 切换至 ops 或 all profile 后，让 AI 调用 project_skills_status（核验 tools/skills/mcp/ 下 4 个本地 MCP 服务）
 ```
 
 ## 搭配 codex-session-patcher

@@ -352,7 +352,7 @@ Full CI public_release_check / lab_healthcheck / kb_doc_audit / sync_kb_index_si
 4. **非 Ghidra 产物无格式版本** —— IOC json、battleplan manifest 等没有版本语义。
 5. **第三方 MCP server 无接线图** —— github/gmail/git 等是外部 server。
 6. **`spill` 淘汰是有损的** —— 见 §6。
-7. **`mcp_tool_graph()` 返回静态接线声明**（32 条边，支持按 `tool` 或 `profile` / `"active"` 过滤）—— 不反映目标主机上外部二进制的运行时可用性。
+7. **`mcp_tool_graph()` 返回静态接线声明**（60 条边，支持按 `tool` 或 `profile` / `"active"` 过滤）—— 不反映目标主机上外部二进制的运行时可用性。
 
 ---
 
@@ -369,7 +369,7 @@ Full CI public_release_check / lab_healthcheck / kb_doc_audit / sync_kb_index_si
 | `AnalysisErrorProjection` | `error_projection.py` |
 
 **已落地的轻量化 Evidence 账本与保留边界**：仓库现已通过 `reverselab_mcp/evidence_ledger.py`
-实现了**内容哈希 `evidence_id`**（`ev_<sha256[:16]>`，按内容去重并落盘至 `exports/_evidence/`，
+实现了**内容哈希 `evidence_id`**（`ev_<operation>_<sha256[:16]>`，按内容去重并落盘至 `exports/evidence/`，
 支持 `inspect_analysis_view` 分页切片读取 Go/Electron 等大型分析产物，避免大 JSON 撑爆上下文）。
 仍**有意未借的**是面向外部合规交付的重型审计模型（`confidence × authority` 评分体系与强制
 `limitations[]` 声明）；audit log 的「只记路径不记内容」依然是刻意的隐私边界。

@@ -275,7 +275,10 @@ tools/skills/mcp/ExaPoolMCP/keys.json
 tools/skills/mcp/ExaPoolMCP/usage.jsonl
 tools/skills/mcp/ExaPoolMCP/state.json
 
-# Proxy pool local config and runtime state (copy from *.example.*)
+# Proxy pool, proxy pipeline & mitmproxy local runtime configs/state (copy from *.example.*)
 tools/proxy_pool/proxies.local.txt
 tools/proxy_pool/proxy_sources.json
+tools/proxy_pool/proxy_sources.merged.json
 tools/proxy_pool/pool_state.json
+tools/proxy-pipeline/pipeline_config.json
+tools/mitmproxy_capture/capture_config.json
