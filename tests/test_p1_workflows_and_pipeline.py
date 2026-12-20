@@ -784,5 +784,295 @@ def test_install_missing_tools_ps1_ast_and_py_shebang_wrapper(tmp_path: Path) ->
     assert 'python "%~dp0' in sqlmap_bat, sqlmap_bat
     assert "bash " not in sqlmap_bat, sqlmap_bat
     assert 'java -jar "%~dp0' in tool_bat, tool_bat
+    assert 'bash "%~dp0' not in tool_bat
     assert 'bash "%~dp0' in helper_bat, helper_bat
     assert 'bash "%~dp0' in searchsploit_bat, searchsploit_bat
+
+
+# ---------------------------------------------------------------------------
+# 6. P0 regressions: pipeline HTTPS TLS & HTTP rewrite, workflow scope/manifest,
+#    scan-re-tools natural version sort, install_frida_server & ctf_new_challenge
+# ---------------------------------------------------------------------------
+
+
+def test_pipeline_https_proxy_wraps_tls_before_sending_connect(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+
+    class _FakeWrappedSock:
+        def __init__(self, inner) -> None:
+            self._inner = inner
+            self._resp = b"HTTP/1.1 200 Connection Established\r\n\r\n"
+
+        def sendall(self, data: bytes) -> None:
+            events.append("tls_send:" + data.decode("latin-1"))
+
+        def recv(self, n: int) -> bytes:
+            chunk = self._resp[:n]
+            self._resp = self._resp[n:]
+            return chunk
+
+        def close(self) -> None:
+            events.append("tls_close")
+
+    class _FakeRawSock:
+        def sendall(self, data: bytes) -> None:
+            raise AssertionError("CONNECT/credentials must never be sent over raw unwrapped TCP for https:// proxy")
+
+        def close(self) -> None:
+            events.append("raw_close")
+
+    class _FakeCtx:
+        def wrap_socket(self, sock, server_hostname=None):
+            events.append(f"wrap:{server_hostname}")
+            return _FakeWrappedSock(sock)
+
+    monkeypatch.setattr(socket, "create_connection", lambda addr, timeout=None: _FakeRawSock())
+    sock = pipeline_mod._connect_via_proxy(
+        "example.com",
+        443,
+        "https://alice:secret@proxy.example.net:8443",
+        timeout=5.0,
+        ssl_context=_FakeCtx(),
+    )
+    assert events[0] == "wrap:proxy.example.net"
+    assert any(ev.startswith("tls_send:CONNECT example.com:443 HTTP/1.1") for ev in events)
+    assert any("Proxy-Authorization: Basic" in ev for ev in events)
+    sock.close()
+
+
+def test_pipeline_http_forward_rewrites_origin_form_and_strips_hop_by_hop_headers() -> None:
+    raw = (
+        b"GET http://origin.example.test:8080/api/v1?x=1 HTTP/1.1\r\n"
+        b"Host: spoofed.invalid\r\n"
+        b"Proxy-Authorization: Basic c2VjcmV0\r\n"
+        b"Proxy-Connection: keep-alive\r\n"
+        b"Connection: keep-alive, X-Hop-Secret\r\n"
+        b"X-Hop-Secret: drop-me\r\n"
+        b"User-Agent: ReverseLab/Test\r\n"
+    )
+    host, port, rewritten = pipeline_mod._rewrite_http_forward_request(raw)
+    assert (host, port) == ("origin.example.test", 8080)
+    text = rewritten.decode("latin-1")
+    assert text.startswith("GET /api/v1?x=1 HTTP/1.1\r\n")
+    assert "Host: origin.example.test:8080\r\n" in text
+    assert "User-Agent: ReverseLab/Test\r\n" in text
+    assert "Connection: close\r\n" in text
+    assert "Proxy-Authorization" not in text
+    assert "Proxy-Connection" not in text
+    assert "X-Hop-Secret" not in text
+    assert "spoofed.invalid" not in text
+
+
+@pytest.mark.skipif(NODE_BIN is None, reason="node executable not available")
+def test_workflow_scope_guard_and_checkpoint_hardening() -> None:
+    wf_dir = ROOT / ".claude" / "workflows"
+    node_script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const wfDir = process.argv[1];
+
+async function runWorkflow(file, args, mocks) {
+  const raw = fs.readFileSync(path.join(wfDir, file), 'utf8');
+  const body = raw.replace(/^export\s+(const|let|var|function|async\s+function)\b/gm, '$1');
+  const script = new vm.Script('(async function __wf__(args, context) {\n' + body + '\n})', { filename: file });
+  const sandbox = {
+    console,
+    phase: mocks.phase || (() => {}),
+    agent: mocks.agent || (async () => '{}'),
+    parallel: mocks.parallel || (async fns => Promise.all(fns.map(fn => fn()))),
+    workflow: mocks.workflow || (async () => ({})),
+  };
+  const fn = script.runInNewContext(sandbox);
+  return await fn(args, {});
+}
+
+(async () => {
+  // 1) ctf-full-pipeline.js drops third-party domains outside target scope
+  {
+    let seenDosTargets = null;
+    let seenVulnTargets = null;
+    await runWorkflow(
+      'ctf-full-pipeline.js',
+      { domain: 'https://Target.Example.Test:8443/login', skipVerify: true },
+      {
+        agent: async (prompt, opts) => {
+          if (opts.label === '数据提取') {
+            return JSON.stringify({
+              subdomains: ['api', 'app.target.example.test', 'cloudflare.com', 'evil.example.test.attacker.net'],
+              targets: [
+                { host: 'admin.target.example.test', type: 'web' },
+                { host: 'github.com', type: 'web' },
+                { host: 'bad host;id', type: 'web' },
+              ],
+              tech_stack: {},
+            });
+          }
+          return 'summary';
+        },
+        workflow: async (name, wArgs) => {
+          if (name === 'ctf-asset-discovery') return { synthesis: 'recon' };
+          if (name === 'ctf-dos-assessment') {
+            seenDosTargets = wArgs.targets;
+            return { synthesis: 'dos' };
+          }
+          if (name === 'ctf-vuln-discovery') {
+            seenVulnTargets = wArgs.subdomains;
+            return { synthesis: 'vuln' };
+          }
+          return {};
+        },
+      },
+    );
+    assert.deepStrictEqual(Array.from(seenDosTargets, t => t.host), ['admin.target.example.test']);
+    assert.deepStrictEqual(Array.from(seenVulnTargets), ['api.target.example.test', 'app.target.example.test']);
+  }
+
+  // 2) ctf-24h-round.js handles object loop_status AND rejects out-of-scope LLM manifest paths
+  {
+    const resDone = await runWorkflow(
+      'ctf-24h-round.js',
+      { target: 'http://demo.test', caseName: 'demo', execute: false },
+      {
+        agent: async (prompt, opts) => {
+          if (opts.label === 'checkpoint') {
+            return JSON.stringify({
+              manifest: '../../.git/config',
+              loop_status: { status: 'DONE', reason: 'flag captured' },
+            });
+          }
+          throw new Error('should have short-circuited on DONE object loop_status');
+        },
+        workflow: async () => {
+          throw new Error('should not invoke attack router when DONE');
+        },
+      },
+    );
+    assert.strictEqual(resDone.autopilot, null);
+    assert.strictEqual(resDone.attackRound, null);
+    assert.strictEqual(resDone.manifest, 'cases/demo/ai_manifest.json');
+    assert.ok(resDone.final.includes('STATUS: DONE'));
+    assert.ok(resDone.final.includes('(short-circuited)'));
+  }
+
+  // 3) ctf-24h-fleet.js deduplicates colliding caseName values across targets
+  {
+    const seenCases = [];
+    await runWorkflow(
+      'ctf-24h-fleet.js',
+      { targets: ['http://same.test/a', 'https://same.test/a'], fleetName: 'dup' },
+      {
+        agent: async (prompt, opts) => {
+          if (opts.label === 'fleet-plan') {
+            return JSON.stringify({
+              targets: [
+                { target: 'http://same.test/a', caseName: 'dup-same', enabled: true },
+                { target: 'https://same.test/a', caseName: 'dup-same', enabled: true },
+              ],
+            });
+          }
+          return 'STATUS: DONE\nFLEET: dup\nTARGETS: 2\nREPORT: r\nNEXT: none';
+        },
+        workflow: async (name, wArgs) => {
+          seenCases.push(wArgs.caseName);
+          return { final: 'STATUS: DONE' };
+        },
+      },
+    );
+    assert.deepStrictEqual(seenCases, ['dup-same', 'dup-same-2']);
+  }
+
+  // 4) ctf-attack-router.js rejects unknown built-in workerIds
+  {
+    let threw = false;
+    try {
+      await runWorkflow(
+        'ctf-attack-router.js',
+        { target: 'http://demo.test', caseName: 'demo', manifest: 'cases/demo/ai_manifest.json', workerIds: ['../../evil'] },
+        {},
+      );
+    } catch (e) {
+      threw = /recognized built-in workerIds/.test(String(e.message || e));
+    }
+    assert.strictEqual(threw, true);
+  }
+
+  console.log('P0_WORKFLOW_CHECKS_PASSED');
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", node_script, str(wf_dir)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert "P0_WORKFLOW_CHECKS_PASSED" in proc.stdout
+
+
+@pytest.mark.skipif(PWSH_BIN is None, reason="pwsh / powershell not available")
+def test_scan_re_tools_natural_version_sort_and_ps1_param_guards(tmp_path: Path) -> None:
+    scan_ps1 = ROOT / "tools" / "scan-re-tools.ps1"
+    frida_ps1 = ROOT / "scripts" / "android" / "install_frida_server.ps1"
+    new_chal_ps1 = ROOT / "scripts" / "ctf-website" / "ctf_new_challenge.ps1"
+
+    # Build synthetic versioned dirs to verify 3.10.3 beats 3.9.11 and 12.2 beats 12.1.2
+    for rel in (
+        "tools/common/apache-maven-3.9.11/bin/mvn.cmd",
+        "tools/common/apache-maven-3.10.3/bin/mvn.cmd",
+        "tools/common/ghidra_12.1.2_PUBLIC/ghidraRun.bat",
+        "tools/common/ghidra_12.2_PUBLIC/ghidraRun.bat",
+    ):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("rem stub\n", encoding="ascii")
+
+    runner = tmp_path / "verify_ps1_fixes.ps1"
+    runner.write_text(
+        "\n".join(
+            [
+                "$ErrorActionPreference = 'Stop'",
+                f"$scanSrc = Get-Content -LiteralPath '{scan_ps1}' -Raw",
+                "$m1 = [regex]::Match($scanSrc, '(?s)function Get-NaturalSortKey \\{.*?\\r?\\n\\}')",
+                "$m2 = [regex]::Match($scanSrc, '(?s)function Get-FileVersion \\{.*?\\r?\\n\\}')",
+                "$m3 = [regex]::Match($scanSrc, '(?s)function Resolve-ToolPath \\{.*?\\r?\\n\\}')",
+                "Invoke-Expression $m1.Value; Invoke-Expression $m2.Value; Invoke-Expression $m3.Value",
+                f"$mvn = Resolve-ToolPath ([pscustomobject]@{{ Candidates = @('{tmp_path}\\tools\\common\\apache-maven-*\\bin\\mvn.cmd'); Commands = @() }})",
+                "if ($mvn.Path -notlike '*apache-maven-3.10.3*') { throw \"wrong maven picked: $($mvn.Path)\" }",
+                f"$gh = Resolve-ToolPath ([pscustomobject]@{{ Candidates = @('{tmp_path}\\tools\\common\\ghidra_*_PUBLIC\\ghidraRun.bat'); Commands = @() }})",
+                "if ($gh.Path -notlike '*ghidra_12.2_PUBLIC*') { throw \"wrong ghidra picked: $($gh.Path)\" }",
+                # install_frida_server.ps1 rejects bad serial and '/' remote path before touching adb
+                "$failedBadSerial = $false",
+                f"try {{ & '{frida_ps1}' -Serial '-s evil' }} catch {{ $failedBadSerial = $true }}",
+                "if (-not $failedBadSerial) { throw 'expected bad serial to fail' }",
+                "$failedRootPath = $false",
+                f"try {{ & '{frida_ps1}' -RemotePath '/' }} catch {{ $failedRootPath = $true }}",
+                "if (-not $failedRootPath) { throw 'expected root RemotePath to fail' }",
+                # ctf_new_challenge.ps1 rejects traversal board
+                "$failedBadBoard = $false",
+                f"try {{ & '{new_chal_ps1}' -Name 'demo' -Board '..\\..\\evil' -Root '{tmp_path}' }} catch {{ $failedBadBoard = $true }}",
+                "if (-not $failedBadBoard) { throw 'expected bad board to fail' }",
+                "Write-Output 'PS1_P0_OK'",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [PWSH_BIN, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(runner)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert "PS1_P0_OK" in proc.stdout

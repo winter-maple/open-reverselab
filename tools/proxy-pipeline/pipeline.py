@@ -16,6 +16,7 @@ import ipaddress
 import json
 import select
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -184,8 +185,15 @@ def _read_http_headers(sock: socket.socket, max_bytes: int = MAX_CONNECT_HEADER_
 # CONNECT tunnel through a chain of proxies
 # ---------------------------------------------------------------------------
 
-def _connect_via_proxy(target_host: str, target_port: int, proxy_url: str, timeout: float = 10.0) -> socket.socket:
-    """Establish a TCP connection to target through a single HTTP/SOCKS5 proxy."""
+def _connect_via_proxy(
+    target_host: str,
+    target_port: int,
+    proxy_url: str,
+    timeout: float = 10.0,
+    *,
+    ssl_context: ssl.SSLContext | None = None,
+) -> socket.socket:
+    """Establish a TCP connection to target through a single HTTP/HTTPS/SOCKS5 proxy."""
     clean_host, port_num, authority = _validate_target(target_host, target_port)
     protocol, proxy_host, proxy_port, username, password = _parse_proxy_url(proxy_url)
 
@@ -194,8 +202,12 @@ def _connect_via_proxy(target_host: str, target_port: int, proxy_url: str, timeo
     if protocol not in ("http", "https", "socks5", "socks5h"):
         raise ValueError(f"Unsupported proxy protocol: {protocol}")
 
-    sock = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
+    sock: socket.socket = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
     try:
+        if protocol == "https":
+            ctx = ssl_context if ssl_context is not None else ssl.create_default_context()
+            sock = ctx.wrap_socket(sock, server_hostname=proxy_host)
+
         if protocol in ("http", "https"):
             # HTTP CONNECT tunnel
             lines = [
@@ -299,13 +311,112 @@ def connect_chain(target_host: str, target_port: int, hops: list[str], timeout: 
 # Forward proxy server (single hop)
 # ---------------------------------------------------------------------------
 
+_HOP_BY_HOP_HEADERS: frozenset[str] = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "proxy-connection",
+    }
+)
+_PROTECTED_END_TO_END_HEADERS: frozenset[str] = frozenset(
+    {"host", "content-length", "transfer-encoding"}
+)
+
+
+def _rewrite_http_forward_request(header_bytes: bytes) -> tuple[str, int, bytes]:
+    """Rewrite a client proxy HTTP request for direct origin forwarding.
+
+    - Converts absolute-form request targets (`GET http://host/path HTTP/1.1`) to origin-form.
+    - Strips hop-by-hop proxy headers (`Proxy-Authorization`, `Proxy-Connection`, etc.).
+    - Normalizes `Host:` and appends `Connection: close` so the tunnel is never reused across origins.
+    """
+    lines = header_bytes.split(b"\r\n")
+    first_line = lines[0].decode("latin-1", errors="replace")
+    parts = first_line.split()
+    if len(parts) != 3:
+        raise ValueError(f"Malformed HTTP request line: {first_line!r}")
+
+    method, target, version = parts
+    if not version.upper().startswith("HTTP/"):
+        raise ValueError(f"Unsupported HTTP version: {version!r}")
+
+    raw_headers = lines[1:]
+    dynamic_hop_by_hop: set[str] = set()
+    host_header: str | None = None
+    for line in raw_headers:
+        if b":" not in line:
+            continue
+        name_b, val_b = line.split(b":", 1)
+        name_lower = name_b.strip().decode("latin-1", errors="replace").lower()
+        val_text = val_b.strip().decode("latin-1", errors="replace")
+        if name_lower == "host" and host_header is None:
+            host_header = val_text
+        elif name_lower in {"connection", "proxy-connection"}:
+            for token in val_text.split(","):
+                tok = token.strip().lower()
+                if tok and tok not in _PROTECTED_END_TO_END_HEADERS:
+                    dynamic_hop_by_hop.add(tok)
+
+    strip_names = _HOP_BY_HOP_HEADERS | dynamic_hop_by_hop
+
+    if target.lower().startswith(("http://", "https://")):
+        parsed = urllib.parse.urlsplit(target)
+        scheme = parsed.scheme.lower()
+        if scheme != "http":
+            raise ValueError(f"Non-CONNECT proxy forwarding only supports http:// URIs, got {scheme!r}")
+        if not parsed.hostname:
+            raise ValueError(f"Missing host in request URI: {target!r}")
+        default_port = 80
+        port = parsed.port if parsed.port is not None else default_port
+        target_host, target_port, authority = _validate_target(parsed.hostname, port)
+        canonical_host = (
+            f"[{target_host}]" if ":" in target_host else target_host
+        )
+        if target_port != default_port:
+            canonical_host = f"{canonical_host}:{target_port}"
+        request_target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+        effective_host = canonical_host
+    else:
+        if not host_header:
+            raise ValueError("Missing Host header in origin-form HTTP request")
+        target_host, target_port = _parse_host_port(host_header, 80)
+        request_target = target
+        effective_host = host_header
+
+    out_lines: list[bytes] = [f"{method} {request_target} {version}".encode("latin-1")]
+    saw_host = False
+    for line in raw_headers:
+        if not line:
+            continue
+        if b":" not in line:
+            continue
+        name_b, _ = line.split(b":", 1)
+        name_lower = name_b.strip().decode("latin-1", errors="replace").lower()
+        if name_lower in strip_names:
+            continue
+        if name_lower == "host":
+            if not saw_host:
+                out_lines.append(f"Host: {effective_host}".encode("latin-1"))
+                saw_host = True
+            continue
+        out_lines.append(line)
+    if not saw_host:
+        out_lines.append(f"Host: {effective_host}".encode("latin-1"))
+    out_lines.append(b"Connection: close")
+
+    rewritten_headers = b"\r\n".join(out_lines) + b"\r\n\r\n"
+    return target_host, target_port, rewritten_headers
+
+
 def forward_server(listen_host: str, listen_port: int, upstream_proxy: str, timeout: float = 10.0) -> None:
     """Run a simple HTTP forward proxy that routes through an upstream proxy."""
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((listen_host, listen_port))
     server.listen(5)
-    print(f"[proxy-pipeline] listening on {listen_host}:{listen_port} → {upstream_proxy}", file=sys.stderr)
+    print(f"[proxy-pipeline] listening on {listen_host}:{listen_port} -> {upstream_proxy}", file=sys.stderr)
 
     def handle_client(client_sock: socket.socket) -> None:
         try:
@@ -334,11 +445,20 @@ def forward_server(listen_host: str, listen_port: int, upstream_proxy: str, time
                     client_sock.close()
                     return
 
+                upstream: socket.socket | None = None
                 try:
                     upstream = _connect_via_proxy(target_host, target_port, upstream_proxy, timeout)
                     client_sock.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 except Exception as exc:
-                    client_sock.sendall(f"HTTP/1.1 502 Bad Gateway\r\n\r\n{exc}".encode())
+                    if upstream is not None:
+                        try:
+                            upstream.close()
+                        except Exception:
+                            pass
+                    try:
+                        client_sock.sendall(f"HTTP/1.1 502 Bad Gateway\r\n\r\n{exc}".encode())
+                    except Exception:
+                        pass
                     client_sock.close()
                     return
 
@@ -346,34 +466,28 @@ def forward_server(listen_host: str, listen_port: int, upstream_proxy: str, time
                 client_peer: Any = _BufferedSocket(client_sock, client_leftover) if client_leftover else client_sock
                 _relay(client_peer, upstream)
             else:
-                # HTTP: extract host from headers, forward request
-                host = None
-                for line in lines[1:]:
-                    if line.lower().startswith(b"host:"):
-                        host = line.split(b":", 1)[1].strip().decode("latin-1", errors="replace")
-                        break
-                if not host:
-                    if target.startswith("http://") or target.startswith("https://"):
-                        parsed = urllib.parse.urlsplit(target)
-                        host = parsed.netloc
-                    else:
-                        client_sock.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
-                        client_sock.close()
-                        return
-
                 try:
-                    target_host, target_port = _parse_host_port(host, 80)
+                    target_host, target_port, rewritten_headers = _rewrite_http_forward_request(header_bytes)
                 except ValueError:
                     client_sock.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
                     client_sock.close()
                     return
 
-                raw_request = header_bytes + b"\r\n\r\n" + client_leftover
+                raw_request = rewritten_headers + client_leftover
+                upstream = None
                 try:
                     upstream = _connect_via_proxy(target_host, target_port, upstream_proxy, timeout)
                     upstream.sendall(raw_request)
                 except Exception as exc:
-                    client_sock.sendall(f"HTTP/1.1 502 Bad Gateway\r\n\r\n{exc}".encode())
+                    if upstream is not None:
+                        try:
+                            upstream.close()
+                        except Exception:
+                            pass
+                    try:
+                        client_sock.sendall(f"HTTP/1.1 502 Bad Gateway\r\n\r\n{exc}".encode())
+                    except Exception:
+                        pass
                     client_sock.close()
                     return
 
@@ -448,12 +562,23 @@ def _relay(a: Any, b: Any, *, idle_timeout: float = 30.0) -> None:
             if not rlist and not wlist:
                 break
 
-            xlist_in = list(dict.fromkeys(rlist + wlist))
-            readable, writable, exceptional = select.select(rlist, wlist, xlist_in, idle_timeout)
-            if not readable and not writable and not exceptional:
-                break  # idle timeout
-            if exceptional:
-                break
+            pending_readable = [
+                s for s in rlist if callable(getattr(s, "pending", None)) and s.pending() > 0
+            ]
+            if pending_readable:
+                readable = pending_readable
+                writable = []
+                if wlist:
+                    _, writable, exceptional = select.select([], wlist, wlist, 0)
+                    if exceptional:
+                        break
+            else:
+                xlist_in = list(dict.fromkeys(rlist + wlist))
+                readable, writable, exceptional = select.select(rlist, wlist, xlist_in, idle_timeout)
+                if not readable and not writable and not exceptional:
+                    break  # idle timeout
+                if exceptional:
+                    break
 
             # Drain send buffers first so reads can resume under backpressure
             for sock in writable:
@@ -472,7 +597,7 @@ def _relay(a: Any, b: Any, *, idle_timeout: float = 30.0) -> None:
                             shut_wr_a = True
                     else:
                         del buf[:sent]
-                except BlockingIOError:
+                except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
                     continue
                 except (ConnectionError, OSError):
                     buf.clear()
@@ -490,7 +615,7 @@ def _relay(a: Any, b: Any, *, idle_timeout: float = 30.0) -> None:
                     continue
                 try:
                     data = sock.recv(min(16384, budget))
-                except BlockingIOError:
+                except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
                     continue
                 except (ConnectionError, OSError):
                     data = b""

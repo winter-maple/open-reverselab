@@ -15,6 +15,9 @@ import sys
 from pathlib import Path
 
 
+DEFAULT_TEST_URL = "https://httpbin.org/ip"
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Merge proxy source config files")
     ap.add_argument("inputs", nargs="+", help="Source config JSON files to merge")
@@ -28,7 +31,13 @@ def main(argv: list[str]) -> int:
     )
     args = ap.parse_args(argv)
 
-    merged: dict = {"schema": "reverselab.proxy_sources.v1", "test_url": "", "validation": {}, "pool": {}, "sources": []}
+    merged: dict = {
+        "schema": "reverselab.proxy_sources.v1",
+        "test_url": DEFAULT_TEST_URL,
+        "validation": {},
+        "pool": {},
+        "sources": [],
+    }
     seen_ids: set[str] = set()
 
     for input_path in args.inputs:

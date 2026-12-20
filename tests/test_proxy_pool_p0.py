@@ -262,3 +262,91 @@ def test_safe_redirect_handler_blocks_file_scheme_redirect() -> None:
     req = urllib.request.Request("http://example.com/start")
     with pytest.raises(urllib.error.URLError, match="unsupported scheme"):
         handler.redirect_request(req, None, 302, "Found", {}, "file:///etc/passwd")  # type: ignore[arg-type]
+
+
+def test_proxy_pool_socks5h_ipv6_invalid_port_empty_test_url_and_streaming(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    pp = load_script_module("tools/proxy_pool/proxy_pool.py", "proxy_pool_p1_extra")
+
+    # socks5h recognized as SOCKS; IPv6 scheme-less preserves brackets; invalid port raises ValueError
+    assert pp.Proxy(url="socks5h://127.0.0.1:1080").is_socks is True
+    ipv6_proxy = pp.Proxy(url="[::1]:8080")
+    assert ipv6_proxy.url == "http://[::1]:8080"
+    assert ipv6_proxy.host == "::1" and ipv6_proxy.port == 8080
+    with pytest.raises(ValueError, match="invalid proxy port"):
+        pp.Proxy(url="http://127.0.0.1:notaport")
+    assert test_proxy_mod.test_proxy("http://127.0.0.1:notaport", "https://httpbin.org/ip")["ok"] is False
+
+    # fetch_inline_source skips malformed entries instead of crashing
+    loaded = pp.fetch_inline_source({"id": "mix", "proxies": ["http://127.0.0.1:abc", "127.0.0.1:8080"]})
+    assert len(loaded) == 1 and loaded[0].url == "http://127.0.0.1:8080"
+
+    # Empty test_url in merged sources config falls back to DEFAULT_TEST_URL; --concurrency 0 rejected
+    sources_cfg = tmp_path / "sources.json"
+    pool_file = tmp_path / "pool.json"
+    sources_cfg.write_text(
+        json.dumps(
+            {
+                "schema": "reverselab.proxy_sources.v1",
+                "test_url": "",
+                "sources": [{"id": "s1", "type": "inline", "proxies": ["http://127.0.0.1:8080"]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    seen_urls: list[str] = []
+
+    def _fake_validate_batch(proxies, test_url, timeout, concurrency, *, verify_tls=True):
+        seen_urls.append(test_url)
+        return proxies
+
+    monkeypatch.setattr(pp, "validate_batch", _fake_validate_batch)
+    assert pp.main(["fetch", "--sources", str(sources_cfg), "--pool", str(pool_file), "--validate"]) == 0
+    capsys.readouterr()
+    assert seen_urls == [pp.DEFAULT_TEST_URL]
+    assert pp.main(["fetch", "--sources", str(sources_cfg), "--pool", str(pool_file), "--validate", "--concurrency", "0"]) == 1
+
+    # SOCKS streaming caps read bytes at 4 KiB
+    chunks_yielded = 0
+
+    class _StreamResp:
+        headers = {"Content-Type": "text/plain"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_bytes(self):
+            nonlocal chunks_yielded
+            for _ in range(100):
+                chunks_yielded += 1
+                yield b"X" * 2048
+
+    class _StreamClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def stream(self, method, url, headers=None):
+            return _StreamResp()
+
+    fake_httpx = types.ModuleType("httpx")
+    fake_httpx.Client = _StreamClient  # type: ignore[attr-defined]
+    fake_socksio = types.ModuleType("socksio")
+    monkeypatch.setitem(sys.modules, "httpx", fake_httpx)
+    monkeypatch.setitem(sys.modules, "socksio", fake_socksio)
+
+    body, _ = test_proxy_mod._test_socks_proxy("socks5h://127.0.0.1:1080", "https://httpbin.org/ip", 5.0)
+    assert len(body) == 4096
+    assert chunks_yielded == 2

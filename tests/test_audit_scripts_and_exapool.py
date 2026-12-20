@@ -264,6 +264,37 @@ def test_exapool_all_cooldown_includes_last_error_and_safe_cost(
     assert "upstream quota exhausted" in str(choose_exc.value)
 
 
+def test_exapool_env_float_hardening_and_web_fetch_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("httpx")
+    pytest.importorskip("mcp")
+
+    for bad_val in ("not-a-float", "nan", "inf", "-10"):
+        monkeypatch.setenv("EXA_POOL_TIMEOUT", bad_val)
+        mod = _load_exapool_module(f"exa_pool_mcp_env_{bad_val.replace('-', 'neg')}")
+        assert mod.HTTP_TIMEOUT == 60.0
+
+    monkeypatch.delenv("EXA_POOL_TIMEOUT", raising=False)
+    mod = _load_exapool_module("exa_pool_mcp_fetch_guard")
+    captured_payloads: list[dict[str, Any]] = []
+
+    def _fake_post(path: str, payload: dict[str, Any]):
+        captured_payloads.append(payload)
+        return ({"results": [{"title": "ok", "url": payload["urls"][0], "text": "body"}]}, "k1", 0.001)
+
+    monkeypatch.setattr(mod, "_post", _fake_post)
+
+    assert mod.web_fetch_exa("file:///etc/passwd").startswith("ERROR:")
+    assert mod.web_fetch_exa("ftp://example.com/a").startswith("ERROR:")
+    assert mod.web_fetch_exa([f"https://example.com/{i}" for i in range(25)]).startswith("ERROR:")
+    assert not captured_payloads
+
+    out = mod.web_fetch_exa("https://example.com/page", maxCharacters=999999)
+    assert "Title: ok" in out
+    assert captured_payloads[0]["text"]["maxCharacters"] == mod.MAX_FETCH_CHARACTERS
+
+
 def _install_stub_ida_modules(
     monkeypatch: pytest.MonkeyPatch,
     *,

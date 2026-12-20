@@ -61,6 +61,20 @@ class CaptureAddon:
         max_n = max(1, self.max_body)
         return s[:max_n] if len(s) > max_n else s
 
+    def _header_pairs(self, headers: Any) -> list[list[str]]:
+        try:
+            return [[str(k), str(v)] for k, v in headers.items(multi=True)]
+        except TypeError:
+            return [[str(k), str(v)] for k, v in headers.items()]
+
+    def _flush(self) -> Path:
+        out = Path(self.save_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(self.flows, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, out)
+        return out
+
     def response(self, flow: http.HTTPFlow) -> None:
         if not self._should_capture(flow):
             return
@@ -73,7 +87,9 @@ class CaptureAddon:
             port=flow.request.port,
             path=flow.request.path,
             request_headers=dict(flow.request.headers),
+            request_headers_all=self._header_pairs(flow.request.headers),
             response_headers=dict(flow.response.headers) if flow.response else None,
+            response_headers_all=self._header_pairs(flow.response.headers) if flow.response else None,
             status_code=flow.response.status_code if flow.response else None,
             request_body=self._trim(flow.request.content or b""),
             response_body=self._trim(flow.response.content or b"") if flow.response else "",
@@ -84,14 +100,16 @@ class CaptureAddon:
             ),
         )
         self.flows.append(entry)
+        try:
+            self._flush()
+        except OSError as exc:
+            ctx.log.warn(f"[capture] incremental flush failed: {exc}")
 
     def done(self) -> None:
         if not self.flows:
             ctx.log.info("[capture] no flows captured")
             return
-        out = Path(self.save_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(self.flows, ensure_ascii=False, indent=2), encoding="utf-8")
+        out = self._flush()
         ctx.log.info(f"[capture] saved {len(self.flows)} flow(s) -> {out.resolve()}")
 
 
@@ -126,10 +144,14 @@ class ModifyAddon:
     def _match_rule(self, flow: http.HTTPFlow, rule: dict[str, Any]) -> bool:
         host_pat = rule.get("host_pattern", ".*")
         path_pat = rule.get("path_pattern", ".*")
-        return bool(
-            re.search(host_pat, flow.request.pretty_host)
-            and re.search(path_pat, flow.request.path)
-        )
+        try:
+            return bool(
+                re.search(host_pat, flow.request.pretty_host)
+                and re.search(path_pat, flow.request.path)
+            )
+        except (re.error, TypeError) as exc:
+            ctx.log.warn(f"[modify] invalid regex rule skipped: {exc}")
+            return False
 
     def _apply_header_mods(self, headers: Any, rule: dict[str, Any]) -> None:
         for k, v in (rule.get("header_set") or {}).items():

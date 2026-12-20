@@ -79,6 +79,10 @@ def _parse_proxy(proxy_url: str) -> tuple[str, str]:
         )
     if not parsed.hostname:
         raise ValueError(f"invalid proxy URL (missing host): {proxy_url}")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"invalid proxy port in {proxy_url!r}") from exc
     return scheme, candidate
 
 
@@ -126,6 +130,21 @@ def _test_socks_proxy(
         max_redirects=10,
         trust_env=False,
     ) as client:
+        if hasattr(client, "stream"):
+            with client.stream("GET", test_url, headers=_REQUEST_HEADERS) as resp:
+                resp.raise_for_status()
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_bytes():
+                    remaining = 4096 - total
+                    if remaining <= 0:
+                        break
+                    chunks.append(chunk[:remaining])
+                    total += min(len(chunk), remaining)
+                    if total >= 4096:
+                        break
+                body = b"".join(chunks).decode("utf-8", errors="replace")
+                return body, dict(resp.headers.items())
         resp = client.get(test_url, headers=_REQUEST_HEADERS)
         resp.raise_for_status()
         body = resp.text[:4096]

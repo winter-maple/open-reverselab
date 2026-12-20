@@ -34,6 +34,7 @@ import os
 import sys
 import threading
 import time
+import urllib.parse
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -63,11 +64,21 @@ SEARCH_TYPES = {
 # httpx 默认的 INFO 日志会往 stderr 打每次请求，控制台里太吵
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
+MAX_FETCH_URLS = 20
+MAX_FETCH_CHARACTERS = 50000
+
+
 def _env_float(name: str, default: float) -> float:
     raw = (os.environ.get(name) or "").strip()
     if not raw:
         return default
-    return float(raw)
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(value) or value < 0:
+        return default
+    return value
 
 
 DEFAULT_HOME = Path(
@@ -518,6 +529,8 @@ def web_search_exa(
             specifically need a cheaper or deeper search.
     """
     try:
+        if not isinstance(query, str) or not query.strip():
+            return "ERROR: query 不能为空"
         tier = (search_type or "auto").strip().lower()
         if tier not in SEARCH_TYPES:
             return (
@@ -552,9 +565,16 @@ def web_fetch_exa(urls: list[str] | str, maxCharacters: int = 10000) -> str:
         targets = [u.strip() for u in targets if isinstance(u, str) and u.strip()]
         if not targets:
             return "ERROR: 没有传入有效 URL"
+        if len(targets) > MAX_FETCH_URLS:
+            return f"ERROR: 单次最多抓取 {MAX_FETCH_URLS} 个 URL，收到 {len(targets)} 个"
+        for target in targets:
+            parsed = urllib.parse.urlsplit(target)
+            if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+                return f"ERROR: 仅支持 http/https URL，收到 {target!r}"
+        clamped_chars = max(200, min(int(maxCharacters), MAX_FETCH_CHARACTERS))
         payload = {
             "urls": targets,
-            "text": {"maxCharacters": max(200, int(maxCharacters))},
+            "text": {"maxCharacters": clamped_chars},
         }
         data, kid, cost = _post("/contents", payload)
         return _format_contents(data, kid, cost)

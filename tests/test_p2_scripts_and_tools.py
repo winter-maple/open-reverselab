@@ -181,6 +181,30 @@ def test_env_snapshot_redacts_at_password_schemeless_proxy_and_all_proxy():
         assert key in env_snap.SAFE_ENV_KEYS
     assert all(label != "adb" for label, _, _ in env_snap.RE_TOOLS)
 
+    # Passwords containing '#', '?', or '/' before '@' must still be fully redacted
+    for raw_url, secret_fragment in (
+        ("http://user:sec#ret@proxy.internal:8080", "sec#ret"),
+        ("http://user:a?b=c@proxy.internal:8080/path?x=1", "a?b=c"),
+        ("http://user:p/w@proxy.internal:8080", "p/w"),
+        ("http://user:p#ss@[::1]:8080", "p#ss"),
+    ):
+        redacted = env_snap.redact_env_value("HTTP_PROXY", raw_url)
+        assert secret_fragment not in redacted, redacted
+        assert "***:***@" in redacted, redacted
+
+
+def test_ai_tool_guards_bat_command_path_and_extensionless_cmd(monkeypatch, tmp_path):
+    ai_tool = load_script_module("scripts/misc/ai_tool.py", "ai_tool_cmd_guard_test")
+    monkeypatch.setattr(ai_tool.os, "name", "nt")
+
+    with pytest.raises(SystemExit, match="cmd.exe"):
+        ai_tool._argv_for_executable(Path(r"C:\bad&dir\tool.bat"), ["--version"])
+
+    fake_bat = str(tmp_path / "runner.cmd")
+    monkeypatch.setattr(ai_tool, "_windows_cmd_unsafe_reason", lambda argv: ("batch", "bad char") if "&" in " ".join(argv) else None)
+    with pytest.raises(SystemExit, match="cmd.exe"):
+        ai_tool._argv_for_executable(Path(fake_bat).with_suffix(""), ["ok&calc"])
+
 
 def test_lab_healthcheck_prunes_dirs_and_compiles_without_pyc(tmp_path):
     hc = load_script_module("scripts/misc/lab_healthcheck.py", "lab_healthcheck_p2_test")
@@ -506,3 +530,146 @@ def test_registry_playbook_and_claude_assets_consistency():
         assert "MultiEdit" not in text
         assert ", LS," not in text
         assert "mcp__reverse_lab_tools__*" in text
+
+
+def test_android_dex_repair_apk_repack_and_mitmproxy_p1_fixes(tmp_path, monkeypatch, capsys):
+    import hashlib
+    import struct
+    import subprocess
+    import zipfile
+    import zlib
+
+    # 1. repair_dex_header enforces >=112 bytes and syncs file_size before hashing
+    dex_repair = load_script_module("scripts/android/repair_dex_header.py", "repair_dex_p1_test")
+    short_dex = tmp_path / "short.dex"
+    short_dex.write_bytes(b"dex\n035\x00" + b"\x00" * 40)
+    with pytest.raises(ValueError, match="112 bytes"):
+        dex_repair.repair_dex_header(short_dex)
+
+    valid_dex = tmp_path / "sample.dex"
+    raw_dex = bytearray(b"dex\n035\x00" + b"\x00" * 120)
+    struct.pack_into("<I", raw_dex, 32, 9999)  # wrong stale file_size
+    valid_dex.write_bytes(bytes(raw_dex))
+    monkeypatch.setattr(sys, "argv", ["repair_dex_header.py", str(valid_dex)])
+    dex_repair.main()
+    dex_json = json.loads(capsys.readouterr().out)
+    repaired = valid_dex.read_bytes()
+    assert struct.unpack_from("<I", repaired, 32)[0] == len(repaired)
+    assert dex_json["sha1"] == hashlib.sha1(repaired[32:]).hexdigest()
+    assert int(dex_json["adler32_le"], 16) == (zlib.adler32(repaired[12:]) & 0xFFFFFFFF)
+
+    # 2. repack_apk_entries rejects traversal names, preserves ZipInfo extra/compress_type, strips stale v1 sigs, and deduplicates
+    apk_repack = load_script_module("scripts/android/repack_apk_entries.py", "repack_apk_p1_test")
+    src_apk = tmp_path / "app.apk"
+    valid_extra = b"\x35\xd9\x04\x00ABCD"
+    with zipfile.ZipFile(src_apk, "w") as zf:
+        zi = zipfile.ZipInfo("classes.dex")
+        zi.compress_type = zipfile.ZIP_STORED
+        zi.extra = valid_extra
+        zi.comment = b"aligned"
+        zf.writestr(zi, b"OLD_DEX")
+        zf.writestr("META-INF/CERT.SF", b"sig")
+        zf.writestr("META-INF/CERT.RSA", b"rsa")
+        zf.writestr("META-INF/services/demo.Service", b"impl.Demo")
+
+    repl = tmp_path / "new.dex"
+    repl.write_bytes(b"NEW_DEX")
+    with pytest.raises(ValueError, match="Invalid zip entry name"):
+        apk_repack.parse_mapping([f"../evil.dex={repl}"])
+
+    good_out = tmp_path / "patched.apk"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "repack_apk_entries.py",
+            str(src_apk),
+            str(good_out),
+            "--backup",
+            "--entry",
+            f"classes.dex={repl}",
+            "--entry",
+            f"assets/extra.bin={repl}",
+        ],
+    )
+    apk_repack.main()
+    repack_json = json.loads(capsys.readouterr().out)
+    assert repack_json["entries"] == ["assets/extra.bin", "classes.dex"]
+    assert good_out.with_suffix(".apk.bak").is_file()
+    with zipfile.ZipFile(good_out, "r") as zf:
+        names = zf.namelist()
+        assert names.count("classes.dex") == 1
+        assert "META-INF/CERT.SF" not in names
+        assert "META-INF/CERT.RSA" not in names
+        assert "META-INF/services/demo.Service" in names
+        assert zf.read("classes.dex") == b"NEW_DEX"
+        info = zf.getinfo("classes.dex")
+        assert info.compress_type == zipfile.ZIP_STORED
+        assert info.extra == valid_extra
+        assert info.comment == b"aligned"
+        assert zf.read("assets/extra.bin") == b"NEW_DEX"
+
+    # 3. mitmproxy_capture cmd_status handles timeout & non-zero exit cleanly
+    mitm = load_script_module("tools/mitmproxy_capture/mitmproxy_capture.py", "mitm_p1_status_test")
+
+    def _timeout_run(*a, **kw):
+        raise subprocess.TimeoutExpired(cmd="mitmdump", timeout=10)
+
+    monkeypatch.setattr(mitm.subprocess, "run", _timeout_run)
+    assert mitm.cmd_status(argparse.Namespace()) == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+    monkeypatch.setattr(
+        mitm.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(["mitmdump"], 2, stdout="", stderr="broken binary"),
+    )
+    assert mitm.cmd_status(argparse.Namespace()) == 1
+    status_out = json.loads(capsys.readouterr().out)
+    assert status_out["ok"] is False and "broken binary" in status_out["error"]
+
+    # 4. capture_addon ModifyAddon skips invalid regex rules safely
+    fake_mitmproxy = types.ModuleType("mitmproxy")
+    fake_mitmproxy.http = types.SimpleNamespace(HTTPFlow=object)  # type: ignore[attr-defined]
+    fake_mitmproxy.ctx = types.SimpleNamespace(  # type: ignore[attr-defined]
+        log=types.SimpleNamespace(info=lambda *_a: None, warn=lambda *_a: None)
+    )
+    monkeypatch.setitem(sys.modules, "mitmproxy", fake_mitmproxy)
+    addon_mod = load_script_module("tools/mitmproxy_capture/capture_addon.py", "capture_addon_p1_test")
+    mod_addon = addon_mod.ModifyAddon()
+    fake_flow = types.SimpleNamespace(request=types.SimpleNamespace(pretty_host="example.test", path="/api"))
+    assert mod_addon._match_rule(fake_flow, {"host_pattern": "[unclosed", "path_pattern": ".*"}) is False
+
+
+def test_merge_sources_default_test_url_and_cve_kev_cache(tmp_path, monkeypatch):
+    ms = load_script_module("tools/proxy_pool/merge_sources.py", "merge_sources_default_url_test")
+    src = tmp_path / "src.json"
+    out = tmp_path / "merged.json"
+    src.write_text(json.dumps({"sources": [{"id": "a", "type": "inline"}]}), encoding="utf-8")
+    assert ms.main([str(src), "-o", str(out)]) == 0
+    merged = json.loads(out.read_text(encoding="utf-8"))
+    assert merged["test_url"].startswith("https://")
+
+    cve_mod = load_script_module("scripts/ctf-website/cve_lookup.py", "cve_lookup_cache_test")
+    fetches: list[str] = []
+
+    def _fake_fetch(url: str, timeout: float = 20.0, extra_headers=None):
+        fetches.append(url)
+        return {
+            "catalogVersion": "2026.01.01",
+            "dateReleased": "2026-01-01",
+            "vulnerabilities": [{"cveID": "CVE-2024-36401"}],
+        }
+
+    monkeypatch.setattr(cve_mod, "fetch_json", _fake_fetch)
+    cache_file = tmp_path / ".kev_cache.json"
+    first = cve_mod.kev_lookup("CVE-2024-36401", cache_path=cache_file, cache_ttl=3600)
+    second = cve_mod.kev_lookup("CVE-2024-36401", cache_path=cache_file, cache_ttl=3600)
+    assert first["count"] == 1 and second["count"] == 1
+    assert len(fetches) == 1
+    assert cache_file.is_file()
+
+    monkeypatch.delenv("NVD_API_KEY", raising=False)
+    assert cve_mod.nvd_rate_limit_delay() >= 6.0
+    monkeypatch.setenv("NVD_API_KEY", "test-key")
+    assert cve_mod.nvd_rate_limit_delay() < 1.0

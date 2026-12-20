@@ -56,6 +56,19 @@ def _trim(body: bytes) -> str:
         s = repr(body)
     return s[:MAX_BODY] if len(s) > MAX_BODY else s
 
+def _header_pairs(headers) -> list[list[str]]:
+    try:
+        return [[str(k), str(v)] for k, v in headers.items(multi=True)]
+    except TypeError:
+        return [[str(k), str(v)] for k, v in headers.items()]
+
+def _flush() -> None:
+    os.makedirs(os.path.dirname(SAVE_PATH) or ".", exist_ok=True)
+    tmp_path = f"{{SAVE_PATH}}.{{os.getpid()}}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(flows, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, SAVE_PATH)
+
 def response(flow: http.HTTPFlow) -> None:
     if FILTER_HOST and FILTER_HOST not in flow.request.pretty_host:
         return
@@ -68,18 +81,22 @@ def response(flow: http.HTTPFlow) -> None:
         port=flow.request.port,
         path=flow.request.path,
         request_headers=dict(flow.request.headers),
+        request_headers_all=_header_pairs(flow.request.headers),
         response_headers=dict(flow.response.headers) if flow.response else None,
+        response_headers_all=_header_pairs(flow.response.headers) if flow.response else None,
         status_code=flow.response.status_code if flow.response else None,
         request_body=_trim(flow.request.content or b"") if COLLECT_BODY else "",
         response_body=_trim(flow.response.content or b"") if (COLLECT_BODY and flow.response) else "",
         duration_ms=(flow.response.timestamp_end - flow.request.timestamp_start) * 1000 if flow.response and flow.response.timestamp_end else None,
     )
     flows.append(entry)
+    try:
+        _flush()
+    except OSError as exc:
+        ctx.log.warn(f"[capture] incremental flush failed: {{exc}}")
 
 def done() -> None:
-    os.makedirs(os.path.dirname(SAVE_PATH) or ".", exist_ok=True)
-    with open(SAVE_PATH, "w", encoding="utf-8") as f:
-        json.dump(flows, f, ensure_ascii=False, indent=2)
+    _flush()
     ctx.log.info(f"[capture] saved {{len(flows)}} flow(s) -> {{SAVE_PATH}}")
 '''
 
@@ -199,6 +216,8 @@ def _run_mitmdump(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         **popen_kwargs,  # type: ignore[arg-type]
     )
 
@@ -681,17 +700,35 @@ def cmd_status(args: argparse.Namespace) -> int:
     try:
         result = subprocess.run(
             ["mitmdump", "--version"],
-            capture_output=True, text=True, timeout=10
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
         )
-        print(json.dumps({
-            "ok": True,
-            "mitmproxy_installed": True,
-            "version": result.stdout.strip().split("\n")[0] if result.stdout else "unknown",
-        }, ensure_ascii=False, indent=2))
-        return 0
     except FileNotFoundError:
         print(json.dumps({"ok": False, "mitmproxy_installed": False, "error": "mitmdump not found. Run: pip install mitmproxy"}, ensure_ascii=False, indent=2))
         return 1
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        print(json.dumps({"ok": False, "mitmproxy_installed": False, "error": str(exc)}, ensure_ascii=False, indent=2))
+        return 1
+
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "").strip() or f"mitmdump exited with code {result.returncode}"
+        print(json.dumps({
+            "ok": False,
+            "mitmproxy_installed": False,
+            "returncode": result.returncode,
+            "error": err,
+        }, ensure_ascii=False, indent=2))
+        return 1
+
+    print(json.dumps({
+        "ok": True,
+        "mitmproxy_installed": True,
+        "version": result.stdout.strip().split("\n")[0] if result.stdout else "unknown",
+    }, ensure_ascii=False, indent=2))
+    return 0
 
 
 # ---------------------------------------------------------------------------
