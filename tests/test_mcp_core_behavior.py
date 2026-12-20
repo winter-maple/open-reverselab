@@ -533,3 +533,67 @@ def test_android_app_baseline_recipe_mocked(
     saved = json.loads(Path(res["output_path"]).read_text(encoding="utf-8"))
     assert saved["package_name"] == "com.demo.app"
     assert saved["frida_processes"]["processes"][0]["name"] == "com.demo.app"
+
+
+def test_ida_failure_summary_path_ghidra_tmp_cleanup_and_solver_bounds(
+    isolated_workspace: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from reverselab_mcp.tools import ida_headless
+    from reverselab_mcp.tools.unpack_intake import _solver
+
+    sample = isolated_workspace["samples"] / "demo.exe"
+    sample.write_bytes(_minimal_pe_bytes())
+
+    # 1. ida_headless_analyze returns empty summary_path when IDA fails to publish output
+    fake_ida = isolated_workspace["root"] / "idat64.exe"
+    fake_ida.write_bytes(b"MZ")
+    fake_script = isolated_workspace["root"] / "export_summary.py"
+    fake_script.write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(ida_headless, "find_ida_executable", lambda: fake_ida)
+    monkeypatch.setattr(ida_headless, "IDA_SCRIPT", fake_script)
+    monkeypatch.setattr(ida_headless, "IDA_EXPORTS_DIR", isolated_workspace["ghidra"])
+    monkeypatch.setattr(ida_headless, "IDA_PROJECTS_DIR", isolated_workspace["root"] / "projects" / "ida")
+    monkeypatch.setattr(ida_headless, "run", lambda _cmd, timeout=1800, **_kw: (1, "", "analysis error"))
+
+    ida_res = ida_headless.ida_headless_analyze(str(sample))
+    assert ida_res["returncode"] == 1
+    assert ida_res["summary_path"] == ""
+
+    # 2. ghidra_headless_analyze removes Java unique-suffix .tmp files in finally
+    fake_bat = isolated_workspace["root"] / "analyzeHeadless.bat"
+    fake_bat.write_text("@echo off\n", encoding="utf-8")
+    fake_script_dir = isolated_workspace["root"] / "ghidra_scripts"
+    fake_script_dir.mkdir(exist_ok=True)
+    (fake_script_dir / "ReverseLabExportSummary.java").write_text("// stub\n", encoding="utf-8")
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_HEADLESS_BAT", fake_bat)
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_SCRIPT_DIR", fake_script_dir)
+
+    created_java_tmps: list[Path] = []
+
+    def fake_ghidra_run(args: list[str], timeout: int = 1800) -> tuple[int, str, str]:
+        idx = args.index("ReverseLabExportSummary.java")
+        out_tmp = Path(args[idx + 1])
+        java_tmp = out_tmp.parent / f"{out_tmp.name}.java123.tmp"
+        java_tmp.write_text("partial", encoding="utf-8")
+        created_java_tmps.append(java_tmp)
+        return 1, "", "failed mid-write"
+
+    monkeypatch.setattr(ghidra_headless, "run", fake_ghidra_run)
+    gh_res = ghidra_headless.ghidra_headless_analyze(str(sample), overwrite=True)
+    assert gh_res["summary_path"] == ""
+    assert created_java_tmps and not created_java_tmps[0].exists()
+
+    # 3. Crypto solver skips >1 MiB inputs and enforces candidate cap
+    oversized_candidates, oversized_errors = _solver._crypto_transform_candidates(
+        keys=[b"0123456789abcdef"],
+        ivs=[],
+        inputs=[b"A" * (_solver._MAX_SOLVE_INPUT_BYTES + 10)],
+    )
+    assert oversized_candidates == []
+    assert not any("failed:" in err for err in oversized_errors)
+    many_hashes = _solver._hash_candidates(
+        keys=[f"key-{i}".encode() for i in range(100)],
+        inputs=[f"in-{i}".encode() for i in range(100)],
+    )
+    assert len(many_hashes) == _solver._MAX_SOLVE_CANDIDATES

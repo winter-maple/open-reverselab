@@ -55,7 +55,7 @@ from ..kb_index import (  # noqa: F401 - compatibility re-exports for tests
     search_kb_board,
     signal_matches as _signal_matches,
 )
-from ..paths import ensure_child_path, ensure_under
+from ..paths import anchor_path, ensure_child_path, ensure_under
 from ..registry import _tool
 from ..runner import (
     CMD_METACHARS,
@@ -64,6 +64,7 @@ from ..runner import (
     run as _runner_run,
 )
 from ..schemas import KbRouterResult
+from ..utils import slug
 
 # ── KB roots for all boards ──
 KB_ROOTS = build_kb_roots(REVERSE_ROOT)
@@ -537,15 +538,7 @@ def _tool_command(tool: str) -> tuple[list[str] | None, dict]:
     }
 
 
-@_tool()
-def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict[str, Any]:
-    """运行 CTF 工具。tool: sqlmap/dirsearch/jwt_tool/tplmap。args: 命令行参数。
-
-**执行第三方安全工具**，args 按 shell 词法切分后作为真实 argv 传给目标脚本
-（Windows 上走 cmd 回退分支时会拒绝含 cmd 元字符的参数）。
-工具会对**调用方指定的目标**发起真实网络请求 —— sqlmap 的注入探测、dirsearch 的目录爆破
-都是主动扫描流量。只对 lab 内网 / 自建靶机使用。timeout 默认 120s，到时终止子进程。
-stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
+def _run_ctf_tool_argv(tool: str, arg_list: list[str], args_display: str, timeout: int = 120) -> dict[str, Any]:
     if tool not in _CTF_TOOL_MAP:
         available = ", ".join(_CTF_TOOL_MAP)
         return {"error": f"unknown tool: {tool}. Available: {available}"}
@@ -553,11 +546,6 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
     base_cmd, meta = _tool_command(tool)
     if base_cmd is None:
         return meta
-
-    try:
-        arg_list = _split_args(args)
-    except ValueError as e:
-        return {"tool": tool, "args": args, "error": f"cannot parse args: {e}"}
 
     cmd = base_cmd + arg_list
     env = os.environ.copy()
@@ -571,7 +559,7 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
         if rejection:
             return {
                 "tool": tool,
-                "args": args,
+                "args": args_display,
                 "error": f"refusing to run through cmd.exe: {rejection}. "
                 f"Install the tool source under {CTF_TOOLS_DIR} or run it directly.",
             }
@@ -581,7 +569,7 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
             _kind, rejection = unsafe
             return {
                 "tool": tool,
-                "args": args,
+                "args": args_display,
                 "error": f"refusing to run through cmd.exe: {rejection}. "
                 f"Install the tool source under {CTF_TOOLS_DIR} or run it directly.",
             }
@@ -589,7 +577,7 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
         exit_code, stdout, stderr = _runner_run(cmd, timeout=max(1, timeout), env=env)
         return {
             "tool": tool,
-            "args": args,
+            "args": args_display,
             "returncode": exit_code,
             "exit_code": exit_code,
             "stdout": stdout[-8192:],
@@ -597,9 +585,30 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
             **meta,
         }
     except subprocess.TimeoutExpired:
-        return {"tool": tool, "args": args, "error": f"timeout after {timeout}s"}
+        return {"tool": tool, "args": args_display, "error": f"timeout after {timeout}s"}
     except Exception as e:
-        return {"tool": tool, "args": args, "error": str(e)}
+        return {"tool": tool, "args": args_display, "error": str(e)}
+
+
+@_tool()
+def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict[str, Any]:
+    """运行 CTF 工具。tool: sqlmap/dirsearch/jwt_tool/tplmap。args: 命令行参数。
+
+**执行第三方安全工具**，args 按 shell 词法切分后作为真实 argv 传给目标脚本
+（Windows 上走 cmd 回退分支时会拒绝含 cmd 元字符的参数）。
+工具会对**调用方指定的目标**发起真实网络请求 —— sqlmap 的注入探测、dirsearch 的目录爆破
+都是主动扫描流量。只对 lab 内网 / 自建靶机使用。timeout 默认 120s，到时终止子进程。
+stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
+    if tool not in _CTF_TOOL_MAP:
+        available = ", ".join(_CTF_TOOL_MAP)
+        return {"error": f"unknown tool: {tool}. Available: {available}"}
+
+    try:
+        arg_list = _split_args(args)
+    except ValueError as e:
+        return {"tool": tool, "args": args, "error": f"cannot parse args: {e}"}
+
+    return _run_ctf_tool_argv(tool, arg_list, args, timeout=timeout)
 
 
 @_tool()
@@ -631,16 +640,17 @@ def ctf_save_request(raw_request: str, case_name: str = "default", filename: str
     """保存 raw HTTP request 到 exports/ctf-website/<case>/requests，供 Burp Repeater/Intruder 或 sqlmap -r 使用。"""
     if not raw_request.strip():
         return {"error": "raw_request is required"}
-    safe_filename = Path(filename or "request.txt").name
+    leaf = Path(filename or "request.txt").name
+    safe_filename = slug(leaf)
     if not safe_filename.lower().endswith(".txt"):
         safe_filename += ".txt"
     request_dir = (CTF_EXPORTS_DIR / _safe_case_name(case_name) / "requests").resolve()
     try:
         ensure_under(request_dir, [CTF_EXPORTS_DIR], "request output dir")
+        request_path = ensure_under(request_dir / safe_filename, [CTF_EXPORTS_DIR], "request output path")
     except Exception as e:
         return {"error": str(e)}
     request_dir.mkdir(parents=True, exist_ok=True)
-    request_path = request_dir / safe_filename
     request_path.write_text(raw_request.replace("\r\n", "\n").replace("\n", "\r\n"), encoding="utf-8")
     return {
         "path": _display_path(request_path),
@@ -653,15 +663,18 @@ def ctf_save_request(raw_request: str, case_name: str = "default", filename: str
 def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: int = 300) -> dict[str, Any]:
     """用 sqlmap -r 运行已保存的 raw HTTP request。"""
     try:
-        resolved = Path(request_path).expanduser()
-        if not resolved.is_absolute():
-            resolved = REVERSE_ROOT / resolved
-        resolved = resolved.resolve(strict=True)
+        anchored = anchor_path(request_path)
+        ensure_under(anchored, ALLOWED_ROOTS, "request path")
+        resolved = anchored.resolve(strict=True)
         ensure_under(resolved, ALLOWED_ROOTS, "request path")
     except Exception as e:
         return {"error": str(e)}
-    args = f'-r "{resolved}" {extra_args}'.strip()
-    return run_ctf_tool("sqlmap", args, timeout)
+    try:
+        extra_arg_list = _split_args(extra_args)
+    except ValueError as e:
+        return {"tool": "sqlmap", "args": extra_args, "error": f"cannot parse extra_args: {e}"}
+    args_display = f'-r "{resolved}" {extra_args}'.strip()
+    return _run_ctf_tool_argv("sqlmap", ["-r", str(resolved), *extra_arg_list], args_display, timeout=timeout)
 
 
 def _find_burp_jars() -> list[Path]:

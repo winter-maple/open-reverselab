@@ -124,11 +124,13 @@ def ida_headless_analyze(
         and all(isinstance(summary.get(key), list) for key in ("functions", "imports", "strings"))
         and not summary.get("error")
     )
+    published = False
     if code == 0 and valid and not timed_out:
         IDA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
         temporary = output.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(temporary, output)
+        published = True
 
     result: dict[str, Any] = {
         "tool": "ida_headless",
@@ -140,14 +142,14 @@ def ida_headless_analyze(
         "project_location": str(project),
         "project_name": project.name,
         "database_path": str(database),
-        "summary_path": str(output),
+        "summary_path": str(output) if published else "",
         "summary": summary,
         "headless_log_path": str(log),
         "analysis_timed_out": timed_out,
         "stdout": stdout[-12000:],
         "stderr": stderr[-12000:],
         "headless_log_tail": read_text(log),
-        "status": "ok" if code == 0 and valid and not timed_out else "error",
+        "status": "ok" if published else "error",
     }
     if result["status"] == "error":
         result["error"] = (

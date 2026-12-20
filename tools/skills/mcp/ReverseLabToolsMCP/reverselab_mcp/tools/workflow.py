@@ -87,6 +87,7 @@ def _artifact_paths(result: dict[str, Any]) -> list[str]:
         "yaml_path",
         "manifest_path",
         "battleplan_path",
+        "summary_path",
         "headless_log_path",
         "script_log_path",
     }
@@ -407,7 +408,13 @@ overwrite_note=True（默认）会**覆盖同名的既有分析笔记** —— �
 
 
 def _latest_manifest() -> Path:
-    candidates = sorted(REPORTS_DIR.glob("*-battleplan-*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+    def _safe_mtime(item: Path) -> float:
+        try:
+            return item.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    candidates = sorted(REPORTS_DIR.glob("*-battleplan-*.json"), key=_safe_mtime, reverse=True)
     if not candidates:
         raise FileNotFoundError(f"no battleplan manifest found under {REPORTS_DIR}")
     return candidates[0]

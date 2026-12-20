@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point, safe_rmtree
+from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point, safe_rmtree, safe_walk
 
 from ..audit import append_audit, audit_log_path
 from ..config import DATA_ROOT, EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, REVERSE_ROOT, SCRIPTS_DIR
@@ -76,8 +76,10 @@ TEXT_EXTENSIONS = {
 def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
     if not path:
         raise ToolError("path is required")
+    anchored = anchor_path(path)
+    ensure_under(anchored, TEXT_ROOTS, "workspace text path")
     try:
-        resolved = anchor_path(path).resolve(strict=must_exist)
+        resolved = anchored.resolve(strict=must_exist)
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
     resolved = ensure_under(resolved, TEXT_ROOTS, "workspace text path")
@@ -92,8 +94,12 @@ def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
 def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
     if not path:
         raise ToolError("path is required")
+    anchored = anchor_path(path)
+    preliminary = ensure_under(anchored, ARTIFACT_ROOTS, "workspace artifact path")
+    if is_root_itself(preliminary, ARTIFACT_ROOTS):
+        raise ToolError(f"refusing to operate on artifact root itself: {preliminary}")
     try:
-        resolved = anchor_path(path).resolve(strict=must_exist)
+        resolved = anchored.resolve(strict=must_exist)
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
     resolved = ensure_under(resolved, ARTIFACT_ROOTS, "workspace artifact path")
@@ -102,6 +108,23 @@ def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
     if must_exist and not resolved.exists():
         raise ToolError(f"path does not exist: {resolved}")
     return resolved
+
+
+def _safe_copytree(source: Path, destination: Path) -> None:
+    """Copy a directory tree without following symlinks or NTFS junctions."""
+    destination.mkdir(parents=True, exist_ok=True)
+    for current, dirnames, filenames in safe_walk(source):
+        current_path = Path(current)
+        rel = current_path.relative_to(source)
+        dest_dir = destination / rel if rel != Path(".") else destination
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for dname in dirnames:
+            (dest_dir / dname).mkdir(parents=True, exist_ok=True)
+        for fname in filenames:
+            src_file = current_path / fname
+            if is_reparse_point(src_file):
+                continue
+            shutil.copy2(src_file, dest_dir / fname)
 
 
 def _atomic_write_text(target: Path, content: str) -> None:
@@ -289,7 +312,7 @@ def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = 
         if destination.exists() and overwrite:
             backup = _stash_for_overwrite(destination)
         if source.is_dir():
-            shutil.copytree(source, destination)
+            _safe_copytree(source, destination)
             kind = "directory"
         else:
             shutil.copy2(source, destination)

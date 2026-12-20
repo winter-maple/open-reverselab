@@ -46,7 +46,7 @@ def _host_python_exe() -> Path:
 # 这个版本号只能有一处定义：MCP 工具包装层（reverse_lab_tools_mcp.py）也引用它，
 # 否则两处各写一份就会漂移——曾出现包装层停留在 17.9.8 而实现已升到 17.17.0，
 # 导致 agent 不显式传版本时部署旧版并握手失败。
-DEFAULT_FRIDA_VERSION = "17.17.0"
+DEFAULT_FRIDA_VERSION = "17.32.1"
 
 
 def _activity_pid_candidates(activity_lines: list[str], package_name: str) -> list[dict[str, Any]]:
@@ -163,11 +163,19 @@ def _validate_frida_install_params(version: str, arch: str, remote_path: str = "
         raise ToolError(f"invalid frida arch: {arch!r}")
     if (
         not clean_remote.startswith("/")
+        or clean_remote.endswith("/")
         or ".." in clean_remote.split("/")
         or not re.fullmatch(r"/[A-Za-z0-9._/@+-]+", clean_remote)
     ):
         raise ToolError(f"invalid frida remote_path: {remote_path!r}")
     return clean_version, clean_arch, clean_remote
+
+
+def _validate_adb_serial(serial: str) -> str:
+    cleaned = serial.strip()
+    if not cleaned or cleaned.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._:\[\]@-]+", cleaned):
+        raise ToolError(f"invalid adb serial: {serial!r}")
+    return cleaned
 
 
 MAX_FRIDA_ARCHIVE_BYTES = 64 * 1024 * 1024   # 64 MiB compressed .xz ceiling
@@ -291,7 +299,7 @@ def _android_frida_ensure_server_blocking(
     force: bool = False,
 ) -> dict[str, Any]:
     version, arch, remote_path = _validate_frida_install_params(version, arch, remote_path)
-    target = _serial(serial)
+    target = _validate_adb_serial(_serial(serial))
     script = (REVERSE_ROOT / "scripts" / "android" / "install_frida_server.ps1").resolve()
     if IS_WINDOWS and script.exists():
         args = [

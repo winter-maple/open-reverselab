@@ -62,6 +62,24 @@ _MESSAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.I,
         ),
     ),
+    # 设备/服务不可达（放于 missing_dependency 之前，避免 `device not found:` 被通配 `not found:` 遮蔽）
+    (
+        "unavailable",
+        re.compile(
+            r"^(?:.*?\b(?:device not found|device offline|no devices|failed to connect|"
+            r"cannot connect|adb command failed|job .* not found|unknown job_id)\b)",
+            re.I,
+        ),
+    ),
+    # 明确的资源/对象缺失（非外部工具缺失）：放于 missing_dependency 之前
+    (
+        "invalid_input",
+        re.compile(
+            r"^(?:(?:file|target|artifact|summary|path|sample|manifest|process|function|case|evidence|note|ioc)\b[^\n:]{0,48}\s+not found(?::|\b)|"
+            r"evidence or summary not found\b)",
+            re.I,
+        ),
+    ),
     # 缺依赖：外部工具/解释器找不到（含 check_tool 的 `<tool> not found: <path>`）
     (
         "missing_dependency",
@@ -69,15 +87,6 @@ _MESSAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"^(?:[^\n:]{1,64}\s+not found:|.*?\b(?:not found on PATH|is not installed|"
             r"not installed|host python not found|tool not installed)\b|"
             r"unknown tool_id|tool has no safe version probe)",
-            re.I,
-        ),
-    ),
-    # 设备/服务不可达
-    (
-        "unavailable",
-        re.compile(
-            r"^(?:.*?\b(?:device not found|device offline|no devices|failed to connect|"
-            r"cannot connect|adb command failed|job .* not found|unknown job_id)\b)",
             re.I,
         ),
     ),
@@ -208,13 +217,7 @@ REMEDIATION_BY_MESSAGE: tuple[tuple[str, str], ...] = (
 
 def classify(exc: BaseException) -> str:
     """按异常类型与消息形态判定分类。"""
-    # 类型优先：明确的异常类比消息文本可靠
-    name = type(exc).__name__
-    if name in {"FileNotFoundError", "IsADirectoryError", "NotADirectoryError"}:
-        # 这些也可能来自越界检查，先让消息规则判越界
-        pass
-
-    message = str(exc) or name
+    message = str(exc) or type(exc).__name__
 
     for category, pattern in _MESSAGE_RULES:
         if pattern.match(message):

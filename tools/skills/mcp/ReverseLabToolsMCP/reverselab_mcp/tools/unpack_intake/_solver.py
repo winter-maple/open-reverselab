@@ -48,6 +48,11 @@ def _unpad_pkcs7(data: bytes, block_size: int = 16) -> bytes:
     return data
 
 
+_MAX_SOLVE_ITEMS = 64
+_MAX_SOLVE_CANDIDATES = 500
+_MAX_SOLVE_INPUT_BYTES = 1024 * 1024  # 1 MiB per buffer
+
+
 def _crypto_transform_candidates(
     keys: list[bytes],
     ivs: list[bytes],
@@ -55,8 +60,14 @@ def _crypto_transform_candidates(
 ) -> tuple[list[dict[str, Any]], list[str]]:
     candidates: list[dict[str, Any]] = []
     errors: list[str] = []
+    seen_keys: set[tuple[str, str, str]] = set()
 
-    def add(label: str, direction: str, data: bytes, key: bytes = b"", iv: bytes = b"") -> None:
+    def add(label: str, direction: str, data: bytes, key: bytes = b"", iv: bytes = b"") -> bool:
+        hex_val = data.hex()
+        dedupe_key = (label, direction, hex_val)
+        if dedupe_key in seen_keys:
+            return len(candidates) >= _MAX_SOLVE_CANDIDATES
+        seen_keys.add(dedupe_key)
         candidates.append(
             {
                 "label": label,
@@ -64,9 +75,10 @@ def _crypto_transform_candidates(
                 "key_len": len(key),
                 "iv_len": len(iv),
                 "size": len(data),
-                "hex": data.hex(),
+                "hex": hex_val,
             }
         )
+        return len(candidates) >= _MAX_SOLVE_CANDIDATES
 
     try:
         from Crypto.Cipher import AES, ARC4, DES, DES3
@@ -74,13 +86,22 @@ def _crypto_transform_candidates(
         errors.append(f"pycryptodome unavailable for block/stream cipher solving: {exc}")
         AES = ARC4 = DES = DES3 = None  # type: ignore[assignment]
 
-    for key in keys:
-        for data in inputs:
+    bounded_keys = keys[:_MAX_SOLVE_ITEMS]
+    bounded_ivs = ivs[:_MAX_SOLVE_ITEMS]
+    bounded_inputs = [blob for blob in inputs[:_MAX_SOLVE_ITEMS] if 0 < len(blob) <= _MAX_SOLVE_INPUT_BYTES]
+
+    capped = False
+    for key in bounded_keys:
+        if capped:
+            break
+        for data in bounded_inputs:
+            if capped:
+                break
             if AES and len(key) in (16, 24, 32) and data:
                 cipher_specs: list[tuple[str, Any, int, bytes]] = [
                     ("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB), 16, b"")
                 ]
-                for iv in ivs:
+                for iv in bounded_ivs:
                     if len(iv) == 16:
                         cipher_specs.extend(
                             [
@@ -90,23 +111,29 @@ def _crypto_transform_candidates(
                             ]
                         )
                 for label, maker, block_size, used_iv in cipher_specs:
+                    if capped:
+                        break
                     for direction in ["decrypt", "encrypt"]:
                         try:
                             if ("ECB" in label or "CBC" in label) and len(data) % block_size != 0:
                                 continue
                             out = getattr(maker(), direction)(data)
-                            add(label, direction, out, key, used_iv)
+                            if add(label, direction, out, key, used_iv):
+                                capped = True
+                                break
                             unpadded = _unpad_pkcs7(out, block_size)
-                            if unpadded != out:
-                                add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv)
+                            if unpadded != out and add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv):
+                                capped = True
+                                break
                         except Exception as exc:
                             errors.append(f"{label} {direction} failed: {exc}")
-            if ARC4 and 1 <= len(key) <= 256 and data:
+            if not capped and ARC4 and 1 <= len(key) <= 256 and data:
                 try:
-                    add("ARC4", "apply", ARC4.new(key).decrypt(data), key, b"")
+                    if add("ARC4", "apply", ARC4.new(key).decrypt(data), key, b""):
+                        capped = True
                 except Exception as exc:
                     errors.append(f"ARC4 failed: {exc}")
-            if DES and len(key) in (8, 24) and data:
+            if not capped and DES and len(key) in (8, 24) and data:
                 klass = DES if len(key) == 8 else DES3
                 cipher_specs = [
                     (
@@ -116,7 +143,7 @@ def _crypto_transform_candidates(
                         b"",
                     )
                 ]
-                for iv in ivs:
+                for iv in bounded_ivs:
                     if len(iv) == 8:
                         cipher_specs.append(
                             (
@@ -127,23 +154,30 @@ def _crypto_transform_candidates(
                             )
                         )
                 for label, maker, block_size, used_iv in cipher_specs:
+                    if capped:
+                        break
                     for direction in ["decrypt", "encrypt"]:
                         try:
                             if len(data) % block_size != 0:
                                 continue
                             out = getattr(maker(), direction)(data)
-                            add(label, direction, out, key, used_iv)
+                            if add(label, direction, out, key, used_iv):
+                                capped = True
+                                break
                             unpadded = _unpad_pkcs7(out, block_size)
-                            if unpadded != out:
-                                add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv)
+                            if unpadded != out and add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv):
+                                capped = True
+                                break
                         except Exception as exc:
                             errors.append(f"{label} {direction} failed: {exc}")
-    return _dedupe(candidates, ["label", "direction", "hex"])[:500], errors[:100]
+    return _dedupe(candidates, ["label", "direction", "hex"])[:_MAX_SOLVE_CANDIDATES], errors[:100]
 
 
 def _hash_candidates(keys: list[bytes], inputs: list[bytes]) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
-    for data in inputs:
+    bounded_keys = keys[:_MAX_SOLVE_ITEMS]
+    bounded_inputs = [blob for blob in inputs[:_MAX_SOLVE_ITEMS] if len(blob) <= _MAX_SOLVE_INPUT_BYTES]
+    for data in bounded_inputs:
         for name, maker in [
             ("md5", hashlib.md5),
             ("sha1", hashlib.sha1),
@@ -161,8 +195,10 @@ def _hash_candidates(keys: list[bytes], inputs: list[bytes]) -> list[dict[str, A
                     "hex": digest.hex(),
                 }
             )
-    for key in keys:
-        for data in inputs:
+            if len(candidates) >= _MAX_SOLVE_CANDIDATES:
+                return _dedupe(candidates, ["label", "direction", "hex"])[:_MAX_SOLVE_CANDIDATES]
+    for key in bounded_keys:
+        for data in bounded_inputs:
             for name, digestmod in [
                 ("hmac-md5", hashlib.md5),
                 ("hmac-sha1", hashlib.sha1),
@@ -180,7 +216,9 @@ def _hash_candidates(keys: list[bytes], inputs: list[bytes]) -> list[dict[str, A
                         "hex": digest.hex(),
                     }
                 )
-    return _dedupe(candidates, ["label", "direction", "hex"])[:500]
+                if len(candidates) >= _MAX_SOLVE_CANDIDATES:
+                    return _dedupe(candidates, ["label", "direction", "hex"])[:_MAX_SOLVE_CANDIDATES]
+    return _dedupe(candidates, ["label", "direction", "hex"])[:_MAX_SOLVE_CANDIDATES]
 
 
 def _candidate_output_path(source: Path, index: int, label: str, direction: str, output_subdir: str = "") -> Path:

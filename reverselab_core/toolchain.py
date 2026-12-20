@@ -244,10 +244,29 @@ def resolve_tool_by_id(tool_id: str, root: Path) -> Path | None:
     for extra in entry.get("paths") or []:
         if isinstance(extra, str) and extra.strip():
             raw_paths.append(extra.strip())
+    safe_probe = entry.get("safe_probe")
+    if isinstance(safe_probe, dict):
+        probe_path = safe_probe.get("path")
+        if isinstance(probe_path, str) and probe_path.strip():
+            raw_paths.append(probe_path.strip())
+    cmd = entry.get("command")
+    if isinstance(cmd, str) and cmd.strip():
+        cmd_str = cmd.strip()
+        if any(ch in cmd_str for ch in ("/", "\\", "*", "?", "[")):
+            raw_paths.append(cmd_str)
+
+    seen: set[str] = set()
     for raw in raw_paths:
+        if raw in seen:
+            continue
+        seen.add(raw)
         resolved = resolve_registry_path(raw, root)
-        if safe_is_file(resolved):
-            return resolved
+        candidates: list[Path] = [resolved]
+        if os.name != "nt" and resolved.suffix.lower() in {".bat", ".cmd"}:
+            candidates = [resolved.with_suffix(""), resolved.with_suffix(".sh"), resolved]
+        for cand in candidates:
+            if safe_is_file(cand):
+                return cand
     return None
 
 

@@ -8,36 +8,19 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from pathlib import Path
 from typing import Any
-
-from reverselab_core.winlinks import safe_is_file
 
 from ..contracts.envelope import Coverage, component_failure, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
-from ..paths import resolve_file
+from ..paths import resolve_executable, resolve_file
 from ..registry import _tool
 from ..runner import run, run_component
-
-
-def _resolve_executable(raw: str) -> str | None:
-    candidate = raw.strip()
-    if not candidate:
-        return None
-    expanded = Path(candidate).expanduser()
-    if expanded.is_absolute() or "/" in candidate or "\\" in candidate:
-        if safe_is_file(expanded):
-            return str(expanded)
-        found = shutil.which(str(expanded))
-        return found if found and safe_is_file(Path(found)) else None
-    found = shutil.which(candidate)
-    return found if found and safe_is_file(Path(found)) else None
 
 
 def _find_tool(env_name: str, names: list[str]) -> str | None:
     explicit = os.environ.get(env_name, "").strip()
     if explicit:
-        return _resolve_executable(explicit)
+        return resolve_executable(explicit)
     for name in names:
         found = shutil.which(name)
         if found:
@@ -96,7 +79,7 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
             retryable=True,
             target={"path": str(target), "format": "pcap"},
         )
-    except (OSError, RuntimeError, ValueError, ToolError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         return fail(
             "pcap_summary",
             kind="internal",
@@ -129,7 +112,7 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
         except subprocess.TimeoutExpired as exc:
             findings["capture_error"] = f"capinfos timed out: {exc}"
             retryable = True
-        except (OSError, RuntimeError, ValueError, ToolError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             findings["capture_error"] = f"capinfos failed: {exc}"
             retryable = True
         if "capture_error" in findings:

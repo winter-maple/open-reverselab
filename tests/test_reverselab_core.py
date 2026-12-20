@@ -116,3 +116,66 @@ def test_go_and_electron_inspect_core_smoke(tmp_path: Path) -> None:
     assert elec_res["is_electron"] is True
     assert elec_res["ipc_channel_count"] == 1
     assert any(f["setting"] == "nodeIntegration" for f in elec_res["security_findings"])
+
+
+def test_toolchain_resolve_tool_by_id_supports_safe_probe_and_command(tmp_path: Path) -> None:
+    from reverselab_core.toolchain import resolve_tool_by_id
+
+    tool_a = tmp_path / "tools" / "bin" / "alpha.exe"
+    tool_b = tmp_path / "tools" / "bin" / "beta.exe"
+    tool_a.parent.mkdir(parents=True)
+    tool_a.write_bytes(b"MZ")
+    tool_b.write_bytes(b"MZ")
+    reg = tmp_path / "tools" / "ai-tool-registry.json"
+    reg.write_text(
+        json.dumps(
+            {
+                "tools": [
+                    {"id": "demo.alpha", "safe_probe": {"path": "tools/bin/alpha.exe"}},
+                    {"id": "demo.beta", "command": "tools/bin/beta.exe"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert resolve_tool_by_id("demo.alpha", tmp_path) == tool_a.resolve()
+    assert resolve_tool_by_id("demo.beta", tmp_path) == tool_b.resolve()
+
+
+def test_resolve_manifest_path_checks_boundary_before_existence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("REVERSELAB_DATA_ROOT", raising=False)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    outside_missing = tmp_path / "outside" / "ai_manifest.json"
+    with pytest.raises(ValueError, match="outside workspace root"):
+        resolve_manifest_path(str(outside_missing), ws)
+
+
+def test_asar_extract_all_blocks_windows_reserved_device_names(tmp_path: Path) -> None:
+    from reverselab_core.electron_inspect import AsarArchive
+
+    payload = b"hello"
+    header = json.dumps(
+        {
+            "files": {
+                "sub": {"files": {"CON.txt": {"size": len(payload), "offset": "0"}}},
+                "LPT1": {"files": {"bad.js": {"size": len(payload), "offset": "0"}}},
+                "safe.js": {"size": len(payload), "offset": "0"},
+            }
+        }
+    ).encode("utf-8")
+    pad_len = (4 - (len(header) % 4)) % 4
+    header_padded = header + b"\x00" * pad_len
+    pickle_len = 4 + len(header_padded)
+    payload_size = 4 + pickle_len
+    asar_path = tmp_path / "reserved.asar"
+    asar_path.write_bytes(struct.pack("<IIII", 4, payload_size, pickle_len, len(header)) + header_padded + payload)
+
+    out_dir = tmp_path / "extracted"
+    archive = AsarArchive(str(asar_path))
+    archive.load()
+    extracted = archive.extract_all(str(out_dir))
+    assert extracted == 1
+    assert (out_dir / "safe.js").read_bytes() == payload
+    assert not (out_dir / "sub").exists()
+    assert not (out_dir / "LPT1").exists()

@@ -7,36 +7,19 @@ from __future__ import annotations
 
 import os
 import shutil
-from pathlib import Path
 from typing import Any
-
-from reverselab_core.winlinks import safe_is_file
 
 from ..contracts.envelope import Coverage, component_failure, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
-from ..paths import resolve_file
+from ..paths import resolve_executable, resolve_file
 from ..registry import _tool
 from ..runner import run_component
-
-
-def _resolve_executable(raw: str) -> str | None:
-    candidate = raw.strip()
-    if not candidate:
-        return None
-    expanded = Path(candidate).expanduser()
-    if expanded.is_absolute() or "/" in candidate or "\\" in candidate:
-        if safe_is_file(expanded):
-            return str(expanded)
-        found = shutil.which(str(expanded))
-        return found if found and safe_is_file(Path(found)) else None
-    found = shutil.which(candidate)
-    return found if found and safe_is_file(Path(found)) else None
 
 
 def _find(env_name: str, names: list[str]) -> str | None:
     explicit = os.environ.get(env_name, "").strip()
     if explicit:
-        return _resolve_executable(explicit)
+        return resolve_executable(explicit)
     for name in names:
         found = shutil.which(name)
         if found:

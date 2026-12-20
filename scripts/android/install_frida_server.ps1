@@ -4,7 +4,7 @@
     # 写进公开仓库（门禁的路径规则只认 \Users\，拦不住这种默认值）。
     [string]$AdbPath = "",
     [string]$Serial = "127.0.0.1:16384",
-    [string]$Version = "17.17.0",
+    [string]$Version = "17.32.1",
     [string]$Arch = "android-x86_64",
     [string]$RemotePath = "/data/local/tmp/frida-server",
     # 设备上已有同哈希二进制时跳过推送；-Force 强制整份重推。
@@ -13,14 +13,23 @@
 
 $ErrorActionPreference = "Stop"
 
+$Serial = $Serial.Trim()
+if (-not $Serial -or $Serial.StartsWith('-') -or $Serial -notmatch '^[A-Za-z0-9._:\[\]@-]+$') {
+    throw "invalid adb serial: $Serial"
+}
 if ($Version -notmatch '^[0-9]+(?:\.[0-9]+)*$') {
     throw "invalid frida version: $Version"
 }
 if ($Arch -notmatch '^[a-z0-9][a-z0-9_-]*$') {
     throw "invalid frida arch: $Arch"
 }
-if ($RemotePath -notmatch '^/[A-Za-z0-9._/@+-]+$' -or $RemotePath.Contains('..')) {
+$RemotePath = $RemotePath.Trim()
+if ($RemotePath -notmatch '^/[A-Za-z0-9._/@+-]+$' -or $RemotePath.EndsWith('/') -or (($RemotePath -split '/') -contains '..')) {
     throw "invalid frida remote path: $RemotePath"
+}
+$procName = Split-Path -Leaf $RemotePath
+if (-not $procName -or $procName -eq '/' -or $procName -eq '\') {
+    throw "invalid frida remote path (missing binary name): $RemotePath"
 }
 
 function Resolve-AdbPath {
@@ -115,7 +124,7 @@ $url = "https://github.com/frida/frida/releases/download/$Version/$archiveName"
 if (-not (Test-Path -LiteralPath $archivePath)) {
     $tmpArchive = "$archivePath.tmp.$PID"
     try {
-        Invoke-WebRequest -Uri $url -OutFile $tmpArchive -TimeoutSec 120
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmpArchive -TimeoutSec 120
         Move-Item -LiteralPath $tmpArchive -Destination $archivePath -Force
     } finally {
         if (Test-Path -LiteralPath $tmpArchive) {
@@ -161,11 +170,36 @@ if ($clientVersion) {
 # 服务器拖死，只能杀进程恢复。这里用 Start-Process + WaitForExit(ms) 兜住。
 # 走 Start-Process 而非 cmd /c 还有一个好处：不经 shell，命令里的 | 和 & 不会被
 # cmd 解析，只有设备端 sh 才看到它们。
+$script:GlobalAdbCommands = @(
+    'devices', 'start-server', 'kill-server', 'connect', 'disconnect',
+    'version', 'help', 'reconnect', 'pair', 'mdns', 'keygen', 'host-features'
+)
+
+function Format-Win32Arg {
+    param([string]$Arg)
+    if ($null -eq $Arg -or $Arg -eq "") { return '""' }
+    if ($Arg -notmatch '[\s"]') { return $Arg }
+    $escaped = [regex]::Replace($Arg, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+    return '"' + $escaped + '"'
+}
+
+function Format-PosixSingleQuote {
+    param([string]$Value)
+    return "'" + ($Value -replace "'", "'\''") + "'"
+}
+
 function Invoke-AdbProcess {
     param([string[]]$AdbArgs, [int]$TimeoutMs = 60000)
-    $argv = @("-s", $Serial) + ($AdbArgs | ForEach-Object {
-        if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
-    })
+    $needsSerial = $false
+    if ($AdbArgs -and $AdbArgs.Count -gt 0) {
+        $first = $AdbArgs[0].Trim().ToLowerInvariant()
+        if ($first -and ($first -notin $script:GlobalAdbCommands) -and ($first -notin @('-s', '-d', '-e', '-t'))) {
+            $needsSerial = $true
+        }
+    }
+    $prefix = if ($needsSerial) { @("-s", $Serial) } else { @() }
+    $argv = ($prefix + $AdbArgs) | ForEach-Object { Format-Win32Arg $_ }
     $outFile = [System.IO.Path]::GetTempFileName()
     $errFile = [System.IO.Path]::GetTempFileName()
     try {
@@ -234,9 +268,9 @@ if (-not $rootProbe) {
 $suForm = $null
 if (-not $adbdRooted) {
     $probes = [ordered]@{
-        su_c    = 'su -c "id"'
+        su_c    = "su -c 'id'"
         su_who  = "su 0 sh -c 'id'"
-        su_root = 'su root -c "id"'
+        su_root = "su root -c 'id'"
     }
     foreach ($name in $probes.Keys) {
         $probeOut = Invoke-AdbCapture @("shell", $probes[$name])
@@ -255,10 +289,11 @@ function Invoke-RootShell {
     if ($adbdRooted) {
         return (Invoke-AdbCapture @("shell", $Command))
     }
+    $quoted = Format-PosixSingleQuote $Command
     switch ($suForm) {
-        "su_who"  { return (Invoke-AdbCapture @("shell", ("su 0 sh -c '" + ($Command -replace "'", "'\''") + "'"))) }
-        "su_root" { return (Invoke-AdbCapture @("shell", ('su root -c "' + ($Command -replace '"', '\"') + '"'))) }
-        default   { return (Invoke-AdbCapture @("shell", ('su -c "' + ($Command -replace '"', '\"') + '"'))) }
+        "su_who"  { return (Invoke-AdbCapture @("shell", "su 0 sh -c $quoted")) }
+        "su_root" { return (Invoke-AdbCapture @("shell", "su root -c $quoted")) }
+        default   { return (Invoke-AdbCapture @("shell", "su -c $quoted")) }
     }
 }
 
@@ -283,63 +318,71 @@ function Get-LocalHash {
 function Push-Binary {
     param([string]$LocalPath, [string]$RemoteTarget, [int]$ChunkBytes = 8MB)
     $localSize = (Get-Item -LiteralPath $LocalPath).Length
-    $staging = "/data/local/tmp/.rl-fs-parts"
+    $runTag = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
+    $staging = "/data/local/tmp/.rl-fs-parts-$runTag"
+    $staged = "$RemoteTarget.new.$runTag"
     Invoke-RootShell "rm -rf $staging && mkdir -p $staging" | Out-Null
 
     $parts = [System.Collections.Generic.List[string]]::new()
-    $stream = [System.IO.File]::OpenRead($LocalPath)
     try {
-        $buffer = New-Object byte[] $ChunkBytes
-        $index = 0
-        while (($read = $stream.Read($buffer, 0, $ChunkBytes)) -gt 0) {
-            $partLocal = Join-Path ([System.IO.Path]::GetTempPath()) ("rl-fs-part-{0:D3}" -f $index)
-            $partStream = [System.IO.File]::Create($partLocal)
-            try { $partStream.Write($buffer, 0, $read) } finally { $partStream.Dispose() }
-            $partRemote = "$staging/p{0:D3}" -f $index
-            for ($attempt = 1; $attempt -le 4; $attempt++) {
-                # Invoke-AdbProcess 用 Start-Process 重定向到文件，不经 cmd，
-                # 因此 adb 写 stderr 的进度输出不会在 $ErrorActionPreference='Stop'
-                # 下被当成终止错误，同时自带超时。
-                $pushResult = Invoke-AdbProcess -AdbArgs @("push", $partLocal, $partRemote) -TimeoutMs 180000
-                if ($pushResult.timed_out) {
-                    throw "chunk $index push timed out after 180000ms (transport dropped?)"
+        $stream = [System.IO.File]::OpenRead($LocalPath)
+        try {
+            $buffer = New-Object byte[] $ChunkBytes
+            $index = 0
+            while (($read = $stream.Read($buffer, 0, $ChunkBytes)) -gt 0) {
+                $partLocal = Join-Path ([System.IO.Path]::GetTempPath()) ("rl-fs-part-{0}-{1:D3}" -f $runTag, $index)
+                $partRemote = "$staging/p{0:D3}" -f $index
+                try {
+                    $partStream = [System.IO.File]::Create($partLocal)
+                    try { $partStream.Write($buffer, 0, $read) } finally { $partStream.Dispose() }
+                    for ($attempt = 1; $attempt -le 4; $attempt++) {
+                        # Invoke-AdbProcess 用 Start-Process 重定向到文件，不经 cmd，
+                        # 因此 adb 写 stderr 的进度输出不会在 $ErrorActionPreference='Stop'
+                        # 下被当成终止错误，同时自带超时。
+                        $pushResult = Invoke-AdbProcess -AdbArgs @("push", $partLocal, $partRemote) -TimeoutMs 180000
+                        if ($pushResult.timed_out) {
+                            throw "chunk $index push timed out after 180000ms (transport dropped?)"
+                        }
+                        Start-Sleep -Milliseconds 400
+                        $null = Invoke-AdbProcess -AdbArgs @("wait-for-device") -TimeoutMs 30000
+                        $remoteSize = (Invoke-RootShell "stat -c %s $partRemote 2>/dev/null || echo 0").Trim()
+                        if ($remoteSize -eq "$read") { break }
+                        if ($attempt -eq 4) {
+                            throw "chunk $index push failed: local $read bytes, remote '$remoteSize' bytes"
+                        }
+                    }
+                    $parts.Add($partRemote)
+                } finally {
+                    Remove-Item -LiteralPath $partLocal -Force -ErrorAction SilentlyContinue
                 }
-                Start-Sleep -Milliseconds 400
-                $null = Invoke-AdbProcess -AdbArgs @("wait-for-device") -TimeoutMs 30000
-                $remoteSize = (Invoke-RootShell "stat -c %s $partRemote 2>/dev/null || echo 0").Trim()
-                if ($remoteSize -eq "$read") { break }
-                if ($attempt -eq 4) {
-                    throw "chunk $index push failed: local $read bytes, remote '$remoteSize' bytes"
-                }
+                $index++
             }
-            Remove-Item -LiteralPath $partLocal -Force -ErrorAction SilentlyContinue
-            $parts.Add($partRemote)
-            $index++
+        } finally {
+            $stream.Dispose()
         }
-    } finally {
-        $stream.Dispose()
-    }
 
-    # Assemble into a fresh file and rename over the target. Writing straight to
-    # $RemoteTarget with `>` truncates the inode a running frida-server is
-    # executing, which leaves it unlaunchable (ETXTBSY).
-    $staged = "$RemoteTarget.new"
-    Invoke-RootShell ("rm -f $staged && cat " + ($parts -join " ") + " > $staged && chmod 755 $staged && mv -f $staged $RemoteTarget && rm -rf $staging") | Out-Null
-    $remoteHash = (Invoke-RootShell "sha256sum $RemoteTarget" | Out-String).Trim().Split()[0]
-    $localHash = Get-LocalHash $LocalPath
-    if ($remoteHash -ne $localHash) {
-        throw "frida-server hash mismatch after push: local=$localHash remote=$remoteHash"
+        # Assemble into a fresh file and rename over the target. Writing straight to
+        # $RemoteTarget with `>` truncates the inode a running frida-server is
+        # executing, which leaves it unlaunchable (ETXTBSY).
+        Invoke-RootShell ("rm -f $staged && cat " + ($parts -join " ") + " > $staged && chmod 755 $staged && mv -f $staged $RemoteTarget") | Out-Null
+        $remoteHash = (Invoke-RootShell "sha256sum $RemoteTarget" | Out-String).Trim().Split()[0]
+        $localHash = Get-LocalHash $LocalPath
+        if ($remoteHash -ne $localHash) {
+            throw "frida-server hash mismatch after push: local=$localHash remote=$remoteHash"
+        }
+        return @{ size = $localSize; sha256 = $localHash }
+    } finally {
+        try { Invoke-RootShell "rm -rf $staging $staged" | Out-Null } catch { }
     }
-    return @{ size = $localSize; sha256 = $localHash }
 }
 
 # 设备上已有同哈希的二进制时跳过整份推送。推送是 adb root 重启 adbd 之后最容易
 # 掉线的一步（105 MB 分块 + 逐块 stat 校验），内容一致时纯属浪费；而推送本身
 # 正是「客户端 20-30s 超时 + 服务端管道阻塞」这一串故障的触发源。
-$procName = Split-Path -Leaf $RemotePath
 $procFirst = $procName.Substring(0, 1)
 $procRest = if ($procName.Length -gt 1) { $procName.Substring(1) } else { "" }
-$procGrepPattern = "[${procFirst}]${procRest}"
+$procRestEscaped = [regex]::Replace($procRest, '([.+])', '\$1')
+$procGrepPattern = "[${procFirst}]${procRestEscaped}"
 $procRegex = [regex]::Escape($procName)
 
 function Get-RunningFridaProcess {

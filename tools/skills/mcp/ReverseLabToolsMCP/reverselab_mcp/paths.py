@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
-from reverselab_core.winlinks import is_link_or_junction, safe_exists
+from reverselab_core.winlinks import is_link_or_junction, safe_exists, safe_is_file
 
 from .config import ALLOWED_ROOTS, DATA_ROOT, GENERATED_ROOTS, GHIDRA_EXPORTS_DIR, PATCHES_DIR, REVERSE_ROOT
 from .errors import ToolError
@@ -227,3 +228,18 @@ def resolve_summary(summary_path: str = "") -> Path:
             f"summary path is outside exports\\windows\\ghidra or exports\\windows\\ida: {resolved}"
         )
     return resolved
+
+
+def resolve_executable(raw: str) -> str | None:
+    """Resolve an explicit executable path or command name safely without triggering junction errors."""
+    candidate = raw.strip()
+    if not candidate:
+        return None
+    expanded = Path(candidate).expanduser()
+    if expanded.is_absolute() or "/" in candidate or "\\" in candidate:
+        if safe_is_file(expanded):
+            return str(expanded)
+        found = shutil.which(str(expanded))
+        return found if found and safe_is_file(Path(found)) else None
+    found = shutil.which(candidate)
+    return found if found and safe_is_file(Path(found)) else None

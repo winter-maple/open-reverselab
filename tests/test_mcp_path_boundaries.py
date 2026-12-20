@@ -224,3 +224,104 @@ def test_frida_binary_accepts_valid_elf(tmp_path, monkeypatch):
     binary = android_mumu._frida_binary("17.17.0", "android-x86_64")
 
     assert binary.read_bytes() == payload
+
+
+@pytest.mark.parametrize("remote_path", ["/", "/data/local/tmp/", "/data/../etc/passwd", "relative/path"])
+def test_frida_install_params_reject_invalid_remote_paths(remote_path):
+    from reverselab_mcp.tools.android_mumu import _frida_runtime
+
+    with pytest.raises(ToolError):
+        _frida_runtime._validate_frida_install_params("17.32.1", "android-x86_64", remote_path)
+
+
+@pytest.mark.parametrize("serial", ["", "   ", "-s", "--help", "127.0.0.1:16384;id", "127.0.0.1 16384"])
+def test_frida_validate_adb_serial_rejects_unsafe_values(serial):
+    from reverselab_mcp.tools.android_mumu import _frida_runtime
+
+    with pytest.raises(ToolError):
+        _frida_runtime._validate_adb_serial(serial)
+
+
+def test_import_sample_move_source_blocks_protected_repo_files(tmp_path, monkeypatch):
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import sample_crud
+
+    repo = tmp_path / "repo"
+    (repo / "scripts" / "misc").mkdir(parents=True)
+    (repo / "exports" / "staging").mkdir(parents=True)
+    (repo / "samples").mkdir(parents=True)
+
+    root_doc = repo / "AGENTS.md"
+    root_doc.write_text("# agents\n", encoding="utf-8")
+    core_script = repo / "scripts" / "misc" / "check.py"
+    core_script.write_text("print('ok')\n", encoding="utf-8")
+    staged_bin = repo / "exports" / "staging" / "drop.bin"
+    staged_bin.write_bytes(b"DATA")
+
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", repo)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [repo])
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(sample_crud, "REVERSE_ROOT", repo)
+    monkeypatch.setattr(sample_crud, "ALLOWED_ROOTS", [repo])
+    monkeypatch.setattr(sample_crud, "DATA_ROOT", None)
+    monkeypatch.setattr(sample_crud, "SAMPLES_DIR", repo / "samples")
+
+    # Moving protected root/script files out of the repo must be refused
+    for protected in (root_doc, core_script):
+        with pytest.raises(ToolError, match="refusing to move protected repository file"):
+            sample_crud.import_sample(str(protected), move_source=True)
+        assert protected.exists()
+
+    # Copying (move_source=False) stays allowed and leaves source untouched
+    copied = sample_crud.import_sample(str(root_doc), destination_name="agents_copy.md", move_source=False)
+    assert root_doc.exists()
+    assert Path(copied["destination_path"]).is_file()
+
+    # Moving from an allowed workspace data dir (exports/) succeeds
+    moved = sample_crud.import_sample(str(staged_bin), move_source=True)
+    assert not staged_bin.exists()
+    assert Path(moved["destination_path"]).read_bytes() == b"DATA"
+
+
+def test_error_projection_does_not_shadow_resource_not_found():
+    from reverselab_mcp.error_projection import classify
+
+    assert classify(ToolError("device not found: 127.0.0.1:16384")) == "unavailable"
+    for msg in (
+        "file not found: /tmp/a.bin",
+        "manifest not found: cases/demo/ai_manifest.json",
+        "process not found: com.demo.app",
+        "Evidence or summary not found: exports/none.json",
+    ):
+        assert classify(ToolError(msg)) == "invalid_input", msg
+
+    assert classify(ToolError("ADB binary not found on PATH")) == "missing_dependency"
+
+
+def test_workspace_crud_boundary_before_existence_and_ctf_save_request_slug(tmp_path, monkeypatch):
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import web_ctf, workspace_crud
+
+    ws = tmp_path / "ws"
+    (ws / "exports" / "ctf-website").mkdir(parents=True)
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", ws)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [ws])
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(workspace_crud, "TEXT_ROOTS", [ws / "notes", ws / "exports"])
+    monkeypatch.setattr(web_ctf, "REVERSE_ROOT", ws)
+    monkeypatch.setattr(web_ctf, "CTF_EXPORTS_DIR", ws / "exports" / "ctf-website")
+
+    # Nonexistent path outside workspace must fail with boundary error (no existence oracle)
+    outside_missing = tmp_path / "outside" / "never_existed.txt"
+    with pytest.raises(ToolError, match="outside allowed roots"):
+        workspace_crud.workspace_read_text(str(outside_missing))
+
+    # ctf_save_request filename traversal is neutralized inside case dir
+    saved = web_ctf.ctf_save_request(
+        "GET / HTTP/1.1\r\nHost: demo\r\n\r\n",
+        case_name="demo_case",
+        filename="../../escaped.txt",
+    )
+    saved_path = (ws / saved["path"]).resolve()
+    assert saved_path.is_relative_to((ws / "exports" / "ctf-website" / "demo_case").resolve())
+    assert saved_path.is_file()

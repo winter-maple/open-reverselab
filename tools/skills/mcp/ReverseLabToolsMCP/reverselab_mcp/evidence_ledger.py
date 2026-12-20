@@ -21,6 +21,39 @@ from .paths import ensure_child_path, resolve_summary
 from .utils import slug
 
 EVIDENCE_DIR = REVERSE_ROOT / "exports" / "evidence"
+MAX_EVIDENCE_RECORDS = 500
+
+
+def _safe_mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return -1
+
+
+def _prune_old_evidence(max_records: int | None = None) -> None:
+    limit = MAX_EVIDENCE_RECORDS if max_records is None else max_records
+    if limit <= 0 or not EVIDENCE_DIR.exists():
+        return
+    try:
+        candidates = [
+            p for p in EVIDENCE_DIR.glob("ev_*.json") if not p.name.endswith(".meta.json")
+        ]
+    except OSError:
+        return
+    if len(candidates) <= limit:
+        return
+    ordered = sorted(candidates, key=lambda p: (_safe_mtime_ns(p), p.name), reverse=True)
+    for stale in ordered[limit:]:
+        meta_path = stale.with_name(f"{stale.stem}.meta.json")
+        try:
+            stale.unlink(missing_ok=True)
+        except OSError:
+            pass
+        try:
+            meta_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _generate_evidence_id(target: str, operation: str, data: Any) -> str:
@@ -79,6 +112,7 @@ def record_evidence(
         temp_meta.unlink(missing_ok=True)
         raise
 
+    _prune_old_evidence()
     return evidence_id
 
 
@@ -110,9 +144,15 @@ def list_evidence(limit: int = 30) -> list[dict[str, Any]]:
     if not EVIDENCE_DIR.exists():
         return []
     records = []
+    try:
+        candidates = [
+            p for p in EVIDENCE_DIR.glob("ev_*.json") if not p.name.endswith(".meta.json")
+        ]
+    except OSError:
+        return []
     files = sorted(
-        (p for p in EVIDENCE_DIR.glob("ev_*.json") if not p.name.endswith(".meta.json")),
-        key=lambda p: p.stat().st_mtime,
+        candidates,
+        key=lambda p: (_safe_mtime_ns(p), p.name),
         reverse=True,
     )
     for p in files[: max(1, limit)]:

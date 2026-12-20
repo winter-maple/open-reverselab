@@ -14,11 +14,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from reverselab_core.winlinks import safe_is_file
-
 from ..contracts.envelope import Coverage, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
-from ..paths import resolve_file
+from ..paths import resolve_executable, resolve_file
 from ..registry import _tool
 from ..runner import run
 
@@ -105,24 +103,10 @@ def _read(path: Path) -> bytes:
         return handle.read(min(size, _MAX_READ))
 
 
-def _resolve_executable(raw: str) -> str | None:
-    candidate = raw.strip()
-    if not candidate:
-        return None
-    expanded = Path(candidate).expanduser()
-    if expanded.is_absolute() or "/" in candidate or "\\" in candidate:
-        if safe_is_file(expanded):
-            return str(expanded)
-        found = shutil.which(str(expanded))
-        return found if found and safe_is_file(Path(found)) else None
-    found = shutil.which(candidate)
-    return found if found and safe_is_file(Path(found)) else None
-
-
 def _ilspycmd() -> str | None:
     explicit = os.environ.get("ILSPYCMD_COMMAND", "").strip()
     if explicit:
-        return _resolve_executable(explicit)
+        return resolve_executable(explicit)
     return shutil.which("ilspycmd") or shutil.which("ilspycmd.exe")
 
 
@@ -222,7 +206,7 @@ def _run_ilspy(arguments: list[str], operation: str, target: Path) -> dict[str, 
             retryable=True,
             target={"path": str(target), "format": "dotnet"},
         )
-    except (OSError, RuntimeError, ValueError, ToolError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         return fail(operation, kind="internal", message=f"ilspycmd failed to start: {exc}", retryable=True)
     if code != 0:
         return fail(

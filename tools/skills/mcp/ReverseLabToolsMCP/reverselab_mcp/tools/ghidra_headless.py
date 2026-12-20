@@ -168,7 +168,8 @@ def ghidra_headless_analyze(
             summary = parsed
             published_summary_path = str(output_json)
     finally:
-        _cleanup_temp_files(tmp_output_json, java_tmp_output_json)
+        java_unique_tmps = tuple(GHIDRA_EXPORTS_DIR.glob(f"{tmp_output_json.name}.*.tmp"))
+        _cleanup_temp_files(tmp_output_json, java_tmp_output_json, *java_unique_tmps)
 
     if published_summary_path and summary is not None:
         status = (

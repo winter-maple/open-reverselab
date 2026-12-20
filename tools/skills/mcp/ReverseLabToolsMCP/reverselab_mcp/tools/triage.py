@@ -12,7 +12,7 @@ from .. import config as _config
 from ..config import EXPORTS_DIR
 from ..paths import check_tool, resolve_file
 from ..runner import run
-from ..utils import json_or_text, limited_list, sanitize_line
+from ..utils import json_or_text, limited_list, sanitize_line, slug
 from ..registry import _tool
 from ..schemas import ExternalToolResult, HashFileResult, RizinBinInfoResult, RizinImportsResult, RizinSectionsResult, RizinStringsResult, TriagePeResult
 
@@ -314,7 +314,7 @@ def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult:
     }
     if write_markdown:
         EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        out_path = EXPORTS_DIR / f"{target.stem}-triage.md"
+        out_path = EXPORTS_DIR / f"{slug(target.stem)}-triage.md"
         out_path.write_text(markdown_triage(result), encoding="utf-8")
         result["markdown_path"] = str(out_path)
     return result

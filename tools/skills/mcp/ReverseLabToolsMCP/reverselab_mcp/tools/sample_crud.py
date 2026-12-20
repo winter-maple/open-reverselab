@@ -9,7 +9,7 @@ from typing import Any
 from reverselab_core.winlinks import safe_walk
 
 from ..audit import append_audit, audit_log_path
-from ..config import ALLOWED_ROOTS, DATA_ROOT, SAMPLES_DIR, SAMPLE_QUARANTINE_DIR
+from ..config import ALLOWED_ROOTS, DATA_ROOT, REVERSE_ROOT, SAMPLES_DIR, SAMPLE_QUARANTINE_DIR
 from ..errors import ToolError
 from ..paths import ensure_under, is_relative_to, resolve_existing_under
 from ..utils import slug
@@ -103,6 +103,25 @@ def _copy_or_move(source: Path, destination: Path, overwrite: bool, move: bool) 
             backup.unlink(missing_ok=True)
 
 
+_MOVABLE_REPO_TOP_DIRS: frozenset[str] = frozenset(
+    {"samples", "exports", "patches", "projects", "cases", "tmp", "work", "downloads", "lab"}
+)
+
+
+def _check_move_source_allowed(source: Path) -> None:
+    """Prevent import_sample(move_source=True) from moving repository source/config files."""
+    resolved_src = source.resolve()
+    repo_root = REVERSE_ROOT.resolve()
+    if not resolved_src.is_relative_to(repo_root):
+        return
+    rel = resolved_src.relative_to(repo_root)
+    if len(rel.parts) < 2 or rel.parts[0].lower() not in _MOVABLE_REPO_TOP_DIRS:
+        raise ToolError(
+            f"refusing to move protected repository file with import_sample(move_source=True): {source}; "
+            "use move_source=False (copy) or place staging files under samples/exports/cases/tmp/work"
+        )
+
+
 @_tool()
 def import_sample(
     source_path: str,
@@ -113,6 +132,8 @@ def import_sample(
 ) -> dict[str, Any]:
     """导入文件到 samples，可选 move；适合把外部样本纳入工作台。"""
     source = _resolve_any_file(source_path)
+    if move_source:
+        _check_move_source_allowed(source)
     destination = _sample_destination(destination_name or source.name, destination_subdir)
     if source.resolve() == destination.resolve():
         raise ToolError("source and destination are identical")

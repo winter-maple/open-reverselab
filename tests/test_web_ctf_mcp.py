@@ -83,17 +83,18 @@ def test_run_sqlmap_request_builds_request_args(tmp_path, monkeypatch):
     req.write_text("GET / HTTP/1.1\r\nHost: example.test\r\n\r\n", encoding="utf-8")
     called = {}
 
-    def fake_run(tool: str, args: str, timeout: int):
-        called.update({"tool": tool, "args": args, "timeout": timeout})
+    def fake_run_argv(tool: str, arg_list: list[str], args_display: str, timeout: int):
+        called.update({"tool": tool, "arg_list": arg_list, "args": args_display, "timeout": timeout})
         return {"ok": True}
 
-    monkeypatch.setattr(web_ctf, "run_ctf_tool", fake_run)
+    monkeypatch.setattr(web_ctf, "_run_ctf_tool_argv", fake_run_argv)
     monkeypatch.setattr(web_ctf, "ensure_under", lambda path, roots, label: path)
 
     result = web_ctf.run_sqlmap_request(str(req), "--batch --dbs", timeout=12)
 
     assert result == {"ok": True}
     assert called["tool"] == "sqlmap"
+    assert called["arg_list"] == ["-r", str(req.resolve()), "--batch", "--dbs"]
     assert called["args"].endswith('" --batch --dbs')
     assert called["timeout"] == 12
 

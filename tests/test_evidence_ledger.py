@@ -91,3 +91,41 @@ def test_inspect_analysis_view_unknown_facet():
     ev_id = record_evidence("target.exe", "op", payload)
     with pytest.raises(ToolError, match="Facet 'non_existent' not found"):
         inspect_analysis_view(ev_id, facet="non_existent")
+
+
+def test_evidence_ledger_prunes_oldest_and_survives_stat_error(tmp_path, monkeypatch):
+    import os
+    from reverselab_mcp import evidence_ledger
+
+    ev_dir = tmp_path / "evidence"
+    monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", ev_dir)
+    monkeypatch.setattr(evidence_ledger, "MAX_EVIDENCE_RECORDS", 3)
+
+    ids: list[str] = []
+    for idx in range(5):
+        ev_id = evidence_ledger.record_evidence(f"sample_{idx}.exe", "scan", {"items": [idx]})
+        ids.append(ev_id)
+        json_path = ev_dir / f"{ev_id}.json"
+        ts = 1_700_000_000 + idx * 10
+        os.utime(json_path, (ts, ts))
+
+    # After 5 writes with cap=3, only the newest 3 records and their meta files remain
+    remaining = sorted(p.stem for p in ev_dir.glob("ev_*.json") if not p.name.endswith(".meta.json"))
+    assert len(remaining) == 3
+    assert set(remaining) == set(ids[-3:])
+    for dropped in ids[:2]:
+        assert not (ev_dir / f"{dropped}.meta.json").exists()
+
+    # list_evidence gracefully handles OSError during stat() (e.g. concurrent eviction)
+    orig_stat = Path.stat
+    fail_once = {"done": False}
+
+    def flaky_stat(self, *args, **kwargs):
+        if self.name.startswith("ev_") and not fail_once["done"]:
+            fail_once["done"] = True
+            raise FileNotFoundError(self)
+        return orig_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", flaky_stat)
+    listed = evidence_ledger.list_evidence(limit=10)
+    assert len(listed) == 3

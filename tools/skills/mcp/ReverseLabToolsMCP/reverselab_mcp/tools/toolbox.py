@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from reverselab_core.winlinks import safe_exists
-from reverselab_core.winlinks import safe_exists as _discovery_safe_exists
 
 from .. import config as _config
 from ..config import (
@@ -60,7 +59,7 @@ def _tool_path(name: str) -> Path:
         except FileNotFoundError:
             return cutter_root / exe_name
     cutter_candidate = cutter_root / exe_name
-    if _discovery_safe_exists(cutter_candidate):
+    if safe_exists(cutter_candidate):
         return cutter_candidate
     return Path(shutil.which(name) or cutter_candidate)
 

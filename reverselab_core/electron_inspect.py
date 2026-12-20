@@ -18,6 +18,24 @@ from .winlinks import has_reparse_ancestor, is_reparse_point, safe_walk
 DEFAULT_MAX_EXTRACT_BYTES = 256 * 1024 * 1024  # 256 MiB
 DEFAULT_MAX_EXTRACT_FILES = 10_000
 MAX_SCAN_FILE_BYTES = 16 * 1024 * 1024  # 16 MiB per scanned source file
+_WINDOWS_RESERVED_DEVICE_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+
+
+def _has_reserved_device_segment(rel_path: str) -> bool:
+    for segment in rel_path.replace("\\", "/").split("/"):
+        stem = segment.strip().rstrip(". ").split(".", 1)[0].upper()
+        if stem in _WINDOWS_RESERVED_DEVICE_NAMES:
+            return True
+    return False
 
 
 class AsarArchive:
@@ -126,7 +144,7 @@ class AsarArchive:
                 if start < self._data_offset or start + size > self._file_size:
                     continue
                 cleaned_rel = rel.lstrip("/\\")
-                if not cleaned_rel:
+                if not cleaned_rel or _has_reserved_device_segment(cleaned_rel):
                     continue
                 candidate = dest_root / cleaned_rel
                 if has_reparse_ancestor(candidate, stop_at=dest_root):
@@ -289,7 +307,7 @@ def inspect_electron_app(
             if scanned_count >= max_files:
                 break
             if any(rel.endswith(ext) for ext in (".js", ".cjs", ".mjs", ".ts", ".html")):
-                if "node_modules" in rel and not rel.endswith("package.json"):
+                if "node_modules" in rel:
                     continue
                 if asar.files[rel][1] > MAX_SCAN_FILE_BYTES:
                     continue
