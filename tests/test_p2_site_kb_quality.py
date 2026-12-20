@@ -265,3 +265,62 @@ def test_docs_and_changelog_updated() -> None:
     unreleased = changelog.split("## [1.2.1]", 1)[0]
     for marker in ("IDA-first", "dotnet_metadata", "demo_walkthrough.py", "ops"):
         assert marker in unreleased, f"CHANGELOG [Unreleased] missing {marker}"
+
+
+@pytest.mark.skipif(NODE_BIN is None, reason="node executable not available")
+def test_p1_site_config_scripts_and_components(tmp_path: Path) -> None:
+    config = (ROOT / "site" / ".vitepress" / "config.mts").read_text(encoding="utf-8")
+    assert "cleanUrls: true" in config
+    assert r"[ \t]*\r?$/gm" in config
+    assert "path === base || path.indexOf(base + '/') === 0" in config
+    assert "'en/404'" in config
+
+    theme_index = (ROOT / "site" / ".vitepress" / "theme" / "index.ts").read_text(encoding="utf-8")
+    assert "to === rawBase || to.startsWith(rawBase + '/')" in theme_index
+
+    page_404 = (ROOT / "site" / "404.md").read_text(encoding="utf-8")
+    assert "path === rawBase || path.startsWith(rawBase + '/')" in page_404
+
+    mcp_page = (ROOT / "site" / ".vitepress" / "theme" / "McpToolsPage.vue").read_text(encoding="utf-8")
+    assert "const pruningProfileCount = profileOrder.length - 1" in mcp_page
+    assert "{{ pruningProfileCount }}" in mcp_page
+
+    homepage = (ROOT / "site" / ".vitepress" / "theme" / "HomePage.vue").read_text(encoding="utf-8")
+    assert "flex-shrink: 0" in homepage
+    assert "copyAnnouncement.value = ''" in homepage
+
+    # ensure-kb.mjs exits cleanly without deleting existing site/kb when --kb-source is missing
+    site_dir = tmp_path / "site"
+    existing_kb = site_dir / "kb" / "existing.md"
+    existing_kb.parent.mkdir(parents=True)
+    existing_kb.write_text("# Keep Me\n", encoding="utf-8")
+    ensure_script = str(ROOT / "site" / "scripts" / "ensure-kb.mjs")
+    bad_src = subprocess.run(
+        [NODE_BIN, ensure_script, "--site-dir", str(site_dir), "--kb-source", str(tmp_path / "missing-kb")],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+    )
+    assert bad_src.returncode != 0
+    assert existing_kb.is_file()
+
+    # gen-en-kb-stubs.mjs handles UTF-8 BOM and summary_en: >+
+    bom_doc = site_dir / "kb" / "bom-test.md"
+    bom_doc.write_bytes(
+        "\ufeff---\r\ntitle_en: BOM Title\r\nsummary_en: >+\r\n  Line one\r\n  Line two\r\n---\r\n# Body\r\n".encode("utf-8")
+    )
+    stub_script = str(ROOT / "site" / "scripts" / "gen-en-kb-stubs.mjs")
+    stub_proc = subprocess.run(
+        [NODE_BIN, stub_script, "--site-dir", str(site_dir)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+    )
+    assert stub_proc.returncode == 0, stub_proc.stderr or stub_proc.stdout
+    stub_text = (site_dir / "en" / "kb" / "bom-test.md").read_text(encoding="utf-8")
+    assert 'title: "BOM Title"' in stub_text
+    assert 'description: "Line one Line two"' in stub_text

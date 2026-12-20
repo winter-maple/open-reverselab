@@ -41,7 +41,13 @@ for (const page of pages) {
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) continue
     if (isRepoOutsideLink(href)) continue
     const url = new URL(href, `https://site.invalid${base}${path.relative(root, page).split(path.sep).join('/')}`)
-    const relative = decodeURIComponent(url.pathname)
+    let relative
+    try {
+      relative = decodeURIComponent(url.pathname)
+    } catch {
+      errors.add(`${path.relative(root, page)} -> ${href} (malformed percent-encoding)`)
+      continue
+    }
     if (!relative.startsWith(base)) {
       errors.add(`${path.relative(root, page)} -> ${href} (outside site base)`)
       continue
@@ -82,12 +88,16 @@ const sitemapUrls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>|<xhtml:link\b[^>]*
 assert.ok(sitemapUrls.length > 0, 'The sitemap must contain published pages')
 for (const url of sitemapUrls) {
   assert.ok(url.startsWith(publicRoot), `Sitemap URL outside canonical root: ${url}`)
-  let relative = decodeURIComponent(url.slice(publicRoot.length))
-  if (basePath && relative.startsWith(`${basePath}/`)) {
-    relative = relative.slice(basePath.length + 1)
+  let relative
+  try {
+    relative = decodeURIComponent(url.slice(publicRoot.length))
+  } catch (err) {
+    assert.fail(`Malformed percent-encoding in sitemap URL ${url}: ${err}`)
   }
-  assert.notEqual(relative, '404.html', 'Do not submit 404.html for indexing')
-  assert.notEqual(relative, 'en/404.html', 'Do not submit en/404.html for indexing')
+  assert.ok(
+    !new Set(['404', '404.html', 'en/404', 'en/404.html']).has(relative),
+    `Do not submit 404 page for indexing: ${url}`
+  )
   const stripped = relative.replace(/\/$/, '')
   assert.ok(
     file(path.join(root, stripped || 'index.html')) ||

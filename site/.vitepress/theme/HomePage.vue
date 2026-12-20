@@ -150,12 +150,21 @@ const copyToClipboard = async (text: string, id: string) => {
   }
   if (ok) {
     copiedCommand.value = id
-    copyAnnouncement.value = isEn.value ? 'Command snippet copied to clipboard.' : '命令片段已复制到剪贴板。'
+    copyAnnouncement.value = ''
+    queueMicrotask(() => {
+      copyAnnouncement.value = isEn.value ? 'Command snippet copied to clipboard.' : '命令片段已复制到剪贴板。'
+    })
     setTimeout(() => {
-      if (copiedCommand.value === id) copiedCommand.value = null
+      if (copiedCommand.value === id) {
+        copiedCommand.value = null
+        copyAnnouncement.value = ''
+      }
     }, 2000)
   } else {
-    copyAnnouncement.value = isEn.value ? 'Copy failed — select the snippet manually.' : '复制失败，请手动选中命令片段复制。'
+    copyAnnouncement.value = ''
+    queueMicrotask(() => {
+      copyAnnouncement.value = isEn.value ? 'Copy failed — select the snippet manually.' : '复制失败，请手动选中命令片段复制。'
+    })
   }
 }
 
@@ -971,6 +980,8 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smo
 .rl-inspector-row {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
   font-size: 13px;
   margin-bottom: 10px;
 }
@@ -978,10 +989,13 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smo
   font-family: var(--rl-font-mono);
   font-size: 11px;
   color: var(--rl-muted);
+  flex-shrink: 0;
 }
 .rl-inspector-row .val {
   font-weight: 500;
   color: var(--rl-ink);
+  text-align: right;
+  word-break: break-word;
 }
 .rl-inspector-code {
   margin-top: 14px;

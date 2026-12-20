@@ -24,7 +24,7 @@ export default {
     router.onAfterRouteChange = (to) => {
       try {
         const rawBase = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '')
-        const rel = rawBase && to.startsWith(rawBase) ? to.slice(rawBase.length) || '/' : to
+        const rel = rawBase && (to === rawBase || to.startsWith(rawBase + '/')) ? to.slice(rawBase.length) || '/' : to
         const isEn = rel === '/en' || rel.startsWith('/en/')
         localStorage.setItem('rl-lang', isEn ? 'en' : 'zh')
       } catch {

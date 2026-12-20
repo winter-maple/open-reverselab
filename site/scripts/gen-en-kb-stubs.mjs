@@ -50,10 +50,11 @@ const enKbDir = path.join(siteRoot, 'en', 'kb')
 function collectMdFiles(dir, base = dir) {
   const out = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
       out.push(...collectMdFiles(full, base))
-    } else if (entry.name.endsWith('.md')) {
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
       out.push(path.relative(base, full).split(path.sep).join('/'))
     }
   }
@@ -81,7 +82,7 @@ function decodeYamlScalar(match) {
 }
 
 function extractEnFrontmatter(mdText) {
-  const normalized = mdText.replace(/\r\n/g, '\n')
+  const normalized = mdText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   if (!/^---[ \t]*\n/.test(normalized)) return null
   const rest = normalized.replace(/^---[ \t]*\n/, '')
   const closeMatch = rest.match(/\n---[ \t]*(?:\n|$)/)
@@ -91,7 +92,7 @@ function extractEnFrontmatter(mdText) {
   const titleEn = decodeYamlScalar(titleMatch)
 
   let summaryEn = ''
-  const blockMatch = fm.match(/^summary_en:\s*[>|]-?\n((?:[ \t]+.*\n?)+)/m)
+  const blockMatch = fm.match(/^summary_en:\s*[>|][+-]?[ \t]*\n((?:[ \t]+.*\n?)+)/m)
   if (blockMatch) {
     summaryEn = blockMatch[1]
       .split('\n')
@@ -146,6 +147,11 @@ let removed = 0
 const walk = (dir) => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
+    if (entry.isSymbolicLink()) {
+      rmSync(full, { force: true })
+      removed++
+      continue
+    }
     if (entry.isDirectory()) {
       walk(full)
       if (readdirSync(full).length === 0) {

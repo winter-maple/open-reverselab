@@ -21,14 +21,34 @@ function resolvePaths(argv) {
   let kbSource = null
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--site-dir' && argv[i + 1]) {
-      siteRoot = path.resolve(argv[++i])
+    if (arg === '--site-dir') {
+      const value = argv[++i]
+      if (!value || value.startsWith('--')) {
+        console.error('error: --site-dir requires a directory path')
+        process.exit(2)
+      }
+      siteRoot = path.resolve(value)
     } else if (arg.startsWith('--site-dir=')) {
-      siteRoot = path.resolve(arg.slice('--site-dir='.length))
-    } else if (arg === '--kb-source' && argv[i + 1]) {
-      kbSource = path.resolve(argv[++i])
+      const value = arg.slice('--site-dir='.length)
+      if (!value) {
+        console.error('error: --site-dir requires a directory path')
+        process.exit(2)
+      }
+      siteRoot = path.resolve(value)
+    } else if (arg === '--kb-source') {
+      const value = argv[++i]
+      if (!value || value.startsWith('--')) {
+        console.error('error: --kb-source requires a directory path')
+        process.exit(2)
+      }
+      kbSource = path.resolve(value)
     } else if (arg.startsWith('--kb-source=')) {
-      kbSource = path.resolve(arg.slice('--kb-source='.length))
+      const value = arg.slice('--kb-source='.length)
+      if (!value) {
+        console.error('error: --kb-source requires a directory path')
+        process.exit(2)
+      }
+      kbSource = path.resolve(value)
     }
   }
   return {
@@ -38,6 +58,11 @@ function resolvePaths(argv) {
 }
 
 const { kbLink, kbSource } = resolvePaths(process.argv.slice(2))
+
+if (!existsSync(kbSource) || !statSync(kbSource).isDirectory()) {
+  console.error(`error: kb source directory not found: ${kbSource}`)
+  process.exit(1)
+}
 
 function treeSummary(dir, base = dir, { flagUnexpected = false } = {}) {
   const files = []

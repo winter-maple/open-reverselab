@@ -146,7 +146,7 @@ const languageDetectScript = `(function () {
     if (pref) return;
     var base = ${JSON.stringify(baseNoSlash)};
     var path = location.pathname;
-    var rel = base && path.indexOf(base) === 0 ? path.slice(base.length) || '/' : path;
+    var rel = base && (path === base || path.indexOf(base + '/') === 0) ? path.slice(base.length) || '/' : path;
     if (rel === '/en' || rel.indexOf('/en/') === 0) return;
     var lang = (navigator.language || 'zh').toLowerCase();
     if (lang.indexOf('en') === 0) {
@@ -157,6 +157,7 @@ const languageDetectScript = `(function () {
 
 export default defineConfig({
   base,
+  cleanUrls: true,
   lang: 'zh-CN',
   title: 'ReverseLab',
   description: '开源逆向工程实验环境：204 篇可执行知识库 + 100+ MCP 自动化工具。Agent 原生，目录即约定。',
@@ -210,7 +211,7 @@ export default defineConfig({
         // Headings, prose, tables, frontmatter titles/descriptions, and inline
         // code tokens remain searchable across both locales.
         _render(src, env, md) {
-          const stripped = src.replace(/^([ \t]*)(`{3,}|~{3,})[^\n]*\r?\n[\s\S]*?^\1\2[ \t]*$/gm, '')
+          const stripped = src.replace(/^([ \t]*)(`{3,}|~{3,})[^\n]*\r?\n[\s\S]*?^\1\2[ \t]*\r?$/gm, '')
           const html = md.render(stripped, env)
           if (env.frontmatter?.search === false) return ''
           const fm = env.frontmatter || {}
@@ -314,7 +315,10 @@ export default defineConfig({
   sitemap: {
     // Trailing slash ensures relative URLs retain any sub-path deployment prefix.
     hostname: `${siteUrl}/`,
-    transformItems: (items) => items.filter((item) => item.url !== '404.html' && item.url !== 'en/404.html'),
+    transformItems: (items) => {
+      const excluded = new Set(['404', '404.html', 'en/404', 'en/404.html'])
+      return items.filter((item) => !excluded.has(item.url))
+    },
   },
 
   vite: {

@@ -43,6 +43,7 @@ const searchQuery = ref<string>('')
 
 const sectionTabOrder: Array<'mcp' | 'registry'> = ['mcp', 'registry']
 const profileOrder = ['all', 'core', 'ctf', 'ops', 'general', 'android', 'pe', 'android-full']
+const pruningProfileCount = profileOrder.length - 1
 
 const onSectionTabKeydown = (event: KeyboardEvent) => {
   const idx = sectionTabOrder.indexOf(activeSection.value)
@@ -185,15 +186,17 @@ const resetFilters = () => {
       <h1>{{ t.title }}</h1>
       <p v-if="isEn">
         The <code>reverse_lab_tools</code> MCP server exposes <strong>{{ totalServerTools }}</strong>
-        callable tools across {{ profileOrder.length }} profiles (verified by <code>mcp_smoke_check.py</code> &amp;
-        <code>lab_metadata_check.py</code>), paired with <strong>{{ totalRegistry }}</strong>
-        managed external tools ({{ aiCallable }} AI-callable) in <code>tools/ai-tool-registry.json</code>.
+        callable tools across {{ pruningProfileCount }} pruning profiles (plus <code>all</code>; verified by
+        <code>mcp_smoke_check.py</code> &amp; <code>lab_metadata_check.py</code>), paired with
+        <strong>{{ totalRegistry }}</strong> managed external tools ({{ aiCallable }} AI-callable) in
+        <code>tools/ai-tool-registry.json</code>.
       </p>
       <p v-else>
         <code>reverse_lab_tools</code> MCP 服务器共注册 <strong>{{ totalServerTools }}</strong> 个
-        可调用工具，支持按 {{ profileOrder.length }} 套 profile 裁剪（由 <code>mcp_smoke_check.py</code> 与
-        <code>lab_metadata_check.py</code> 验证）；配套 <strong>{{ totalRegistry }}</strong> 个受管外部工具
-        （其中 {{ aiCallable }} 个支持 AI 路由调用，配置见 <code>tools/ai-tool-registry.json</code>）。
+        可调用工具，支持按 {{ pruningProfileCount }} 套裁剪 profile 与 <code>all</code> 视图筛选（由
+        <code>mcp_smoke_check.py</code> 与 <code>lab_metadata_check.py</code> 验证）；配套
+        <strong>{{ totalRegistry }}</strong> 个受管外部工具（其中 {{ aiCallable }} 个支持 AI 路由调用，配置见
+        <code>tools/ai-tool-registry.json</code>）。
       </p>
     </header>
 
