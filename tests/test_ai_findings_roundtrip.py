@@ -142,3 +142,28 @@ def test_no_per_board_findings_dirs():
     )
     assert stray == [], f"per-board findings dirs are dead storage: {stray}"
     assert (root / "ai-findings" / "findings.jsonl").is_file()
+
+
+def test_add_redacts_secrets_and_paths_before_persisting(isolated_findings, capsys):
+    fake_api_key = "sk-" + ("q" * 24)
+    fake_home = "C:" + "\\" + "Users" + "\\" + "analyst1" + "\\" + "notes.txt"
+    fake_proxy = "http://user:p@ss#word@proxy.internal:8080"
+
+    rc = _add(
+        evidence=f"Authorization: Bearer tok_1234567890ab {fake_api_key} {fake_proxy} {fake_home}",
+    )
+    assert rc == 0
+
+    stdout_text = capsys.readouterr().out
+    raw_jsonl = isolated_findings.read_text(encoding="utf-8")
+    raw_index = (isolated_findings.parent / "README.md").read_text(encoding="utf-8")
+
+    for blob in (stdout_text, raw_jsonl, raw_index):
+        assert "tok_1234567890ab" not in blob
+        assert fake_api_key not in blob
+        assert "p@ss#word" not in blob
+        assert "analyst1" not in blob
+    assert "<REDACTED>" in raw_jsonl
+    assert "<REDACTED_KEY>" in raw_jsonl
+    assert "<USER_HOME>" in raw_jsonl
+    assert "http://***:***@proxy.internal:8080" in raw_jsonl

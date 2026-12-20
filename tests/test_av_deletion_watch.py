@@ -471,3 +471,16 @@ def test_group_of_prefers_deepest_prefix():
     assert watch.group_of("samples/ctf/other/f.bin", groups) == "samples/ctf"
     assert watch.group_of("samples/loose.bin", groups) == "samples"
     assert watch.group_of("unrelated/x", groups) == "unrelated"
+
+
+def test_check_without_baseline_short_circuits_before_snapshot(tmp_path, monkeypatch, capsys):
+    _isolate(monkeypatch, tmp_path)
+
+    def _forbid_snapshot(*args, **kwargs):
+        raise AssertionError("snapshot() must not run when baseline manifest is absent")
+
+    monkeypatch.setattr(watch, "snapshot", _forbid_snapshot)
+    code, report = _run(capsys, "--check")
+
+    assert code == 0
+    assert report["overall"] == "NO-BASELINE"

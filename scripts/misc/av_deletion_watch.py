@@ -38,7 +38,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from reverselab_core.winlinks import is_link_or_junction as _is_link_or_junction  # noqa: E402
+from reverselab_core.winlinks import (  # noqa: E402
+    is_link_or_junction as _is_link_or_junction,
+    safe_exists as _safe_exists,
+)
 STATE_DIR = ROOT / ".work" / "av-watch"
 MANIFEST = STATE_DIR / "manifest.json"
 
@@ -82,7 +85,7 @@ def iter_files(base_rel: str, broken_junctions: list[str] | None = None):
     matches what can actually go offline at once — one junction target.
     """
     base_path = ROOT / base_rel
-    if not base_path.exists():
+    if not _safe_exists(base_path):
         if _is_link_or_junction(base_path):
             if broken_junctions is not None:
                 broken_junctions.append(base_rel)
@@ -109,7 +112,7 @@ def iter_files(base_rel: str, broken_junctions: list[str] | None = None):
                         is_link = _is_link_or_junction(entry)
                         if is_link:
                             child_path = Path(entry.path)
-                            if not child_path.exists():
+                            if not _safe_exists(child_path):
                                 if broken_junctions is not None:
                                     broken_junctions.append(item_rel)
                                 continue
@@ -312,6 +315,18 @@ def main() -> int:
     ap.add_argument("--force", action="store_true", help="force writing snapshot even if broken junctions or empty targets are detected")
     args = ap.parse_args()
 
+    previous: dict[str, dict[str, int]] | None = None
+    if args.check:
+        previous = load_manifest()
+        if previous is None:
+            print(json.dumps({
+                "overall": "NO-BASELINE",
+                "detail": "no manifest yet; run --snapshot first to establish a baseline",
+                "manifest": str(MANIFEST.relative_to(ROOT)),
+                "current_files": 0,
+            }, ensure_ascii=False, indent=2))
+            return 0
+
     broken_junctions: list[str] = []
     current_groups: dict[str, int] = {}
     current = snapshot(broken_junctions=broken_junctions, groups=current_groups)
@@ -357,15 +372,7 @@ def main() -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
-    previous = load_manifest()
-    if previous is None:
-        print(json.dumps({
-            "overall": "NO-BASELINE",
-            "detail": "no manifest yet; run --snapshot first to establish a baseline",
-            "manifest": str(MANIFEST.relative_to(ROOT)),
-            "current_files": len(current),
-        }, ensure_ascii=False, indent=2))
-        return 0
+    assert previous is not None
 
     missing = sorted(set(previous) - set(current))
     added = sorted(set(current) - set(previous))

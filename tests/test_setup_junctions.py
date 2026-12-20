@@ -250,3 +250,55 @@ def test_synthesize_whole_top_and_json_write_manifest_purity(tmp_path, monkeypat
     parsed = json.loads(capsys.readouterr().out)
     assert "manifest_written" in parsed
     assert local_manifest.is_file()
+
+
+def test_setup_junctions_rejects_traversal_and_nested_junction_mutation(tmp_path, monkeypatch):
+    tools_root = tmp_path / "tools_root"
+    data_root = tmp_path / "data_root"
+    tools_root.mkdir()
+    data_root.mkdir()
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(setup_junctions, "ROOT", repo)
+
+    # Traversal / absolute paths / unknown bases are rejected in both check and create
+    bad_manifest = [
+        {"link": "../escape", "base": "tools", "target_rel": "ok"},
+        {"link": "tools/good", "base": "tools", "target_rel": "../../outside"},
+        {"link": "tools/abs", "base": "tools", "target_rel": str(tmp_path / "outside")},
+        {"link": "tools/badbase", "base": "unknown", "target_rel": "sub"},
+    ]
+    c_res = setup_junctions.create_junctions(bad_manifest, tools_root, data_root)
+    assert c_res["created_count"] == 0
+    assert c_res["failed_count"] == 4
+    assert not (tmp_path / "escape").exists()
+
+    chk = setup_junctions.check_junctions(bad_manifest, tools_root, data_root)
+    assert chk["wrong_target_count"] == 4
+
+    # Creating a nested junction inside an existing junction must be refused so external roots are never mutated
+    nested_manifest = [
+        {"link": "tools/parent", "base": "tools", "target_rel": "parent"},
+        {"link": "tools/parent/child", "base": "relative", "target_rel": "tools/other"},
+    ]
+    nested_res = setup_junctions.create_junctions(nested_manifest, tools_root, data_root)
+    assert nested_res["created_count"] == 1
+    assert nested_res["failed_count"] == 1
+    assert "nested junction" in nested_res["failed"][0]["error"]
+    assert not (tools_root / "parent" / "child").exists()
+
+    # Unknown non-dict convention string does not crash synthesize_data_entries
+    (data_root / "weird" / "sub").mkdir(parents=True)
+    assert setup_junctions.synthesize_data_entries(data_root, conventions={"weird": "invalid-mode"}) == []
+
+
+def test_tools_skeleton_has_no_nested_relative_junctions():
+    data = json.loads(SKELETON_PATH.read_text(encoding="utf-8"))
+    links = [entry["link"].strip("/") for entry in data]
+    for entry in data:
+        if entry["base"] == "relative":
+            link = entry["link"].strip("/")
+            assert not any(
+                link.startswith(parent + "/") for parent in links if parent != link
+            ), f"nested relative junction inside another junction: {entry}"

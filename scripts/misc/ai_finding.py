@@ -64,8 +64,8 @@ _REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{16,})\b"), "<REDACTED_KEY>"),
     # Inline key=value secrets
     (re.compile(r"(?i)(\b(?:api[_-]?key|token|secret|password|passwd|auth|cookie|authorization)\s*[:=]\s*)([^\s,;\"']{6,})"), r"\1<REDACTED>"),
-    # URL embedded credentials user:pass@host
-    (re.compile(r"(://)([^/\s@]+)@"), r"\1***:***@"),
+    # URL embedded credentials user:pass@host (greedy up to last '@' before path/whitespace)
+    (re.compile(r"(://)([^/\s]+)@"), r"\1***:***@"),
     # Windows/POSIX home directory paths (built without literal user-path strings so release checks stay clean)
     (re.compile(r"(?i)[A-Z]:\\" + "Users" + r"\\[^\\\s\"']+|/" + "Users" + r"/[^/\s\"']+|/" + "home" + r"/[^/\s\"']+"), "<USER_HOME>"),
 )
@@ -90,7 +90,7 @@ def redact_value(value: Any) -> Any:
     return value
 
 
-def save_finding(item: dict[str, Any], *, findings_path: Path | None = None, redact: bool = False) -> dict[str, Any]:
+def save_finding(item: dict[str, Any], *, findings_path: Path | None = None, redact: bool = True) -> dict[str, Any]:
     """Append a finding to JSONL and refresh the markdown index."""
     record = redact_value(item) if redact else dict(item)
     record.setdefault("id", str(uuid.uuid4()))
@@ -166,8 +166,8 @@ def add(args: argparse.Namespace) -> int:
         "case": args.case,
         "confidence": args.confidence,
     }
-    save_finding(item)
-    print(json.dumps(item, ensure_ascii=False, indent=2))
+    saved = save_finding(item, redact=True)
+    print(json.dumps(saved, ensure_ascii=False, indent=2))
     return 0
 
 

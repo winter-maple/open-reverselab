@@ -20,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
 PROTOCOL_VERSION = 1
 TTL_DAYS = 7
@@ -256,18 +255,27 @@ def redact_env_value(name: str, value: str) -> str:
         return "已设置(脱敏)"
     if name.upper() in {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"}:
         has_scheme = "://" in value
-        probe = value if has_scheme else f"http://{value}"
-        try:
-            parts = urlsplit(probe)
-            if "@" in parts.netloc:
-                _, hostport = parts.netloc.rsplit("@", 1)
-                redacted_netloc = f"***:***@{hostport}"
-                rebuilt = urlunsplit((parts.scheme, redacted_netloc, parts.path, parts.query, parts.fragment))
-                cleaned = rebuilt if has_scheme else rebuilt.removeprefix("http://")
-            else:
-                cleaned = value
-        except ValueError:
-            cleaned = "***:***@<redacted-proxy>"
+        scheme, rest = value.split("://", 1) if has_scheme else ("http", value)
+        # Split authority before the first '/' so '#' or '?' inside a password
+        # before '@' cannot make urlsplit() truncate netloc ahead of '@'.
+        slash_idx = rest.find("/")
+        authority = rest if slash_idx == -1 else rest[:slash_idx]
+        suffix = "" if slash_idx == -1 else rest[slash_idx:]
+        if "@" in authority:
+            _, hostport = authority.rsplit("@", 1)
+            redacted_authority = f"***:***@{hostport}"
+            cleaned = (
+                f"{scheme}://{redacted_authority}{suffix}"
+                if has_scheme
+                else f"{redacted_authority}{suffix}"
+            )
+        elif "@" in rest and ":" in authority and not authority.rsplit(":", 1)[1].isdigit():
+            # Unencoded '/' inside password before '@' (e.g. http://u:a/b@proxy:8080)
+            _, host_tail = rest.rsplit("@", 1)
+            redacted = f"***:***@{host_tail}"
+            cleaned = f"{scheme}://{redacted}" if has_scheme else redacted
+        else:
+            cleaned = value
         return f"已设置 ({cleaned})"
     return value
 

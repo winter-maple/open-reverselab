@@ -37,7 +37,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            "$repoRoot\tools\common\ghidra_12.1.2_PUBLIC\ghidraRun.bat"
+            "$repoRoot\tools\common\ghidra_*_PUBLIC\ghidraRun.bat"
         )
         Commands = @()
     }
@@ -47,6 +47,7 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'CLI'
         Candidates = @(
+            "$repoRoot\tools\common\radare2\bin\radare2.exe",
             "$repoRoot\tools\common\radare2\bin\r2.exe",
             "$repoRoot\tools\bin\r2.bat"
         )
@@ -58,8 +59,8 @@ $tools = @(
         Category = 'Static Analysis'
         Mode = 'GUI'
         Candidates = @(
-            "$repoRoot\tools\windows\Cutter\Cutter-v2.5.0-Windows-x86_64\cutter.exe",
-            "$repoRoot\tools\windows\Cutter-v2.4.1-Windows-x86_64\Cutter-v2.4.1-Windows-x86_64\cutter.exe"
+            "$repoRoot\tools\windows\Cutter\Cutter-*\cutter.exe",
+            "$repoRoot\tools\windows\Cutter-*\Cutter-*\cutter.exe"
         )
         Commands = @('cutter')
     }
@@ -184,7 +185,7 @@ $tools = @(
             'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\windbg.exe',
             'C:\Program Files\WindowsApps\Microsoft.WinDbg_8wekyb3d8bbwe\WinDbgX.exe'
         )
-        Commands = @('windbg')
+        Commands = @('windbg', 'windbgx')
     }
     [pscustomobject]@{
         Id = 'debug.procmon'
@@ -266,7 +267,7 @@ $tools = @(
         Mode = 'GUI'
         Candidates = @(
             "$repoRoot\tools\android\jadx\bin\jadx-gui.bat",
-            "$repoRoot\tools\android\jadx\jadx-gui-1.5.5.exe"
+            "$repoRoot\tools\android\jadx\jadx-gui-*.exe"
         )
         Commands = @()
     }
@@ -276,7 +277,7 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            "$repoRoot\tools\android\baksmali\baksmali-3.0.9-fat.jar"
+            "$repoRoot\tools\android\baksmali\baksmali-*-fat.jar"
         )
         Commands = @('baksmali')
     }
@@ -508,7 +509,7 @@ $tools = @(
         Category = 'Runtime'
         Mode = 'CLI'
         Candidates = @(
-            "$repoRoot\tools\common\apache-maven-3.9.11\bin\mvn.cmd"
+            "$repoRoot\tools\common\apache-maven-*\bin\mvn.cmd"
         )
         Commands = @('mvn')
     }
@@ -558,6 +559,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'CLI'
         Candidates = @(
+            "$repoRoot\tools\windows\nmap\nmap.exe",
             'C:\Program Files (x86)\Nmap\nmap.exe'
         )
         Commands = @('nmap')
@@ -588,7 +590,7 @@ $tools = @(
         Category = 'Network / Web'
         Mode = 'GUI'
         Candidates = @(
-            "$repoRoot\tools\ctf-website\burp\burpsuite_desktop_v2026.6.jar"
+            "$repoRoot\tools\ctf-website\burp\burpsuite*.jar"
         )
         Commands = @()
     }
@@ -737,6 +739,12 @@ function Get-FileVersion {
     return ''
 }
 
+function Get-NaturalSortKey {
+    param([string]$Text)
+    if (-not $Text) { return '' }
+    return [regex]::Replace($Text, '\d+', { param($m) $m.Value.PadLeft(12, '0') })
+}
+
 function Resolve-ToolPath {
     param([Parameter(Mandatory = $true)] $Tool)
 
@@ -755,9 +763,10 @@ function Resolve-ToolPath {
             }
             continue
         }
-        # 通配符：取最新（文件名倒序首个）匹配，便于跟随版本号变化。
+        # 通配符：按完整路径自然版本号倒序取最新匹配（避免目录通配符下 Name 相同
+        # 或 3.9.11 vs 3.10.3 的字典序误排）。
         $hit = Get-ChildItem -Path $p -File -ErrorAction SilentlyContinue |
-            Sort-Object Name -Descending |
+            Sort-Object @{ Expression = { Get-NaturalSortKey $_.FullName }; Descending = $true } |
             Select-Object -First 1
         if ($hit) {
             return [pscustomobject]@{

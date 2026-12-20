@@ -33,6 +33,7 @@ import ai_finding  # noqa: E402
 from reverselab_core.shell_safety import (  # noqa: E402, F401
     CMD_METACHARS as _CMD_METACHARS,
     reject_cmd_metachars as _reject_cmd_metachars,
+    windows_cmd_unsafe_reason as _windows_cmd_unsafe_reason,
 )
 from reverselab_core.toolchain import (  # noqa: E402
     find_tool_entry,
@@ -131,7 +132,7 @@ def _argv_for_executable(command_path: Path, extra_args: list[str]) -> list[str]
         return [resolved_python, *extra_args]
     if suffix in {".bat", ".cmd"}:
         if os.name == "nt":
-            rejection = _reject_cmd_metachars(extra_args)
+            rejection = _reject_cmd_metachars([command, *extra_args])
             if rejection:
                 raise SystemExit(f"refusing to run .bat/.cmd through cmd.exe: {rejection}")
             return [os.environ.get("COMSPEC", "cmd.exe"), "/c", command, *extra_args]
@@ -145,7 +146,13 @@ def _argv_for_executable(command_path: Path, extra_args: list[str]) -> list[str]
             return [path_tool, *extra_args]
         # Let subprocess surface a clear FileNotFoundError for the original tool.
         return [str(command_path), *extra_args]
-    return [command, *extra_args]
+    argv = [command, *extra_args]
+    if os.name == "nt":
+        unsafe = _windows_cmd_unsafe_reason(argv)
+        if unsafe is not None:
+            _kind, rejection = unsafe
+            raise SystemExit(f"refusing to run command through cmd.exe: {rejection}")
+    return argv
 
 
 def cmd_for(tool: dict[str, Any], extra_args: list[str]) -> list[str]:

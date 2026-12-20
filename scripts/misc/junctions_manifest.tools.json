@@ -40,9 +40,9 @@
     "target_rel": "common/Il2CppDumper"
   },
   {
-    "link": "tools/common/apache-maven-3.9.11",
+    "link": "tools/common/apache-maven-3.10.3",
     "base": "tools",
-    "target_rel": "common/apache-maven-3.9.11"
+    "target_rel": "common/apache-maven-3.10.3"
   },
   {
     "link": "tools/common/downloads",
@@ -55,9 +55,9 @@
     "target_rel": "common/flatter"
   },
   {
-    "link": "tools/common/ghidra_12.1.2_PUBLIC",
+    "link": "tools/common/ghidra_12.2_PUBLIC",
     "base": "tools",
-    "target_rel": "common/ghidra_12.1.2_PUBLIC"
+    "target_rel": "common/ghidra_12.2_PUBLIC"
   },
   {
     "link": "tools/common/go",
@@ -113,11 +113,6 @@
     "link": "tools/windows/Cutter-v2.4.1-Windows-x86_64",
     "base": "tools",
     "target_rel": "windows/Cutter-v2.4.1-Windows-x86_64"
-  },
-  {
-    "link": "tools/windows/Cutter-v2.4.1-Windows-x86_64/Cutter-v2.4.1-Windows-x86_64",
-    "base": "relative",
-    "target_rel": "tools/windows/Cutter/Cutter-v2.5.0-Windows-x86_64"
   },
   {
     "link": "tools/windows/HxD",

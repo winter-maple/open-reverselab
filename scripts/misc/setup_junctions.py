@@ -33,7 +33,11 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from reverselab_core.toolchain import discover_data_root  # noqa: E402
-from reverselab_core.winlinks import is_junction as _is_junction  # noqa: E402
+from reverselab_core.winlinks import (  # noqa: E402
+    has_reparse_ancestor as _has_reparse_ancestor,
+    is_junction as _is_junction,
+    safe_exists as _safe_exists,
+)
 
 TOOLS_MANIFEST_PATH = ROOT / "scripts" / "misc" / "junctions_manifest.tools.json"
 LOCAL_MANIFEST_PATH = ROOT / "scripts" / "misc" / "junctions_manifest.json"
@@ -192,6 +196,8 @@ def synthesize_data_entries(
         if spec == "whole":
             entries.append(entry(top))
             continue
+        if not isinstance(spec, dict):
+            continue
         for category in subdirs(top_dir):
             rel = f"{top}/{category.name}"
             if spec.get(category.name, "whole") == "children":
@@ -230,6 +236,43 @@ def write_local_manifest(manifest: list[dict[str, str]], path: Path | None = Non
     return target
 
 
+def _resolve_contained_rel(base_dir: Path, raw_rel: str, label: str) -> Path:
+    """Resolve a manifest relative path and ensure it stays strictly inside `base_dir`."""
+    cleaned = str(raw_rel or "").strip()
+    if not cleaned or "\x00" in cleaned:
+        raise ValueError(f"invalid {label}: {raw_rel!r}")
+    normalized = cleaned.replace("\\", "/")
+    rel_path = Path(normalized)
+    if rel_path.is_absolute() or rel_path.anchor or ".." in rel_path.parts:
+        raise ValueError(f"{label} escapes base directory ({base_dir}): {raw_rel!r}")
+    root_norm = Path(os.path.normpath(str(base_dir)))
+    candidate = Path(os.path.normpath(str(root_norm / rel_path)))
+    if not candidate.is_relative_to(root_norm) or candidate == root_norm:
+        raise ValueError(f"{label} escapes base directory ({base_dir}): {raw_rel!r}")
+    return candidate
+
+
+def _resolve_manifest_entry(
+    item: dict[str, str],
+    tools_root: Path,
+    data_root: Path,
+) -> tuple[Path, Path]:
+    rel_link = item["link"]
+    base = item["base"]
+    rel_target = item["target_rel"]
+    link_path = _resolve_contained_rel(ROOT, rel_link, "junction link")
+    if base == "tools":
+        target_base = tools_root
+    elif base == "data":
+        target_base = data_root
+    elif base == "relative":
+        target_base = ROOT
+    else:
+        raise ValueError(f"unsupported junction base: {base!r}")
+    target_path = _resolve_contained_rel(target_base, rel_target, "junction target_rel")
+    return link_path, target_path
+
+
 def check_junctions(
     manifest: list[dict[str, str]],
     tools_root: Path,
@@ -242,19 +285,18 @@ def check_junctions(
 
     for item in manifest:
         rel_link = item["link"]
-        base = item["base"]
-        rel_target = item["target_rel"]
-
-        link_path = ROOT / rel_link
-        if base == "tools":
-            target_path = tools_root / rel_target
-        elif base == "data":
-            target_path = data_root / rel_target
-        else:
-            target_path = ROOT / rel_target
+        try:
+            link_path, target_path = _resolve_manifest_entry(item, tools_root, data_root)
+        except ValueError as exc:
+            wrong_target.append({
+                "link": rel_link,
+                "expected": "contained relative path",
+                "actual": str(exc),
+            })
+            continue
 
         is_junc = _is_junction(link_path)
-        if not link_path.exists() and not link_path.is_symlink():
+        if not _safe_exists(link_path) and not link_path.is_symlink():
             if is_junc:
                 missing_target.append(rel_link)
                 continue
@@ -284,7 +326,7 @@ def check_junctions(
             })
             continue
 
-        if not target_path.exists():
+        if not _safe_exists(target_path):
             missing_target.append(f"{rel_link} -> {target_path} (target directory missing)")
             continue
 
@@ -315,22 +357,29 @@ def create_junctions(
 
     for item in manifest:
         rel_link = item["link"]
-        base = item["base"]
-        rel_target = item["target_rel"]
+        try:
+            link_path, target_path = _resolve_manifest_entry(item, tools_root, data_root)
+        except ValueError as exc:
+            failed.append({
+                "link": rel_link,
+                "target": str(item.get("target_rel", "")),
+                "error": str(exc),
+            })
+            continue
 
-        link_path = ROOT / rel_link
-        if base == "tools":
-            target_path = tools_root / rel_target
-        elif base == "data":
-            target_path = data_root / rel_target
-        else:
-            target_path = ROOT / rel_target
+        if _has_reparse_ancestor(link_path.parent, stop_at=ROOT):
+            failed.append({
+                "link": rel_link,
+                "target": str(target_path),
+                "error": f"refusing to create nested junction inside existing reparse point ancestor: {link_path.parent}",
+            })
+            continue
 
-        if link_path.exists() or link_path.is_symlink() or _is_junction(link_path):
+        if _safe_exists(link_path) or link_path.is_symlink() or _is_junction(link_path):
             skipped.append(f"{rel_link} (already exists)")
             continue
 
-        if ensure_target_dirs and not target_path.exists():
+        if ensure_target_dirs and not _safe_exists(target_path):
             target_path.mkdir(parents=True, exist_ok=True)
 
         link_path.parent.mkdir(parents=True, exist_ok=True)

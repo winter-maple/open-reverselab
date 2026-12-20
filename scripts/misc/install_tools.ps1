@@ -74,16 +74,33 @@ function Invoke-Download {
     }
 }
 
+function Invoke-NativeQuiet {
+    param(
+        [Parameter(Mandatory = $true)][string]$Command,
+        [string[]]$Arguments = @()
+    )
+    $prevPref = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        & $Command @Arguments 2>&1 | Out-Null
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
+
 function Invoke-GitClone {
     param([string]$Url, [string]$Path, [bool]$Shallow = $true)
-    if (Test-Path $Path) {
+    if (Test-Path -LiteralPath $Path) {
         Write-Host "  Already exists: $Path, skipping." -ForegroundColor Yellow
         return
     }
     Write-Host "  Cloning: $Url -> $Path" -ForegroundColor Gray
-    $depth = if ($Shallow) { @("--depth", "1") } else { @() }
-    git clone @depth $Url $Path 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    $gitArgs = @("clone")
+    if ($Shallow) { $gitArgs += @("--depth", "1") }
+    $gitArgs += @($Url, $Path)
+    $rc = Invoke-NativeQuiet -Command "git" -Arguments $gitArgs
+    if ($rc -ne 0) {
         Write-Warning "  Clone failed: $Url"
     }
 }
@@ -96,7 +113,7 @@ function New-ToolBat {
     # 写 %~dp0 相对路径：仓库整体搬迁或工具重装后都不必再改绝对路径。
     Push-Location $batDir
     try {
-        $relTarget = Resolve-Path -Path $Target -Relative
+        $relTarget = Resolve-Path -LiteralPath $Target -Relative
     } finally {
         Pop-Location
     }
@@ -351,8 +368,8 @@ function Install-FridaDesktop {
         return
     }
     Write-Host "  Installing frida-tools via pip..." -ForegroundColor Gray
-    pip install frida-tools 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+    $rc = Invoke-NativeQuiet -Command "pip" -Arguments @("install", "frida-tools")
+    if ($rc -eq 0) {
         Write-Host "  frida-tools done." -ForegroundColor Green
     } else {
         Write-Warning "  frida-tools installation failed. Try: pip install frida-tools"
@@ -394,7 +411,10 @@ function Install-Dirsearch {
     Write-Host "`n[CTF] dirsearch" -ForegroundColor Cyan
     $dir = Join-Path $toolsDir "ctf-website\dirsearch"
     Invoke-GitClone -Url "https://github.com/maurosoria/dirsearch.git" -Path $dir
-    pip install -r (Join-Path $dir "requirements.txt") 2>&1 | Out-Null
+    $rc = Invoke-NativeQuiet -Command "pip" -Arguments @("install", "-r", (Join-Path $dir "requirements.txt"))
+    if ($rc -ne 0) {
+        Write-Warning "  dirsearch dependency installation failed."
+    }
     New-ToolBat -Name "dirsearch" -Target (Join-Path $dir "dirsearch.py")
     Write-Host "  dirsearch done." -ForegroundColor Green
 }
@@ -411,7 +431,10 @@ function Install-Tplmap {
     Write-Host "`n[CTF] tplmap" -ForegroundColor Cyan
     $dir = Join-Path $toolsDir "ctf-website\tplmap"
     Invoke-GitClone -Url "https://github.com/epinna/tplmap.git" -Path $dir
-    pip install -r (Join-Path $dir "requirements.txt") 2>&1 | Out-Null
+    $rc = Invoke-NativeQuiet -Command "pip" -Arguments @("install", "-r", (Join-Path $dir "requirements.txt"))
+    if ($rc -ne 0) {
+        Write-Warning "  tplmap dependency installation failed."
+    }
     New-ToolBat -Name "tplmap" -Target (Join-Path $dir "tplmap.py")
     Write-Host "  tplmap done." -ForegroundColor Green
 }
@@ -454,8 +477,8 @@ function Install-GoTool {
     $go = Get-Command go -ErrorAction SilentlyContinue
     if ($go -and $Package) {
         Write-Host "    Installing via go..." -ForegroundColor Gray
-        & $go.Source install $Package 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0) {
+        $rc = Invoke-NativeQuiet -Command $go.Source -Arguments @("install", $Package)
+        if ($rc -eq 0) {
             $gobin = ((& $go.Source env GOBIN) | Out-String).Trim()
             if (-not $gobin) {
                 $gopath = ((& $go.Source env GOPATH) | Out-String).Trim()
