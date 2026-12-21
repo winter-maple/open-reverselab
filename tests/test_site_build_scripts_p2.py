@@ -497,7 +497,7 @@ console.log('CONFIG_HELPERS_OK');
 def test_homepage_vue_accessibility_responsive_header_and_windows_card() -> None:
     """HomePage.vue fixes repeated aria-live copy announcements, narrow-screen header wrap, and Windows 0 categories."""
     vue = (ROOT / "site" / ".vitepress" / "theme" / "HomePage.vue").read_text(encoding="utf-8")
-    boards = json.loads((ROOT / "site" / ".vitepress" / "boards.json").read_text(encoding="utf-8"))
+    boards_path = ROOT / "site" / ".vitepress" / "boards.json"
 
     # 1) Repeated copy aria-live uses rAF + setTimeout with onBeforeUnmount cleanup (no queueMicrotask)
     assert "queueMicrotask" not in vue
@@ -516,8 +516,15 @@ def test_homepage_vue_accessibility_responsive_header_and_windows_card() -> None
     assert copy_css and "flex-shrink: 0" in copy_css.group(0) and "margin-inline-start: auto" in copy_css.group(0)
 
     # 3) Windows card (categories === 0) must not display "0 类技术" / "0 Categories"
-    assert boards["windows"]["categories"] == 0
-    assert boards["windows"]["articles"] >= 1
+    win_tech = ROOT / "kb" / "windows" / "techniques"
+    assert [p for p in win_tech.iterdir() if p.is_dir()] == []
+    assert (
+        len([p for p in win_tech.glob("*.md") if p.name.lower() not in {"readme.md", "attack-network.md"}]) >= 1
+    )
+    if boards_path.is_file():
+        boards = json.loads(boards_path.read_text(encoding="utf-8"))
+        assert boards["windows"]["categories"] == 0
+        assert boards["windows"]["articles"] >= 1
     assert 'v-if="boardList[b].categories > 0"' in vue
 
 

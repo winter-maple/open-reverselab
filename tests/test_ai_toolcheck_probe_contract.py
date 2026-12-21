@@ -239,6 +239,17 @@ def test_private_root_variants_normalize_separators_and_sort_longest_first(monke
     ):
         assert "SecretLabRoot" not in text, text
 
+    # POSIX ':' pathsep must NOT split Windows drive letters (D:\... / D:/...) while still splitting real ':' lists
+    monkeypatch.setattr(ai_toolcheck.os, "pathsep", ":")
+    assert ai_toolcheck._split_private_roots(r"D:\SecretLabRoot") == [r"D:\SecretLabRoot"]
+    assert ai_toolcheck._split_private_roots("D:/Lab:D:/Lab/Secret:/opt/secret") == [
+        "D:/Lab",
+        "D:/Lab/Secret",
+        "/opt/secret",
+    ]
+    monkeypatch.setenv("REVERSELAB_PRIVATE_ROOTS", "D:" + "\\\\" + "SecretLabRoot")
+    assert "SecretLabRoot" not in ai_toolcheck.sanitize_text(sample)
+
 
 def test_command_argv_blocks_python_bat_shim_with_cmd_metachars(tmp_path, monkeypatch) -> None:
     bat_shim = tmp_path / "python.bat"

@@ -888,16 +888,19 @@ def test_scan_re_tools_ps1_ast_dynamic_build_tools_and_ida_detection(tmp_path: P
                 # Dynamic Android build-tools discovers 36.2.0 over 35.0.0 for all 5 tools
                 "foreach ($name in @('aapt2.exe','apksigner.bat','zipalign.exe','d8.bat','dexdump.exe')) {",
                 f"  $hit = Resolve-ToolPath ([pscustomobject]@{{ Candidates = @('{sdk_root}\\build-tools\\*\\' + $name); Commands = @() }})",
-                "  if (-not $hit.Found -or $hit.Path -notlike '*\\36.2.0\\*') { throw \"Wrong build-tools hit for $name : $($hit.Path)\" }",
+                "  $norm = ($hit.Path -replace '\\\\', '/')",
+                "  if (-not $hit.Found -or $norm -notlike '*/36.2.0/*') { throw \"Wrong build-tools hit for $name : $($hit.Path)\" }",
                 "}",
                 # IDA 9.1 (ida.exe) beats IDA 8.4 (ida64.exe) via natural version sort
                 f"$cands91 = Get-IdaCandidatePaths -IdaExeOverride '' -IdaHome '' -IdaDir '' -ProgramFilesDirs @('{pf_dir}') -RepoRoot '{tmp_path}' -SkipRegistry",
                 "$hit91 = Resolve-ToolPath ([pscustomobject]@{ Candidates = $cands91; Commands = @() })",
-                "if (-not $hit91.Found -or $hit91.Path -notlike '*IDA Professional 9.1\\ida.exe') { throw \"Expected IDA 9.1 ida.exe, got: $($hit91.Path)\" }",
+                "$norm91 = ($hit91.Path -replace '\\\\', '/')",
+                "if (-not $hit91.Found -or $norm91 -notlike '*IDA Professional 9.1/ida.exe') { throw \"Expected IDA 9.1 ida.exe, got: $($hit91.Path)\" }",
                 # REVERSELAB_IDA_EXE override takes top priority
                 f"$candsOv = Get-IdaCandidatePaths -IdaExeOverride '{ida_override}' -IdaHome '' -IdaDir '' -ProgramFilesDirs @('{pf_dir}') -RepoRoot '{tmp_path}' -SkipRegistry",
                 "$hitOv = Resolve-ToolPath ([pscustomobject]@{ Candidates = $candsOv; Commands = @() })",
-                "if (-not $hitOv.Found -or $hitOv.Path -notlike '*custom-ida\\idat64.exe') { throw \"Expected override idat64.exe, got: $($hitOv.Path)\" }",
+                "$normOv = ($hitOv.Path -replace '\\\\', '/')",
+                "if (-not $hitOv.Found -or $normOv -notlike '*custom-ida/idat64.exe') { throw \"Expected override idat64.exe, got: $($hitOv.Path)\" }",
                 "Write-Output 'SCAN_RE_TOOLS_P2_OK'",
             ]
         )
