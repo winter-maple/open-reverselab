@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -80,59 +81,141 @@ def _resolve_command(command: str) -> str:
 
 
 def _request_tools(cfg: dict) -> tuple[list[dict] | None, str]:
-    """Run one stdio handshake and return the advertised tools, or an error string."""
-    messages = [
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {"name": "catalog-generator", "version": "1"},
-            },
-        },
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-    ]
-    payload = "\n".join(json.dumps(m) for m in messages) + "\n"
+    """Run one proper two-phase stdio handshake and return advertised tools, or an error string.
 
+    Must wait for `initialize` (id=1) before sending `notifications/initialized` and
+    `tools/list` (id=2), and must keep stdin open until the response arrives: blasting
+    all three messages and closing stdin immediately races FastMCP's startup loop and
+    intermittently drops the `tools/list` reply.
+    """
     command = cfg["command"]
     args = [str(a) for a in cfg.get("args", [])]
     env = {**os.environ, **(cfg.get("env") or {}), "REVERSELAB_MCP_PROFILE": "all"}
 
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [_resolve_command(command), *args],
-            input=payload,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=STARTUP_TIMEOUT_SECONDS,
+            bufsize=1,
             cwd=str(ROOT),
             env=env,
         )
     except FileNotFoundError:
         return None, f"command not found: {command}"
-    except subprocess.TimeoutExpired:
+
+    responses: dict[int, dict] = {}
+    stderr_lines: list[str] = []
+    cond = threading.Condition()
+
+    def _read_stdout() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            stripped = line.strip()
+            if not stripped.startswith("{"):
+                continue
+            try:
+                msg = json.loads(stripped)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(msg, dict) and isinstance(msg.get("id"), int):
+                with cond:
+                    responses[msg["id"]] = msg
+                    cond.notify_all()
+
+    def _read_stderr() -> None:
+        assert proc.stderr is not None
+        for line in proc.stderr:
+            s = line.strip()
+            if s:
+                stderr_lines.append(s)
+                if len(stderr_lines) > 20:
+                    del stderr_lines[:-20]
+
+    out_thread = threading.Thread(target=_read_stdout, daemon=True)
+    err_thread = threading.Thread(target=_read_stderr, daemon=True)
+    out_thread.start()
+    err_thread.start()
+
+    def _send(message: dict) -> None:
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+
+    deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+    timed_out = False
+
+    def _wait_for(msg_id: int) -> dict | None:
+        nonlocal timed_out
+        while True:
+            with cond:
+                if msg_id in responses:
+                    return responses[msg_id]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    return None
+                if proc.poll() is not None:
+                    break
+                cond.wait(timeout=min(0.2, remaining))
+        # Drain stdout reader briefly after process exit in case response was just flushed.
+        out_thread.join(timeout=1.0)
+        with cond:
+            return responses.get(msg_id)
+
+    try:
+        try:
+            _send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "catalog-generator", "version": "1"},
+                    },
+                }
+            )
+            init_msg = _wait_for(1)
+            if init_msg is not None and "error" not in init_msg:
+                _send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                _send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+                list_msg = _wait_for(2)
+            else:
+                list_msg = None
+        except OSError:
+            list_msg = None
+    finally:
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except OSError:
+            pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        out_thread.join(timeout=2.0)
+        err_thread.join(timeout=2.0)
+
+    if isinstance(list_msg, dict) and isinstance(list_msg.get("result"), dict):
+        tools = list_msg["result"].get("tools")
+        if isinstance(tools, list):
+            return tools, ""
+        return None, "tools/list result has no tools array"
+
+    if timed_out:
         return None, f"timed out after {STARTUP_TIMEOUT_SECONDS}s"
 
-    for line in proc.stdout.splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if msg.get("id") == 2 and "result" in msg:
-            tools = msg["result"].get("tools")
-            if isinstance(tools, list):
-                return tools, ""
-            return None, "tools/list result has no tools array"
-
-    stderr_tail = (proc.stderr or "").strip().splitlines()[-3:]
+    stderr_tail = stderr_lines[-3:]
     return None, "no tools/list response" + (f" | stderr: {' / '.join(stderr_tail)}" if stderr_tail else "")
 
 
