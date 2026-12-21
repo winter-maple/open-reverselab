@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { useData, withBase } from 'vitepress'
 import boards from '../boards.json'
 import mcpTools from '../mcp-tools.json'
@@ -84,6 +84,52 @@ const filteredMcpGroups = computed(() => {
 
 const selectedTool = ref<McpTool | null>(mcpGroups[0]?.tools[0] || null)
 const copyAnnouncement = ref<string>('')
+let announceRafId: number | null = null
+let announceTimerId: ReturnType<typeof setTimeout> | null = null
+let copiedResetTimerId: ReturnType<typeof setTimeout> | null = null
+
+const clearCopyTimers = () => {
+  if (announceRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(announceRafId)
+    announceRafId = null
+  }
+  if (announceTimerId !== null) {
+    clearTimeout(announceTimerId)
+    announceTimerId = null
+  }
+  if (copiedResetTimerId !== null) {
+    clearTimeout(copiedResetTimerId)
+    copiedResetTimerId = null
+  }
+}
+
+onBeforeUnmount(clearCopyTimers)
+
+const scheduleCopyAnnouncement = (message: string) => {
+  if (announceRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(announceRafId)
+    announceRafId = null
+  }
+  if (announceTimerId !== null) {
+    clearTimeout(announceTimerId)
+    announceTimerId = null
+  }
+  copyAnnouncement.value = ''
+  const commit = () => {
+    announceTimerId = setTimeout(() => {
+      announceTimerId = null
+      copyAnnouncement.value = message
+    }, 30)
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    announceRafId = requestAnimationFrame(() => {
+      announceRafId = null
+      commit()
+    })
+  } else {
+    commit()
+  }
+}
 
 const selectTool = (tool: McpTool) => {
   selectedTool.value = tool
@@ -148,23 +194,26 @@ const copyToClipboard = async (text: string, id: string) => {
       ok = false
     }
   }
+  if (copiedResetTimerId !== null) {
+    clearTimeout(copiedResetTimerId)
+    copiedResetTimerId = null
+  }
   if (ok) {
     copiedCommand.value = id
-    copyAnnouncement.value = ''
-    queueMicrotask(() => {
-      copyAnnouncement.value = isEn.value ? 'Command snippet copied to clipboard.' : '命令片段已复制到剪贴板。'
-    })
-    setTimeout(() => {
+    scheduleCopyAnnouncement(
+      isEn.value ? 'Command snippet copied to clipboard.' : '命令片段已复制到剪贴板。'
+    )
+    copiedResetTimerId = setTimeout(() => {
+      copiedResetTimerId = null
       if (copiedCommand.value === id) {
         copiedCommand.value = null
-        copyAnnouncement.value = ''
       }
     }, 2000)
   } else {
-    copyAnnouncement.value = ''
-    queueMicrotask(() => {
-      copyAnnouncement.value = isEn.value ? 'Copy failed — select the snippet manually.' : '复制失败，请手动选中命令片段复制。'
-    })
+    copiedCommand.value = null
+    scheduleCopyAnnouncement(
+      isEn.value ? 'Copy failed — select the snippet manually.' : '复制失败，请手动选中命令片段复制。'
+    )
   }
 }
 
@@ -183,6 +232,7 @@ const t = computed(() => ({
     : '每个板块构成一条完整的闭环攻击网：入口信号识别 → 自动化脚本打点 → 路径分支研判 → 证据链闭环。',
   articleUnit: isEn.value ? 'Articles' : '篇手册',
   categoryUnit: isEn.value ? 'Categories' : '类技术',
+  flatBoardLabel: isEn.value ? 'Focused Topics' : '专项平铺',
   enterBoard: isEn.value ? 'Enter Board →' : '进入板块 →',
   mcpTitle: isEn.value ? 'Managed Tool Registry & Agent Router' : '受管外部工具矩阵与 Agent 路由',
   mcpDesc: isEn.value
@@ -337,8 +387,11 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smo
             <div class="rl-cell-metric">
               <strong>{{ boardList[b].articles }}</strong> {{ t.articleUnit }}
             </div>
-            <div class="rl-cell-metric">
+            <div v-if="boardList[b].categories > 0" class="rl-cell-metric">
               <strong>{{ boardList[b].categories }}</strong> {{ t.categoryUnit }}
+            </div>
+            <div v-else class="rl-cell-metric">
+              {{ t.flatBoardLabel }}
             </div>
           </div>
         </a>
@@ -550,7 +603,7 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smo
           <pre v-else-if="activeTerminalTab === 'unix'"><code>{{ unixCommands }}</code></pre>
           <pre v-else><code>{{ agentCommands }}</code></pre>
         </div>
-        <span class="rl-sr-only" aria-live="polite">{{ copyAnnouncement }}</span>
+        <span class="rl-sr-only" role="status" aria-live="polite" aria-atomic="true">{{ copyAnnouncement }}</span>
       </div>
     </section>
   </div>
@@ -1025,15 +1078,20 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smo
 }
 .rl-terminal-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  align-items: center;
+  align-items: safe center;
+  gap: 8px 12px;
   background: oklch(0.200 0.020 280);
   padding: 8px 16px;
   border-bottom: 1px solid oklch(0.260 0.020 280);
 }
 .rl-terminal-buttons {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-inline-size: 0;
+  flex: 1 1 auto;
 }
 .rl-term-tab {
   background: transparent;
@@ -1044,6 +1102,7 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smo
   padding: 6px 12px;
   border-radius: 4px;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 140ms ease;
 }
 .rl-term-tab:hover {
@@ -1055,6 +1114,9 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/mcp_smo
   font-weight: 600;
 }
 .rl-copy-btn {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  white-space: nowrap;
   background: oklch(0.280 0.030 280);
   border: 1px solid oklch(0.380 0.040 280);
   color: #e2e8f0;

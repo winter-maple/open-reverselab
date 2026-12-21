@@ -95,10 +95,10 @@ flowchart TD
 
 1. 每轮按 `batchSize` 并行调用多个 `ctf-24h-round`。
 2. 每个 target 独立输出 `STATUS`。
-3. fleet 状态：
-   - 全部 DONE -> `DONE`
-   - 全部 EXHAUSTED -> `EXHAUSTED`
-   - 其余 -> `CONTINUE`
+3. fleet 状态（与 `.claude/workflows/ctf-24h-fleet.js` 一致）：
+   - 仍有任意目标为 `CONTINUE` -> `CONTINUE`
+   - 无 `CONTINUE` 且有任意目标为 `DONE` -> `DONE`（含 `DONE` + `EXHAUSTED`/`ERROR` 混合终止态，避免死循环；报告中逐项记录各目标状态）
+   - 无 `CONTINUE` 且无 `DONE`（全部 `EXHAUSTED`/`ERROR` 或空目标列表） -> `EXHAUSTED`
 
 ## 4. 每轮攻击路径选择
 

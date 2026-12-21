@@ -121,7 +121,7 @@ const normalizedGeofenced =
 const geofenced =
   normalizedGeofenced.length > 0
     ? normalizedGeofenced
-    : [`cas.${domain}`, `idp.${domain}`, `vpn.${domain}`, `webvpn.${domain}`]
+    : [`sso.${domain}`, `idp.${domain}`, `vpn.${domain}`, `portal.${domain}`]
 const normalizedUnprobed =
   typeof args === 'object' && Array.isArray(args?.unprobed)
     ? normalizeInScopeList(args.unprobed, domain)
@@ -156,7 +156,7 @@ const MAPPING_PROMPT = [
   targetDetails,
   '',
   `Also: DNS infrastructure: ${DNS_NS.length ? DNS_NS.join(', ') : 'unknown; enumerate from NS records first'}`,
-  `Geofenced (China-IP only): ${geofenced.join(', ')}`,
+  `Geofenced / region-restricted: ${geofenced.join(', ')}`,
   `Discovered but unprobed: ${unprobed.join(', ')}`,
   '',
   '## 13 DoS Techniques (from knowledge base)',
@@ -346,7 +346,7 @@ const DNS_EMAIL_PROBE = [
   '- Check if MX has rate limiting (connect 3 times rapidly)',
   '- Test if STARTTLS is enforced or opportunistic',
   '- Check SPF include chain depth (DNS lookup amplification for SPF)',
-  '- spf.mail.qq.com include chain: 7 sub-includes — each requires DNS lookup',
+  '- Count nested SPF include/redirect hops (RFC 7208 10-lookup limit; excessive chains cause permerror or lookup amplification)',
   '',
   '### 3. DNS cache behavior',
   `- Query www.${domain} with +norecurse to check TTL`,

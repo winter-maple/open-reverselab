@@ -14,6 +14,46 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;')
 }
 
+function derivePageDescription(
+  fm: Record<string, unknown>,
+  isEn: boolean,
+  pageTitle?: string,
+  rel?: string,
+  existingDesc?: string,
+): string {
+  const candidates = isEn
+    ? [fm.description, fm.summary_en, fm.summary, existingDesc]
+    : [fm.description, fm.summary, fm.summary_en, existingDesc]
+  for (const value of candidates) {
+    if (typeof value === 'string') {
+      const cleaned = value.replace(/\s+/g, ' ').trim()
+      if (cleaned) return cleaned
+    }
+  }
+  const title =
+    (typeof fm.title === 'string' && fm.title.trim()) ||
+    (typeof pageTitle === 'string' && pageTitle.trim()) ||
+    ''
+  if (title && rel && (rel.startsWith('kb/') || rel.startsWith('en/kb/'))) {
+    return isEn ? `${title} — ReverseLab Knowledge Base.` : `${title} — ReverseLab 逆向工程知识库。`
+  }
+  return ''
+}
+
+function hasHeadTag(
+  head: unknown,
+  tagName: string,
+  attrName: string,
+  attrValue: string,
+): boolean {
+  if (!Array.isArray(head)) return false
+  return head.some((entry) => {
+    if (!Array.isArray(entry) || entry[0] !== tagName) return false
+    const attrs = entry[1]
+    return Boolean(attrs && typeof attrs === 'object' && (attrs as Record<string, unknown>)[attrName] === attrValue)
+  })
+}
+
 /**
  * English sidebar derived from the auto-generated Chinese sidebar.
  * Only site-level UI text is translated; KB article titles/content stay as-is
@@ -215,7 +255,7 @@ export default defineConfig({
           const html = md.render(stripped, env)
           if (env.frontmatter?.search === false) return ''
           const fm = env.frontmatter || {}
-          const extra = [fm.title, fm.title_en, fm.description, fm.summary_en]
+          const extra = [fm.title, fm.title_en, fm.description, fm.summary, fm.summary_en]
             .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
             .join(' ')
           return extra ? `<p>${escapeHtml(extra)}</p>\n${html}` : html
@@ -254,11 +294,22 @@ export default defineConfig({
     },
   },
 
+  transformPageData(pageData) {
+    const rel = String(pageData.relativePath || '').replace(/\\/g, '/')
+    const isEn = rel === 'en' || rel.startsWith('en/')
+    const fm = (pageData.frontmatter || {}) as Record<string, unknown>
+    const derived = derivePageDescription(fm, isEn, pageData.title, rel, pageData.description)
+    if (derived) {
+      pageData.description = derived
+    }
+  },
+
   transformHead(ctx) {
     const rel = String(ctx.pageData?.relativePath || ctx.page || '').replace(/\\/g, '/')
     const is404 = rel === '404.md' || rel === 'en/404.md'
     const isEn = rel === 'en' || rel.startsWith('en/')
-    const fm = ctx.pageData?.frontmatter || {}
+    const fm = (ctx.pageData?.frontmatter || {}) as Record<string, unknown>
+    const fmHead = Array.isArray(fm.head) ? fm.head : []
 
     const head: HeadConfig[] = []
     if (!is404) {
@@ -277,26 +328,32 @@ export default defineConfig({
         ? 'ReverseLab — Open-Source Reverse Engineering Lab'
         : 'ReverseLab — 开源逆向工程实验环境'
 
-    const rawDesc =
-      (typeof fm.description === 'string' && fm.description.trim()) ||
-      (isEn && typeof fm.summary_en === 'string' && fm.summary_en.trim()) ||
-      (typeof fm.summary === 'string' && fm.summary.trim()) ||
-      (typeof ctx.pageData?.description === 'string' && ctx.pageData.description.trim()) ||
-      ''
+    const rawDesc = derivePageDescription(fm, isEn, rawTitle, rel, ctx.pageData?.description)
     const ogDesc =
       rawDesc ||
       (isEn
         ? '204 executable knowledge-base articles + 100+ MCP automation tools across CTF, Android APK, Windows PE, crypto, and game security.'
         : '204 篇可执行知识库文章 + 100+ MCP 自动化工具，覆盖 CTF/APK/PE/加密/游戏作弊全领域。')
 
-    head.push(['meta', { property: 'og:title', content: ogTitle }])
-    head.push(['meta', { property: 'og:description', content: ogDesc }])
+    if (rawDesc && !hasHeadTag(fmHead, 'meta', 'name', 'description')) {
+      head.push(['meta', { name: 'description', content: rawDesc }])
+    }
+    if (!hasHeadTag(fmHead, 'meta', 'property', 'og:title')) {
+      head.push(['meta', { property: 'og:title', content: ogTitle }])
+    }
+    if (!hasHeadTag(fmHead, 'meta', 'property', 'og:description')) {
+      head.push(['meta', { property: 'og:description', content: ogDesc }])
+    }
 
     if (!is404 && rel) {
       const urlPath = '/' + rel.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
       const canonical = `${siteUrl}${urlPath}`
-      head.push(['link', { rel: 'canonical', href: canonical }])
-      head.push(['meta', { property: 'og:url', content: canonical }])
+      if (!hasHeadTag(fmHead, 'link', 'rel', 'canonical')) {
+        head.push(['link', { rel: 'canonical', href: canonical }])
+      }
+      if (!hasHeadTag(fmHead, 'meta', 'property', 'og:url')) {
+        head.push(['meta', { property: 'og:url', content: canonical }])
+      }
     }
 
     return head

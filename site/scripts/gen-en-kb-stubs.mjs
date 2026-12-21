@@ -11,7 +11,7 @@
 // Run AFTER scripts/ensure-kb.mjs (site/kb must exist). Files in site/en/kb
 // that no longer exist under site/kb are removed, keeping the copy in sync.
 // Optional override for isolated testing: `--site-dir <dir>` or `REVERSELAB_SITE_DIR`.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -88,19 +88,21 @@ function extractEnFrontmatter(mdText) {
   const closeMatch = rest.match(/\n---[ \t]*(?:\n|$)/)
   if (!closeMatch || closeMatch.index === undefined) return null
   const fm = rest.slice(0, closeMatch.index)
-  const titleMatch = fm.match(/^title_en:\s*(?:"((?:\\.|[^"\\\n])*)"|'((?:''|[^'\n])*)'|(.+))$/m)
+  const titleMatch = fm.match(/^title_en:[ \t]*(?:"((?:\\.|[^"\\\n])*)"|'((?:''|[^'\n])*)'|(\S[^\n]*))$/m)
   const titleEn = decodeYamlScalar(titleMatch)
 
   let summaryEn = ''
-  const blockMatch = fm.match(/^summary_en:\s*[>|][+-]?[ \t]*\n((?:[ \t]+.*\n?)+)/m)
-  if (blockMatch) {
-    summaryEn = blockMatch[1]
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .join(' ')
+  if (/^summary_en:[ \t]*[>|][+-]?[ \t]*(?:\n|$)/m.test(fm)) {
+    const blockMatch = fm.match(/^summary_en:[ \t]*[>|][+-]?[ \t]*\n((?:[ \t]+.*\n?)+)/m)
+    if (blockMatch) {
+      summaryEn = blockMatch[1]
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join(' ')
+    }
   } else {
-    const inlineMatch = fm.match(/^summary_en:\s*(?:"((?:\\.|[^"\\\n])*)"|'((?:''|[^'\n])*)'|(.+))$/m)
+    const inlineMatch = fm.match(/^summary_en:[ \t]*(?:"((?:\\.|[^"\\\n])*)"|'((?:''|[^'\n])*)'|(\S[^\n]*))$/m)
     summaryEn = decodeYamlScalar(inlineMatch)
   }
 
@@ -112,8 +114,51 @@ function extractEnFrontmatter(mdText) {
   return lines.join('\n')
 }
 
+function assertNotSymlinkOrReparse(targetPath, label) {
+  let st
+  try {
+    st = lstatSync(targetPath)
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null
+    throw err
+  }
+  if (st.isSymbolicLink()) {
+    console.error(`error: refusing to operate on symlink/reparse ${label}: ${targetPath}`)
+    process.exit(1)
+  }
+  return st
+}
+
+function assertSafeStubTarget(relPath) {
+  const segments = relPath.split('/').filter(Boolean)
+  let current = enKbDir
+  for (let i = 0; i < segments.length - 1; i++) {
+    current = path.join(current, segments[i])
+    const st = assertNotSymlinkOrReparse(current, 'en/kb subdirectory')
+    if (st && !st.isDirectory()) {
+      console.error(`error: expected directory at ${current}`)
+      process.exit(1)
+    }
+  }
+  const target = path.join(enKbDir, ...segments)
+  assertNotSymlinkOrReparse(target, 'en/kb stub file')
+  return target
+}
+
 if (!existsSync(kbDir)) {
   console.error(`site/kb not found (${kbDir}) — run scripts/ensure-kb.mjs first`)
+  process.exit(1)
+}
+
+const enDir = path.join(siteRoot, 'en')
+const enDirStat = assertNotSymlinkOrReparse(enDir, 'en directory')
+if (enDirStat && !enDirStat.isDirectory()) {
+  console.error(`error: expected directory at ${enDir}`)
+  process.exit(1)
+}
+const enKbStat = assertNotSymlinkOrReparse(enKbDir, 'en/kb directory')
+if (enKbStat && !enKbStat.isDirectory()) {
+  console.error(`error: expected directory at ${enKbDir}`)
   process.exit(1)
 }
 
@@ -123,7 +168,7 @@ let written = 0
 
 for (const rel of sourceFiles) {
   const srcPath = path.join(kbDir, rel)
-  const stubPath = path.join(enKbDir, rel)
+  const stubPath = assertSafeStubTarget(rel)
   mkdirSync(path.dirname(stubPath), { recursive: true })
   const srcText = readFileSync(srcPath, 'utf-8')
   const fmPrefix = extractEnFrontmatter(srcText) ?? ''
@@ -166,6 +211,7 @@ const walk = (dir) => {
     }
   }
 }
-if (existsSync(enKbDir)) walk(enKbDir)
+const enKbCleanStat = assertNotSymlinkOrReparse(enKbDir, 'en/kb directory')
+if (enKbCleanStat && enKbCleanStat.isDirectory()) walk(enKbDir)
 
 console.log(`en/kb stubs: ${sourceFiles.length} files (${written} written, ${removed} removed)`)

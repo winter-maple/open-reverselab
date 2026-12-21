@@ -180,25 +180,27 @@ python scripts/misc/setup_junctions.py --create   # 重建缺失 junction
 
 > ⚠️ **移动或重命名仓库目录后**，需同步更新全局配置里的绝对路径。
 
-### 隐私门禁（三层防线）
+### 隐私与推送门禁（四层防线）
 
-提交含机器路径/凭据的文件会被拦下。三层依次生效：
+提交含机器路径/凭据的文件，或推送会破坏 CI / 站点构建的变更，都会被拦下。四层依次生效：
 
 | 层 | 机制 | 何时生效 |
 |---|---|---|
 | 1 | `.gitignore` 规则 | `git add` 时（文件根本进不了暂存区） |
-| 2 | **pre-commit hook** | `git commit` 时（扫描暂存区内容） |
-| 3 | CI `public_release_check` | push 后 |
+| 2 | **pre-commit hook** | `git commit` 时（扫描暂存区隐私 + MCP 元数据校验） |
+| 3 | **pre-push hook (`prepush_check.py`)** | `git push` 时（按 CI 顺序跑全量门禁，含测试、MCP 与站点构建） |
+| 4 | CI `release-check.yml` / `public_release_check` | push / PR 后 |
 
-**安装第 2 层**（每个 clone 一次，hook 在 `.git/hooks/` 不入库）：
+**安装第 2、3 层**（每个 clone 一次，hook 在 `.git/hooks/` 不入库）：
 
 ```bash
-python scripts/misc/install_git_hooks.py           # 安装
+python scripts/misc/install_git_hooks.py           # 同时安装 pre-commit 与 pre-push
 python scripts/misc/install_git_hooks.py --check   # 查看状态
 python scripts/misc/install_git_hooks.py --remove  # 卸载
+python scripts/misc/prepush_check.py --skip-site   # 手动执行全量推送前门禁（可省去站点构建）
 ```
 
-单次绕过：`git commit --no-verify`（有正当理由时才用）。
+单次绕过：`git commit --no-verify` / `git push --no-verify`（有正当理由时才用）。
 
 ### 知识库
 
@@ -222,13 +224,14 @@ python scripts/misc/check_doc_counts.py
 python scripts/misc/sync_kb_index_signals.py --check
 ```
 
-### 质量门禁（提交前）
+### 质量门禁（提交/推送前）
 
 ```bash
-python -m pytest tests/      # 560+ 测试
-ruff check .                 # Python lint
+python -m pytest tests/                # 900+ 测试
+ruff check .                           # Python lint
 python scripts/misc/kb_doc_audit.py    # KB 结构审计
 python scripts/misc/seo_audit.py       # 站点 SEO + 计数一致性
+python scripts/misc/prepush_check.py   # 一键运行全量 CI 推送前门禁（--skip-site 跳过站点构建）
 ```
 
 ---

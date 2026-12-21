@@ -192,17 +192,77 @@ PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
 function parseCheckpointJson(raw) {
   if (raw && typeof raw === 'object') return raw
   const text = String(raw || '').trim()
-  const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
-  const braceMatch = /\{[\s\S]*\}/.exec(text)
-  for (const candidate of [stripped, braceMatch ? braceMatch[0] : '']) {
-    if (!candidate) continue
+  if (!text) return {}
+  const candidates = []
+  const seen = new Set()
+  const add = (value) => {
+    const trimmed = String(value || '').trim()
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed)
+      candidates.push(trimmed)
+    }
+  }
+  add(text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim())
+  const fencedJson = []
+  const fencedOther = []
+  const fenceRe = /```(json)?\s*([\s\S]*?)```/gi
+  let fenceMatch
+  while ((fenceMatch = fenceRe.exec(text)) !== null) {
+    if (fenceMatch[1]) fencedJson.push(fenceMatch[2])
+    else fencedOther.push(fenceMatch[2])
+  }
+  for (const block of [...fencedJson, ...fencedOther]) add(block)
+  const topLevel = []
+  const nested = []
+  const openStack = []
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      if (openStack.length > 0) inString = true
+      continue
+    }
+    if (ch === '{') {
+      openStack.push(i)
+    } else if (ch === '}' && openStack.length > 0) {
+      const startIdx = openStack.pop()
+      const slice = text.slice(startIdx, i + 1)
+      if (openStack.length === 0) topLevel.push(slice)
+      else nested.push(slice)
+    }
+  }
+  for (const block of topLevel) add(block)
+  for (let i = nested.length - 1; i >= 0; i -= 1) add(nested[i])
+  const checkpointKeys = [
+    'manifest',
+    'case',
+    'checkpoint_loaded',
+    'loop_status',
+    'last_round_id',
+    'known_next_actions',
+    'known_next_round_focus',
+    'known_dead_ends',
+  ]
+  let firstObj = null
+  for (const candidate of candidates) {
     try {
-      return JSON.parse(candidate)
+      const parsed = JSON.parse(candidate)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (checkpointKeys.some((k) => k in parsed)) return parsed
+        if (!firstObj) firstObj = parsed
+      }
     } catch {
       // ignore
     }
   }
-  return {}
+  return firstObj || {}
 }
 
 function extractLoopStatus(rawStatus) {

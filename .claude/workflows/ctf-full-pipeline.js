@@ -130,24 +130,71 @@ ${recon.search || '(无)'}
 )
 
 function parseJsonOutput(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
   if (!raw || typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  const candidate = fenced ? fenced[1].trim() : trimmed
-  try {
-    return JSON.parse(candidate)
-  } catch (_) {
-    const start = candidate.indexOf('{')
-    const end = candidate.lastIndexOf('}')
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(candidate.slice(start, end + 1))
-      } catch (_) {
-        return null
-      }
+  const text = raw.trim()
+  if (!text) return null
+  const candidates = []
+  const seen = new Set()
+  const add = (value) => {
+    const trimmed = String(value || '').trim()
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed)
+      candidates.push(trimmed)
     }
-    return null
   }
+  add(text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim())
+  const fencedJson = []
+  const fencedOther = []
+  const fenceRe = /```(json)?\s*([\s\S]*?)```/gi
+  let fenceMatch
+  while ((fenceMatch = fenceRe.exec(text)) !== null) {
+    if (fenceMatch[1]) fencedJson.push(fenceMatch[2])
+    else fencedOther.push(fenceMatch[2])
+  }
+  for (const block of [...fencedJson, ...fencedOther]) add(block)
+  const topLevel = []
+  const nested = []
+  const openStack = []
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      if (openStack.length > 0) inString = true
+      continue
+    }
+    if (ch === '{') {
+      openStack.push(i)
+    } else if (ch === '}' && openStack.length > 0) {
+      const startIdx = openStack.pop()
+      const slice = text.slice(startIdx, i + 1)
+      if (openStack.length === 0) topLevel.push(slice)
+      else nested.push(slice)
+    }
+  }
+  for (const block of topLevel) add(block)
+  for (let i = nested.length - 1; i >= 0; i -= 1) add(nested[i])
+  const reconKeys = ['subdomains', 'ip_addresses', 'targets', 'tech_stack', 'interesting']
+  let firstObj = null
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (reconKeys.some((k) => k in parsed)) return parsed
+        if (!firstObj) firstObj = parsed
+      }
+    } catch (_) {
+      // Try next balanced JSON candidate.
+    }
+  }
+  return firstObj
 }
 
 function normalizeInScopeHost(rawItem, baseDomain) {

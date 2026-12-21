@@ -23,7 +23,7 @@
 | Android / APK / DEX / Frida | `android` | `kb/apk-reverse/` | `boards/android/README.md` | `tools/android/` |
 | Windows PE / 二进制 / 恶意样本 | `windows` | `kb/pe-reverse/` | `boards/windows/README.md` | `tools/windows/`, `tools/common/` |
 | Windows 配置注入 / 持久化 / 组件 | `windows` | `kb/windows/` | `boards/windows/README.md` | `tools/windows/` |
-| General / 密码 / 协议 / 固件 / 作弊 | `general` | `kb/general/` | `boards/general/README.md` | `tools/general/` |
+| General / 密码 / 协议 / 固件 / 作弊 | `general` | `kb/general/` | `boards/general/README.md` | `tools/common/`, `tools/ai-tool-registry.json` |
 | MCP / skills / 健康体检 / 自动化 | `misc` | — | `boards/misc/README.md` | `tools/skills/README.md` |
 | 跨板块综合案件 | `cases/<case>` | 按子目标组合 | `cases/README.md` | 链接各板块 tools/scripts |
 
