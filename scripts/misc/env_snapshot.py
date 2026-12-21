@@ -23,6 +23,9 @@ from pathlib import Path
 
 PROTOCOL_VERSION = 1
 TTL_DAYS = 7
+DEFAULT_PROBE_TIMEOUT = 8.0 if os.name == "nt" else 4.0
+DEFAULT_ADB_TIMEOUT = 5.0 if os.name == "nt" else 3.0
+DEFAULT_MAX_WORKERS = 6 if os.name == "nt" else 8
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -85,7 +88,7 @@ RE_TOOLS: tuple[tuple[str, tuple[str, ...], list[str]], ...] = (
     ("jadx", ("android.jadx",), ["--version"]),
     ("apktool", ("android.apktool",), ["--version"]),
     ("frida", (), ["--version"]),
-    ("sqlmap", ("ctf.sqlmap",), ["--version"]),
+    ("sqlmap", ("ctf.sqlmap",), ["--version", "--non-interactive"]),
 )
 
 FORMAT_ENGINES: tuple[tuple[str, str, str, list[str]], ...] = (
@@ -191,7 +194,7 @@ def _probe_env_or_path_tool(env_var: str, cmd_name: str, flags: list[str]) -> st
     return _run_short([cmd_name, *flags])
 
 
-def _run_short(cmd: list[str], timeout: float = 2.5) -> str:
+def _run_short(cmd: list[str], timeout: float = DEFAULT_PROBE_TIMEOUT) -> str:
     exe = shutil.which(cmd[0]) if not Path(cmd[0]).is_file() else cmd[0]
     if not exe:
         return "未安装"
@@ -212,11 +215,13 @@ def _run_short(cmd: list[str], timeout: float = 2.5) -> str:
         combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
         first = next((ln.strip() for ln in combined.splitlines() if ln.strip()), "")
         return first[:120] if first else "可用"
+    except subprocess.TimeoutExpired:
+        return "探测超时"
     except Exception:
         return "探测超时/不可用"
 
 
-def _probe_adb_devices(adb_exe: str, timeout: float = 3.0) -> str:
+def _probe_adb_devices(adb_exe: str, timeout: float = DEFAULT_ADB_TIMEOUT) -> str:
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
@@ -279,7 +284,7 @@ def collect_snapshot() -> str:
     except OSError:
         pass
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=DEFAULT_MAX_WORKERS) as pool:
         dev_futures = {label: pool.submit(_run_short, cmd) for label, cmd in DEV_TOOLS}
         ida_future = pool.submit(_probe_ida)
         re_futures = {}
@@ -304,7 +309,7 @@ def collect_snapshot() -> str:
         )
         _pt_dir, adb_cand = find_android_platform_tools(ROOT, which_fn=shutil.which)
         adb_exe = str(adb_cand) if safe_is_file(adb_cand) else ""
-        adb_future = pool.submit(_probe_adb_devices, adb_exe, 3.0) if adb_exe else None
+        adb_future = pool.submit(_probe_adb_devices, adb_exe, DEFAULT_ADB_TIMEOUT) if adb_exe else None
         git_branch = pool.submit(_run_short, ["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"])
 
         dev_lines = [f"- **{k}**: {f.result()}" for k, f in dev_futures.items()]

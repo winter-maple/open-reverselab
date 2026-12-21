@@ -559,3 +559,43 @@ def test_h7_runner_launch_reaps_exited_process_without_resource_warning() -> Non
     assert runner._reap_launched_once() == 0
     resource_warnings = [w for w in caught if issubclass(w.category, ResourceWarning)]
     assert not resource_warnings, f"Unexpected ResourceWarning(s): {[str(w.message) for w in resource_warnings]}"
+
+
+def test_h7_stream_accumulator_exposes_partial_output_before_eof() -> None:
+    import threading
+
+    r_fd, w_fd = os.pipe()
+    acc = runner._StreamAccumulator(4096)
+    reader_stream = os.fdopen(r_fd, "rb")
+    thread = threading.Thread(target=runner._read_bounded_stream, args=(reader_stream, acc), daemon=True)
+    thread.start()
+    try:
+        os.write(w_fd, b'{"ok":true}\n')
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and acc.snapshot()[2] == 0:
+            time.sleep(0.01)
+        data, truncated, total = acc.snapshot()
+        assert data == b'{"ok":true}\n'
+        assert truncated is False
+        assert total == len(b'{"ok":true}\n')
+    finally:
+        os.close(w_fd)
+        thread.join(timeout=2.0)
+        assert not thread.is_alive()
+
+
+def test_h7_runner_preserves_stdout_when_grandchild_inherits_pipes() -> None:
+    sleep_s = 15 if os.name == "nt" else 1.0
+    child_code = (
+        "import subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', 'import time; time.sleep({sleep_s})'], close_fds=False)\n"
+        "sys.stdout.write('{\"ok\": true}\\n')\n"
+        "sys.stdout.flush()\n"
+    )
+    t0 = time.monotonic()
+    code, out, _err = runner.run([sys.executable, "-c", child_code], timeout=15)
+    elapsed = time.monotonic() - t0
+    assert code == 0
+    assert json.loads(out) == {"ok": True}
+    if os.name == "nt":
+        assert elapsed < 4.0, f"Expected Job Object cleanup after brief idle grace, took {elapsed:.2f}s"

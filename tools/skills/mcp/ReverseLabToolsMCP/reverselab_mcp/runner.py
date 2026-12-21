@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, IO
 
@@ -184,26 +185,48 @@ def _safe_close_stream(stream: IO[bytes] | None, owner: threading.Thread | None)
         pass
 
 
-def _read_bounded_stream(stream: IO[bytes] | None, max_bytes: int, sink: list[bytes], truncated: list[bool]) -> None:
+class _StreamAccumulator:
+    """Thread-safe bounded byte collector that exposes partial output even before EOF."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.lock = threading.Lock()
+        self.buf = bytearray()
+        self.truncated = False
+        self.total_bytes = 0
+
+    def append(self, chunk: bytes) -> None:
+        with self.lock:
+            self.total_bytes += len(chunk)
+            if self.max_bytes <= 0:
+                self.truncated = True
+                return
+            remaining = self.max_bytes - len(self.buf)
+            if remaining > 0:
+                self.buf.extend(chunk[:remaining])
+                if len(chunk) > remaining:
+                    self.truncated = True
+            else:
+                self.truncated = True
+
+    def snapshot(self) -> tuple[bytes, bool, int]:
+        with self.lock:
+            return bytes(self.buf), self.truncated, self.total_bytes
+
+
+def _read_bounded_stream(stream: IO[bytes] | None, acc: _StreamAccumulator) -> None:
     if stream is None:
         return
-    buf = bytearray()
-    was_truncated = False
+    # Prefer `read1()` (single underlying read syscall) over `BufferedReader.read(n)`:
+    # `BufferedReader.read(65536)` blocks until 65536 bytes arrive OR EOF, which stalls
+    # when a grandchild inherits the pipe handle on Windows.
+    reader = getattr(stream, "read1", stream.read)
     try:
         while True:
-            chunk = stream.read(65536)
+            chunk = reader(65536)
             if not chunk:
                 break
-            if max_bytes <= 0:
-                was_truncated = True
-                continue
-            remaining = max_bytes - len(buf)
-            if remaining > 0:
-                buf.extend(chunk[:remaining])
-                if len(chunk) > remaining:
-                    was_truncated = True
-            else:
-                was_truncated = True
+            acc.append(chunk)
     except (OSError, ValueError):
         pass
     finally:
@@ -211,8 +234,37 @@ def _read_bounded_stream(stream: IO[bytes] | None, max_bytes: int, sink: list[by
             stream.close()
         except (OSError, ValueError):
             pass
-    sink.append(bytes(buf))
-    truncated.append(was_truncated)
+
+
+def _wait_streams_until_eof_or_idle(
+    threads: tuple[threading.Thread | None, ...],
+    accumulators: tuple[_StreamAccumulator, ...],
+    *,
+    idle_grace: float = 0.3,
+    max_wait: float = 5.0,
+) -> None:
+    """Wait for reader threads to reach EOF, returning early once output stays idle."""
+    poll_step = 0.05
+    start = time.monotonic()
+    last_activity = start
+    last_totals = tuple(acc.snapshot()[2] for acc in accumulators)
+    while True:
+        alive = [t for t in threads if t is not None and t.is_alive()]
+        if not alive:
+            return
+        now = time.monotonic()
+        if now - start >= max_wait or now - last_activity >= idle_grace:
+            return
+        step = min(
+            poll_step,
+            max(0.0, idle_grace - (now - last_activity)),
+            max(0.0, max_wait - (now - start)),
+        )
+        alive[0].join(timeout=step)
+        cur_totals = tuple(acc.snapshot()[2] for acc in accumulators)
+        if cur_totals != last_totals:
+            last_totals = cur_totals
+            last_activity = time.monotonic()
 
 
 def _extract_path_env(env: dict[str, str] | None, cwd: Path | None = None) -> str | None:
@@ -274,10 +326,8 @@ def run(
         popen_kwargs["start_new_session"] = True
 
     proc: subprocess.Popen[bytes] | None = None
-    out_sink: list[bytes] = []
-    err_sink: list[bytes] = []
-    out_trunc: list[bool] = []
-    err_trunc: list[bool] = []
+    out_acc = _StreamAccumulator(max_output_bytes)
+    err_acc = _StreamAccumulator(max_output_bytes)
     out_thread: threading.Thread | None = None
     err_thread: threading.Thread | None = None
     in_thread: threading.Thread | None = None
@@ -301,12 +351,12 @@ def run(
         _assign_to_job(job, proc)
         out_thread = threading.Thread(
             target=_read_bounded_stream,
-            args=(proc.stdout, max_output_bytes, out_sink, out_trunc),
+            args=(proc.stdout, out_acc),
             daemon=True,
         )
         err_thread = threading.Thread(
             target=_read_bounded_stream,
-            args=(proc.stderr, max_output_bytes, err_sink, err_trunc),
+            args=(proc.stderr, err_acc),
             daemon=True,
         )
         out_thread.start()
@@ -320,15 +370,31 @@ def run(
             )
             in_thread.start()
         proc.wait(timeout=timeout)
+        if job is not None:
+            # Give normal child pipes a brief grace window to drain naturally; if a
+            # lingering grandchild inside the Job Object (e.g. Frida/adb helper) keeps
+            # inherited pipe handles open after `proc` exits, closing the Job Object
+            # here terminates the grandchild so EOF flushes cleanly before reading output.
+            _wait_streams_until_eof_or_idle(
+                (out_thread, err_thread),
+                (out_acc, err_acc),
+                idle_grace=0.3,
+                max_wait=5.0,
+            )
+            if out_thread.is_alive() or err_thread.is_alive():
+                _close_job(job)
+                job = None
         out_thread.join(timeout=5)
         err_thread.join(timeout=5)
         if in_thread is not None:
             in_thread.join(timeout=2)
-        stdout_text = _decode_pipe(out_sink[0] if out_sink else b"")
-        stderr_text = _decode_pipe(err_sink[0] if err_sink else b"")
-        if out_trunc and out_trunc[0]:
+        out_bytes, out_truncated, _ = out_acc.snapshot()
+        err_bytes, err_truncated, _ = err_acc.snapshot()
+        stdout_text = _decode_pipe(out_bytes)
+        stderr_text = _decode_pipe(err_bytes)
+        if out_truncated:
             stdout_text = f"{stdout_text}\n[truncated by runner: stdout exceeded {max_output_bytes} bytes]".strip()
-        if err_trunc and err_trunc[0]:
+        if err_truncated:
             stderr_text = f"{stderr_text}\n[truncated by runner: stderr exceeded {max_output_bytes} bytes]".strip()
         return proc.returncode, stdout_text, stderr_text
     except subprocess.TimeoutExpired:
@@ -338,7 +404,9 @@ def run(
         _terminate_proc(proc, job)
         raise
     finally:
-        _close_job(job)
+        if job is not None:
+            _close_job(job)
+            job = None
         for thread, wait_s in ((out_thread, 5.0), (err_thread, 5.0), (in_thread, 2.0)):
             if thread is not None and thread.is_alive():
                 thread.join(timeout=wait_s)

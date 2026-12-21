@@ -95,3 +95,18 @@ def test_env_snapshot_has_no_recursive_glob_and_probes_new_engines(tmp_path, mon
 
     engine_names = {item[0] for item in mod.FORMAT_ENGINES}
     assert {"ilspycmd", "tshark", "wasm-objdump"} <= engine_names
+
+
+def test_env_snapshot_timeout_and_sqlmap_non_interactive(monkeypatch):
+    mod = load_script_module("scripts/misc/env_snapshot.py", "env_snapshot_timeout_test")
+    sqlmap_spec = next(item for item in mod.RE_TOOLS if item[0] == "sqlmap")
+    assert "--non-interactive" in sqlmap_spec[2]
+    assert mod.DEFAULT_PROBE_TIMEOUT >= (8.0 if mod.os.name == "nt" else 4.0)
+
+    monkeypatch.setattr(mod.shutil, "which", lambda _cmd: "/fake/slow")
+
+    def _raise_timeout(*_args, **_kwargs):
+        raise mod.subprocess.TimeoutExpired(cmd=["slow"], timeout=mod.DEFAULT_PROBE_TIMEOUT)
+
+    monkeypatch.setattr(mod.subprocess, "run", _raise_timeout)
+    assert mod._run_short(["slow"]) == "探测超时"
