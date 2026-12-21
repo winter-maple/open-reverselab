@@ -368,16 +368,19 @@ public class ReverseLabExportSummary extends GhidraScript {
 				}
 				List<Map<String, Object>> xrefs = new ArrayList<>();
 				Set<String> seen = new LinkedHashSet<>();
-				ReferenceIterator iter = refs.getReferencesTo(symbol.getAddress());
-				while (iter.hasNext() && xrefs.size() < 32 && !monitor.isCancelled()) {
-					Reference ref = iter.next();
-					Function fromFunc = currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
-					Map<String, Object> xref = new LinkedHashMap<>();
-					xref.put("from", addr(ref.getFromAddress()));
-					xref.put("type", ref.getReferenceType().toString());
-					xref.put("function", fromFunc == null ? "" : fromFunc.getName());
-					xref.put("function_entry", fromFunc == null ? "" : addr(fromFunc.getEntryPoint()));
-					addUniqueMap(xrefs, seen, addr(ref.getFromAddress()), xref, 32);
+				Address symbolAddress = symbol.getAddress();
+				if (symbolAddress != null) {
+					ReferenceIterator iter = refs.getReferencesTo(symbolAddress);
+					while (iter != null && iter.hasNext() && xrefs.size() < 32 && !monitor.isCancelled()) {
+						Reference ref = iter.next();
+						Function fromFunc = currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
+						Map<String, Object> xref = new LinkedHashMap<>();
+						xref.put("from", addr(ref.getFromAddress()));
+						xref.put("type", ref.getReferenceType().toString());
+						xref.put("function", fromFunc == null ? "" : fromFunc.getName());
+						xref.put("function_entry", fromFunc == null ? "" : addr(fromFunc.getEntryPoint()));
+						addUniqueMap(xrefs, seen, addr(ref.getFromAddress()), xref, 32);
+					}
 				}
 				writer.beginObject();
 				writer.name("name").value(symbol.getName());
@@ -400,17 +403,22 @@ public class ReverseLabExportSummary extends GhidraScript {
 				}
 				List<Map<String, Object>> xrefs = new ArrayList<>();
 				Set<String> seen = new LinkedHashSet<>();
-				Address stringAddress = currentProgram.getAddressFactory().getAddress((String)item.get("address"));
-				ReferenceIterator iter = refs.getReferencesTo(stringAddress);
-				while (iter.hasNext() && xrefs.size() < 32 && !monitor.isCancelled()) {
-					Reference ref = iter.next();
-					Function fromFunc = currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
-					Map<String, Object> xref = new LinkedHashMap<>();
-					xref.put("from", addr(ref.getFromAddress()));
-					xref.put("type", ref.getReferenceType().toString());
-					xref.put("function", fromFunc == null ? "" : fromFunc.getName());
-					xref.put("function_entry", fromFunc == null ? "" : addr(fromFunc.getEntryPoint()));
-					addUniqueMap(xrefs, seen, addr(ref.getFromAddress()), xref, 32);
+				String addressText = (String)item.get("address");
+				Address stringAddress = (addressText == null || addressText.isEmpty())
+						? null
+						: currentProgram.getAddressFactory().getAddress(addressText);
+				if (stringAddress != null) {
+					ReferenceIterator iter = refs.getReferencesTo(stringAddress);
+					while (iter != null && iter.hasNext() && xrefs.size() < 32 && !monitor.isCancelled()) {
+						Reference ref = iter.next();
+						Function fromFunc = currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
+						Map<String, Object> xref = new LinkedHashMap<>();
+						xref.put("from", addr(ref.getFromAddress()));
+						xref.put("type", ref.getReferenceType().toString());
+						xref.put("function", fromFunc == null ? "" : fromFunc.getName());
+						xref.put("function_entry", fromFunc == null ? "" : addr(fromFunc.getEntryPoint()));
+						addUniqueMap(xrefs, seen, addr(ref.getFromAddress()), xref, 32);
+					}
 				}
 				writer.beginObject();
 				writer.name("address").value((String)item.get("address"));

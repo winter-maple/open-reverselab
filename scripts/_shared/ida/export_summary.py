@@ -15,6 +15,10 @@ from pathlib import Path
 from typing import Any
 
 
+MAX_XREF_RETURN = 32
+MAX_XREF_SCAN = 256
+
+
 def _temp_output_path(output: Path, run_id: str = "") -> Path:
     safe_run = "".join(ch for ch in str(run_id) if ch.isalnum() or ch in ("-", "_"))[:32]
     suffix = (
@@ -63,12 +67,18 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
         fn = ida_funcs.get_func(ea)
         return {"name": ida_funcs.get_func_name(fn.start_ea), "entry": addr(fn.start_ea)} if fn else None
 
+    xref_scan_limit = max(MAX_XREF_RETURN, int(options.get("xref_scan_limit", MAX_XREF_SCAN)))
+
     def xrefs(ea: int) -> tuple[list[dict[str, str]], int]:
         result: list[dict[str, str]] = []
         count = 0
         for x in idautils.XrefsTo(ea, 0):
+            if count >= xref_scan_limit:
+                break
+            if count % 64 == 0:
+                check_deadline()
             count += 1
-            if len(result) < 32:
+            if len(result) < MAX_XREF_RETURN:
                 fn = function_ref(x.frm) or {}
                 result.append(
                     {
@@ -100,18 +110,25 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
         ida_nalt.enum_import_names(module, capture)
 
     strings: dict[int, dict[str, Any]] = {}
+    string_limit = max(0, int(options["string_limit"]))
     items = idautils.Strings()
     items.setup(strtypes=[ida_nalt.STRTYPE_C, ida_nalt.STRTYPE_C_16])
     for item in items:
         check_deadline()
-        refs, total = xrefs(item.ea)
         strings[int(item.ea)] = {
             "address": addr(item.ea),
             "length": int(item.length),
             "value": str(item),
-            "reference_count": total,
-            "xrefs": refs,
         }
+
+    exported_strings: list[dict[str, Any]] = []
+    for str_ea, entry in list(strings.items())[:string_limit]:
+        check_deadline()
+        refs, total = xrefs(str_ea)
+        exported_entry = dict(entry)
+        exported_entry["reference_count"] = total
+        exported_entry["xrefs"] = refs
+        exported_strings.append(exported_entry)
 
     starts = list(idautils.Functions())
     functions: list[dict[str, Any]] = []
@@ -124,9 +141,15 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
         callees: dict[int, dict[str, str]] = {}
         import_refs: dict[int, dict[str, Any]] = {}
         string_refs: dict[int, dict[str, Any]] = {}
+        caller_scanned = 0
         for x in idautils.XrefsTo(ea, 0):
+            if len(callers) >= MAX_XREF_RETURN or caller_scanned >= xref_scan_limit:
+                break
+            if caller_scanned % 64 == 0:
+                check_deadline()
+            caller_scanned += 1
             caller = function_ref(x.frm) if x.iscode else None
-            if caller and len(callers) < 32:
+            if caller:
                 callers[caller["entry"]] = caller
         for insn in idautils.FuncItems(ea):
             if not ida_bytes.is_code(ida_bytes.get_flags(insn)):
@@ -144,12 +167,16 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
                     ref = function_ref(dest)
                     if ref:
                         callees[dest] = ref
-        decompile: dict[str, Any] = {
-            "status": "unavailable",
-            "preview": "",
-            "error": "Hex-Rays decompiler is unavailable for this processor",
-        }
-        if hx:
+        segment = ida_segment.getseg(ea)
+        is_thunk = bool(fn.flags & ida_funcs.FUNC_THUNK)
+        is_external = bool(segment and segment.type == ida_segment.SEG_XTRN)
+        if is_thunk or is_external:
+            decompile: dict[str, Any] = {
+                "status": "skipped",
+                "preview": "",
+                "reason": "external_or_thunk",
+            }
+        elif hx:
             try:
                 cfunc = hx.decompile(ea)
                 if cfunc is None:
@@ -158,7 +185,12 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
                 decompile = {"status": "ok", "preview": code[:5000], "truncated": len(code) > 5000}
             except Exception as exc:
                 decompile = {"status": "error", "preview": "", "error": str(exc)}
-        segment = ida_segment.getseg(ea)
+        else:
+            decompile = {
+                "status": "unavailable",
+                "preview": "",
+                "error": "Hex-Rays decompiler is unavailable for this processor",
+            }
         functions.append(
             {
                 "name": ida_funcs.get_func_name(ea),
@@ -167,8 +199,8 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
                 "parameter_count": None,
                 "calling_convention": "",
                 "signature": idc.get_type(ea) or "",
-                "thunk": bool(fn.flags & ida_funcs.FUNC_THUNK),
-                "external": bool(segment and segment.type == ida_segment.SEG_XTRN),
+                "thunk": is_thunk,
+                "external": is_external,
                 "callers": list(callers.values()),
                 "callees": list(callees.values()),
                 "import_refs": list(import_refs.values()),
@@ -222,7 +254,7 @@ def export(options: dict[str, Any]) -> dict[str, Any]:
         "imports_total": len(imports),
         "imports": list(imports.values())[: options["import_limit"]],
         "strings_total": len(strings),
-        "strings": list(strings.values())[: options["string_limit"]],
+        "strings": exported_strings,
     }
     result["imports_returned"] = len(result["imports"])
     result["strings_returned"] = len(result["strings"])

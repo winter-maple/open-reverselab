@@ -84,6 +84,9 @@ function Invoke-NativeQuiet {
         $ErrorActionPreference = "Continue"
         & $Command @Arguments 2>&1 | Out-Null
         return $LASTEXITCODE
+    } catch {
+        Write-Warning "  Command failed to execute ($Command): $_"
+        return -1
     } finally {
         $ErrorActionPreference = $prevPref
     }
@@ -93,7 +96,7 @@ function Invoke-GitClone {
     param([string]$Url, [string]$Path, [bool]$Shallow = $true)
     if (Test-Path -LiteralPath $Path) {
         Write-Host "  Already exists: $Path, skipping." -ForegroundColor Yellow
-        return
+        return $true
     }
     Write-Host "  Cloning: $Url -> $Path" -ForegroundColor Gray
     $gitArgs = @("clone")
@@ -102,11 +105,17 @@ function Invoke-GitClone {
     $rc = Invoke-NativeQuiet -Command "git" -Arguments $gitArgs
     if ($rc -ne 0) {
         Write-Warning "  Clone failed: $Url"
+        return $false
     }
+    return (Test-Path -LiteralPath $Path)
 }
 
 function New-ToolBat {
     param([string]$Name, [string]$Target)
+    if (-not (Test-Path -LiteralPath $Target)) {
+        Write-Warning "  Target not found for wrapper '$Name': $Target (skipping wrapper)"
+        return
+    }
     $batDir = Join-Path $toolsDir "bin"
     New-Item -ItemType Directory -Force -Path $batDir | Out-Null
     $batPath = Join-Path $batDir "$Name.bat"
@@ -388,11 +397,11 @@ function Install-Sqlmap {
         if (Test-Path -LiteralPath $dir) {
             $tmp = Join-Path (Split-Path -Parent $dir) ("sqlmap.__clone_" + [guid]::NewGuid().ToString("N"))
             try {
-                Invoke-GitClone -Url "https://github.com/sqlmapproject/sqlmap.git" -Path $tmp
-                if (Test-Path -LiteralPath (Join-Path $tmp "sqlmap.py")) {
+                if ((Invoke-GitClone -Url "https://github.com/sqlmapproject/sqlmap.git" -Path $tmp) -and (Test-Path -LiteralPath (Join-Path $tmp "sqlmap.py"))) {
                     Copy-Item -Path (Join-Path $tmp "*") -Destination $dir -Recurse -Force
                 } else {
                     Write-Warning "  sqlmap clone did not produce sqlmap.py; keeping existing directory."
+                    return
                 }
             } finally {
                 if (Test-Path -LiteralPath $tmp) {
@@ -400,50 +409,80 @@ function Install-Sqlmap {
                 }
             }
         } else {
-            Invoke-GitClone -Url "https://github.com/sqlmapproject/sqlmap.git" -Path $dir
+            if (-not (Invoke-GitClone -Url "https://github.com/sqlmapproject/sqlmap.git" -Path $dir)) { return }
         }
     }
-    New-ToolBat -Name "sqlmap" -Target (Join-Path $dir "sqlmap.py")
+    if (-not (Test-Path -LiteralPath $script)) {
+        Write-Warning "  sqlmap.py not found after clone; skipping wrapper."
+        return
+    }
+    New-ToolBat -Name "sqlmap" -Target $script
     Write-Host "  sqlmap done." -ForegroundColor Green
 }
 
 function Install-Dirsearch {
     Write-Host "`n[CTF] dirsearch" -ForegroundColor Cyan
     $dir = Join-Path $toolsDir "ctf-website\dirsearch"
-    Invoke-GitClone -Url "https://github.com/maurosoria/dirsearch.git" -Path $dir
-    $rc = Invoke-NativeQuiet -Command "pip" -Arguments @("install", "-r", (Join-Path $dir "requirements.txt"))
-    if ($rc -ne 0) {
-        Write-Warning "  dirsearch dependency installation failed."
+    if (-not (Invoke-GitClone -Url "https://github.com/maurosoria/dirsearch.git" -Path $dir)) { return }
+    $req = Join-Path $dir "requirements.txt"
+    if (Test-Path -LiteralPath $req) {
+        $rc = Invoke-NativeQuiet -Command "pip" -Arguments @("install", "-r", $req)
+        if ($rc -ne 0) {
+            Write-Warning "  dirsearch dependency installation failed."
+        }
     }
-    New-ToolBat -Name "dirsearch" -Target (Join-Path $dir "dirsearch.py")
+    $script = Join-Path $dir "dirsearch.py"
+    if (-not (Test-Path -LiteralPath $script)) {
+        Write-Warning "  dirsearch.py not found; skipping wrapper."
+        return
+    }
+    New-ToolBat -Name "dirsearch" -Target $script
     Write-Host "  dirsearch done." -ForegroundColor Green
 }
 
 function Install-JwtTool {
     Write-Host "`n[CTF] jwt_tool" -ForegroundColor Cyan
     $dir = Join-Path $toolsDir "ctf-website\jwt_tool"
-    Invoke-GitClone -Url "https://github.com/ticarpi/jwt_tool.git" -Path $dir
-    New-ToolBat -Name "jwt_tool" -Target (Join-Path $dir "jwt_tool.py")
+    if (-not (Invoke-GitClone -Url "https://github.com/ticarpi/jwt_tool.git" -Path $dir)) { return }
+    $script = Join-Path $dir "jwt_tool.py"
+    if (-not (Test-Path -LiteralPath $script)) {
+        Write-Warning "  jwt_tool.py not found; skipping wrapper."
+        return
+    }
+    New-ToolBat -Name "jwt_tool" -Target $script
     Write-Host "  jwt_tool done." -ForegroundColor Green
 }
 
 function Install-Tplmap {
     Write-Host "`n[CTF] tplmap" -ForegroundColor Cyan
     $dir = Join-Path $toolsDir "ctf-website\tplmap"
-    Invoke-GitClone -Url "https://github.com/epinna/tplmap.git" -Path $dir
-    $rc = Invoke-NativeQuiet -Command "pip" -Arguments @("install", "-r", (Join-Path $dir "requirements.txt"))
-    if ($rc -ne 0) {
-        Write-Warning "  tplmap dependency installation failed."
+    if (-not (Invoke-GitClone -Url "https://github.com/epinna/tplmap.git" -Path $dir)) { return }
+    $req = Join-Path $dir "requirements.txt"
+    if (Test-Path -LiteralPath $req) {
+        $rc = Invoke-NativeQuiet -Command "pip" -Arguments @("install", "-r", $req)
+        if ($rc -ne 0) {
+            Write-Warning "  tplmap dependency installation failed."
+        }
     }
-    New-ToolBat -Name "tplmap" -Target (Join-Path $dir "tplmap.py")
+    $script = Join-Path $dir "tplmap.py"
+    if (-not (Test-Path -LiteralPath $script)) {
+        Write-Warning "  tplmap.py not found; skipping wrapper."
+        return
+    }
+    New-ToolBat -Name "tplmap" -Target $script
     Write-Host "  tplmap done." -ForegroundColor Green
 }
 
 function Install-ExploitDB {
     Write-Host "`n[CTF] exploitdb (searchsploit)" -ForegroundColor Cyan
     $dir = Join-Path $toolsDir "ctf-website\exploitdb"
-    Invoke-GitClone -Url "https://gitlab.com/exploit-database/exploitdb.git" -Path $dir -Shallow $false
-    New-ToolBat -Name "searchsploit" -Target (Join-Path $dir "searchsploit")
+    if (-not (Invoke-GitClone -Url "https://gitlab.com/exploit-database/exploitdb.git" -Path $dir -Shallow $false)) { return }
+    $script = Join-Path $dir "searchsploit"
+    if (-not (Test-Path -LiteralPath $script)) {
+        Write-Warning "  searchsploit not found; skipping wrapper."
+        return
+    }
+    New-ToolBat -Name "searchsploit" -Target $script
     Write-Host "  exploitdb done." -ForegroundColor Green
 }
 
@@ -499,9 +538,13 @@ function Install-GoTool {
     # Fallback: download release binary
     if ($ReleaseRepo) {
         Write-Host "    go not found, downloading pre-built binary..." -ForegroundColor Yellow
-        $url = Get-GitHubLatestAssetUrl -Repo $ReleaseRepo -Pattern "${Name}_.*_windows_amd64\.zip"
+        # Covers both versioned (`ffuf_2.1.0_windows_amd64.zip`) and unversioned/x86_64
+        # GoReleaser assets (`gobuster_Windows_x86_64.zip`).
+        $zipPattern = "(?i)^${Name}(?:[_-].*)?[_-]windows[_-](?:amd64|x86_64)\.zip$"
+        $exePattern = "(?i)^${Name}(?:[_-].*)?[_-]windows[_-](?:amd64|x86_64)\.exe$"
+        $url = Get-GitHubLatestAssetUrl -Repo $ReleaseRepo -Pattern $zipPattern
         if (-not $url) {
-            $url = Get-GitHubLatestAssetUrl -Repo $ReleaseRepo -Pattern "${Name}_.*_windows_amd64\.exe"
+            $url = Get-GitHubLatestAssetUrl -Repo $ReleaseRepo -Pattern $exePattern
         }
         if ($url) {
             $ext = if ($url -match '\.zip($|\?)') { ".zip" } else { ".exe" }
@@ -510,8 +553,18 @@ function Install-GoTool {
                 if (-not (Invoke-Download -Url $url -Output $tmp)) { return }
                 if ($ext -eq ".zip") {
                     Expand-Archive -Path $tmp -DestinationPath $binDir -Force
+                    if (-not (Test-Path -LiteralPath $exePath)) {
+                        $nestedExe = Get-ChildItem -Path $binDir -Filter "$Name.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                        if ($nestedExe) {
+                            Copy-Item -LiteralPath $nestedExe.FullName -Destination $exePath -Force
+                        }
+                    }
                 } else {
                     Copy-Item -LiteralPath $tmp -Destination $exePath -Force
+                }
+                if (-not (Test-Path -LiteralPath $exePath)) {
+                    Write-Warning "    Extracted archive did not contain $Name.exe"
+                    return
                 }
                 New-ToolBat -Name $Name -Target $exePath
                 Write-Host "    $Name done." -ForegroundColor Green
@@ -562,20 +615,54 @@ function Install-Ghidra {
     Write-Host "  Extract to: tools/common/ghidra_*/" -ForegroundColor Yellow
 }
 
+function Select-LatestMavenVersionFromHtml {
+    param(
+        [string]$Html,
+        [string]$Fallback = "3.9.11"
+    )
+    if (-not $Html) { return $Fallback }
+    $versions = @([regex]::Matches($Html, 'href="(3\.\d+\.\d+)/"') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    if ($versions.Count -eq 0) { return $Fallback }
+    $latest = $versions |
+        Sort-Object @{ Expression = { [regex]::Replace($_, '\d+', { param($m) $m.Value.PadLeft(12, '0') }) }; Descending = $true } |
+        Select-Object -First 1
+    if ($latest) { return $latest }
+    return $Fallback
+}
+
+function Get-LatestMavenVersion {
+    param([string]$Fallback = "3.9.11")
+    try {
+        $resp = Invoke-WebRequest -Uri "https://dlcdn.apache.org/maven/maven-3/" -UseBasicParsing
+        return Select-LatestMavenVersionFromHtml -Html $resp.Content -Fallback $Fallback
+    } catch {
+        return $Fallback
+    }
+}
+
 function Install-Maven {
     Write-Host "`n[Common] Apache Maven" -ForegroundColor Cyan
-    $url = "https://dlcdn.apache.org/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.zip"
-    $dir = Join-Path $toolsDir "common\apache-maven-3.9.9"
-    if (Test-Path $dir) {
-        Write-Host "  Maven already installed, skipping." -ForegroundColor Yellow
+    $commonDir = Join-Path $toolsDir "common"
+    $existing = Get-ChildItem -Path (Join-Path $commonDir "apache-maven-*\bin\mvn.cmd") -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($existing) {
+        Write-Host "  Maven already installed ($($existing.Directory.Parent.Name)), skipping." -ForegroundColor Yellow
         return
     }
 
-    $zip = Join-Path $downloadsDir "maven.zip"
-    if (-not (Invoke-Download -Url $url -Output $zip)) { return }
-    Write-Host "  Extracting Maven..." -ForegroundColor Gray
-    Expand-Archive -Path $zip -DestinationPath (Join-Path $toolsDir "common") -Force
-    Write-Host "  Maven done." -ForegroundColor Green
+    $version = Get-LatestMavenVersion
+    $primaryUrl = "https://dlcdn.apache.org/maven/maven-3/$version/binaries/apache-maven-$version-bin.zip"
+    $archiveUrl = "https://archive.apache.org/dist/maven/maven-3/$version/binaries/apache-maven-$version-bin.zip"
+
+    $zip = Join-Path $downloadsDir "apache-maven-$version-bin.zip"
+    $downloaded = Invoke-Download -Url $primaryUrl -Output $zip
+    if (-not $downloaded) {
+        Write-Warning "  Primary Maven mirror failed; retrying Apache archive mirror..."
+        $downloaded = Invoke-Download -Url $archiveUrl -Output $zip
+    }
+    if (-not $downloaded) { return }
+    Write-Host "  Extracting Maven $version..." -ForegroundColor Gray
+    Expand-Archive -Path $zip -DestinationPath $commonDir -Force
+    Write-Host "  Maven $version done." -ForegroundColor Green
 }
 
 # ═══════════════════════════════════════════

@@ -115,6 +115,27 @@ def _resolve_manifest_path(raw_path: str) -> Path:
     return _core_resolve_manifest_path(raw_path, ROOT)
 
 
+class _SameOriginRedirectHandler(_SafeRedirectHandler):
+    """Follow only same-origin HTTP(S) redirects, resolving relative Location URLs."""
+
+    def __init__(self, origin_url: str) -> None:
+        super().__init__()
+        self._origin_url = origin_url
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        scheme = urllib.parse.urlsplit(target).scheme.lower()
+        if scheme not in {"http", "https"}:
+            raise urllib.error.URLError(
+                f"refusing redirect to unsupported scheme: {scheme or '(none)'}"
+            )
+        if not is_same_origin(self._origin_url, target):
+            raise urllib.error.URLError(
+                f"refusing cross-origin redirect from {self._origin_url} to {target}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
 def request_url(
     url: str,
     *,
@@ -143,7 +164,7 @@ def request_url(
     try:
         if follow_redirects:
             opener = urllib.request.build_opener(
-                urllib.request.HTTPSHandler(context=ctx), _SafeRedirectHandler()
+                urllib.request.HTTPSHandler(context=ctx), _SameOriginRedirectHandler(url)
             )
             cm = opener.open(req, timeout=timeout)
         else:
@@ -263,28 +284,57 @@ def is_same_origin(base_url: str, candidate_url: str) -> bool:
     return bool(base_host) and base_host == cand_host and base_port == cand_port
 
 
-def _location_targets_host(location: str, redirect_host: str) -> bool:
+def _location_targets_host(location: str, redirect_host: str, base_url: str = "") -> bool:
     """Verify the Location header actually redirects to `redirect_host` (not a query/path echo)."""
     raw = (location or "").strip()
     target = (redirect_host or "").strip().lower()
     if not raw or not target:
         return False
     normalized = raw.replace("\\", "/")
-    parsed = urllib.parse.urlsplit(normalized)
+    resolved = urllib.parse.urljoin(base_url, normalized) if base_url else normalized
+    parsed = urllib.parse.urlsplit(resolved)
     host = (parsed.hostname or "").lower()
     if not host and normalized.startswith("//"):
         host = (urllib.parse.urlsplit("https:" + normalized).hostname or "").lower()
     if not host:
-        decoded = urllib.parse.unquote(normalized)
-        if decoded != normalized:
+        decoded = urllib.parse.unquote(resolved)
+        if decoded != resolved:
             host = (urllib.parse.urlsplit(decoded).hostname or "").lower()
     return host == target or host.endswith("." + target)
+
+
+def _resolve_same_origin_url(base: str, raw_url: Any) -> str | None:
+    """Resolve a candidate link/script against `base` and enforce same-origin HTTP(S)."""
+    text = str(raw_url or "").strip()
+    if not text:
+        return None
+    raw_split = urllib.parse.urlsplit(text)
+    if raw_split.scheme and raw_split.scheme.lower() not in {"http", "https"}:
+        return None
+    if raw_split.scheme:
+        resolved = text
+    elif base:
+        resolved = urllib.parse.urljoin(base, text)
+    else:
+        return None
+    if _validate_http_url(resolved):
+        return None
+    if not is_same_origin(base, resolved):
+        return None
+    return resolved
 
 
 def same_origin_links(manifest: dict[str, Any]) -> list[str]:
     base = target_url(manifest)
     raw_links = list(((manifest.get("parsed") or {}).get("links")) or [])
-    return [str(u) for u in raw_links if u and is_same_origin(base, str(u))]
+    resolved_links: list[str] = []
+    seen: set[str] = set()
+    for item in raw_links:
+        resolved = _resolve_same_origin_url(base, item)
+        if resolved and resolved not in seen:
+            seen.add(resolved)
+            resolved_links.append(resolved)
+    return resolved_links
 
 
 def add_evidence(manifest: dict[str, Any], item: dict[str, Any]) -> None:
@@ -337,12 +387,18 @@ def probe_routes(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -
 
 def inspect_javascript(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> dict[str, Any]:
     base = target_url(manifest)
-    scripts = list(((manifest.get("parsed") or {}).get("scripts")) or [])
-    if not scripts and base:
+    raw_scripts = list(((manifest.get("parsed") or {}).get("scripts")) or [])
+    if not raw_scripts and base:
         baseline = request_url(base)
         assets = parse_assets(baseline.get("final_url") or base, baseline.get("body_text", ""))
-        scripts = assets["scripts"]
-    scripts = [str(s) for s in scripts if s and is_same_origin(base, str(s))]
+        raw_scripts = assets["scripts"]
+    scripts: list[str] = []
+    seen_scripts: set[str] = set()
+    for item in raw_scripts:
+        resolved = _resolve_same_origin_url(base, item)
+        if resolved and resolved not in seen_scripts:
+            seen_scripts.add(resolved)
+            scripts.append(resolved)
     endpoint_tokens: set[str] = set()
     fetched: list[dict[str, Any]] = []
     for script in scripts[:limit]:
@@ -474,7 +530,7 @@ def probe_open_redirect(manifest: dict[str, Any], manifest_path: Path, *, redire
                     break
             record = {"url": url, "parameter": key, "payload": payload, "status": resp.get("status"), "location": location}
             tested.append(record)
-            if _location_targets_host(location, redirect_host):
+            if _location_targets_host(location, redirect_host, base_url=probe_url):
                 findings.append(record)
     out = output_dir(manifest, manifest_path, "open-redirect")
     artifact = out / "open-redirect.json"

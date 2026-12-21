@@ -71,10 +71,33 @@ MAX_JSON_BYTES = 32 * 1024 * 1024
 CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 NVD_UNAUTH_DELAY_SEC = 6.1
 NVD_AUTH_DELAY_SEC = 0.7
+_LAST_NVD_REQUEST_AT: float | None = None
 
 
 def nvd_rate_limit_delay() -> float:
     return NVD_AUTH_DELAY_SEC if os.environ.get("NVD_API_KEY", "").strip() else NVD_UNAUTH_DELAY_SEC
+
+
+def reset_nvd_rate_limiter() -> None:
+    """Reset the shared cross-stage NVD request timestamp."""
+    global _LAST_NVD_REQUEST_AT
+    _LAST_NVD_REQUEST_AT = None
+
+
+def _wait_for_nvd_slot() -> float:
+    """Sleep if needed so consecutive NVD requests stay spaced across search and enrichment."""
+    if _LAST_NVD_REQUEST_AT is None:
+        return 0.0
+    remaining = nvd_rate_limit_delay() - (time.monotonic() - _LAST_NVD_REQUEST_AT)
+    if remaining > 0:
+        time.sleep(remaining)
+        return remaining
+    return 0.0
+
+
+def _mark_nvd_request() -> None:
+    global _LAST_NVD_REQUEST_AT
+    _LAST_NVD_REQUEST_AT = time.monotonic()
 
 
 def fetch_json(
@@ -176,17 +199,16 @@ def version_relevance(fp: Fingerprint, cve_obj: dict[str, Any]) -> tuple[int, li
 
 def collect_candidate_cves(fps: list[Fingerprint], per_fp_limit: int, min_score: int) -> dict[str, dict[str, Any]]:
     candidates: dict[str, dict[str, Any]] = {}
-    for idx, fp in enumerate(fps):
+    for fp in fps:
         print(f"[NVD] keywordSearch={fp.query!r}")
+        _wait_for_nvd_slot()
         try:
             vulns = nvd_keyword_search(fp, limit=per_fp_limit)
         except Exception as exc:
             print(f"[WARN] NVD search failed for {fp.query}: {exc}", file=sys.stderr)
-            if idx + 1 < len(fps):
-                time.sleep(nvd_rate_limit_delay())
             continue
-        if idx + 1 < len(fps):
-            time.sleep(nvd_rate_limit_delay())
+        finally:
+            _mark_nvd_request()
         for item in vulns:
             cve_obj = item.get("cve") or {}
             cve_id = str(cve_obj.get("id") or "").strip().upper()
@@ -211,20 +233,21 @@ def run(cmd: list[str], cwd: Path = ROOT) -> None:
 
 def enrich_cves(candidates: dict[str, dict[str, Any]], out_dir: Path, max_cves: int, no_network: bool = False) -> list[str]:
     cves = list(candidates.keys())[:max_cves]
-    queried_network = 0
     for cve in cves:
         target = out_dir / f"{cve}.json"
         if target.exists():
             print(f"[PRESENT] {target}")
             continue
-        if not no_network and queried_network > 0:
-            time.sleep(nvd_rate_limit_delay())
+        if not no_network:
+            _wait_for_nvd_slot()
         cmd = [sys.executable, "scripts/ctf-website/cve_lookup.py", cve, "--out", str(out_dir)]
         if no_network:
             cmd.append("--no-network")
-        run(cmd)
-        if not no_network:
-            queried_network += 1
+        try:
+            run(cmd)
+        finally:
+            if not no_network:
+                _mark_nvd_request()
     return cves
 
 

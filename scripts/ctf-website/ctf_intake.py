@@ -29,8 +29,8 @@ from reverselab_core.http_safety import (  # noqa: E402
     validate_http_url,
 )
 from reverselab_core.manifest import (  # noqa: E402
+    allowed_manifest_roots,
     build_base_manifest,
-    resolve_workspace_subdir,
     save_manifest,
 )
 
@@ -67,6 +67,100 @@ def slugify(text: str) -> str:
     return slug
 
 
+def _is_same_origin(base_url: str, candidate_url: str) -> bool:
+    cand_split = urllib.parse.urlsplit(candidate_url)
+    if cand_split.scheme and cand_split.scheme.lower() not in {"http", "https"}:
+        return False
+    if not cand_split.netloc:
+        return True
+    if not base_url:
+        return False
+    base_split = urllib.parse.urlsplit(base_url)
+    if not base_split.netloc:
+        return False
+    base_scheme = (base_split.scheme or "http").lower()
+    cand_scheme = (cand_split.scheme or base_scheme).lower()
+    if cand_scheme != base_scheme:
+        return False
+    try:
+        base_port = base_split.port or (443 if base_scheme == "https" else 80)
+        cand_port = cand_split.port or (443 if cand_scheme == "https" else 80)
+    except ValueError:
+        return False
+    base_host = (base_split.hostname or "").lower()
+    cand_host = (cand_split.hostname or "").lower()
+    return bool(base_host) and base_host == cand_host and base_port == cand_port
+
+
+class _SameOriginRedirectHandler(SafeRedirectHandler):
+    """Follow only same-origin HTTP(S) redirects, resolving relative Location URLs."""
+
+    def __init__(self, origin_url: str) -> None:
+        super().__init__()
+        self._origin_url = origin_url
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        scheme = urllib.parse.urlsplit(target).scheme.lower()
+        if scheme not in {"http", "https"}:
+            raise urllib.error.URLError(
+                f"refusing redirect to unsupported scheme: {scheme or '(none)'}"
+            )
+        if not _is_same_origin(self._origin_url, target):
+            raise urllib.error.URLError(
+                f"refusing cross-origin redirect from {self._origin_url} to {target}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+def _resolve_allowed_subdir(rel_path: str | Path, subdir_name: str, root: Path) -> Path:
+    """Resolve `rel_path` under `<root>/<subdir_name>` and verify it stays strictly under
+    `<allowed_root>/<subdir_name>` for some root in `allowed_manifest_roots(root)`.
+    """
+    text = str(rel_path or "").strip()
+    if not text:
+        raise ValueError(f"workspace path under {subdir_name}/ must not be empty")
+    if "\x00" in text:
+        raise ValueError(f"workspace path under {subdir_name}/ must not contain NUL bytes")
+    rel = Path(text)
+    if rel.is_absolute() or ".." in rel.parts or rel.drive:
+        raise ValueError(f"invalid relative path under {subdir_name}/: {rel_path!r}")
+    resolved = (root / subdir_name / rel).resolve()
+    for allowed_root in allowed_manifest_roots(root):
+        allowed_base = allowed_root / subdir_name
+        if resolved.is_relative_to(allowed_base) and resolved != allowed_base:
+            return resolved
+    raise ValueError(f"path escapes allowed {subdir_name}/ roots: {resolved}")
+
+
+def _resolve_case_dir(raw_case_dir: str, root: Path) -> Path:
+    """Resolve --case-dir and enforce that it stays strictly under cases/ within allowed roots."""
+    text = str(raw_case_dir or "").strip()
+    if not text:
+        raise ValueError("case-dir must not be empty")
+    if "\x00" in text:
+        raise ValueError("case-dir must not contain NUL bytes")
+    raw_path = Path(text).expanduser()
+    roots = allowed_manifest_roots(root)
+    allowed_cases_roots = [allowed_root / "cases" for allowed_root in roots]
+    candidates = (
+        [raw_path] if raw_path.is_absolute() else [allowed_root / raw_path for allowed_root in roots]
+    )
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if any(
+            resolved.is_relative_to(cases_root) and resolved != cases_root
+            for cases_root in allowed_cases_roots
+        ):
+            return resolved
+    raise ValueError(
+        f"--case-dir must be a subdirectory under cases/ within allowed roots: {raw_case_dir!r}"
+    )
+
+
 def fetch(url: str, timeout: float = 10.0) -> dict:
     url_err = validate_http_url(url)
     if url_err:
@@ -76,7 +170,7 @@ def fetch(url: str, timeout: float = 10.0) -> dict:
     ctx = ssl.create_default_context()
     opener = urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=ctx),
-        SafeRedirectHandler(),
+        _SameOriginRedirectHandler(url),
     )
     try:
         with opener.open(req, timeout=timeout) as resp:
@@ -122,30 +216,36 @@ def main(argv: list[str]) -> int:
     board = str(args.board or "").strip()
     if not board or Path(board).is_absolute() or ".." in Path(board).parts:
         raise ValueError(f"invalid --board value: {args.board!r}")
-    resolve_workspace_subdir(board, root / "samples")
+    _resolve_allowed_subdir(board, "samples", root)
 
     slug = slugify(args.case_name or args.name)
     if args.case_dir:
-        case_dir = resolve_workspace_subdir(args.case_dir, root)
+        case_dir = _resolve_case_dir(args.case_dir, root)
         case_name = slugify(args.case_name or case_dir.name)
         artifact_slug = case_name
     else:
         case_name = slug if args.no_date_prefix else time.strftime("%Y-%m-") + slug
-        case_dir = resolve_workspace_subdir(Path("cases") / case_name, root)
+        case_dir = _resolve_allowed_subdir(case_name, "cases", root)
         artifact_slug = slug
 
     paths = {
         "case": case_dir,
-        "samples": resolve_workspace_subdir(Path(board) / artifact_slug, root / "samples"),
-        "projects": resolve_workspace_subdir(Path(board) / artifact_slug, root / "projects"),
-        "exports": resolve_workspace_subdir(Path(board) / artifact_slug, root / "exports"),
-        "patches": resolve_workspace_subdir(Path(board) / artifact_slug, root / "patches"),
-        "notes": resolve_workspace_subdir(Path(board) / artifact_slug, root / "notes"),
-        "reports": resolve_workspace_subdir(Path(board) / artifact_slug, root / "reports"),
-        "scripts": resolve_workspace_subdir(Path(board) / artifact_slug, root / "scripts"),
+        "samples": _resolve_allowed_subdir(Path(board) / artifact_slug, "samples", root),
+        "projects": _resolve_allowed_subdir(Path(board) / artifact_slug, "projects", root),
+        "exports": _resolve_allowed_subdir(Path(board) / artifact_slug, "exports", root),
+        "patches": _resolve_allowed_subdir(Path(board) / artifact_slug, "patches", root),
+        "notes": _resolve_allowed_subdir(Path(board) / artifact_slug, "notes", root),
+        "reports": _resolve_allowed_subdir(Path(board) / artifact_slug, "reports", root),
+        "scripts": _resolve_allowed_subdir(Path(board) / artifact_slug, "scripts", root),
     }
+    roots = allowed_manifest_roots(root)
     for p in paths.values():
-        resolve_workspace_subdir(p, root)
+        resolved_p = p.resolve()
+        if not any(
+            resolved_p.is_relative_to(allowed_root) and resolved_p != allowed_root
+            for allowed_root in roots
+        ):
+            raise ValueError(f"path escapes allowed workspace roots: {p}")
     for p in paths.values():
         p.mkdir(parents=True, exist_ok=True)
 

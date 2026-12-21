@@ -47,6 +47,10 @@ MAX_SOURCE_BYTES = 16 * 1024 * 1024  # 16 MiB cap for local files and remote API
 _MAX_VALIDATE_BODY_BYTES = 4096
 
 
+class _MissingDependencyError(RuntimeError):
+    """Raised when an optional proxy transport dependency (e.g. httpx[socks]) is missing."""
+
+
 @dataclass
 class Proxy:
     url: str          # protocol://[user:pass@]host:port
@@ -63,11 +67,13 @@ class Proxy:
 
     def __post_init__(self):
         raw = self.url.strip()
-        if not self.protocol or not self.host or not self.port:
-            parse_target = raw if "://" in raw else f"http://{raw}"
+        if not self.protocol or not self.host or not self.port or "://" not in raw:
+            parse_target = raw if "://" in raw else f"{self.protocol or 'http'}://{raw}"
             parsed = urllib.parse.urlsplit(parse_target)
             if not self.protocol:
                 self.protocol = (parsed.scheme or "http").lower()
+            else:
+                self.protocol = self.protocol.lower()
             if not self.host:
                 self.host = parsed.hostname or ""
             if not self.port:
@@ -93,6 +99,12 @@ class Proxy:
                     self.url = f"{self.protocol}://{creds}@{host_part}:{self.port}"
                 else:
                     self.url = f"{self.protocol}://{host_part}:{self.port}"
+            elif raw != self.url:
+                self.url = raw
+        else:
+            self.protocol = self.protocol.lower()
+            if raw != self.url:
+                self.url = raw
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Proxy:
@@ -329,8 +341,11 @@ def _validate_socks_proxy(
         raise ValueError(url_err)
     try:
         import httpx
+        import socksio  # noqa: F401
     except ImportError as exc:
-        raise RuntimeError("SOCKS proxy validation requires httpx[socks] (not installed)") from exc
+        raise _MissingDependencyError(
+            "SOCKS proxy validation requires httpx[socks] (httpx and socksio must be installed)"
+        ) from exc
     tls_context: bool | ssl.SSLContext = True if verify_tls else _ssl_context(verify=False)
     headers = {"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"}
     with httpx.Client(
@@ -424,9 +439,18 @@ def validate_proxy(
             )
             with opener.open(req, timeout=timeout) as resp:
                 resp.read(1024)
-        proxy.latency_ms = round((time.time() - start) * 1000, 1)
+        proxy.latency_ms = max(0.1, round((time.time() - start) * 1000, 1))
         proxy.last_checked = time.time()
         proxy.failures = 0
+    except _MissingDependencyError as exc:
+        proxy.latency_ms = 0
+        host_part = (
+            f"[{proxy.host}]"
+            if ":" in proxy.host and not proxy.host.startswith("[")
+            else proxy.host
+        )
+        safe_target = f"{proxy.protocol}://{host_part}:{proxy.port}" if proxy.host else proxy.protocol
+        print(f"[warn] skipping validation for {safe_target}: {exc}", file=sys.stderr)
     except Exception:
         proxy.latency_ms = 0
         proxy.failures += 1
@@ -482,6 +506,14 @@ def save_pool(pool_path: Path, pool: dict[str, Any]) -> None:
         except OSError:
             pass
         raise
+
+
+def _normalize_pool_entry_url(entry: dict[str, Any]) -> str:
+    """Return canonical Proxy.url for a raw pool_state.json entry dict."""
+    try:
+        return Proxy.from_dict(entry).url
+    except (TypeError, ValueError):
+        return str(entry.get("url") or "").strip()
 
 
 def _proxies_from_pool(pool: dict[str, Any]) -> list[Proxy]:
@@ -543,7 +575,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
 
     # Save to pool state
     pool = load_pool(Path(args.pool))
-    existing_urls = {p["url"] for p in pool.get("proxies", [])}
+    existing_urls = {_normalize_pool_entry_url(p) for p in pool.get("proxies", [])}
     new_count = 0
     for p in all_proxies:
         if p.url not in existing_urls:
@@ -609,9 +641,14 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if args.pool:
         pool = load_pool(Path(args.pool))
         url_map = {p.url: p for p in results}
-        for entry in pool["proxies"]:
-            if entry["url"] in url_map:
-                updated = url_map[entry["url"]]
+        for entry in pool.get("proxies", []):
+            entry_url = _normalize_pool_entry_url(entry)
+            updated = url_map.get(entry_url)
+            if updated is not None:
+                entry["url"] = updated.url
+                entry["protocol"] = updated.protocol
+                entry["host"] = updated.host
+                entry["port"] = updated.port
                 entry["latency_ms"] = updated.latency_ms
                 entry["last_checked"] = updated.last_checked
                 entry["failures"] = updated.failures

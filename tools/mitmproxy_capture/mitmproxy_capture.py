@@ -40,14 +40,19 @@ from reverselab_core.http_safety import (  # noqa: E402
 ADDON_TEMPLATE = r'''
 """Auto-generated capture addon — do not hand-edit."""
 from mitmproxy import http, ctx
-import json, time, os
+import atexit, json, time, os
 
 SAVE_PATH = {save_path!r}
 FILTER_HOST = {filter_host!r}
 COLLECT_BODY = {collect_body!r}
 MAX_BODY = {max_body}
+FLUSH_INTERVAL = 2.0
+FLUSH_EVERY = 25
 
 flows: list[dict] = []
+_dirty = False
+_since_flush = 0
+_last_flush = time.monotonic()
 
 def _trim(body: bytes) -> str:
     try:
@@ -63,13 +68,43 @@ def _header_pairs(headers) -> list[list[str]]:
         return [[str(k), str(v)] for k, v in headers.items()]
 
 def _flush() -> None:
+    global _dirty, _since_flush, _last_flush
     os.makedirs(os.path.dirname(SAVE_PATH) or ".", exist_ok=True)
     tmp_path = f"{{SAVE_PATH}}.{{os.getpid()}}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(flows, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, SAVE_PATH)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(flows, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, SAVE_PATH)
+    except BaseException:
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    _dirty = False
+    _since_flush = 0
+    _last_flush = time.monotonic()
+
+def _should_flush(now: float | None = None) -> bool:
+    if not _dirty:
+        return False
+    if _since_flush >= FLUSH_EVERY:
+        return True
+    current = time.monotonic() if now is None else now
+    return (current - _last_flush) >= FLUSH_INTERVAL
+
+def _flush_if_dirty() -> None:
+    if _dirty:
+        try:
+            _flush()
+        except OSError:
+            pass
+
+atexit.register(_flush_if_dirty)
 
 def response(flow: http.HTTPFlow) -> None:
+    global _dirty, _since_flush
     if FILTER_HOST and FILTER_HOST not in flow.request.pretty_host:
         return
     entry = dict(
@@ -90,13 +125,17 @@ def response(flow: http.HTTPFlow) -> None:
         duration_ms=(flow.response.timestamp_end - flow.request.timestamp_start) * 1000 if flow.response and flow.response.timestamp_end else None,
     )
     flows.append(entry)
-    try:
-        _flush()
-    except OSError as exc:
-        ctx.log.warn(f"[capture] incremental flush failed: {{exc}}")
+    _dirty = True
+    _since_flush += 1
+    if _should_flush():
+        try:
+            _flush()
+        except OSError as exc:
+            ctx.log.warn(f"[capture] incremental flush failed: {{exc}}")
 
 def done() -> None:
-    _flush()
+    if _dirty or not os.path.exists(SAVE_PATH):
+        _flush()
     ctx.log.info(f"[capture] saved {{len(flows)}} flow(s) -> {{SAVE_PATH}}")
 '''
 
@@ -124,6 +163,17 @@ def _resolve_target(target_override: str, src: dict) -> tuple[str, str, int]:
     port = int(src.get("port") or (parsed.port if parsed and parsed.port else (443 if scheme == "https" else 80)))
     return scheme, host, port
 
+def _iter_request_headers(src: dict) -> list[tuple[str, str]]:
+    raw_all = src.get("request_headers_all")
+    if isinstance(raw_all, list) and raw_all:
+        pairs: list[tuple[str, str]] = []
+        for item in raw_all:
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                pairs.append((str(item[0]), str(item[1])))
+        if pairs:
+            return pairs
+    return [(str(k), str(v)) for k, v in (src.get("request_headers") or {{}}).items()]
+
 def request(flow: http.HTTPFlow) -> None:
     idx[0] += 1
     if idx[0] >= len(FLOWS):
@@ -133,16 +183,26 @@ def request(flow: http.HTTPFlow) -> None:
 
     src = FLOWS[idx[0]]
     scheme, host, port = _resolve_target(TARGET, src)
+    flow.request.headers.clear()
     flow.request.method = src.get("method", "GET")
     flow.request.scheme = scheme
     flow.request.host = host
     flow.request.port = port
     flow.request.path = src.get("path", "/")
-    for k, v in (src.get("request_headers") or {{}}).items():
-        if k.lower() not in ("host", "content-length"):
-            flow.request.headers[k] = v
+    if host:
+        host_part = f"[{{host}}]" if ":" in host and not host.startswith("[") else host
+        default_port = 443 if scheme == "https" else 80
+        flow.request.headers["Host"] = host_part if port == default_port else f"{{host_part}}:{{port}}"
+    for k, v in _iter_request_headers(src):
+        if k.lower() not in ("host", "content-length", "transfer-encoding"):
+            if hasattr(flow.request.headers, "add"):
+                flow.request.headers.add(k, v)
+            else:
+                flow.request.headers[k] = v
     if src.get("request_body"):
         flow.request.content = src["request_body"].encode("utf-8", errors="replace")
+    else:
+        flow.request.content = b""
     ctx.log.info(f"[replay] {{idx[0]+1}}/{{len(FLOWS)}}: {{flow.request.method}} {{flow.request.pretty_url}}")
 
 def response(flow: http.HTTPFlow) -> None:
@@ -456,6 +516,38 @@ def _build_replay_url(target_override: str, flow: dict) -> str:
     return f"{scheme}://{host}{path}"
 
 
+def _iter_replay_header_pairs(flow: dict) -> list[tuple[str, str]]:
+    raw_all = flow.get("request_headers_all")
+    if isinstance(raw_all, list) and raw_all:
+        pairs: list[tuple[str, str]] = []
+        for item in raw_all:
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                pairs.append((str(item[0]), str(item[1])))
+        if pairs:
+            return pairs
+    return [(str(k), str(v)) for k, v in (flow.get("request_headers") or {}).items()]
+
+
+def _collect_direct_replay_headers(flow: dict) -> dict[str, str]:
+    """Build direct replay headers from request_headers_all (preserving multi-value headers)."""
+    merged: dict[str, tuple[str, list[str]]] = {}
+    for k, v in _iter_replay_header_pairs(flow):
+        low = k.lower()
+        if low in ("host", "content-length", "transfer-encoding"):
+            continue
+        if low not in merged:
+            merged[low] = (k, [v])
+        else:
+            merged[low][1].append(v)
+    headers: dict[str, str] = {}
+    for low, (orig_name, values) in merged.items():
+        sep = "; " if low == "cookie" else ", "
+        headers[orig_name] = sep.join(values)
+    if "user-agent" not in merged:
+        headers["User-Agent"] = "ReverseLab-Replay/1.0"
+    return headers
+
+
 def _replay_direct(flows: list[dict], args: argparse.Namespace) -> int:
     """Direct HTTP replay using urllib (no mitmproxy needed)."""
     import ssl
@@ -486,12 +578,7 @@ def _replay_direct(flows: list[dict], args: argparse.Namespace) -> int:
             results.append({"i": i, "url": url, "method": method, "error": url_err})
             continue
 
-        headers = {
-            k: v for k, v in (flow.get("request_headers") or {}).items()
-            if k.lower() not in ("host", "content-length")
-        }
-        if not any(k.lower() == "user-agent" for k in headers):
-            headers["User-Agent"] = "ReverseLab-Replay/1.0"
+        headers = _collect_direct_replay_headers(flow)
 
         body = flow.get("request_body", "")
         data = body.encode("utf-8", errors="replace") if body else None

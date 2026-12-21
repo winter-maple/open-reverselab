@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -39,12 +40,19 @@ class CaptureAddon:
         filter_host: str = "",
         collect_body: bool = True,
         max_body: int = 102400,
+        flush_interval: float = 2.0,
+        flush_every: int = 25,
     ) -> None:
         self.save_path = save_path
         self.filter_host = filter_host
         self.collect_body = collect_body
         self.max_body = max_body
+        self.flush_interval = max(0.0, float(flush_interval))
+        self.flush_every = max(1, int(flush_every))
         self.flows: list[dict[str, Any]] = []
+        self._dirty: bool = False
+        self._since_flush: int = 0
+        self._last_flush: float = time.monotonic()
 
     def _should_capture(self, flow: http.HTTPFlow) -> bool:
         if not self.filter_host:
@@ -67,13 +75,39 @@ class CaptureAddon:
         except TypeError:
             return [[str(k), str(v)] for k, v in headers.items()]
 
+    def _should_flush(self, now: float | None = None) -> bool:
+        if not self._dirty:
+            return False
+        if self._since_flush >= self.flush_every:
+            return True
+        if self.flush_interval > 0.0:
+            current = time.monotonic() if now is None else now
+            if (current - self._last_flush) >= self.flush_interval:
+                return True
+        return False
+
     def _flush(self) -> Path:
         out = Path(self.save_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(self.flows, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, out)
+        try:
+            tmp.write_text(json.dumps(self.flows, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, out)
+        except BaseException:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        self._dirty = False
+        self._since_flush = 0
+        self._last_flush = time.monotonic()
         return out
+
+    def flush_if_dirty(self) -> Path | None:
+        if not self._dirty:
+            return None
+        return self._flush()
 
     def response(self, flow: http.HTTPFlow) -> None:
         if not self._should_capture(flow):
@@ -100,16 +134,19 @@ class CaptureAddon:
             ),
         )
         self.flows.append(entry)
-        try:
-            self._flush()
-        except OSError as exc:
-            ctx.log.warn(f"[capture] incremental flush failed: {exc}")
+        self._dirty = True
+        self._since_flush += 1
+        if self._should_flush():
+            try:
+                self._flush()
+            except OSError as exc:
+                ctx.log.warn(f"[capture] incremental flush failed: {exc}")
 
     def done(self) -> None:
         if not self.flows:
             ctx.log.info("[capture] no flows captured")
             return
-        out = self._flush()
+        out = self._flush() if (self._dirty or not Path(self.save_path).exists()) else Path(self.save_path)
         ctx.log.info(f"[capture] saved {len(self.flows)} flow(s) -> {out.resolve()}")
 
 

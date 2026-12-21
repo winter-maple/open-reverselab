@@ -19,9 +19,13 @@ $ErrorActionPreference = 'Stop'
 
 # Resolve active tool roots: Android SDK / MSYS2 may live outside the default %LOCALAPPDATA%\Android\Sdk and C:\msys64.
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA }
+    elseif ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'AppData\Local' }
+    else { '' }
 $androidSdkRoot = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT }
     elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME }
-    else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
+    elseif ($localAppData) { Join-Path $localAppData 'Android\Sdk' }
+    else { '' }
 $msysCandidates = @()
 if ($env:MSYS2_ROOT) { $msysCandidates += $env:MSYS2_ROOT }
 $msysCandidates += 'C:\msys64'
@@ -29,6 +33,71 @@ $msysRoot = $msysCandidates |
     Where-Object { Test-Path -LiteralPath (Join-Path $_ 'ucrt64\bin') } |
     Select-Object -First 1
 if (-not $msysRoot) { $msysRoot = 'C:\msys64' }
+
+function Get-NaturalSortKey {
+    param([string]$Text)
+    if (-not $Text) { return '' }
+    return [regex]::Replace($Text, '\d+', { param($m) $m.Value.PadLeft(12, '0') })
+}
+
+function Get-IdaCandidatePaths {
+    param(
+        [string]$IdaExeOverride = $env:REVERSELAB_IDA_EXE,
+        [string]$IdaHome = $env:IDA_HOME,
+        [string]$IdaDir = $env:IDA_DIR,
+        [string[]]$ProgramFilesDirs = @($env:ProgramFiles, ${env:ProgramFiles(x86)}),
+        [string]$RepoRoot = $repoRoot,
+        [switch]$SkipRegistry
+    )
+    $exeNames = @('ida64.exe', 'ida.exe', 'idat64.exe', 'idat.exe')
+    $out = New-Object System.Collections.Generic.List[string]
+
+    if ($IdaExeOverride) {
+        $out.Add($IdaExeOverride.Trim())
+    }
+    foreach ($homeDir in @($IdaHome, $IdaDir)) {
+        if (-not $homeDir) { continue }
+        foreach ($name in $exeNames) {
+            $out.Add((Join-Path $homeDir $name))
+        }
+    }
+
+    $discoveredDirs = New-Object System.Collections.Generic.List[string]
+    if (-not $SkipRegistry) {
+        $regPaths = @(
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        )
+        foreach ($regPath in $regPaths) {
+            try {
+                Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue |
+                    Where-Object { $_.DisplayName -match '^IDA Pro(fessional)?\b' -and $_.InstallLocation } |
+                    ForEach-Object { $discoveredDirs.Add($_.InstallLocation.Trim()) }
+            } catch {
+                # Registry probe is best-effort.
+            }
+        }
+    }
+    foreach ($pf in $ProgramFilesDirs) {
+        if (-not $pf -or -not (Test-Path -LiteralPath $pf -PathType Container)) { continue }
+        Get-ChildItem -Path $pf -Filter 'IDA*' -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { $discoveredDirs.Add($_.FullName) }
+    }
+
+    $sortedDirs = @($discoveredDirs | Select-Object -Unique | Sort-Object @{ Expression = { Get-NaturalSortKey $_ }; Descending = $true })
+    foreach ($dir in $sortedDirs) {
+        foreach ($name in @('ida64.exe', 'ida.exe', 'idat64.exe', 'idat.exe')) {
+            $out.Add((Join-Path $dir $name))
+        }
+    }
+    if ($RepoRoot) {
+        foreach ($name in @('ida64.exe', 'ida.exe')) {
+            $out.Add((Join-Path $RepoRoot "tools\windows\ida\$name"))
+        }
+    }
+    return @($out | Where-Object { $_ } | Select-Object -Unique)
+}
 
 $tools = @(
     [pscustomobject]@{
@@ -109,12 +178,8 @@ $tools = @(
         Name = 'IDA Pro'
         Category = 'Static Analysis'
         Mode = 'GUI'
-        Candidates = @(
-            $(if ($env:IDA_DIR) { Join-Path $env:IDA_DIR 'ida64.exe' }),
-            'C:\Program Files\IDA Pro\ida64.exe',
-            "$repoRoot\tools\windows\ida\ida64.exe"
-        ) | Where-Object { $_ }
-        Commands = @('ida64', 'ida')
+        Candidates = @(Get-IdaCandidatePaths -RepoRoot $repoRoot)
+        Commands = @('ida64', 'ida', 'idat64', 'idat')
     }
     [pscustomobject]@{
         Id = 'static.dnspy'
@@ -297,8 +362,8 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
-        )
+            $(if ($androidSdkRoot) { Join-Path $androidSdkRoot 'platform-tools\adb.exe' })
+        ) | Where-Object { $_ }
         Commands = @('adb')
     }
     [pscustomobject]@{
@@ -307,10 +372,9 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            "$env:LOCALAPPDATA\Android\Sdk\build-tools\37.0.0\aapt2.exe",
-            "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.1.0\aapt2.exe"
-        )
-        Commands = @()
+            $(if ($androidSdkRoot) { Join-Path $androidSdkRoot 'build-tools\*\aapt2.exe' })
+        ) | Where-Object { $_ }
+        Commands = @('aapt2')
     }
     [pscustomobject]@{
         Id = 'android.apksigner'
@@ -318,9 +382,9 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            "$env:LOCALAPPDATA\Android\Sdk\build-tools\37.0.0\apksigner.bat"
-        )
-        Commands = @()
+            $(if ($androidSdkRoot) { Join-Path $androidSdkRoot 'build-tools\*\apksigner.bat' })
+        ) | Where-Object { $_ }
+        Commands = @('apksigner')
     }
     [pscustomobject]@{
         Id = 'android.zipalign'
@@ -328,9 +392,9 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            "$env:LOCALAPPDATA\Android\Sdk\build-tools\37.0.0\zipalign.exe"
-        )
-        Commands = @()
+            $(if ($androidSdkRoot) { Join-Path $androidSdkRoot 'build-tools\*\zipalign.exe' })
+        ) | Where-Object { $_ }
+        Commands = @('zipalign')
     }
     [pscustomobject]@{
         Id = 'android.d8'
@@ -338,9 +402,9 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            "$env:LOCALAPPDATA\Android\Sdk\build-tools\37.0.0\d8.bat"
-        )
-        Commands = @()
+            $(if ($androidSdkRoot) { Join-Path $androidSdkRoot 'build-tools\*\d8.bat' })
+        ) | Where-Object { $_ }
+        Commands = @('d8')
     }
     [pscustomobject]@{
         Id = 'android.dexdump'
@@ -348,9 +412,9 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'CLI'
         Candidates = @(
-            "$env:LOCALAPPDATA\Android\Sdk\build-tools\37.0.0\dexdump.exe"
-        )
-        Commands = @()
+            $(if ($androidSdkRoot) { Join-Path $androidSdkRoot 'build-tools\*\dexdump.exe' })
+        ) | Where-Object { $_ }
+        Commands = @('dexdump')
     }
     [pscustomobject]@{
         Id = 'android.emulator'
@@ -358,8 +422,8 @@ $tools = @(
         Category = 'Android / Mobile'
         Mode = 'GUI'
         Candidates = @(
-            "$env:LOCALAPPDATA\Android\Sdk\emulator\emulator.exe"
-        )
+            $(if ($androidSdkRoot) { Join-Path $androidSdkRoot 'emulator\emulator.exe' })
+        ) | Where-Object { $_ }
         Commands = @('emulator')
     }
     [pscustomobject]@{
@@ -719,7 +783,11 @@ $tools = @(
 # Normalize legacy candidate roots to the active machine layout.
 foreach ($tool in $tools) {
     $tool.Candidates = @($tool.Candidates | ForEach-Object {
-        $_.Replace('C:\msys64', $msysRoot).Replace("$env:LOCALAPPDATA\Android\Sdk", $androidSdkRoot)
+        $cand = $_.Replace('C:\msys64', $msysRoot)
+        if ($localAppData -and $androidSdkRoot) {
+            $cand = $cand.Replace("$localAppData\Android\Sdk", $androidSdkRoot)
+        }
+        $cand
     } | Select-Object -Unique)
 }
 
@@ -737,12 +805,6 @@ function Get-FileVersion {
         # Version metadata is optional; keep the path result.
     }
     return ''
-}
-
-function Get-NaturalSortKey {
-    param([string]$Text)
-    if (-not $Text) { return '' }
-    return [regex]::Replace($Text, '\d+', { param($m) $m.Value.PadLeft(12, '0') })
 }
 
 function Resolve-ToolPath {
