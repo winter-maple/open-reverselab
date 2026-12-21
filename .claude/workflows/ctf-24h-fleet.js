@@ -22,16 +22,47 @@ export const meta = {
 //   object.maxWorkflows → 可选数量参数；不传/0 表示全部
 //   object.innerIterations → 可选；每个攻击 worker 内部迭代次数，不传表示迭代到收敛/状态变化
 //   object.workerIds    → 每个 target 允许的 worker 列表
+//   object.testOrigin   → 可选；CORS/客户端探测用 Origin
+//   object.redirectProbeHost → 可选；Open Redirect / OAuth / Host 探测主机
+//   object.ssrfProbeTargets → 可选；SSRF / 云元数据探测目标列表
+//   object.credentialPairs → 可选；授权测试凭据对列表
+//   object.forwardedIp  → 可选；X-Forwarded-For / X-Real-IP 探测 IP
 //   object.execute      → 是否执行 allowlist 动作，默认 true
 // ================================================================
 
 function slugify(value) {
-  return String(value || 'target')
-    .replace(/^https?:\/\//, '')
+  const slug = String(value ?? '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
     .replace(/[^a-zA-Z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/\.{2,}/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
     .toLowerCase()
-    .slice(0, 80) || 'target'
+    .slice(0, 80)
+    .replace(/^[.-]+|[.-]+$/g, '')
+  if (!slug || slug === '.' || slug === '..') {
+    return 'target'
+  }
+  return slug
+}
+
+function normalizeRelativeRoot(value, fallback, label) {
+  const input = String(value || fallback)
+  if (/[\x00-\x1f\x7f`]/.test(input)) {
+    throw new Error(`ctf-24h-fleet received unsafe ${label}: ${value}`)
+  }
+  const raw = input
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+  if (!raw || raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) {
+    throw new Error(`ctf-24h-fleet received unsafe ${label}: ${value}`)
+  }
+  const parts = raw.split('/').filter(Boolean)
+  if (parts.length === 0 || parts.some(p => p === '.' || p === '..')) {
+    throw new Error(`ctf-24h-fleet received unsafe ${label}: ${value}`)
+  }
+  return parts.join('/')
 }
 
 function normalizeTargets(input) {
@@ -52,9 +83,9 @@ if (targets.length === 0) {
 }
 const derivedFleetName = targets.length === 1 ? `fleet-${slugify(targets[0])}` : `fleet-${targets.length}-targets`
 const fleetName = typeof args === 'object' && args?.fleetName ? slugify(args.fleetName) : derivedFleetName
-const caseRoot = typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases'
+const caseRoot = normalizeRelativeRoot(typeof args === 'object' ? args?.caseRoot : '', 'cases', 'caseRoot')
 const casePrefix = typeof args === 'object' && args?.casePrefix ? slugify(args.casePrefix) : fleetName
-const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
+const reportRoot = normalizeRelativeRoot(typeof args === 'object' ? args?.reportRoot : '', 'reports/ctf-website', 'reportRoot')
 function toNonNegInt(value, fallback = 0) {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback
@@ -121,7 +152,8 @@ function dedupeCaseNames(items) {
     let seq = 2
     while (used.has(candidate)) {
       const suffix = `-${seq}`
-      candidate = `${base.slice(0, Math.max(1, 80 - suffix.length))}${suffix}`
+      const prefix = base.slice(0, Math.max(1, 80 - suffix.length)).replace(/[.-]+$/, '') || 'target'
+      candidate = `${prefix}${suffix}`
       seq += 1
     }
     used.add(candidate)

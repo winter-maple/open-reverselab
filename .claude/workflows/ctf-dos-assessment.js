@@ -12,11 +12,82 @@ export const meta = {
   ]
 }
 
-// args: { domain, targets: [...], fingerprints: {...}, caseDir?: string }
-const domain = typeof args === 'string' ? args : args?.domain || args?.target || ''
-if (!domain) {
+// args: { domain, targets: [...], fingerprints: {...}, caseDir?: string, caseRoot?: string }
+function normalizeDomainInput(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!cleaned || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(cleaned) || cleaned.includes('..')) {
+    throw new Error(`ctf-dos-assessment received invalid domain/target: ${raw}`)
+  }
+  return cleaned
+}
+
+function normalizeRelativeDir(raw, label) {
+  const input = String(raw || '')
+  if (/[\x00-\x1f\x7f`]/.test(input)) {
+    throw new Error(`ctf-dos-assessment received unsafe ${label}: ${raw}`)
+  }
+  const cleaned = input
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+  if (!cleaned || cleaned.startsWith('/') || /^[A-Za-z]:/.test(cleaned)) {
+    throw new Error(`ctf-dos-assessment received unsafe ${label}: ${raw}`)
+  }
+  const parts = cleaned.split('/').filter(Boolean)
+  if (parts.length === 0 || parts.some((p) => p === '.' || p === '..')) {
+    throw new Error(`ctf-dos-assessment received unsafe ${label}: ${raw}`)
+  }
+  return parts.join('/')
+}
+
+function normalizeHostToken(rawItem) {
+  const raw = String(rawItem || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!raw || /\s/.test(raw) || raw.includes('..') || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(raw)) {
+    return ''
+  }
+  return raw
+}
+
+function normalizeInScopeHost(rawItem, baseDomain) {
+  const raw = normalizeHostToken(rawItem)
+  if (!raw) return ''
+  const fqdn = raw.includes('.') ? raw : `${raw}.${baseDomain}`
+  if (fqdn !== baseDomain && !fqdn.endsWith(`.${baseDomain}`)) {
+    return ''
+  }
+  return fqdn
+}
+
+function normalizeInScopeList(items, baseDomain) {
+  const out = []
+  const seen = new Set()
+  for (const item of items || []) {
+    const fqdn = normalizeInScopeHost(item, baseDomain)
+    if (fqdn && !seen.has(fqdn)) {
+      seen.add(fqdn)
+      out.push(fqdn)
+    }
+  }
+  return out
+}
+
+const rawDomain = typeof args === 'string' ? args : args?.domain || args?.target || ''
+if (!rawDomain) {
   throw new Error('ctf-dos-assessment requires args.domain/args.target or string domain')
 }
+const domain = normalizeDomainInput(rawDomain)
 const defaultTargets = [
   { host: domain, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
   { host: `www.${domain}`, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
@@ -24,10 +95,14 @@ const defaultTargets = [
   { host: `admin.${domain}`, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
   { host: `auth.${domain}`, ip: null, stack: 'unknown', cdn: null, waf: null, h2: null },
 ]
-const targets =
-  typeof args === 'object' && Array.isArray(args?.targets) && args.targets.length > 0
+const normalizedTargets =
+  typeof args === 'object' && Array.isArray(args?.targets)
     ? args.targets
-    : defaultTargets
+        .filter((t) => t && typeof t === 'object' && t.host)
+        .map((t) => ({ ...t, host: normalizeInScopeHost(t.host, domain) }))
+        .filter((t) => Boolean(t.host))
+    : []
+const targets = normalizedTargets.length > 0 ? normalizedTargets : defaultTargets
 const fingerprints =
   typeof args === 'object' && args?.fingerprints && typeof args.fingerprints === 'object'
     ? args.fingerprints
@@ -35,20 +110,38 @@ const fingerprints =
 const fingerprintSummary = Object.keys(fingerprints).length
   ? JSON.stringify(fingerprints, null, 2)
   : '(no prior tech-stack fingerprints provided; infer from HTTP responses)'
-const DNS_NS = (typeof args === 'object' && Array.isArray(args?.dnsNs)) ? args.dnsNs : []
+const DNS_NS =
+  typeof args === 'object' && Array.isArray(args?.dnsNs)
+    ? [...new Set(args.dnsNs.map(normalizeHostToken).filter(Boolean))]
+    : []
+const normalizedGeofenced =
+  typeof args === 'object' && Array.isArray(args?.geofenced)
+    ? normalizeInScopeList(args.geofenced, domain)
+    : []
 const geofenced =
-  typeof args === 'object' && Array.isArray(args?.geofenced) && args.geofenced.length > 0
-    ? args.geofenced
+  normalizedGeofenced.length > 0
+    ? normalizedGeofenced
     : [`cas.${domain}`, `idp.${domain}`, `vpn.${domain}`, `webvpn.${domain}`]
+const normalizedUnprobed =
+  typeof args === 'object' && Array.isArray(args?.unprobed)
+    ? normalizeInScopeList(args.unprobed, domain)
+    : []
 const unprobed =
-  typeof args === 'object' && Array.isArray(args?.unprobed) && args.unprobed.length > 0
-    ? args.unprobed
+  normalizedUnprobed.length > 0
+    ? normalizedUnprobed
     : [`dev.${domain}`, `test.${domain}`, `staging.${domain}`, `internal.${domain}`]
 
 const targetsList = targets.map(t => `https://${t.host}`).join('\n')
 const targetDetails = JSON.stringify(targets, null, 2)
-const caseRoot = typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases'
-const dosCaseDir = (typeof args === 'object' && args?.caseDir) ? args.caseDir : `${caseRoot}/${domain.replace(/\./g, '-')}`
+const caseRoot = normalizeRelativeDir(
+  typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases',
+  'caseRoot',
+)
+const safeCaseSlug = domain.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'target'
+const dosCaseDir =
+  typeof args === 'object' && args?.caseDir
+    ? normalizeRelativeDir(args.caseDir, 'caseDir')
+    : `${caseRoot}/${safeCaseSlug}`
 
 // ============================================================
 // Phase 1: Map techniques to targets
@@ -382,7 +475,7 @@ const SYNTHESIS_PROMPT = [
   '',
   '### 4. Write the report',
   dosCaseDir
-    ? `Use the Write tool to save the full DoS assessment to: ${dosCaseDir}\\dos-assessment.md`
+    ? `Use the Write tool to save the full DoS assessment to: ${dosCaseDir}/notes/dos-assessment.md (create the notes directory if needed)`
     : 'Output the full DoS assessment below in markdown format',
   '',
   'Report structure:',

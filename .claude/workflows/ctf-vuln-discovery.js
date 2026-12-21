@@ -15,28 +15,118 @@ export const meta = {
   ]
 }
 
-// args: domain string, or object { domain, subdomains?, caseDir? }
-const domain = typeof args === 'string' ? args : args?.domain || args?.target || ''
-if (!domain) {
+// args: domain string, or object { domain, subdomains?, caseDir?, caseRoot?, testOrigin?, redirectProbeHost?, ssrfProbeTargets?, credentialPairs?, forwardedIp? }
+function normalizeDomainInput(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!cleaned || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(cleaned) || cleaned.includes('..')) {
+    throw new Error(`ctf-vuln-discovery received invalid domain/target: ${raw}`)
+  }
+  return cleaned
+}
+
+function normalizeRelativeDir(raw, label) {
+  const input = String(raw || '')
+  if (/[\x00-\x1f\x7f`]/.test(input)) {
+    throw new Error(`ctf-vuln-discovery received unsafe ${label}: ${raw}`)
+  }
+  const cleaned = input
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+  if (!cleaned || cleaned.startsWith('/') || /^[A-Za-z]:/.test(cleaned)) {
+    throw new Error(`ctf-vuln-discovery received unsafe ${label}: ${raw}`)
+  }
+  const parts = cleaned.split('/').filter(Boolean)
+  if (parts.length === 0 || parts.some((p) => p === '.' || p === '..')) {
+    throw new Error(`ctf-vuln-discovery received unsafe ${label}: ${raw}`)
+  }
+  return parts.join('/')
+}
+
+function normalizeInScopeHost(rawItem, baseDomain) {
+  const raw = String(rawItem || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!raw || /\s/.test(raw) || raw.includes('..') || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(raw)) {
+    return ''
+  }
+  const fqdn = raw.includes('.') ? raw : `${raw}.${baseDomain}`
+  if (fqdn !== baseDomain && !fqdn.endsWith(`.${baseDomain}`)) {
+    return ''
+  }
+  return fqdn
+}
+
+function parseStringParam(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback
+}
+
+function parseListParam(value, fallback) {
+  if (Array.isArray(value)) {
+    return value.map(v => String(v ?? '').trim()).filter(Boolean)
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(/[\r\n,]+/).map(v => v.trim()).filter(Boolean)
+  }
+  return fallback
+}
+
+const rawDomain = typeof args === 'string' ? args : args?.domain || args?.target || ''
+if (!rawDomain) {
   throw new Error('ctf-vuln-discovery requires args.domain/args.target or string domain')
 }
-const knownSubdomains = (typeof args === 'object' && args?.subdomains) ? args.subdomains : []
-const caseRoot = typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases'
-const caseDir = (typeof args === 'object' && args?.caseDir) ? args.caseDir : `${caseRoot}/${domain.replace(/\./g, '-')}`
-const testOrigin = (typeof args === 'object' && args?.testOrigin) ? args.testOrigin : 'https://origin.invalid'
-const redirectProbeHost = (typeof args === 'object' && args?.redirectProbeHost) ? args.redirectProbeHost : 'redirect.invalid'
-const ssrfProbeTargets = (typeof args === 'object' && args?.ssrfProbeTargets) ? args.ssrfProbeTargets : [
-  'http://127.0.0.1/',
-  'http://localhost/',
-  'http://169.254.169.254/',
-  'http://100.100.100.200/',
-]
-const credentialPairs = (typeof args === 'object' && args?.credentialPairs) ? args.credentialPairs : [
-  'admin/admin',
-  'admin/123456',
-  'test/test',
-  'guest/guest',
-]
+const domain = normalizeDomainInput(rawDomain)
+const rawSubdomains = typeof args === 'object' && Array.isArray(args?.subdomains) ? args.subdomains : []
+const knownSubdomains = [...new Set(rawSubdomains.map(s => normalizeInScopeHost(s, domain)).filter(Boolean))]
+const caseRoot = normalizeRelativeDir(
+  typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases',
+  'caseRoot',
+)
+const safeCaseSlug = domain.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'target'
+const caseDir =
+  typeof args === 'object' && args?.caseDir
+    ? normalizeRelativeDir(args.caseDir, 'caseDir')
+    : `${caseRoot}/${safeCaseSlug}`
+const testOrigin = parseStringParam(
+  typeof args === 'object' ? args?.testOrigin : undefined,
+  'https://origin.invalid',
+)
+const redirectProbeHost = parseStringParam(
+  typeof args === 'object' ? args?.redirectProbeHost : undefined,
+  'redirect.invalid',
+)
+const forwardedIp = parseStringParam(
+  typeof args === 'object' ? args?.forwardedIp : undefined,
+  '127.0.0.1',
+)
+const ssrfProbeTargets = parseListParam(
+  typeof args === 'object' ? args?.ssrfProbeTargets : undefined,
+  [
+    'http://127.0.0.1/',
+    'http://localhost/',
+    'http://169.254.169.254/',
+    'http://100.100.100.200/',
+  ],
+)
+const credentialPairs = parseListParam(
+  typeof args === 'object' ? args?.credentialPairs : undefined,
+  [
+    'admin/admin',
+    'admin/123456',
+    'test/test',
+    'guest/guest',
+  ],
+)
 
 const COMMON_SUBDOMAINS = [
   'www', 'mail', 'webmail', 'cas', 'idp', 'sso', 'login', 'auth', 'authserver',
@@ -405,10 +495,10 @@ const WAF_BYPASS_PROMPT = [
   '- ?q[]=legit&q[]=<script> (array params)',
   '',
   'Header injection:',
-  '- X-Forwarded-For: 127.0.0.1',
-  '- X-Real-IP: 127.0.0.1',
-  '- X-Originating-IP: 127.0.0.1',
-  '- Client-IP: 127.0.0.1',
+  `- X-Forwarded-For: ${forwardedIp}`,
+  `- X-Real-IP: ${forwardedIp}`,
+  `- X-Originating-IP: ${forwardedIp}`,
+  `- Client-IP: ${forwardedIp}`,
   '',
   'Content-Type changes:',
   '- multipart/form-data',
@@ -500,16 +590,16 @@ const SYNTHESIS_PROMPT = [
   '3. **Risk ranking** — re-evaluate severity per CVSS/CWE: Critical / High / Medium / Low / Info',
   '',
   '4. **SAVE ALL OUTPUTS to disk** using the Write tool:',
-  `   - Write the full vulnerability assessment report to: ${caseDir}\\notes\\02-vuln-assessment.md`,
-  `   - Write raw fingerprint output to: ${caseDir}\\notes\\02a-vuln-fingerprint.md`,
-  `   - Write raw sensitive-files output to: ${caseDir}\\notes\\02b-vuln-sensitive.md`,
-  `   - Write raw XSS output to: ${caseDir}\\notes\\02c-vuln-xss.md`,
-  `   - Write raw SQLi output to: ${caseDir}\\notes\\02d-vuln-sqli.md`,
-  `   - Write raw path-traversal output to: ${caseDir}\\notes\\02e-vuln-pathtraversal.md`,
-  `   - Write raw CMS-CVE output to: ${caseDir}\\notes\\02f-vuln-cms-cve.md`,
-  `   - Write raw auth-session output to: ${caseDir}\\notes\\02g-vuln-auth.md`,
-  `   - Write raw SSRF output to: ${caseDir}\\notes\\02h-vuln-ssrf.md`,
-  `   - Write raw WAF-bypass output to: ${caseDir}\\notes\\02i-vuln-waf.md`,
+  `   - Write the full vulnerability assessment report to: ${caseDir}/notes/02-vuln-assessment.md`,
+  `   - Write raw fingerprint output to: ${caseDir}/notes/02a-vuln-fingerprint.md`,
+  `   - Write raw sensitive-files output to: ${caseDir}/notes/02b-vuln-sensitive.md`,
+  `   - Write raw XSS output to: ${caseDir}/notes/02c-vuln-xss.md`,
+  `   - Write raw SQLi output to: ${caseDir}/notes/02d-vuln-sqli.md`,
+  `   - Write raw path-traversal output to: ${caseDir}/notes/02e-vuln-pathtraversal.md`,
+  `   - Write raw CMS-CVE output to: ${caseDir}/notes/02f-vuln-cms-cve.md`,
+  `   - Write raw auth-session output to: ${caseDir}/notes/02g-vuln-auth.md`,
+  `   - Write raw SSRF output to: ${caseDir}/notes/02h-vuln-ssrf.md`,
+  `   - Write raw WAF-bypass output to: ${caseDir}/notes/02i-vuln-waf.md`,
   '   Create the directory if it does not exist. Write ALL files — do not skip any.',
   '   For raw probe files, write the FULL agent output — do NOT abbreviate.',
   '',

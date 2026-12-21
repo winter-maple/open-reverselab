@@ -18,13 +18,48 @@ export const meta = {
 //   object.domain        → 目标域名
 //   object.caseDir       → 案例目录（可选，不传则不写文件）
 // ============================================================
-const _domain = typeof args === 'string' ? args : args?.domain || args?.target || ''
-if (!_domain) {
+function normalizeDomainInput(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!cleaned || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(cleaned) || cleaned.includes('..')) {
+    throw new Error(`ctf-asset-discovery received invalid domain/target: ${raw}`)
+  }
+  return cleaned
+}
+
+function normalizeRelativeDir(raw, label) {
+  const input = String(raw || '')
+  if (/[\x00-\x1f\x7f`]/.test(input)) {
+    throw new Error(`ctf-asset-discovery received unsafe ${label}: ${raw}`)
+  }
+  const cleaned = input
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+  if (!cleaned || cleaned.startsWith('/') || /^[A-Za-z]:/.test(cleaned)) {
+    throw new Error(`ctf-asset-discovery received unsafe ${label}: ${raw}`)
+  }
+  const parts = cleaned.split('/').filter(Boolean)
+  if (parts.length === 0 || parts.some((p) => p === '.' || p === '..')) {
+    throw new Error(`ctf-asset-discovery received unsafe ${label}: ${raw}`)
+  }
+  return parts.join('/')
+}
+
+const rawDomain = typeof args === 'string' ? args : args?.domain || args?.target || ''
+if (!rawDomain) {
   throw new Error('ctf-asset-discovery requires args.domain/args.target or string domain')
 }
-const _caseDir = typeof args === 'object' && args?.caseDir ? args.caseDir : null
-const domain = _domain
-const caseDir = _caseDir
+const domain = normalizeDomainInput(rawDomain)
+const caseDir =
+  typeof args === 'object' && args?.caseDir
+    ? normalizeRelativeDir(args.caseDir, 'caseDir')
+    : null
 
 const CRTSH_PROMPT = [
   `Query crt.sh for all subdomain certificate transparency records of ${domain}.`,
@@ -206,7 +241,7 @@ const SYNTHESIS_PROMPT = [
   '   - Info: notes',
   '',
   '4. Write 01-recon.md reconnaissance notes in Chinese (full content, do not abbreviate subdomain lists):',
-  caseDir ? `   Use the Write tool to save to: ${caseDir}\\notes\\01-recon.md` : '   Output the full content below',
+  caseDir ? `   Use the Write tool to save to: ${caseDir}/notes/01-recon.md` : '   Output the full content below',
   '   Sections:',
   '   1. 资产范围',
   '   2. 子域名清单 (full list + categorized stats)',
@@ -217,7 +252,7 @@ const SYNTHESIS_PROMPT = [
   '   7. 暴露面',
   '   8. 攻击面总结',
   '   9. 下一步行动建议',
-  caseDir ? `10. Also write fingerprints.json to: ${caseDir}\\fingerprints.json (structured subdomain→tech mapping)` : '',
+  caseDir ? `10. Also write fingerprints.json to: ${caseDir}/fingerprints.json (structured subdomain→tech mapping)` : '',
   '',
   'Output everything in full — do not abbreviate subdomain lists.',
 ].join('\n')

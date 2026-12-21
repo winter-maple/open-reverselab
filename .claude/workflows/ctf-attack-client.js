@@ -17,6 +17,17 @@ const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoo
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
 const execute = args?.execute !== false
+function parseStringParam(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback
+}
+const testOrigin = parseStringParam(
+  typeof args === 'object' ? args?.testOrigin : undefined,
+  'https://origin.invalid',
+)
+const redirectProbeHost = parseStringParam(
+  typeof args === 'object' ? args?.redirectProbeHost : undefined,
+  'redirect.invalid',
+)
 
 phase('KB 路由')
 const kb = await agent(
@@ -46,11 +57,11 @@ ${JSON.stringify(focus, null, 2)}
 任务：
 0. 内部循环协议：plan → execute client payload/probe → observe reflection/CORS/CSP/browser sink → mutate context/encoding/event/source → retry。不要只试一次；未设置 innerIterations 时迭代到证据确认、路径证伪或状态变化。
 1. Reflected/DOM/stored XSS：上下文识别、payload 编码、CSP 影响。
-2. CORS：Origin 反射、ACAC、null origin、子域伪造。
+2. CORS：使用 args.testOrigin（当前配置：${testOrigin}）、子域伪造（使用 args.redirectProbeHost：https://<target-host>.${redirectProbeHost}）及 null origin 检测 Origin 反射、ACAC 与 Vary。
 3. CSP：nonce/hash、unsafe-inline、JSONP/script gadget、base-uri/form-action。
 4. CSRF：敏感 POST 是否缺 token/SameSite，结合 XSS/CORS。
-5. postMessage：origin check、targetOrigin、token leak。
-6. WebSocket：CSWSH、message injection、auth token in URL。
+5. postMessage：以 ${testOrigin} 为外部来源检查 origin check、targetOrigin、token leak。
+6. WebSocket：以 Origin: ${testOrigin} 测试 CSWSH、message injection、auth token in URL。
 7. Web Crypto：前端签名/加密 key、可重放 nonce、client-side trust。
 8. Admin bot：XSS -> cookie/localStorage/SSRF/RCE 链。
 
@@ -59,6 +70,8 @@ ${JSON.stringify(focus, null, 2)}
 
 Manifest: ${manifest}
 Execute: false (DRY-RUN / PLAN-ONLY)
+Configured test origin (plan only): ${testOrigin}
+Configured redirect/spoof probe host (plan only): ${redirectProbeHost}
 KB:
 ${kb}
 

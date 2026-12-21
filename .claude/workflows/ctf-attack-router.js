@@ -8,7 +8,7 @@ export const meta = {
   ],
 }
 
-// args: { target, caseName, manifest, signals?, focus?, maxWorkflows?, workerIds?, reportRoot?, execute? }
+// args: { target, caseName, manifest, signals?, focus?, maxWorkflows?, innerIterations?, workerIds?, reportRoot?, testOrigin?, redirectProbeHost?, ssrfProbeTargets?, credentialPairs?, forwardedIp?, execute? }
 const target = typeof args === 'string' ? args : args?.target || ''
 if (!target) {
   throw new Error('ctf-attack-router requires args.target or string target')

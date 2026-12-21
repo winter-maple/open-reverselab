@@ -17,6 +17,27 @@ const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoo
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
 const execute = args?.execute !== false
+function parseStringParam(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback
+}
+function parseListParam(value, fallback) {
+  if (Array.isArray(value)) {
+    return value.map(v => String(v ?? '').trim()).filter(Boolean)
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(/[\r\n,]+/).map(v => v.trim()).filter(Boolean)
+  }
+  return fallback
+}
+const forwardedIp = parseStringParam(
+  typeof args === 'object' ? args?.forwardedIp : undefined,
+  '127.0.0.1',
+)
+const credentialPairs = parseListParam(
+  typeof args === 'object' ? args?.credentialPairs : undefined,
+  [],
+)
+const credentialPairsText = credentialPairs.length ? credentialPairs.join(', ') : '(none; rely on existing session/token evidence)'
 
 phase('KB 路由')
 const kb = await agent(
@@ -46,9 +67,9 @@ ${JSON.stringify(focus, null, 2)}
 任务：
 0. 内部循环协议：plan → execute API/business mutation → observe object/state/price/signature difference → mutate parameter/order/replay/race key → retry。不要只试一次；未设置 innerIterations 时迭代到证据确认、路径证伪或状态变化。
 1. API discovery：swagger/openapi/graphql/actuator/.well-known/JS endpoints。
-2. IDOR/BAC：对象 ID、订单 ID、用户 ID、文件 ID、horizontal/vertical access。
+2. IDOR/BAC：对象 ID、订单 ID、用户 ID、文件 ID、horizontal/vertical access；如需多账号对比，仅使用 args.credentialPairs 提供的凭据（当前配置：${credentialPairsText}）。
 3. Mass assignment：role/isAdmin/price/quota/status/user_id/order_id 字段覆盖。
-4. Rate limit：登录/OTP/优惠券/兑换/抢购/搜索 API 的绕过与 key 选择。
+4. Rate limit：登录/OTP/优惠券/兑换/抢购/搜索 API 的绕过与 key 选择；伪造来源 IP / 管理接口 IP 白名单绕过探针使用 args.forwardedIp（当前配置：${forwardedIp}，测试 X-Forwarded-For / X-Real-IP / X-Originating-IP / Client-IP）。
 5. Payment：金额/币种/优惠券/回调/replay/idempotency/lost update。
 6. Signature：canonicalization、alg downgrade、key leak、length extension、nonce/replay。
 
@@ -58,6 +79,8 @@ ${JSON.stringify(focus, null, 2)}
 
 Manifest: ${manifest}
 Execute: false (DRY-RUN / PLAN-ONLY)
+Configured forwarded IP (plan only): ${forwardedIp}
+Configured credential pairs (plan only): ${credentialPairsText}
 KB:
 ${kb}
 

@@ -17,6 +17,31 @@ const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoo
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
 const execute = args?.execute !== false
+function parseStringParam(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback
+}
+function parseListParam(value, fallback) {
+  if (Array.isArray(value)) {
+    return value.map(v => String(v ?? '').trim()).filter(Boolean)
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(/[\r\n,]+/).map(v => v.trim()).filter(Boolean)
+  }
+  return fallback
+}
+const credentialPairs = parseListParam(
+  typeof args === 'object' ? args?.credentialPairs : undefined,
+  ['admin/admin', 'admin/123456', 'test/test', 'guest/guest'],
+)
+const redirectProbeHost = parseStringParam(
+  typeof args === 'object' ? args?.redirectProbeHost : undefined,
+  'redirect.invalid',
+)
+const forwardedIp = parseStringParam(
+  typeof args === 'object' ? args?.forwardedIp : undefined,
+  '127.0.0.1',
+)
+const credentialPairsText = credentialPairs.length ? credentialPairs.join(', ') : '(none)'
 
 phase('KB 路由')
 const kb = await agent(
@@ -45,11 +70,11 @@ ${JSON.stringify(focus, null, 2)}
 
 任务：
 0. 内部循环协议：plan → execute auth/session variant → observe response/cookie/token → mutate claim/header/redirect/session → retry。不要只试一次；未设置 innerIterations 时迭代到证据确认、路径证伪或状态变化。
-1. 登录/SSO/OAuth/OIDC/SAML 端点枚举：/.well-known/openid-configuration、/oauth/authorize、/cas/login、/saml。
+1. 登录/SSO/OAuth/OIDC/SAML 端点枚举：/.well-known/openid-configuration、/oauth/authorize、/cas/login、/saml；弱口令/默认凭据验证仅使用 args.credentialPairs（当前配置：${credentialPairsText}），禁止无边界爆破。
 2. JWT：alg none/confusion、kid/jku/x5u、弱密钥、claim 缺失、过长 exp、replay。
-3. OAuth/OIDC：redirect_uri、state/nonce、PKCE、client_secret 泄露、open redirect chain。
+3. OAuth/OIDC：redirect_uri、state/nonce、PKCE、client_secret 泄露、open redirect chain；外部跳转探针使用 args.redirectProbeHost（当前配置：${redirectProbeHost}，如 https://${redirectProbeHost}）。
 4. SAML：XML wrapping、签名验证、NameID/attribute 注入。
-5. Host Header：password reset poisoning、X-Forwarded-Host、vhost confusion。
+5. Host Header 与 IP 信任边界：password reset poisoning、X-Forwarded-Host（探针主机：${redirectProbeHost}）、vhost confusion，以及 X-Forwarded-For / X-Real-IP / X-Originating-IP / Client-IP（使用 args.forwardedIp，当前配置：${forwardedIp}）。
 6. Session/cookie：HttpOnly/Secure/SameSite、Domain/Path、session fixation、logout replay。
 
 不等待人工；需要凭据的路径记录到 next_round_focus 或 dead_ends，然后切换到可自动验证路径。
@@ -58,6 +83,9 @@ ${JSON.stringify(focus, null, 2)}
 
 Manifest: ${manifest}
 Execute: false (DRY-RUN / PLAN-ONLY)
+Configured credential pairs (plan only): ${credentialPairsText}
+Configured redirect/Host probe host (plan only): ${redirectProbeHost}
+Configured forwarded IP (plan only): ${forwardedIp}
 KB:
 ${kb}
 

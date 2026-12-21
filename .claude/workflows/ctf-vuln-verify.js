@@ -14,30 +14,122 @@ export const meta = {
   ]
 }
 
-// args: { domain: string, findings?: object, techStack?: object, targets?: string[], caseDir?: string }
-const domain = typeof args === 'string' ? args : args?.domain || args?.target || ''
-if (!domain) {
+// args: { domain: string, findings?: object, techStack?: object, targets?: string[], caseDir?: string, caseRoot?: string }
+function normalizeDomainInput(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!cleaned || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(cleaned) || cleaned.includes('..')) {
+    throw new Error(`ctf-vuln-verify received invalid domain/target: ${raw}`)
+  }
+  return cleaned
+}
+
+function normalizeRelativeDir(raw, label) {
+  const input = String(raw || '')
+  if (/[\x00-\x1f\x7f`]/.test(input)) {
+    throw new Error(`ctf-vuln-verify received unsafe ${label}: ${raw}`)
+  }
+  const cleaned = input
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+  if (!cleaned || cleaned.startsWith('/') || /^[A-Za-z]:/.test(cleaned)) {
+    throw new Error(`ctf-vuln-verify received unsafe ${label}: ${raw}`)
+  }
+  const parts = cleaned.split('/').filter(Boolean)
+  if (parts.length === 0 || parts.some((p) => p === '.' || p === '..')) {
+    throw new Error(`ctf-vuln-verify received unsafe ${label}: ${raw}`)
+  }
+  return parts.join('/')
+}
+
+function normalizeInScopeHost(rawItem, baseDomain) {
+  const raw = String(rawItem || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .toLowerCase()
+  if (!raw || /\s/.test(raw) || raw.includes('..') || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(raw)) {
+    return ''
+  }
+  const fqdn = raw.includes('.') ? raw : `${raw}.${baseDomain}`
+  if (fqdn !== baseDomain && !fqdn.endsWith(`.${baseDomain}`)) {
+    return ''
+  }
+  return fqdn
+}
+
+function parseStringParam(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback
+}
+
+function parseListParam(value, fallback) {
+  if (Array.isArray(value)) {
+    return value.map(v => String(v ?? '').trim()).filter(Boolean)
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(/[\r\n,]+/).map(v => v.trim()).filter(Boolean)
+  }
+  return fallback
+}
+
+const rawDomain = typeof args === 'string' ? args : args?.domain || args?.target || ''
+if (!rawDomain) {
   throw new Error('ctf-vuln-verify requires args.domain/args.target or string domain')
 }
+const domain = normalizeDomainInput(rawDomain)
 const priorFindings = (typeof args === 'object' && args?.findings) ? args.findings : null
 const techStack = (typeof args === 'object' && args?.techStack) ? args.techStack : null
-const caseRoot = typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases'
-const caseDir = (typeof args === 'object' && args?.caseDir) ? args.caseDir : `${caseRoot}/${domain.replace(/\./g, '-')}`
-const testOrigin = (typeof args === 'object' && args?.testOrigin) ? args.testOrigin : 'https://origin.invalid'
-const redirectProbeHost = (typeof args === 'object' && args?.redirectProbeHost) ? args.redirectProbeHost : 'redirect.invalid'
-const forwardedIp = (typeof args === 'object' && args?.forwardedIp) ? args.forwardedIp : '127.0.0.1'
-const credentialPairs = (typeof args === 'object' && args?.credentialPairs) ? args.credentialPairs : [
-  'admin/admin',
-  'admin/admin123',
-  'admin/123456',
-  'test/test',
-  'guest/guest',
-]
-const targets = (typeof args === 'object' && args?.targets) ? args.targets : [
-  domain, `www.${domain}`, `mail.${domain}`, `api.${domain}`,
-  `auth.${domain}`, `sso.${domain}`, `admin.${domain}`,
-  `app.${domain}`, `portal.${domain}`, `dev.${domain}`,
-]
+const caseRoot = normalizeRelativeDir(
+  typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases',
+  'caseRoot',
+)
+const safeCaseSlug = domain.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'target'
+const caseDir =
+  typeof args === 'object' && args?.caseDir
+    ? normalizeRelativeDir(args.caseDir, 'caseDir')
+    : `${caseRoot}/${safeCaseSlug}`
+const testOrigin = parseStringParam(
+  typeof args === 'object' ? args?.testOrigin : undefined,
+  'https://origin.invalid',
+)
+const redirectProbeHost = parseStringParam(
+  typeof args === 'object' ? args?.redirectProbeHost : undefined,
+  'redirect.invalid',
+)
+const forwardedIp = parseStringParam(
+  typeof args === 'object' ? args?.forwardedIp : undefined,
+  '127.0.0.1',
+)
+const credentialPairs = parseListParam(
+  typeof args === 'object' ? args?.credentialPairs : undefined,
+  [
+    'admin/admin',
+    'admin/admin123',
+    'admin/123456',
+    'test/test',
+    'guest/guest',
+  ],
+)
+const normalizedTargets =
+  typeof args === 'object' && Array.isArray(args?.targets)
+    ? [...new Set(args.targets.map(t => normalizeInScopeHost(t, domain)).filter(Boolean))]
+    : []
+const targets =
+  normalizedTargets.length > 0
+    ? normalizedTargets
+    : [
+        domain, `www.${domain}`, `mail.${domain}`, `api.${domain}`,
+        `auth.${domain}`, `sso.${domain}`, `admin.${domain}`,
+        `app.${domain}`, `portal.${domain}`, `dev.${domain}`,
+      ]
 
 const TARGETS_LIST = targets.join('\n')
 const priorContext = priorFindings
@@ -471,15 +563,15 @@ const SYNTHESIS_PROMPT = [
   '   - Workaround available?',
   '',
   '3. **SAVE ALL OUTPUTS to disk** using the Write tool:',
-  `   - Write verification report to: ${caseDir}\\notes\\03-verification-report.md`,
-  `   - Write raw CORS/CAS output to: ${caseDir}\\notes\\03a-verify-cors.md`,
-  `   - Write raw SQLi output to: ${caseDir}\\notes\\03b-verify-sqli.md`,
-  `   - Write raw password output to: ${caseDir}\\notes\\03c-verify-password.md`,
-  `   - Write raw XSS output to: ${caseDir}\\notes\\03d-verify-xss.md`,
-  `   - Write raw CMS-CVE output to: ${caseDir}\\notes\\03e-verify-cms-cve.md`,
-  `   - Write raw session output to: ${caseDir}\\notes\\03f-verify-session.md`,
-  `   - Write raw middleware output to: ${caseDir}\\notes\\03g-verify-middleware.md`,
-  `   - Write raw user-enum output to: ${caseDir}\\notes\\03h-verify-user-enum.md`,
+  `   - Write verification report to: ${caseDir}/notes/03-verification-report.md`,
+  `   - Write raw CORS/CAS output to: ${caseDir}/notes/03a-verify-cors.md`,
+  `   - Write raw SQLi output to: ${caseDir}/notes/03b-verify-sqli.md`,
+  `   - Write raw password output to: ${caseDir}/notes/03c-verify-password.md`,
+  `   - Write raw XSS output to: ${caseDir}/notes/03d-verify-xss.md`,
+  `   - Write raw CMS-CVE output to: ${caseDir}/notes/03e-verify-cms-cve.md`,
+  `   - Write raw session output to: ${caseDir}/notes/03f-verify-session.md`,
+  `   - Write raw middleware output to: ${caseDir}/notes/03g-verify-middleware.md`,
+  `   - Write raw user-enum output to: ${caseDir}/notes/03h-verify-user-enum.md`,
   '   Create the directory if needed. Write ALL files — do not skip any.',
   '',
   '4. Report structure for 03-verification-report.md:',

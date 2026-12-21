@@ -21,29 +21,102 @@ export const meta = {
 //   object.maxWorkflows → 可选数量参数；不传/0 表示全部
 //   object.innerIterations → 可选；每个 attack worker 内部迭代次数，不传表示迭代到收敛/状态变化
 //   object.workerIds   → 可选攻击 worker allowlist
+//   object.testOrigin  → 可选；CORS/客户端探测用 Origin
+//   object.redirectProbeHost → 可选；Open Redirect / OAuth / Host 探测主机
+//   object.ssrfProbeTargets → 可选；SSRF / 云元数据探测目标列表
+//   object.credentialPairs → 可选；授权测试凭据对列表
+//   object.forwardedIp → 可选；X-Forwarded-For / X-Real-IP 探测 IP
 //   object.execute     → 是否执行 allowlist 动作，默认 true
 //   object.stopOnExhausted → 全路径耗尽时停止，默认 true
 // ================================================================
+
+function slugify(value) {
+  const slug = String(value ?? '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .toLowerCase()
+    .slice(0, 80)
+    .replace(/^[.-]+|[.-]+$/g, '')
+  if (!slug || slug === '.' || slug === '..') {
+    return 'target'
+  }
+  return slug
+}
+
+function normalizeRelativeRoot(value, fallback, label) {
+  const input = String(value || fallback)
+  if (/[\x00-\x1f\x7f`]/.test(input)) {
+    throw new Error(`ctf-24h-round received unsafe ${label}: ${value}`)
+  }
+  const raw = input
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+  if (!raw || raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) {
+    throw new Error(`ctf-24h-round received unsafe ${label}: ${value}`)
+  }
+  const parts = raw.split('/').filter(Boolean)
+  if (parts.length === 0 || parts.some((p) => p === '.' || p === '..')) {
+    throw new Error(`ctf-24h-round received unsafe ${label}: ${value}`)
+  }
+  return parts.join('/')
+}
+
+function validateSafeManifestPath(manifestPath, rootParts) {
+  const input = String(manifestPath ?? '')
+  if (/[\x00-\x1f\x7f`]/.test(input)) {
+    return null
+  }
+  const raw = input.trim().replace(/\\/g, '/')
+  if (!raw || raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) {
+    return null
+  }
+  const parts = raw.split('/').filter(Boolean)
+  if (parts.length < rootParts.length + 2 || parts.some((p) => p === '.' || p === '..')) {
+    return null
+  }
+  if (parts[parts.length - 1] !== 'ai_manifest.json') {
+    return null
+  }
+  for (let i = 0; i < rootParts.length; i += 1) {
+    if (parts[i] !== rootParts[i]) {
+      return null
+    }
+  }
+  return parts.join('/')
+}
+
+function resolveSafeManifest(candidate, fallbackManifest, allowedRoot) {
+  const normRoot = normalizeRelativeRoot(allowedRoot, 'cases', 'caseRoot')
+  const rootParts = normRoot.split('/').filter(Boolean)
+  const safeFallback = validateSafeManifestPath(fallbackManifest, rootParts)
+  if (!safeFallback) {
+    throw new Error(
+      `ctf-24h-round received unsafe manifest path outside ${normRoot}: ${fallbackManifest}`,
+    )
+  }
+  const safeCandidate = validateSafeManifestPath(candidate, rootParts)
+  return safeCandidate || safeFallback
+}
 
 const rawTarget = typeof args === 'string' ? args : args?.target || ''
 if (!rawTarget) {
   throw new Error('ctf-24h-round requires args.target or string target')
 }
 const target = rawTarget
-const safeTarget =
-  target
-    .replace(/^https?:\/\//, '')
-    .replace(/[^a-zA-Z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase() || 'target'
-const caseRoot = typeof args === 'object' && args?.caseRoot ? args.caseRoot : 'cases'
-const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoot : 'reports/ctf-website'
-const caseName = typeof args === 'object' && args?.caseName ? args.caseName : safeTarget
+const safeTarget = slugify(target)
+const caseRoot = normalizeRelativeRoot(typeof args === 'object' ? args?.caseRoot : '', 'cases', 'caseRoot')
+const reportRoot = normalizeRelativeRoot(typeof args === 'object' ? args?.reportRoot : '', 'reports/ctf-website', 'reportRoot')
+const caseName = typeof args === 'object' && args?.caseName ? slugify(args.caseName) : safeTarget
 const caseDir = `${caseRoot}/${caseName}`
-const manifest =
+const rawManifest =
   typeof args === 'object' && args?.manifest
     ? args.manifest
     : `${caseDir}/ai_manifest.json`
+const manifest = resolveSafeManifest(rawManifest, rawManifest, caseRoot)
 function toNonNegInt(value) {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0
@@ -95,7 +168,7 @@ PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
 "$PY" scripts/ctf-website/ctf_intake.py ${shellQuote(caseName)} --url ${shellQuote(target)} --root . --case-dir ${shellQuote(caseDir)} --case-name ${shellQuote(caseName)}
 \`\`\`
 
-该命令确保 manifest 固定为 \`${manifest}\`。如果旧 case 已存在且路径不同，以现有 manifest 为准，并在本轮报告中说明。
+该命令确保 manifest 固定为 \`${manifest}\`。如果 \`${caseRoot}/\` 下已存在对应旧 case 的 \`ai_manifest.json\`，在输出 JSON 的 manifest 字段返回该相对路径（不得跳出 \`${caseRoot}/\`）。
 
 如果 manifest 已存在，先读取它的 \`loop_status\`、\`autopilot.last_round_id\`、\`next_actions\`、\`next_round_focus\`、\`evidence\`、\`dead_ends\`，不要从头开始。
 
@@ -137,41 +210,27 @@ function extractLoopStatus(rawStatus) {
   return String(value || '').trim().toUpperCase()
 }
 
-function resolveSafeManifest(candidate, fallbackManifest, allowedRoot) {
-  const raw = String(candidate || '').trim().replace(/\\/g, '/')
-  if (!raw) return fallbackManifest
-  if (raw === String(fallbackManifest || '').trim().replace(/\\/g, '/')) {
-    return fallbackManifest
+const VALID_LOOP_STATUSES = new Set(['CONTINUE', 'DONE', 'EXHAUSTED'])
+
+function sanitizeCheckpointMeta(meta, safeManifest, safeCaseName) {
+  const obj = meta && typeof meta === 'object' ? meta : {}
+  const loopStatus = extractLoopStatus(obj.loop_status)
+  return {
+    manifest: safeManifest,
+    case: safeCaseName,
+    checkpoint_loaded: Boolean(obj.checkpoint_loaded),
+    loop_status: VALID_LOOP_STATUSES.has(loopStatus) ? loopStatus : '',
+    last_round_id: typeof obj.last_round_id === 'string' ? obj.last_round_id : '',
+    known_next_actions: Array.isArray(obj.known_next_actions) ? obj.known_next_actions : [],
+    known_next_round_focus: Array.isArray(obj.known_next_round_focus) ? obj.known_next_round_focus : [],
+    known_dead_ends: Array.isArray(obj.known_dead_ends) ? obj.known_dead_ends : [],
   }
-  if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw) || raw.includes('\0')) {
-    return fallbackManifest
-  }
-  const parts = raw.split('/').filter(Boolean)
-  if (parts.length < 2 || parts.some((p) => p === '.' || p === '..')) {
-    return fallbackManifest
-  }
-  if (parts[parts.length - 1] !== 'ai_manifest.json') {
-    return fallbackManifest
-  }
-  const normRoot = String(allowedRoot || 'cases')
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-  const rootParts = normRoot ? normRoot.split('/').filter(Boolean) : ['cases']
-  if (parts.length <= rootParts.length) {
-    return fallbackManifest
-  }
-  for (let i = 0; i < rootParts.length; i += 1) {
-    if (parts[i] !== rootParts[i]) {
-      return fallbackManifest
-    }
-  }
-  return parts.join('/')
 }
 
 const checkpointMeta = parseCheckpointJson(checkpoint)
 const priorLoopStatus = extractLoopStatus(checkpointMeta?.loop_status)
 const effectiveManifest = resolveSafeManifest(checkpointMeta?.manifest, manifest, caseRoot)
+const sanitizedCheckpointMeta = sanitizeCheckpointMeta(checkpointMeta, effectiveManifest, caseName)
 if (priorLoopStatus === 'DONE' || (priorLoopStatus === 'EXHAUSTED' && stopOnExhausted)) {
   const shortCircuitFinal = [
     `STATUS: ${priorLoopStatus}`,
@@ -185,7 +244,7 @@ if (priorLoopStatus === 'DONE' || (priorLoopStatus === 'EXHAUSTED' && stopOnExha
     target,
     caseName,
     manifest: effectiveManifest,
-    checkpoint,
+    checkpoint: sanitizedCheckpointMeta,
     autopilot: null,
     attackRound: null,
     final: shortCircuitFinal,
@@ -204,12 +263,12 @@ PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
 "$PY" scripts/ctf-website/ctf_autopilot.py ${shellQuote(effectiveManifest)} --max-actions ${maxActions}${execute ? ' --execute' : ''}
 \`\`\`
 
-如果 manifest 路径与 checkpoint 输出不同，改用 checkpoint 中的实际路径。
+固定使用已校验的 manifest 路径 \`${effectiveManifest}\`，禁止替换为其他路径。
 
 ## 要求
 
-1. 命令失败时读取错误，修正路径或依赖问题后重试一次。
-2. 不要把真实请求/响应输出到最终回答；原始证据写入 \`exports/ctf-website/<case>/\`。
+1. 命令失败时读取错误，修正依赖或参数问题后重试一次（不得改写 manifest 路径）。
+2. 不要把真实请求/响应输出到最终回答；原始证据写入 \`exports/ctf-website/${caseName}/\`。
 3. 总结本轮 autopilot 的 executed/planned/agent_required/error 动作。
 
 ## 输出
@@ -217,7 +276,7 @@ PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
 返回 JSON，不要 Markdown：
 
 {
-  "manifest": "<实际 manifest 路径>",
+  "manifest": "${effectiveManifest}",
   "executed": [],
   "planned": [],
   "agent_required": [],
@@ -235,7 +294,7 @@ try {
     caseName,
     manifest: effectiveManifest,
     signals: [autopilot],
-    focus: [checkpoint, autopilot],
+    focus: [sanitizedCheckpointMeta, autopilot],
     maxWorkflows,
     innerIterations,
     workerIds,
@@ -267,8 +326,10 @@ const final = await agent(
 
 ## 输入
 
-Checkpoint:
-${checkpoint}
+Validated manifest: ${effectiveManifest}
+
+Checkpoint (sanitized):
+${JSON.stringify(sanitizedCheckpointMeta, null, 2)}
 
 Autopilot:
 ${autopilot}
@@ -278,12 +339,12 @@ ${JSON.stringify(attackRound, null, 2)}
 
 ## 写回要求
 
-1. 读取实际 \`ai_manifest.json\`。
+1. 严格读取并写回已校验的 manifest：\`${effectiveManifest}\`（禁止替换为其他路径）。
 2. 合并前规范化并去重 evidence、dead_ends 和 next_round_focus；同一 claim/endpoint/parameter 的既有记录若无新证据，不重复添加或重复安排。
 3. 新发现必须记录稳定 finding_id（由 target、类别、endpoint、parameter、claim 规范化生成），以及 evidence_status（hypothesis/observed/reproduced/confirmed/rejected）、confidence、evidence_refs、reproduction 和 limitations。明确区分直接观察与推断。
 4. 每个 next_round_focus 必须包含 trigger、预期证据、优先级和停止条件；合并时移除本轮已被覆盖或证伪的旧 focus 条目；已有 dead_end 只有在输入或上下文发生变化时才能重开，并记录 reopen_reason。
-5. 在 case 或 reports 目录写一份本轮摘要，例如 \`${reportRoot}/<case>/loop-round-<timestamp>.md\`。
-6. 写回后运行程序化状态判定（如实际 manifest 路径与默认不同，请用单引号安全包裹替换）：
+5. 在 case 或 reports 目录写一份本轮摘要，例如 \`${reportRoot}/${caseName}/loop-round-<timestamp>.md\`。
+6. 写回后严格使用上方已校验的 manifest 路径运行程序化状态判定（禁止替换路径）：
    \`\`\`bash
    PY=$(command -v python 2>/dev/null || command -v python3 2>/dev/null)
    "$PY" scripts/ctf-website/ctf_loop_status.py ${shellQuote(effectiveManifest)} --write
@@ -300,8 +361,8 @@ ${JSON.stringify(attackRound, null, 2)}
 只输出以下格式，不要额外解释：
 
 STATUS: CONTINUE|DONE|EXHAUSTED
-MANIFEST: <path>
-CASE: <case>
+MANIFEST: ${effectiveManifest}
+CASE: ${caseName}
 ROUND_REPORT: <path>
 REASON: <one-line reason>
 NEXT: <one-line next focus or empty>`,
@@ -312,7 +373,7 @@ return {
   target,
   caseName,
   manifest: effectiveManifest,
-  checkpoint,
+  checkpoint: sanitizedCheckpointMeta,
   autopilot,
   attackRound,
   final,

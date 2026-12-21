@@ -17,6 +17,31 @@ const reportRoot = typeof args === 'object' && args?.reportRoot ? args.reportRoo
 const innerIterations = typeof args === 'object' && args?.innerIterations ? Number(args.innerIterations) : 0
 const focus = typeof args === 'object' && args?.focus ? args.focus : []
 const execute = args?.execute !== false
+function parseStringParam(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback
+}
+function parseListParam(value, fallback) {
+  if (Array.isArray(value)) {
+    return value.map(v => String(v ?? '').trim()).filter(Boolean)
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(/[\r\n,]+/).map(v => v.trim()).filter(Boolean)
+  }
+  return fallback
+}
+const ssrfProbeTargets = parseListParam(
+  typeof args === 'object' ? args?.ssrfProbeTargets : undefined,
+  [
+    'http://127.0.0.1/',
+    'http://localhost/',
+    'http://169.254.169.254/',
+  ],
+)
+const forwardedIp = parseStringParam(
+  typeof args === 'object' ? args?.forwardedIp : undefined,
+  '127.0.0.1',
+)
+const ssrfProbeTargetsText = ssrfProbeTargets.length ? ssrfProbeTargets.join(', ') : '(none)'
 
 phase('KB 路由')
 const kb = await agent(
@@ -46,8 +71,8 @@ ${JSON.stringify(focus, null, 2)}
 任务：
 0. 内部循环协议：plan → execute fingerprint/CVE/cloud/DoS/database probe → observe version/status/timing/config evidence → mutate CVE candidate/path/payload → retry。不要只试一次；未设置 innerIterations 时迭代到证据确认、路径证伪或状态变化。
 1. 如果 fingerprints.json 存在，运行 fingerprint_cve_pipeline.py，生成 CVE graph/chain。
-2. 对 CVE 候选做非破坏验证：版本证据、路径证据、PoC 响应差异。
-3. Cloud：SSRF metadata、AWS/Aliyun/Tencent metadata、K8s service account、Lambda/env、CI/CD secrets。
+2. 对 CVE 候选做非破坏验证：版本证据、路径证据、PoC 响应差异；遇管理面板/actuator 403 时使用 args.forwardedIp（当前配置：${forwardedIp}）测试 X-Forwarded-For / X-Real-IP / Client-IP 白名单绕过。
+3. Cloud：SSRF metadata、AWS/Aliyun/Tencent metadata（探针目标使用 args.ssrfProbeTargets，当前配置：${ssrfProbeTargetsText}）、K8s service account、Lambda/env、CI/CD secrets。
 4. Supply chain：package name、CI workflow injection、dependency confusion 信号。
 5. DoS：按 workflow 参数执行应用层/协议/资源耗尽验证，记录可利用条件和防护缺口。
 6. Database：SQLi 深入、NoSQLi、配置泄露、备份/log 泄露、发卡/卡密/数据清洗链。
@@ -57,6 +82,8 @@ ${JSON.stringify(focus, null, 2)}
 
 Manifest: ${manifest}
 Execute: false (DRY-RUN / PLAN-ONLY)
+Configured SSRF/cloud probe targets (plan only): ${ssrfProbeTargetsText}
+Configured forwarded IP (plan only): ${forwardedIp}
 KB:
 ${kb}
 
