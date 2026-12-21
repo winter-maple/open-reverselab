@@ -539,6 +539,7 @@
       "name": "Proxy Pool",
       "launch_mode": "cli",
       "command": "python",
+      "script": "tools/proxy_pool/proxy_pool.py",
       "args": [
         "tools/proxy_pool/proxy_pool.py",
         "stats"
@@ -556,6 +557,7 @@
       "name": "Proxy Pipeline",
       "launch_mode": "cli",
       "command": "python",
+      "script": "tools/proxy-pipeline/pipeline.py",
       "args": [
         "tools/proxy-pipeline/pipeline.py",
         "--help"
@@ -573,6 +575,7 @@
       "name": "Proxy Quick Test",
       "launch_mode": "cli",
       "command": "python",
+      "script": "tools/proxy_pool/test_proxy.py",
       "args": [
         "tools/proxy_pool/test_proxy.py",
         "--test-url",
@@ -594,6 +597,7 @@
       "name": "MITM Proxy Capture",
       "launch_mode": "cli",
       "command": "python",
+      "script": "tools/mitmproxy_capture/mitmproxy_capture.py",
       "args": [
         "tools/mitmproxy_capture/mitmproxy_capture.py",
         "status"

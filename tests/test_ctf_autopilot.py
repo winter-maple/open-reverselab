@@ -222,3 +222,119 @@ def test_autopilot_marks_nonzero_subcommands_as_failed(tmp_path, monkeypatch):
 
     r3 = ctf_autopilot.rebuild_cve_graph_chain(manifest, manifest_path, timeout=5)
     assert r3["status"] == "failed"
+
+
+def test_failed_cve_pipeline_does_not_pollute_cve_reports_or_infinite_loop(tmp_path, monkeypatch):
+    import ctf_ai_next
+
+    manifest_path = tmp_path / "ai_manifest.json"
+    fp_path = tmp_path / "fingerprints.json"
+    fp_path.write_text('{"fingerprints": []}', encoding="utf-8")
+    manifest = {
+        "schema": "reverselab.ctf_website.ai_manifest.v1",
+        "case": "cve-fail-converge",
+        "board": "ctf-website",
+        "target": {"url": "http://example.test/"},
+        "paths": {
+            "case": str(tmp_path),
+            "exports": str(tmp_path / "exports"),
+            "reports": str(tmp_path / "reports"),
+        },
+        "fingerprints": str(fp_path),
+        "baseline": {"status": 200, "headers": {}},
+        "parsed": {"links": [f"http://example.test/p{i}" for i in range(6)], "scripts": [], "forms": []},
+        "hypotheses": [{"id": "H-1", "status": "dead"}],
+        "evidence": [],
+        "dead_ends": [
+            {"action": "Run deterministic client and redirect probes"},
+            {"action": "Run deterministic SSRF and file-read probes"},
+        ],
+    }
+    write_manifest(manifest_path, manifest)
+
+    monkeypatch.setattr(
+        ctf_autopilot,
+        "run_command",
+        lambda cmd, timeout: {"command": cmd, "exit_code": 1, "stdout": "", "stderr": "no candidate CVEs found"},
+    )
+
+    loop_res = ctf_autopilot.run_loop(
+        manifest_path,
+        max_rounds=0,  # Unlimited — must terminate via dead_end promotion + exhaustion, never spin forever
+        max_actions=4,
+        interval_seconds=0,
+        execute=True,
+        no_network_cve=True,
+        command_timeout=10,
+    )
+    updated = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert loop_res["round_count"] <= 4
+    assert loop_res["stop_reason"] in {"exhausted", "no_executable_actions"}
+    assert "cve_reports" not in updated
+    assert updated["evidence"] == []
+    assert any(
+        isinstance(d, dict) and d.get("action") == "Run fingerprint-to-CVE graph and chain pipeline"
+        for d in updated["dead_ends"]
+    )
+
+    # Progress signature ignores volatile timestamps and failed-command evidence records
+    m_base = {
+        "evidence": [{"type": "http_baseline", "status": 200, "time": "2026-01-01T00:00:00Z"}],
+        "dead_ends": [{"action": "A", "time": "2026-01-01T00:00:00Z"}],
+    }
+    m_noisy = {
+        "evidence": [
+            {"type": "http_baseline", "status": 200, "time": "2026-01-02T00:00:00Z"},
+            {"type": "cve_pipeline", "exit_code": 1, "time": "2026-01-02T00:00:01Z"},
+            {"type": "cve_graph_chain", "graph_exit_code": 1, "chain_exit_code": 0, "time": "2026-01-02T00:00:02Z"},
+        ],
+        "dead_ends": [{"action": "A", "time": "2026-01-02T00:00:00Z"}],
+    }
+    assert ctf_autopilot._manifest_progress_signature(m_base) == ctf_autopilot._manifest_progress_signature(m_noisy)
+
+    # String dead_ends entries are also honored by ctf_ai_next._completed_history
+    completed_actions, _, _ = ctf_ai_next._completed_history({"dead_ends": ["Run targeted route discovery"]})
+    assert "Run targeted route discovery" in completed_actions
+
+
+def test_successful_cve_pipeline_sets_cve_reports_only_when_json_present(tmp_path, monkeypatch):
+    manifest_path = tmp_path / "ai_manifest.json"
+    fp_path = tmp_path / "fingerprints.json"
+    fp_path.write_text('{"fingerprints": [{"product": "demo"}]}', encoding="utf-8")
+    reports_dir = tmp_path / "reports"
+    cve_dir = reports_dir / "cve"
+
+    def _base_manifest() -> dict:
+        return {
+            "case": "cve-ok",
+            "target": {"url": "http://example.test/"},
+            "paths": {
+                "case": str(tmp_path),
+                "exports": str(tmp_path / "exports"),
+                "reports": str(reports_dir),
+            },
+            "fingerprints": str(fp_path),
+            "evidence": [],
+        }
+
+    # Exit 0 but empty cve_out -> must NOT set cve_reports
+    m1 = _base_manifest()
+    write_manifest(manifest_path, m1)
+    monkeypatch.setattr(
+        ctf_autopilot,
+        "run_command",
+        lambda cmd, timeout: {"command": cmd, "exit_code": 0, "stdout": "", "stderr": ""},
+    )
+    res1 = ctf_autopilot.run_fingerprint_cve_pipeline(m1, manifest_path, no_network_cve=True, timeout=5)
+    assert res1["status"] == "executed"
+    assert "cve_reports" not in m1
+
+    # Exit 0 with real CVE-*.json -> sets cve_reports and records evidence
+    cve_dir.mkdir(parents=True, exist_ok=True)
+    (cve_dir / "CVE-2024-36401.json").write_text("{}", encoding="utf-8")
+    m2 = _base_manifest()
+    write_manifest(manifest_path, m2)
+    res2 = ctf_autopilot.run_fingerprint_cve_pipeline(m2, manifest_path, no_network_cve=True, timeout=5)
+    assert res2["status"] == "executed"
+    assert m2["cve_reports"] == str(cve_dir)
+    assert any(ev.get("type") == "cve_pipeline" for ev in m2["evidence"])

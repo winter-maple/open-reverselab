@@ -133,11 +133,21 @@ def _validate_target(target_host: str, target_port: int) -> tuple[str, int, str]
 
 
 def _parse_host_port(authority: str, default_port: int) -> tuple[str, int]:
-    """Parse host[:port] or [ipv6][:port] safely via urlsplit."""
+    """Parse strict host[:port] or [ipv6][:port] safely via urlsplit."""
     raw = str(authority or "").strip()
     if not raw or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
         raise ValueError(f"Invalid host/authority: {authority!r}")
+    if any(ch in raw for ch in ("@", "/", "\\", "?", "#")):
+        raise ValueError(f"Invalid host/authority (forbidden delimiter): {authority!r}")
     parsed = urllib.parse.urlsplit(f"http://{raw}")
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(f"Invalid host/authority (unexpected URI component): {authority!r}")
     host = parsed.hostname
     if not host:
         raise ValueError(f"Missing host in authority: {authority!r}")
@@ -383,7 +393,10 @@ def _rewrite_http_forward_request(header_bytes: bytes) -> tuple[str, int, bytes]
             raise ValueError("Missing Host header in origin-form HTTP request")
         target_host, target_port = _parse_host_port(host_header, 80)
         request_target = target
-        effective_host = host_header
+        canonical_host = f"[{target_host}]" if ":" in target_host else target_host
+        effective_host = (
+            f"{canonical_host}:{target_port}" if target_port != 80 else canonical_host
+        )
 
     out_lines: list[bytes] = [f"{method} {request_target} {version}".encode("latin-1")]
     saw_host = False
@@ -519,8 +532,12 @@ def _unwrap_socket(sock: Any) -> tuple[socket.socket, bytes]:
     return sock, b""
 
 
+def _is_tls_socket(sock: Any) -> bool:
+    return isinstance(sock, ssl.SSLSocket) or callable(getattr(sock, "pending", None))
+
+
 def _relay(a: Any, b: Any, *, idle_timeout: float = 30.0) -> None:
-    """Non-blocking buffered bidirectional relay supporting backpressure and half-close."""
+    """Non-blocking buffered bidirectional relay supporting backpressure, TLS want-read/write, and half-close."""
     sock_a, init_from_a = _unwrap_socket(a)
     sock_b, init_from_b = _unwrap_socket(b)
     buf_to_b = bytearray(init_from_a)
@@ -529,45 +546,97 @@ def _relay(a: Any, b: Any, *, idle_timeout: float = 30.0) -> None:
     eof_b = False
     shut_wr_a = False
     shut_wr_b = False
+    is_tls_a = _is_tls_socket(sock_a)
+    is_tls_b = _is_tls_socket(sock_b)
+    send_wants_read_a = False
+    send_wants_read_b = False
+    recv_wants_write_a = False
+    recv_wants_write_b = False
 
     sock_a.setblocking(False)
     sock_b.setblocking(False)
     try:
         while True:
             if eof_a and not buf_to_b and not shut_wr_b:
-                try:
-                    sock_b.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
+                # Never call SSLSocket.shutdown(SHUT_WR) while still reading from the TLS peer:
+                # Python's SSLSocket.shutdown() clears _sslobj and breaks subsequent TLS recv().
+                if not is_tls_b or eof_b:
+                    try:
+                        sock_b.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
                 shut_wr_b = True
+                send_wants_read_b = False
             if eof_b and not buf_to_a and not shut_wr_a:
-                try:
-                    sock_a.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
+                if not is_tls_a or eof_a:
+                    try:
+                        sock_a.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
                 shut_wr_a = True
+                send_wants_read_a = False
             if eof_a and eof_b and not buf_to_b and not buf_to_a:
                 break
 
+            want_recv_a = (not eof_a) and (len(buf_to_b) < MAX_RELAY_BUFFER)
+            want_recv_b = (not eof_b) and (len(buf_to_a) < MAX_RELAY_BUFFER)
+            want_send_a = bool(buf_to_a) and (not shut_wr_a)
+            want_send_b = bool(buf_to_b) and (not shut_wr_b)
+
+            if not want_recv_a:
+                recv_wants_write_a = False
+            if not want_recv_b:
+                recv_wants_write_b = False
+            if not want_send_a:
+                send_wants_read_a = False
+            if not want_send_b:
+                send_wants_read_b = False
+
             rlist: list[socket.socket] = []
             wlist: list[socket.socket] = []
-            if not eof_a and len(buf_to_b) < MAX_RELAY_BUFFER:
+
+            if (want_recv_a and not recv_wants_write_a and not send_wants_read_a) or (
+                want_send_a and send_wants_read_a
+            ):
                 rlist.append(sock_a)
-            if not eof_b and len(buf_to_a) < MAX_RELAY_BUFFER:
-                rlist.append(sock_b)
-            if buf_to_b:
-                wlist.append(sock_b)
-            if buf_to_a:
+            if (want_send_a and not send_wants_read_a and not recv_wants_write_a) or (
+                want_recv_a and recv_wants_write_a
+            ):
                 wlist.append(sock_a)
+
+            if (want_recv_b and not recv_wants_write_b and not send_wants_read_b) or (
+                want_send_b and send_wants_read_b
+            ):
+                rlist.append(sock_b)
+            if (want_send_b and not send_wants_read_b and not recv_wants_write_b) or (
+                want_recv_b and recv_wants_write_b
+            ):
+                wlist.append(sock_b)
+
             if not rlist and not wlist:
                 break
 
-            pending_readable = [
-                s for s in rlist if callable(getattr(s, "pending", None)) and s.pending() > 0
-            ]
+            pending_readable: list[socket.socket] = []
+            if (
+                want_recv_a
+                and not recv_wants_write_a
+                and not send_wants_read_a
+                and callable(getattr(sock_a, "pending", None))
+                and sock_a.pending() > 0
+            ):
+                pending_readable.append(sock_a)
+            if (
+                want_recv_b
+                and not recv_wants_write_b
+                and not send_wants_read_b
+                and callable(getattr(sock_b, "pending", None))
+                and sock_b.pending() > 0
+            ):
+                pending_readable.append(sock_b)
+
             if pending_readable:
                 readable = pending_readable
-                writable = []
+                writable: list[socket.socket] = []
                 if wlist:
                     _, writable, exceptional = select.select([], wlist, wlist, 0)
                     if exceptional:
@@ -580,47 +649,99 @@ def _relay(a: Any, b: Any, *, idle_timeout: float = 30.0) -> None:
                 if exceptional:
                     break
 
+            send_ready: list[socket.socket] = []
+            if want_send_b and not recv_wants_write_b:
+                if (sock_b in readable) if send_wants_read_b else (sock_b in writable):
+                    send_ready.append(sock_b)
+            if want_send_a and not recv_wants_write_a:
+                if (sock_a in readable) if send_wants_read_a else (sock_a in writable):
+                    send_ready.append(sock_a)
+
             # Drain send buffers first so reads can resume under backpressure
-            for sock in writable:
-                buf = buf_to_b if sock is sock_b else buf_to_a
+            for sock in send_ready:
+                is_b = sock is sock_b
+                buf = buf_to_b if is_b else buf_to_a
                 if not buf:
                     continue
                 try:
                     sent = sock.send(buf)
                     if sent == 0:
                         buf.clear()
-                        if sock is sock_b:
+                        if is_b:
                             eof_a = True
                             shut_wr_b = True
+                            send_wants_read_b = False
+                            recv_wants_write_a = False
                         else:
                             eof_b = True
                             shut_wr_a = True
+                            send_wants_read_a = False
+                            recv_wants_write_b = False
                     else:
                         del buf[:sent]
-                except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
-                    continue
+                        if is_b:
+                            send_wants_read_b = False
+                        else:
+                            send_wants_read_a = False
+                except ssl.SSLWantReadError:
+                    if is_b:
+                        send_wants_read_b = True
+                    else:
+                        send_wants_read_a = True
+                except (BlockingIOError, ssl.SSLWantWriteError):
+                    if is_b:
+                        send_wants_read_b = False
+                    else:
+                        send_wants_read_a = False
                 except (ConnectionError, OSError):
                     buf.clear()
-                    if sock is sock_b:
+                    if is_b:
                         eof_a = True
                         shut_wr_b = True
+                        send_wants_read_b = False
+                        recv_wants_write_a = False
                     else:
                         eof_b = True
                         shut_wr_a = True
+                        send_wants_read_a = False
+                        recv_wants_write_b = False
 
-            for sock in readable:
-                buf = buf_to_b if sock is sock_a else buf_to_a
+            recv_ready: list[socket.socket] = []
+            if want_recv_a and not eof_a and not send_wants_read_a:
+                if (sock_a in writable) if recv_wants_write_a else (sock_a in readable):
+                    recv_ready.append(sock_a)
+            if want_recv_b and not eof_b and not send_wants_read_b:
+                if (sock_b in writable) if recv_wants_write_b else (sock_b in readable):
+                    recv_ready.append(sock_b)
+
+            for sock in recv_ready:
+                is_a = sock is sock_a
+                buf = buf_to_b if is_a else buf_to_a
                 budget = MAX_RELAY_BUFFER - len(buf)
                 if budget <= 0:
                     continue
                 try:
                     data = sock.recv(min(16384, budget))
-                except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+                except ssl.SSLWantWriteError:
+                    if is_a:
+                        recv_wants_write_a = True
+                    else:
+                        recv_wants_write_b = True
+                    continue
+                except (BlockingIOError, ssl.SSLWantReadError):
+                    if is_a:
+                        recv_wants_write_a = False
+                    else:
+                        recv_wants_write_b = False
                     continue
                 except (ConnectionError, OSError):
                     data = b""
+                if is_a:
+                    recv_wants_write_a = False
+                else:
+                    recv_wants_write_b = False
                 if not data:
-                    if sock is sock_a:
+                    if is_a:
                         eof_a = True
                     else:
                         eof_b = True

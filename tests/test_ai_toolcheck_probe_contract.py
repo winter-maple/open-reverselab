@@ -109,3 +109,142 @@ def test_invalid_configs_fail_individually_before_launch(tmp_path, monkeypatch) 
     for result, (field, _) in zip(results[:-1], invalid, strict=True):
         assert result["status"] == "FAIL"
         assert field in result["detail"]
+
+
+def test_sanitize_payload_and_main_redact_suggestions_and_all_user_path_variants(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    private_root = "D:" + "\\" + "SecretLabRoot"
+    monkeypatch.setenv("REVERSELAB_PRIVATE_ROOTS", private_root)
+
+    win_bs = "C:" + "\\" + "Users" + "\\" + "alice1" + "\\" + "tool.py"
+    win_esc = "C:" + "\\\\" + "Users" + "\\\\" + "bob2" + "\\\\" + "tool.py"
+    win_fs = "C:" + "/" + "Users" + "/" + "carol3" + "/" + "tool.py"
+    raw_detail = f"err {win_bs} {win_esc} {win_fs} {private_root}" + "\\" + "bin"
+
+    raw_results = [
+        {
+            "id": "ctf.sqlmap",
+            "board": "ctf-website",
+            "name": "sqlmap",
+            "status": "FAIL",
+            "detail": raw_detail,
+            "path": win_bs,
+        }
+    ]
+    payload = {
+        "registry": "tools/ai-tool-registry.json",
+        "results": raw_results,
+        "suggestions": ai_toolcheck.build_suggestions(raw_results),
+    }
+    sanitized = ai_toolcheck.sanitize_payload(payload)
+
+    for section in (sanitized["results"][0]["detail"], sanitized["suggestions"][0]["detail"]):
+        for secret in ("alice1", "bob2", "carol3", "SecretLabRoot"):
+            assert secret not in section, f"leaked {secret!r} in {section!r}"
+        assert "C:/<user>" not in section
+
+    # End-to-end main() must also sanitize JSON report and stdout NextSteps
+    registry = tmp_path / "registry.json"
+    registry.write_text(
+        json.dumps(
+            {
+                "tools": [
+                    {
+                        "id": "demo.fail",
+                        "board": "misc",
+                        "name": "DemoFail",
+                        "launch_mode": "cli",
+                        "command": sys.executable,
+                        "args": ["-c", f"import sys; print({raw_detail!r}); sys.exit(1)"],
+                        "safe_probe": {"type": "command", "timeout_ms": 5000},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert ai_toolcheck.main(["--registry", str(registry), "--out-dir", str(tmp_path)]) == 1
+    stdout_text = capsys.readouterr().out
+    report_text = next(tmp_path.glob("ai_toolcheck_*.json")).read_text(encoding="utf-8")
+    for blob in (stdout_text, report_text):
+        for secret in ("alice1", "bob2", "carol3", "SecretLabRoot"):
+            assert secret not in blob
+
+
+def test_private_root_variants_normalize_separators_and_sort_longest_first(monkeypatch) -> None:
+    import os
+
+    sample = (
+        "D:" + "\\" + "SecretLabRoot" + "\\" + "a "
+        + "D:/SecretLabRoot/b "
+        + "D:" + "\\\\" + "SecretLabRoot" + "\\\\" + "c"
+    )
+    # Forward-slash, escaped-backslash, and trailing-slash env values must all redact all 3 forms
+    for env_val in (
+        "D:/SecretLabRoot",
+        "D:/SecretLabRoot/",
+        "D:" + "\\\\" + "SecretLabRoot",
+        "D:" + "\\" + "SecretLabRoot" + "\\",
+    ):
+        monkeypatch.setenv("REVERSELAB_PRIVATE_ROOTS", env_val)
+        cleaned = ai_toolcheck.sanitize_text(sample)
+        assert "SecretLabRoot" not in cleaned, f"env={env_val!r} leaked in {cleaned!r}"
+        assert "<private-root>" in cleaned
+
+    # Nested private roots must match longest-first so subpath names never leak
+    nested_env = os.pathsep.join(
+        ["D:" + "\\" + "Lab", "D:" + "\\" + "Lab" + "\\" + "Secret"]
+    )
+    monkeypatch.setenv("REVERSELAB_PRIVATE_ROOTS", nested_env)
+    nested_sample = (
+        "D:" + "\\" + "Lab" + "\\" + "Secret" + "\\" + "x "
+        + "D:/Lab/Secret/y "
+        + "D:" + "\\\\" + "Lab" + "\\\\" + "Secret" + "\\\\" + "z "
+        + "D:" + "\\" + "Lab" + "\\" + "other"
+    )
+    cleaned_nested = ai_toolcheck.sanitize_text(nested_sample)
+    assert "Secret" not in cleaned_nested, cleaned_nested
+    assert "Lab" not in cleaned_nested, cleaned_nested
+    assert cleaned_nested == (
+        "<private-root>" + "\\" + "x "
+        + "<private-root>/y "
+        + "<private-root>" + "\\\\" + "z "
+        + "<private-root>" + "\\" + "other"
+    )
+
+    # sanitize_payload must propagate normalized private-root redaction to both results and suggestions
+    monkeypatch.setenv("REVERSELAB_PRIVATE_ROOTS", "D:/SecretLabRoot")
+    raw_results = [
+        {
+            "id": "demo.fail",
+            "board": "misc",
+            "name": "Demo",
+            "status": "FAIL",
+            "detail": sample,
+            "path": "D:" + "\\" + "SecretLabRoot" + "\\" + "tool.exe",
+        }
+    ]
+    payload = ai_toolcheck.sanitize_payload(
+        {
+            "registry": "tools/ai-tool-registry.json",
+            "results": raw_results,
+            "suggestions": ai_toolcheck.build_suggestions(raw_results),
+        }
+    )
+    for text in (
+        payload["results"][0]["detail"],
+        payload["results"][0]["path"],
+        payload["suggestions"][0]["detail"],
+    ):
+        assert "SecretLabRoot" not in text, text
+
+
+def test_command_argv_blocks_python_bat_shim_with_cmd_metachars(tmp_path, monkeypatch) -> None:
+    bat_shim = tmp_path / "python.bat"
+    bat_shim.write_text("@echo off\r\necho shim\r\n", encoding="ascii")
+    monkeypatch.setattr(ai_toolcheck.os, "name", "nt")
+    if sys.platform != "win32":
+        monkeypatch.setattr(ai_toolcheck.shutil, "which", lambda cmd, path=None: str(bat_shim))
+    with pytest.raises(ValueError, match="cmd.exe"):
+        ai_toolcheck.command_argv("python", ["ok&calc"], search_path=str(tmp_path))

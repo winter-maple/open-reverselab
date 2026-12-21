@@ -41,7 +41,7 @@ from reverselab_core.toolchain import load_tool_registry, resolve_registry_path 
 
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
 REPORT_DIR = ROOT / "reports" / "misc" / "toolcheck"
-USER_PATH_RE = re.compile(r"\b[A-Za-z]:\\Users\\[^\\\s\"']+", re.I)
+USER_PATH_RE = re.compile(r"\b[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)[^\\/\s\"']+", re.I)
 UNIX_USER_PATH_RE = re.compile(r"/(?:home|Users)/[^/\s\"']+")
 
 # Tool id -> concrete fix hint shown to newcomers (issue #13).
@@ -170,8 +170,8 @@ def command_argv(command: str, args: list[str], *, search_path: str | None = Non
     command_path = repo_path(command)
     suffix = command_path.suffix.lower()
     if not command_path.is_absolute() and command_path.parts in {("python",), ("python3",)}:
-        return [shutil.which(str(command_path)) or sys.executable, *args]
-    if suffix in {".bat", ".cmd"}:
+        command_path = Path(shutil.which(str(command_path), path=search_path) or sys.executable)
+    elif suffix in {".bat", ".cmd"}:
         if _is_windows():
             bad_cmd_chars = sorted({ch for ch in str(command_path) if ch in (_CMD_METACHARS - frozenset("()"))})
             if bad_cmd_chars:
@@ -225,14 +225,37 @@ def decode_process_output(data: bytes | None) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _normalize_private_root(raw: str) -> str:
+    text = raw.strip()
+    if not text:
+        return ""
+    is_unc = text.startswith(("\\\\", "//"))
+    collapsed = re.sub(r"[/\\]+", "/", text)
+    if is_unc:
+        collapsed = "//" + collapsed.lstrip("/")
+    if collapsed == "/" or re.fullmatch(r"[A-Za-z]:/", collapsed):
+        return collapsed
+    return collapsed.rstrip("/")
+
+
 def _private_root_variants() -> list[str]:
-    variants: list[str] = []
+    variants: set[str] = set()
     for raw in os.environ.get("REVERSELAB_PRIVATE_ROOTS", "").split(os.pathsep):
         raw = raw.strip()
         if not raw:
             continue
-        variants.extend({raw, raw.replace("\\", "/"), raw.replace("\\", "\\\\")})
-    return variants
+        posix = _normalize_private_root(raw)
+        if not posix:
+            continue
+        win_bs = posix.replace("/", "\\")
+        win_esc = win_bs.replace("\\", "\\\\")
+        raw_trimmed = (
+            raw
+            if posix in {"/", raw} or re.fullmatch(r"[A-Za-z]:[/\\]+", raw)
+            else raw.rstrip("/\\")
+        )
+        variants.update(v for v in (raw_trimmed, posix, win_bs, win_esc) if v)
+    return sorted(variants, key=lambda item: (-len(item), item))
 
 
 def sanitize_text(value: str, root: Path = ROOT) -> str:
@@ -261,10 +284,22 @@ def sanitize_result(result: dict[str, Any], root: Path = ROOT) -> dict[str, Any]
     return out
 
 
+def sanitize_suggestion(suggestion: dict[str, Any], root: Path = ROOT) -> dict[str, Any]:
+    out = dict(suggestion)
+    for key in ("detail", "suggestion", "path"):
+        if key in out and out[key] is not None:
+            out[key] = sanitize_text(str(out[key]), root)
+    return out
+
+
 def sanitize_payload(payload: dict[str, Any], root: Path = ROOT) -> dict[str, Any]:
     out = dict(payload)
     out["registry"] = sanitize_text(str(payload.get("registry", "")), root)
     out["results"] = [sanitize_result(r, root) for r in payload.get("results") or []]
+    if "suggestions" in payload and payload.get("suggestions") is not None:
+        out["suggestions"] = [
+            sanitize_suggestion(s, root) for s in payload.get("suggestions") or []
+        ]
     return out
 
 

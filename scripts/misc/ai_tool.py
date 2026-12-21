@@ -124,13 +124,17 @@ def _posix_wrapper_candidates(command_path: Path) -> list[Path]:
     return [stem, command_path.with_suffix(".sh")]
 
 
-def _argv_for_executable(command_path: Path, extra_args: list[str]) -> list[str]:
+def _argv_for_executable(
+    command_path: Path,
+    extra_args: list[str],
+    *,
+    search_path: str | None = None,
+) -> list[str]:
     command = str(command_path)
     suffix = command_path.suffix.lower()
     if not command_path.is_absolute() and command_path.parts in {("python",), ("python3",)}:
-        resolved_python = shutil.which(command) or sys.executable
-        return [resolved_python, *extra_args]
-    if suffix in {".bat", ".cmd"}:
+        command = shutil.which(command, path=search_path) or sys.executable
+    elif suffix in {".bat", ".cmd"}:
         if os.name == "nt":
             rejection = _reject_cmd_metachars([command, *extra_args])
             if rejection:
@@ -141,24 +145,45 @@ def _argv_for_executable(command_path: Path, extra_args: list[str]) -> list[str]
                 if os.access(candidate, os.X_OK):
                     return [str(candidate), *extra_args]
                 return [os.environ.get("SHELL", "sh"), str(candidate), *extra_args]
-        path_tool = shutil.which(command_path.stem)
+        path_tool = shutil.which(command_path.stem, path=search_path)
         if path_tool:
             return [path_tool, *extra_args]
         # Let subprocess surface a clear FileNotFoundError for the original tool.
         return [str(command_path), *extra_args]
     argv = [command, *extra_args]
     if os.name == "nt":
-        unsafe = _windows_cmd_unsafe_reason(argv)
+        unsafe = (
+            _windows_cmd_unsafe_reason(argv, search_path=search_path)
+            if search_path is not None
+            else _windows_cmd_unsafe_reason(argv)
+        )
         if unsafe is not None:
             _kind, rejection = unsafe
             raise SystemExit(f"refusing to run command through cmd.exe: {rejection}")
     return argv
 
 
-def cmd_for(tool: dict[str, Any], extra_args: list[str]) -> list[str]:
+def _bound_script_args(tool: dict[str, Any]) -> list[str]:
+    raw_script = str(tool.get("script") or "").strip()
+    if not raw_script:
+        return []
+    script_path = _repo_path(raw_script).resolve()
+    root_resolved = ROOT.resolve()
+    if not script_path.is_relative_to(root_resolved) or script_path == root_resolved:
+        raise SystemExit(f"refusing to run script outside repository root: {raw_script!r}")
+    return [str(script_path)]
+
+
+def cmd_for(
+    tool: dict[str, Any],
+    extra_args: list[str],
+    *,
+    search_path: str | None = None,
+) -> list[str]:
     command = str(tool["command"])
     command_path = _repo_path(command)
-    return _argv_for_executable(command_path, extra_args)
+    bound = _bound_script_args(tool)
+    return _argv_for_executable(command_path, [*bound, *extra_args], search_path=search_path)
 
 
 def list_tools(args: argparse.Namespace) -> int:
@@ -251,7 +276,7 @@ def run_tool(args: argparse.Namespace) -> int:
     extra_args = list(args.tool_args)
     if extra_args and extra_args[0] == "--":
         extra_args = extra_args[1:]
-    argv = cmd_for(tool, extra_args)
+    argv = cmd_for(tool, extra_args, search_path=env["PATH"])
     start = datetime.now()
     proc = subprocess.run(
         argv,

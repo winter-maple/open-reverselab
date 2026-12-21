@@ -10,6 +10,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import ssl
 import sys
@@ -86,12 +87,88 @@ def _parse_proxy(proxy_url: str) -> tuple[str, str]:
     return scheme, candidate
 
 
+class _StrictProxyHandler(urllib.request.ProxyHandler):
+    """ProxyHandler that never bypasses the proxy via NO_PROXY/ProxyOverride and refuses insecure https:// tunneling."""
+
+    def proxy_open(self, req: urllib.request.Request, proxy: str, type: str):  # noqa: A002
+        orig_type = req.type
+        candidate = proxy if "://" in proxy else f"{type}://{proxy}"
+        parsed = urllib.parse.urlsplit(candidate)
+        proxy_type = (parsed.scheme or orig_type).lower()
+        if proxy_type == "https":
+            raise RuntimeError(
+                "urllib ProxyHandler cannot tunnel securely over https:// proxies; use TLS-to-proxy client"
+            )
+        host = parsed.hostname
+        if not host:
+            raise ValueError(f"invalid proxy URL (missing host): {proxy!r}")
+        host_part = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        port = parsed.port
+        hostport = f"{host_part}:{port}" if port is not None else host_part
+
+        if parsed.username is not None:
+            user = urllib.parse.unquote(parsed.username)
+            pwd = urllib.parse.unquote(parsed.password or "")
+            creds = base64.b64encode(f"{user}:{pwd}".encode()).decode("ascii")
+            req.add_header("Proxy-authorization", f"Basic {creds}")
+        req.set_proxy(hostport, proxy_type)
+        if orig_type == proxy_type or orig_type == "https":
+            return None
+        return self.parent.open(req, timeout=req.timeout)
+
+
 def _urllib_proxy_handler(proxy_url: str) -> urllib.request.ProxyHandler:
-    """Build a ProxyHandler that routes both HTTP and HTTPS through an HTTP/HTTPS proxy."""
+    """Build a ProxyHandler that routes both HTTP and HTTPS strictly through an HTTP proxy."""
     scheme, normalized = _parse_proxy(proxy_url)
     if scheme in _SOCKS_PROXY_SCHEMES:
         raise ValueError(f"urllib ProxyHandler does not support {scheme} proxies")
-    return urllib.request.ProxyHandler({"http": normalized, "https": normalized})
+    return _StrictProxyHandler({"http": normalized, "https": normalized})
+
+
+def _test_https_proxy(
+    proxy_url: str, test_url: str, timeout: float, *, verify_tls: bool = True
+) -> tuple[str, dict[str, str]]:
+    """Send test request strictly over TLS-to-proxy via httpx (fail-closed; never plaintext CONNECT)."""
+    try:
+        import httpx
+    except ImportError as exc:
+        raise RuntimeError(
+            "HTTPS proxy testing requires httpx (not installed); refusing insecure plaintext urllib fallback"
+        ) from exc
+
+    tls_context: ssl.SSLContext = _ssl_context(verify=verify_tls)
+    proxy_arg: Any = (
+        httpx.Proxy(url=proxy_url, ssl_context=tls_context)
+        if hasattr(httpx, "Proxy")
+        else proxy_url
+    )
+    with httpx.Client(
+        proxy=proxy_arg,
+        verify=tls_context,
+        timeout=timeout,
+        follow_redirects=True,
+        max_redirects=10,
+        trust_env=False,
+    ) as client:
+        if hasattr(client, "stream"):
+            with client.stream("GET", test_url, headers=_REQUEST_HEADERS) as resp:
+                resp.raise_for_status()
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_bytes():
+                    remaining = 4096 - total
+                    if remaining <= 0:
+                        break
+                    chunks.append(chunk[:remaining])
+                    total += min(len(chunk), remaining)
+                    if total >= 4096:
+                        break
+                body = b"".join(chunks).decode("utf-8", errors="replace")
+                return body, dict(resp.headers.items())
+        resp = client.get(test_url, headers=_REQUEST_HEADERS)
+        resp.raise_for_status()
+        body = resp.text[:4096]
+        return body, dict(resp.headers.items())
 
 
 def _test_http_proxy(
@@ -223,6 +300,10 @@ def test_proxy(
     try:
         if scheme in _SOCKS_PROXY_SCHEMES:
             body, headers = _test_socks_proxy(
+                normalized_proxy, clean_url, timeout, verify_tls=verify_tls
+            )
+        elif scheme == "https":
+            body, headers = _test_https_proxy(
                 normalized_proxy, clean_url, timeout, verify_tls=verify_tls
             )
         else:

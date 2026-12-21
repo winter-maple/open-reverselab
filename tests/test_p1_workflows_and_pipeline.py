@@ -863,6 +863,252 @@ def test_pipeline_http_forward_rewrites_origin_form_and_strips_hop_by_hop_header
     assert "spoofed.invalid" not in text
 
 
+def test_pipeline_parse_host_port_rejects_malformed_authority_and_normalizes_origin_host() -> None:
+    """P1-9: _parse_host_port must reject userinfo/path/query/fragment and origin-form Host must be canonical."""
+    for bad in (
+        "attacker.com@127.0.0.1:80",
+        "attacker.com@127.0.0.1:80/evil",
+        "user:pass@127.0.0.1:22/x",
+        "example.com/evil",
+        "example.com\\evil",
+        "127.0.0.1:8080?x=1",
+        "127.0.0.1:8080#frag",
+        "example.com:80:90",
+        "",
+    ):
+        with pytest.raises(ValueError):
+            pipeline_mod._parse_host_port(bad, 80)
+
+    assert pipeline_mod._parse_host_port("[::1]:8080", 80) == ("::1", 8080)
+    assert pipeline_mod._parse_host_port("Example.COM:80", 80) == ("example.com", 80)
+
+    # Origin-form request with malformed Host must be rejected
+    with pytest.raises(ValueError):
+        pipeline_mod._rewrite_http_forward_request(
+            b"GET /admin HTTP/1.1\r\nHost: attacker.com@127.0.0.1:80/evil\r\n"
+        )
+
+    # Valid origin-form Host is normalized canonically
+    host, port, rewritten = pipeline_mod._rewrite_http_forward_request(
+        b"GET /ok HTTP/1.1\r\nHost: Example.COM:80\r\nUser-Agent: Test/1\r\n"
+    )
+    assert (host, port) == ("example.com", 80)
+    assert b"Host: example.com\r\n" in rewritten
+
+    host6, port6, rewritten6 = pipeline_mod._rewrite_http_forward_request(
+        b"GET /v6 HTTP/1.1\r\nHost: [::1]:8080\r\n"
+    )
+    assert (host6, port6) == ("::1", 8080)
+    assert b"Host: [::1]:8080\r\n" in rewritten6
+
+
+def test_pipeline_relay_handles_tls_want_read_write_and_preserves_tls_recv_on_half_close() -> None:
+    """P1-10: _relay must flip select() interest on SSLWantRead/WantWrite and not shutdown(SHUT_WR) an active TLS sock."""
+    import ssl as _ssl
+
+    class _FakePlainSocket:
+        def __init__(self, incoming: bytes) -> None:
+            self._in = bytearray(incoming)
+            self._out = bytearray()
+            self.closed = False
+            self.shut_wr = False
+
+        def setblocking(self, flag: bool) -> None:
+            pass
+
+        def recv(self, n: int) -> bytes:
+            if not self._in:
+                return b""
+            chunk = bytes(self._in[:n])
+            del self._in[: len(chunk)]
+            return chunk
+
+        def send(self, data: bytes | bytearray) -> int:
+            self._out.extend(data)
+            return len(data)
+
+        def shutdown(self, how: int) -> None:
+            self.shut_wr = True
+
+        def close(self) -> None:
+            self.closed = True
+
+    class _FakeTlsSocket:
+        def __init__(self, incoming: bytes) -> None:
+            self._in = bytearray(incoming)
+            self._out = bytearray()
+            self.closed = False
+            self.shutdown_called = False
+            self._send_want_read_once = True
+            self._recv_want_write_once = True
+
+        def setblocking(self, flag: bool) -> None:
+            pass
+
+        def pending(self) -> int:
+            return 0
+
+        def send(self, data: bytes | bytearray) -> int:
+            if self._send_want_read_once:
+                self._send_want_read_once = False
+                raise _ssl.SSLWantReadError("renegotiate read needed")
+            self._out.extend(data)
+            return len(data)
+
+        def recv(self, n: int) -> bytes:
+            if self.shutdown_called:
+                raise AssertionError("SSLSocket.shutdown(SHUT_WR) must not be called while TLS response is still unread")
+            if self._recv_want_write_once:
+                self._recv_want_write_once = False
+                raise _ssl.SSLWantWriteError("renegotiate write needed")
+            if not self._in:
+                return b""
+            chunk = bytes(self._in[:n])
+            del self._in[: len(chunk)]
+            return chunk
+
+        def shutdown(self, how: int) -> None:
+            self.shutdown_called = True
+
+        def close(self) -> None:
+            self.closed = True
+
+    client = _FakePlainSocket(b"REQUEST_BODY")
+    tls_upstream = _FakeTlsSocket(b"TLS_RESPONSE_BODY")
+    observed_selects: list[tuple[list[object], list[object]]] = []
+
+    orig_select = select.select
+
+    def _recording_select(rlist, wlist, xlist, timeout=None):
+        observed_selects.append((list(rlist), list(wlist)))
+        return list(rlist), list(wlist), []
+
+    select.select = _recording_select
+    try:
+        pipeline_mod._relay(client, tls_upstream, idle_timeout=2.0)
+    finally:
+        select.select = orig_select
+
+    assert bytes(tls_upstream._out) == b"REQUEST_BODY"
+    assert bytes(client._out) == b"TLS_RESPONSE_BODY"
+    assert client.closed and tls_upstream.closed
+    # Verify select flipped interest: after send raised SSLWantReadError, tls_upstream left wlist and joined rlist
+    assert any(
+        tls_upstream in rlist and tls_upstream not in wlist
+        for rlist, wlist in observed_selects
+    )
+    # Verify select flipped interest: after recv raised SSLWantWriteError, tls_upstream left rlist and joined wlist
+    assert any(
+        tls_upstream in wlist and tls_upstream not in rlist
+        for rlist, wlist in observed_selects
+    )
+
+
+def test_pipeline_relay_clears_recv_wants_write_on_peer_send_error_and_flushes_other_direction() -> None:
+    """P1-10: peer send error must clear recv_wants_write_a/b so buffered writes to that TLS socket still flush."""
+    import ssl as _ssl
+
+    class _ErrorSendPeer:
+        def __init__(self, incoming: bytes, *, send_zero: bool = False) -> None:
+            self._in = bytearray(incoming)
+            self._out = bytearray()
+            self._send_zero = send_zero
+            self.closed = False
+
+        def setblocking(self, flag: bool) -> None:
+            pass
+
+        def recv(self, n: int) -> bytes:
+            if not self._in:
+                return b""
+            chunk = bytes(self._in[:n])
+            del self._in[: len(chunk)]
+            return chunk
+
+        def send(self, data: bytes | bytearray) -> int:
+            if self._send_zero:
+                return 0
+            raise ConnectionResetError("peer send failed")
+
+        def shutdown(self, how: int) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    class _TlsWantWriteThenFlushPeer:
+        def __init__(self, incoming: bytes) -> None:
+            self._in = bytearray(incoming)
+            self._out = bytearray()
+            self.closed = False
+            self._recv_count = 0
+
+        def setblocking(self, flag: bool) -> None:
+            pass
+
+        def pending(self) -> int:
+            return 0
+
+        def recv(self, n: int) -> bytes:
+            self._recv_count += 1
+            if self._recv_count == 1:
+                chunk = bytes(self._in[:n])
+                del self._in[: len(chunk)]
+                return chunk
+            if self._recv_count == 2:
+                raise _ssl.SSLWantWriteError("tls renegotiate write needed")
+            return b""
+
+        def send(self, data: bytes | bytearray) -> int:
+            self._out.extend(data)
+            return len(data)
+
+        def shutdown(self, how: int) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    orig_select = select.select
+
+    def _run_pair(sock_a, sock_b):
+        # Gate sock_a.send() on the first iteration so sock_b hits SSLWantWriteError first
+        # (setting recv_wants_write_b=True), then let sock_a.send() fail while buf_to_b still has data.
+        step = {"n": 0}
+
+        def _staged_select(rlist, wlist, xlist, timeout=None):
+            step["n"] += 1
+            if step["n"] == 1:
+                return list(rlist), [], []
+            if step["n"] == 2:
+                # Only trigger recv on the TLS peer so it raises SSLWantWriteError before peer send errors.
+                tls_sock = sock_b if isinstance(sock_b, _TlsWantWriteThenFlushPeer) else sock_a
+                return ([tls_sock] if tls_sock in rlist else list(rlist)), [], []
+            return list(rlist), list(wlist), []
+
+        select.select = _staged_select
+        try:
+            pipeline_mod._relay(sock_a, sock_b, idle_timeout=2.0)
+        finally:
+            select.select = orig_select
+
+    # Direction 1: sock_b is TLS (recv_wants_write_b leaked on sock_a.send error/0) -> buf_to_b must still flush
+    for send_zero in (False, True):
+        a = _ErrorSendPeer(b"MUST_REACH_B", send_zero=send_zero)
+        b = _TlsWantWriteThenFlushPeer(b"FROM_B")
+        _run_pair(a, b)
+        assert bytes(b._out) == b"MUST_REACH_B"
+        assert a.closed and b.closed
+
+    # Direction 2 (symmetric): sock_a is TLS (recv_wants_write_a leaked on sock_b.send error/0) -> buf_to_a must still flush
+    for send_zero in (False, True):
+        a = _TlsWantWriteThenFlushPeer(b"FROM_A")
+        b = _ErrorSendPeer(b"MUST_REACH_A", send_zero=send_zero)
+        _run_pair(a, b)
+        assert bytes(a._out) == b"MUST_REACH_A"
+        assert a.closed and b.closed
+
+
 @pytest.mark.skipif(NODE_BIN is None, reason="node executable not available")
 def test_workflow_scope_guard_and_checkpoint_hardening() -> None:
     wf_dir = ROOT / ".claude" / "workflows"

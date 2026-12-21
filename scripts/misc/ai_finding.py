@@ -57,17 +57,46 @@ def write_all_findings(rows: list[dict[str, Any]]) -> None:
     render_index()
 
 
+_REDACT_FIELD_NAMES_RE = (
+    r"(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret"
+    r"|token|secret|password|passwd|auth|cookie|authorization)"
+)
+
 _REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Bearer / Basic / Token headers
     (re.compile(r"(?i)\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 <REDACTED>"),
     # Common API keys / tokens (sk-, ghp_, gho_, github_pat_, AKIA, AIza, xox[baprs]-)
     (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{16,})\b"), "<REDACTED_KEY>"),
-    # Inline key=value secrets
-    (re.compile(r"(?i)(\b(?:api[_-]?key|token|secret|password|passwd|auth|cookie|authorization)\s*[:=]\s*)([^\s,;\"']{6,})"), r"\1<REDACTED>"),
-    # URL embedded credentials user:pass@host (greedy up to last '@' before path/whitespace)
-    (re.compile(r"(://)([^/\s]+)@"), r"\1***:***@"),
-    # Windows/POSIX home directory paths (built without literal user-path strings so release checks stay clean)
-    (re.compile(r"(?i)[A-Z]:\\" + "Users" + r"\\[^\\\s\"']+|/" + "Users" + r"/[^/\s\"']+|/" + "home" + r"/[^/\s\"']+"), "<USER_HOME>"),
+    # Quoted key=value / JSON "key": "value" secrets (matched quote delimiters)
+    (
+        re.compile(
+            rf"""(?i)(['"]?\b{_REDACT_FIELD_NAMES_RE}\b['"]?\s*[:=]\s*")((?:\\.|[^"\\\r\n]){{6,}})(")"""
+        ),
+        r"\1<REDACTED>\3",
+    ),
+    (
+        re.compile(
+            rf"""(?i)(['"]?\b{_REDACT_FIELD_NAMES_RE}\b['"]?\s*[:=]\s*')((?:\\.|[^'\\\r\n]){{6,}})(')"""
+        ),
+        r"\1<REDACTED>\3",
+    ),
+    # Unquoted inline key=value secrets
+    (re.compile(rf"(?i)(\b{_REDACT_FIELD_NAMES_RE}\s*[:=]\s*)([^\s,;\"']{{6,}})"), r"\1<REDACTED>"),
+    # URL embedded credentials user:pass@host (covers '/' inside passwords/domain usernames)
+    (re.compile(r"(://)([^\s,;\"'<>]+)@"), r"\1***:***@"),
+    # Windows (\, \\, /) and POSIX home directory paths (built without literal user-path strings so release checks stay clean)
+    (
+        re.compile(
+            r"(?i)[A-Z]:(?:\\\\|\\|/)"
+            + "Users"
+            + r"(?:\\\\|\\|/)[^\\/\s\"']+|/"
+            + "Users"
+            + r"/[^/\s\"']+|/"
+            + "home"
+            + r"/[^/\s\"']+"
+        ),
+        "<USER_HOME>",
+    ),
 )
 
 
@@ -209,16 +238,17 @@ def list_cmd(args: argparse.Namespace) -> int:
 def supersede(args: argparse.Namespace) -> int:
     rows = load_findings()
     changed = False
+    redacted_meta = redact_value({"by": args.by, "reason": args.reason})
     for r in rows:
         if r.get("id") == args.finding_id or r.get("title") == args.finding_id:
             r["status"] = "superseded"
-            r["superseded_by"] = args.by
-            r["superseded_reason"] = args.reason
+            r["superseded_by"] = redacted_meta["by"]
+            r["superseded_reason"] = redacted_meta["reason"]
             changed = True
     if not changed:
         raise SystemExit(f"finding not found: {args.finding_id}")
     write_all_findings(rows)
-    print(json.dumps({"status": "ok", "superseded": args.finding_id, "by": args.by}, ensure_ascii=False, indent=2))
+    print(json.dumps({"status": "ok", "superseded": args.finding_id, "by": redacted_meta["by"]}, ensure_ascii=False, indent=2))
     return 0
 
 

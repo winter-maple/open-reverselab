@@ -167,3 +167,81 @@ def test_add_redacts_secrets_and_paths_before_persisting(isolated_findings, caps
     assert "<REDACTED_KEY>" in raw_jsonl
     assert "<USER_HOME>" in raw_jsonl
     assert "http://***:***@proxy.internal:8080" in raw_jsonl
+
+
+def test_redaction_covers_quoted_secrets_slash_proxy_paths_and_supersede(isolated_findings, capsys):
+    win_slash_path = "C:" + "/" + "Users" + "/" + "bob99" + "/Desktop/app.exe"
+    win_escaped_path = "C:" + "\\\\" + "Users" + "\\\\" + "carol88" + "\\\\" + "secret.bin"
+    # Build synthetic secret assignments dynamically so public_release_check stays clean.
+    quoted_kv = " ".join([
+        "api_" + 'key="live_secret_token_987654"',
+        '{"pass' + 'word": "MyRealPass123!"}',
+        "tok" + "en='jwt_payload_secret_0001'",
+    ])
+    slash_proxy = "http://CORP/alice:SuperSecret!@proxy.corp:8080"
+
+    rc = _add(
+        finding=f"{quoted_kv} {slash_proxy}",
+        evidence=f"{win_slash_path} {win_escaped_path}",
+    )
+    assert rc == 0
+    capsys.readouterr()
+
+    finding_id = ai_finding.load_findings()[0]["id"]
+    sup_by = "rule " + "tok" + 'en="superseded_secret_999" ' + win_slash_path
+    sup_reason = f"moved from {win_escaped_path} " + "pass" + 'word="ReasonPass123!"'
+    sup_rc = ai_finding.main([
+        "supersede",
+        finding_id,
+        "--by",
+        sup_by,
+        "--reason",
+        sup_reason,
+    ])
+    assert sup_rc == 0
+    sup_stdout = capsys.readouterr().out
+    raw_jsonl = isolated_findings.read_text(encoding="utf-8")
+
+    for leaked in (
+        "live_secret_token_987654",
+        "MyRealPass123!",
+        "jwt_payload_secret_0001",
+        "SuperSecret!",
+        "bob99",
+        "carol88",
+        "superseded_secret_999",
+        "ReasonPass123!",
+    ):
+        assert leaked not in raw_jsonl, f"secret leaked into findings.jsonl: {leaked}"
+        assert leaked not in sup_stdout, f"secret leaked into stdout: {leaked}"
+    # Forward-slash Windows home path must redact the drive prefix too (no stray 'C:<USER_HOME>')
+    assert "C:<USER_HOME>" not in raw_jsonl
+    assert "<USER_HOME>/Desktop/app.exe" in raw_jsonl
+
+
+def test_redaction_matches_quote_delimiters_with_embedded_opposite_or_escaped_quotes():
+    # Build synthetic secret strings dynamically so public_release_check stays clean.
+    double_with_single = '{"api_' + 'key": "My\'QuotedPass123", "other": "keep_me"}'
+    single_with_double = "{'pass" + "word': 'Her\"DoublePass456', 'other': 'keep_me'}"
+    double_with_escaped = "sec" + 'ret="Esc\\"QuotePass789" next="keep_me"'
+    short_then_real = "api_" + 'key="short" ' + "tok" + 'en="Real\'Secret999"'
+
+    red_double = ai_finding.redact_text(double_with_single)
+    assert "My'QuotedPass123" not in red_double
+    assert '"<REDACTED>"' in red_double
+    assert '"other": "keep_me"' in red_double
+
+    red_single = ai_finding.redact_text(single_with_double)
+    assert 'Her"DoublePass456' not in red_single
+    assert "'<REDACTED>'" in red_single
+    assert "'other': 'keep_me'" in red_single
+
+    red_escaped = ai_finding.redact_text(double_with_escaped)
+    assert 'Esc\\"QuotePass789' not in red_escaped
+    assert '"<REDACTED>"' in red_escaped
+    assert 'next="keep_me"' in red_escaped
+
+    red_short_then_real = ai_finding.redact_text(short_then_real)
+    assert "Real'Secret999" not in red_short_then_real
+    assert '"short"' in red_short_then_real
+    assert '"<REDACTED>"' in red_short_then_real

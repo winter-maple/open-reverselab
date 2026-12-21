@@ -187,10 +187,22 @@ def test_env_snapshot_redacts_at_password_schemeless_proxy_and_all_proxy():
         ("http://user:a?b=c@proxy.internal:8080/path?x=1", "a?b=c"),
         ("http://user:p/w@proxy.internal:8080", "p/w"),
         ("http://user:p#ss@[::1]:8080", "p#ss"),
+        ("http://user:123/secretpass@proxy.corp:8080", "secretpass"),
+        ("http://CORP/alice:SuperSecret!@proxy.corp:8080", "SuperSecret!"),
+        ("http://tok/part2@proxy.corp:8080", "part2"),
+        ("http://user:p@ss/word@proxy.corp:8080/foo", "ss/word"),
     ):
         redacted = env_snap.redact_env_value("HTTP_PROXY", raw_url)
         assert secret_fragment not in redacted, redacted
         assert "***:***@" in redacted, redacted
+    assert (
+        env_snap.redact_env_value("HTTP_PROXY", "http://user:p@ss/word@proxy.corp:8080/foo")
+        == "已设置 (http://***:***@proxy.corp:8080/foo)"
+    )
+
+    # Credential-less proxy URL stays intact
+    clean_proxy = env_snap.redact_env_value("HTTP_PROXY", "http://proxy.corp:8080")
+    assert clean_proxy == "已设置 (http://proxy.corp:8080)"
 
 
 def test_ai_tool_guards_bat_command_path_and_extensionless_cmd(monkeypatch, tmp_path):
@@ -204,6 +216,106 @@ def test_ai_tool_guards_bat_command_path_and_extensionless_cmd(monkeypatch, tmp_
     monkeypatch.setattr(ai_tool, "_windows_cmd_unsafe_reason", lambda argv: ("batch", "bad char") if "&" in " ".join(argv) else None)
     with pytest.raises(SystemExit, match="cmd.exe"):
         ai_tool._argv_for_executable(Path(fake_bat).with_suffix(""), ["ok&calc"])
+
+
+def test_ai_tool_passes_custom_search_path_and_binds_python_registry_scripts(monkeypatch, tmp_path):
+    ai_tool = load_script_module("scripts/misc/ai_tool.py", "ai_tool_p1_13_test")
+
+    # 1) Registry stays at 38 tools and all 4 python script entries declare valid in-repo script bindings
+    registry = json.loads((ROOT / "tools" / "ai-tool-registry.json").read_text(encoding="utf-8"))
+    assert len(registry["tools"]) == 38
+    expected_scripts = {
+        "misc.proxy_pool": "tools/proxy_pool/proxy_pool.py",
+        "misc.proxy_pipeline": "tools/proxy-pipeline/pipeline.py",
+        "misc.proxy_test": "tools/proxy_pool/test_proxy.py",
+        "misc.mitmproxy_capture": "tools/mitmproxy_capture/mitmproxy_capture.py",
+    }
+    for tid, rel_script in expected_scripts.items():
+        entry = next(t for t in registry["tools"] if t["id"] == tid)
+        assert entry["script"] == rel_script
+        argv = ai_tool.cmd_for(entry, ["--help"])
+        assert Path(argv[1]).resolve() == (ROOT / rel_script).resolve()
+        assert argv[2:] == ["--help"]
+        # Attempting to inject '-c' lands AFTER the bound script path, never as a Python interpreter flag
+        argv_inj = ai_tool.cmd_for(entry, ["-c", "import os"])
+        assert Path(argv_inj[1]).resolve() == (ROOT / rel_script).resolve()
+        assert argv_inj[2:] == ["-c", "import os"]
+
+    # Script escaping ROOT must fail closed
+    with pytest.raises(SystemExit, match="outside repository root"):
+        ai_tool.cmd_for({"command": "python", "script": "../escape.py"}, [])
+
+    # 2) run_tool() passes custom env["PATH"] (including tools/bin) into _windows_cmd_unsafe_reason(search_path=...)
+    seen_search_paths: list[str | None] = []
+    monkeypatch.setattr(ai_tool.os, "name", "nt")
+
+    def _spy_unsafe(argv, *, search_path=None):
+        seen_search_paths.append(search_path)
+        return ("batch", "blocked via custom PATH")
+
+    monkeypatch.setattr(ai_tool, "_windows_cmd_unsafe_reason", _spy_unsafe)
+    monkeypatch.setattr(
+        ai_tool,
+        "tool_by_id",
+        lambda tid: {"id": tid, "board": "misc", "launch_mode": "cli", "ai_callable": True, "command": "customwrap"},
+    )
+    with pytest.raises(SystemExit, match="blocked via custom PATH"):
+        ai_tool.run_tool(
+            argparse.Namespace(
+                tool_id="misc.customwrap",
+                tool_args=["--", "arg&calc"],
+                timeout=5,
+                allow_gui=False,
+                force=False,
+                record_finding="",
+            )
+        )
+    assert seen_search_paths and str(ROOT / "tools" / "bin") in (seen_search_paths[0] or "")
+
+
+def test_ai_tool_blocks_python_bat_shim_cmd_metachars(monkeypatch, tmp_path):
+    ai_tool = load_script_module("scripts/misc/ai_tool.py", "ai_tool_python_bat_test")
+    bat_shim = tmp_path / "python.bat"
+    bat_shim.write_text("@echo off\r\necho shim\r\n", encoding="ascii")
+    cmd_shim = tmp_path / "python3.cmd"
+    cmd_shim.write_text("@echo off\r\necho shim\r\n", encoding="ascii")
+
+    # 1) Cross-platform check simulating Windows nt + python.BAT shim resolution
+    monkeypatch.setattr(ai_tool.os, "name", "nt")
+    orig_which = ai_tool.shutil.which
+    if sys.platform != "win32":
+        monkeypatch.setattr(
+            ai_tool.shutil,
+            "which",
+            lambda cmd, path=None: str(cmd_shim if cmd == "python3" else bat_shim),
+        )
+    else:
+        assert orig_which("python", path=str(tmp_path)) is not None
+
+    with pytest.raises(SystemExit, match="cmd.exe"):
+        ai_tool._argv_for_executable(Path("python"), ["ok&calc"], search_path=str(tmp_path))
+
+    with pytest.raises(SystemExit, match="cmd.exe"):
+        ai_tool._argv_for_executable(Path("python3"), ["ok|calc"], search_path=str(tmp_path))
+
+    with pytest.raises(SystemExit, match="cmd.exe"):
+        ai_tool.cmd_for(
+            {"command": "python", "script": "tools/proxy_pool/proxy_pool.py"},
+            ["ok&calc"],
+            search_path=str(tmp_path),
+        )
+
+    # Safe args through a clean python.bat path are still allowed
+    safe_dir = tmp_path / "clean_bin"
+    safe_dir.mkdir()
+    safe_bat = safe_dir / "python.bat"
+    safe_bat.write_text("@echo off\r\n", encoding="ascii")
+    if not any(ch in str(safe_bat) for ch in ai_tool._CMD_METACHARS):
+        if sys.platform != "win32":
+            monkeypatch.setattr(ai_tool.shutil, "which", lambda cmd, path=None: str(safe_bat))
+        argv_ok = ai_tool._argv_for_executable(Path("python"), ["--version"], search_path=str(safe_dir))
+        assert Path(argv_ok[0]).resolve() == safe_bat.resolve()
+        assert argv_ok[1:] == ["--version"]
 
 
 def test_lab_healthcheck_prunes_dirs_and_compiles_without_pyc(tmp_path):

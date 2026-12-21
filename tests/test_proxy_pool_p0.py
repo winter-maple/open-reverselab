@@ -350,3 +350,105 @@ def test_proxy_pool_socks5h_ipv6_invalid_port_empty_test_url_and_streaming(
     body, _ = test_proxy_mod._test_socks_proxy("socks5h://127.0.0.1:1080", "https://httpbin.org/ip", 5.0)
     assert len(body) == 4096
     assert chunks_yielded == 2
+
+
+def test_strict_proxy_handler_ignores_no_proxy_and_refuses_https_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ProxyHandler must never silently bypass via NO_PROXY or tunnel https:// over plaintext urllib."""
+    pp = load_script_module("tools/proxy_pool/proxy_pool.py", "proxy_pool_p1_8_strict")
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: True)
+
+    for handler in (
+        test_proxy_mod._urllib_proxy_handler("http://alice:s%40cret@127.0.0.1:8080"),
+        pp._urllib_proxy_handler(pp.Proxy(url="http://alice:s%40cret@127.0.0.1:8080")),
+    ):
+        req = urllib.request.Request("https://example.invalid/ip")
+        res = handler.proxy_open(req, "http://alice:s%40cret@127.0.0.1:8080", "https")
+        assert res is None
+        assert req.host == "127.0.0.1:8080"
+        assert req._tunnel_host == "example.invalid"
+        assert req.get_header("Proxy-authorization", "").startswith("Basic ")
+
+    # Direct proxy_open with https:// proxy must fail closed rather than issuing plaintext CONNECT
+    for handler in (
+        test_proxy_mod._urllib_proxy_handler("https://user:pass@127.0.0.1:8443"),
+        pp._urllib_proxy_handler(pp.Proxy(url="https://user:pass@127.0.0.1:8443")),
+    ):
+        req = urllib.request.Request("https://example.invalid/ip")
+        with pytest.raises(RuntimeError, match="https://"):
+            handler.proxy_open(req, "https://user:pass@127.0.0.1:8443", "https")
+
+
+def test_https_proxy_uses_httpx_tls_and_fails_closed_without_httpx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """https:// proxies must route through httpx TLS-to-proxy (trust_env=False) and never fall back to urllib."""
+    pp = load_script_module("tools/proxy_pool/proxy_pool.py", "proxy_pool_p1_8_https")
+
+    def _forbid_urllib(*args: object, **kwargs: object) -> None:
+        raise AssertionError("https:// proxy must never call urllib plaintext tunnel")
+
+    monkeypatch.setattr(urllib.request, "build_opener", _forbid_urllib)
+    monkeypatch.setattr(urllib.request, "urlopen", _forbid_urllib)
+
+    # 1) Without httpx installed -> fail-closed (no plaintext CONNECT leak)
+    monkeypatch.setitem(sys.modules, "httpx", None)
+    res_missing = test_proxy_mod.test_proxy("https://user:pass@127.0.0.1:8443", "https://httpbin.org/ip")
+    assert res_missing["ok"] is False
+    assert "httpx" in (res_missing["error"] or "")
+
+    p_missing = pp.Proxy(url="https://user:pass@127.0.0.1:8443")
+    with pytest.raises(RuntimeError, match="httpx"):
+        pp._validate_https_proxy(p_missing, "https://httpbin.org/ip", 5.0)
+    validated = pp.validate_proxy(p_missing, "https://httpbin.org/ip", 5.0)
+    assert validated.alive is False and validated.failures == 1
+
+    # 2) With httpx installed -> uses httpx.Proxy(ssl_context=...) + httpx.Client(trust_env=False)
+    recorded: list[dict[str, object]] = []
+
+    class _FakeProxyObj:
+        def __init__(self, url: str, ssl_context: object = None) -> None:
+            self.url = url
+            self.ssl_context = ssl_context
+
+    class _FakeResp:
+        text = json.dumps({"origin": "198.51.100.42"})
+        headers = {"Content-Type": "application/json"}
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, **kwargs: object) -> None:
+            recorded.append(dict(kwargs))
+
+        def __enter__(self) -> _FakeClient:
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            return False
+
+        def get(self, url: str, headers: dict[str, str] | None = None) -> _FakeResp:
+            return _FakeResp()
+
+    fake_httpx = types.ModuleType("httpx")
+    fake_httpx.Client = _FakeClient  # type: ignore[attr-defined]
+    fake_httpx.Proxy = _FakeProxyObj  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "httpx", fake_httpx)
+
+    res_ok = test_proxy_mod.test_proxy("https://user:pass@127.0.0.1:8443", "https://httpbin.org/ip")
+    assert res_ok["ok"] is True
+    assert res_ok["exit_ip"] == "198.51.100.42"
+    assert recorded[-1]["trust_env"] is False
+    assert isinstance(recorded[-1]["proxy"], _FakeProxyObj)
+    assert recorded[-1]["proxy"].url == "https://user:pass@127.0.0.1:8443"
+    assert recorded[-1]["proxy"].ssl_context is not None
+
+    p_ok = pp.Proxy(url="https://user:pass@127.0.0.1:8443")
+    res_pp = pp.validate_proxy(p_ok, "https://httpbin.org/ip", 5.0)
+    assert res_pp.alive is True
+    assert recorded[-1]["trust_env"] is False
+    assert isinstance(recorded[-1]["proxy"], _FakeProxyObj)

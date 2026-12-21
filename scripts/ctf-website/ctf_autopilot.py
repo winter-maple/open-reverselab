@@ -41,6 +41,7 @@ from reverselab_core.toolchain import discover_data_root  # noqa: E402, F401
 
 SCHEMA = "reverselab.ctf_website.ai_manifest.v1"
 AUTOPILOT_SCHEMA = "reverselab.ctf_website.autopilot.v1"
+MAX_CONSECUTIVE_ACTION_FAILURES = 2
 
 
 def utc_now() -> str:
@@ -343,17 +344,21 @@ def run_fingerprint_cve_pipeline(
         cmd.append("--no-network")
 
     result = run_command(cmd, timeout)
-    manifest["cve_reports"] = str(cve_out)
-    append_evidence(
-        manifest,
-        {
-            "type": "cve_pipeline",
-            "fingerprints": str(Path(fingerprint_path).resolve()),
-            "exit_code": result["exit_code"],
-            "reports": display_path(report_dir),
-        },
-    )
-    status = "executed" if result.get("exit_code") == 0 else "failed"
+    ok = result.get("exit_code") == 0
+    has_cve_reports = ok and cve_out.is_dir() and any(cve_out.glob("CVE-*.json"))
+    if has_cve_reports:
+        manifest["cve_reports"] = str(cve_out)
+    if ok:
+        append_evidence(
+            manifest,
+            {
+                "type": "cve_pipeline",
+                "fingerprints": str(Path(fingerprint_path).resolve()),
+                "exit_code": result["exit_code"],
+                "reports": display_path(report_dir),
+            },
+        )
+    status = "executed" if ok else "failed"
     return {"status": status, "handler": "run_fingerprint_cve_pipeline", **result}
 
 
@@ -393,16 +398,18 @@ def rebuild_cve_graph_chain(manifest: dict[str, Any], manifest_path: Path, *, ti
         ],
         timeout,
     )
-    append_evidence(
-        manifest,
-        {
-            "type": "cve_graph_chain",
-            "cve_reports": cve_reports,
-            "graph_exit_code": graph["exit_code"],
-            "chain_exit_code": chain["exit_code"],
-        },
-    )
-    status = "executed" if graph.get("exit_code") == 0 and chain.get("exit_code") == 0 else "failed"
+    ok = graph.get("exit_code") == 0 and chain.get("exit_code") == 0
+    if ok:
+        append_evidence(
+            manifest,
+            {
+                "type": "cve_graph_chain",
+                "cve_reports": cve_reports,
+                "graph_exit_code": graph["exit_code"],
+                "chain_exit_code": chain["exit_code"],
+            },
+        )
+    status = "executed" if ok else "failed"
     return {"status": status, "handler": "rebuild_cve_graph_chain", "graph": graph, "chain": chain}
 
 
@@ -505,6 +512,78 @@ def merge_focus(existing: list[Any], incoming: list[Any]) -> list[Any]:
     return merged
 
 
+def _consecutive_action_failures(rounds: list[dict[str, Any]], action_name: str) -> int:
+    """Count consecutive trailing executed rounds where `action_name` failed or errored."""
+    streak = 0
+    for round_rec in reversed(rounds):
+        if not round_rec.get("execute"):
+            continue
+        matched = [
+            item
+            for item in (round_rec.get("actions") or [])
+            if str(item.get("action") or "").strip() == action_name
+        ]
+        if not matched:
+            continue
+        statuses = {str((item.get("execution") or {}).get("status") or "").lower() for item in matched}
+        if statuses & {"executed", "ok"}:
+            break
+        if statuses <= {"failed", "error"}:
+            streak += 1
+        else:
+            break
+    return streak
+
+
+def _promote_repeated_failures_to_dead_ends(
+    manifest: dict[str, Any],
+    round_record: dict[str, Any],
+    *,
+    max_failures: int = MAX_CONSECUTIVE_ACTION_FAILURES,
+) -> set[str]:
+    """Promote deterministically failing actions to `dead_ends` after `max_failures` consecutive rounds."""
+    if not round_record.get("execute"):
+        return set()
+    rounds = list(((manifest.get("autopilot") or {}).get("rounds")) or [])
+    dead_ends = manifest.setdefault("dead_ends", [])
+    active_dead = {
+        str(entry.get("action") or "").strip()
+        for entry in dead_ends
+        if isinstance(entry, dict) and not entry.get("reopen_reason")
+    }
+    promoted: set[str] = set()
+    for item in round_record.get("actions") or []:
+        exec_info = item.get("execution") or {}
+        if str(exec_info.get("status") or "").lower() not in {"failed", "error"}:
+            continue
+        action_name = str(item.get("action") or "").strip()
+        if not action_name:
+            continue
+        streak = _consecutive_action_failures(rounds, action_name)
+        if streak < max_failures:
+            continue
+        promoted.add(action_name)
+        if action_name in active_dead:
+            continue
+        cmd_text = str(item.get("command") or "").strip()
+        err_detail = str(exec_info.get("error") or exec_info.get("stderr") or "").strip()[:240]
+        reason = f"failed {streak} consecutive rounds"
+        if err_detail:
+            reason = f"{reason}: {err_detail}"
+        dead_ends.append(
+            {
+                "time": utc_now(),
+                "source": "ctf_autopilot",
+                "action": action_name,
+                "command": cmd_text,
+                "reason": reason,
+                "consecutive_failures": streak,
+            }
+        )
+        active_dead.add(action_name)
+    return promoted
+
+
 def update_autopilot_state(
     manifest: dict[str, Any],
     *,
@@ -523,10 +602,11 @@ def update_autopilot_state(
     }
     state.setdefault("rounds", []).append(round_record)
     state["last_round_id"] = round_record["round_id"]
+    promoted_dead = _promote_repeated_failures_to_dead_ends(manifest, round_record)
     manifest["next_actions"] = [
         item.get("action", "")
         for item in round_record.get("actions", [])
-        if item.get("action")
+        if item.get("action") and str(item.get("action") or "").strip() not in promoted_dead
     ]
     planner_focus = [
         {
@@ -536,6 +616,7 @@ def update_autopilot_state(
         }
         for item in round_record.get("actions", [])
         if (item.get("execution") or {}).get("status") in {"agent_required", "planned", "error"}
+        and str(item.get("action") or "").strip() not in promoted_dead
     ]
     manifest["next_round_focus"] = merge_focus(manifest.get("next_round_focus") or [], planner_focus)
     manifest["loop_status"] = ctf_loop_status.evaluate_manifest(manifest)
@@ -613,13 +694,45 @@ def run_round(
     }
 
 
+_VOLATILE_RECORD_KEYS = frozenset({"time", "time_ms", "timestamp"})
+
+
+def _is_failed_evidence(entry: dict[str, Any]) -> bool:
+    status = str(entry.get("status") or "").strip().lower()
+    if status in {"failed", "error"}:
+        return True
+    for code_key in ("exit_code", "graph_exit_code", "chain_exit_code"):
+        val = entry.get(code_key)
+        if val is not None and val != 0:
+            return True
+    return False
+
+
+def _canonical_records_for_signature(records: Any, *, drop_failures: bool = False) -> list[Any]:
+    out: list[Any] = []
+    seen: set[str] = set()
+    for item in records or []:
+        if isinstance(item, dict):
+            if drop_failures and _is_failed_evidence(item):
+                continue
+            cleaned = {k: v for k, v in item.items() if k not in _VOLATILE_RECORD_KEYS}
+            key = json.dumps(cleaned, ensure_ascii=False, sort_keys=True, default=str)
+            if drop_failures and key in seen:
+                continue
+            seen.add(key)
+            out.append(cleaned)
+        else:
+            out.append(item)
+    return out
+
+
 def _manifest_progress_signature(manifest: dict[str, Any]) -> str:
-    """Stable digest of meaningful manifest state (excluding timestamps/autopilot bookkeeping)."""
+    """Stable digest of meaningful manifest state (excluding timestamps and failure noise)."""
     snapshot = {
         "baseline": manifest.get("baseline"),
         "parsed": manifest.get("parsed"),
-        "evidence": manifest.get("evidence"),
-        "dead_ends": manifest.get("dead_ends"),
+        "evidence": _canonical_records_for_signature(manifest.get("evidence"), drop_failures=True),
+        "dead_ends": _canonical_records_for_signature(manifest.get("dead_ends")),
         "fingerprints": manifest.get("fingerprints"),
         "cve_reports": manifest.get("cve_reports"),
         "hypotheses": manifest.get("hypotheses"),
