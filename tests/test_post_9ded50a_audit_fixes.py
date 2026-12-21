@@ -724,3 +724,37 @@ def test_add_frontmatter_escapes_quotes_and_site_en_stubs_use_at_prefix():
     assert "+ location.search + location.hash" in site_cfg
     assert "content: 'en_US'" in site_cfg
     assert "content: 'zh_CN'" in site_cfg
+
+
+def test_gen_mcp_tool_catalog_waits_for_initialize_before_tools_list(tmp_path):
+    """_request_tools must complete the 2-phase MCP handshake instead of closing stdin early."""
+    cat_mod = load_script_module("scripts/misc/gen_mcp_tool_catalog.py", "gen_catalog_handshake_test")
+    fake_server = tmp_path / "fake_mcp.py"
+    fake_server.write_text(
+        "\n".join(
+            [
+                "import json, sys, time",
+                "initialized = False",
+                "for line in sys.stdin:",
+                "    msg = json.loads(line)",
+                "    method = msg.get('method')",
+                "    if method == 'initialize':",
+                "        time.sleep(0.05)",
+                "        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {}}) + '\\n')",
+                "        sys.stdout.flush()",
+                "    elif method == 'notifications/initialized':",
+                "        initialized = True",
+                "    elif method == 'tools/list':",
+                "        if not initialized:",
+                "            sys.exit(2)",
+                "        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'tools': [{'name': 'demo_tool'}]}}) + '\\n')",
+                "        sys.stdout.flush()",
+                "        break",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    tools, err = cat_mod._request_tools({"command": sys.executable, "args": [str(fake_server)], "env": {}})
+    assert err == ""
+    assert tools == [{"name": "demo_tool"}]

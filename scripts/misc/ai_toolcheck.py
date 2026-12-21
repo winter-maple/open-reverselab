@@ -238,9 +238,39 @@ def _normalize_private_root(raw: str) -> str:
     return collapsed.rstrip("/")
 
 
+def _split_private_roots(raw_env: str) -> list[str]:
+    """Split REVERSELAB_PRIVATE_ROOTS on ';' and POSIX ':' without breaking Windows drive prefixes."""
+    entries: list[str] = []
+    for semi_part in raw_env.split(";"):
+        if os.pathsep != ":":
+            item = semi_part.strip()
+            if item:
+                entries.append(item)
+            continue
+        buf: list[str] = []
+        n = len(semi_part)
+        for idx, ch in enumerate(semi_part):
+            if ch == ":":
+                cur = "".join(buf).lstrip()
+                next_ch = semi_part[idx + 1] if idx + 1 < n else ""
+                if len(cur) == 1 and cur.isalpha() and next_ch in ("/", "\\"):
+                    buf.append(ch)
+                    continue
+                item = "".join(buf).strip()
+                if item:
+                    entries.append(item)
+                buf = []
+            else:
+                buf.append(ch)
+        tail = "".join(buf).strip()
+        if tail:
+            entries.append(tail)
+    return entries
+
+
 def _private_root_variants() -> list[str]:
     variants: set[str] = set()
-    for raw in os.environ.get("REVERSELAB_PRIVATE_ROOTS", "").split(os.pathsep):
+    for raw in _split_private_roots(os.environ.get("REVERSELAB_PRIVATE_ROOTS", "")):
         raw = raw.strip()
         if not raw:
             continue
