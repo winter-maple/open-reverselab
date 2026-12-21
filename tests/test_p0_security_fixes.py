@@ -85,6 +85,58 @@ def test_runner_blocks_bat_quote_escape_cmd_wrapper_and_which_resolved_batch(
         runner.spawn(["mytool", "foo&calc"], cwd=tmp_path)
 
 
+def test_shell_safety_blocks_batch_args0_trailing_dot_quoted_and_cmd_slash_r(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(shell_safety, "_is_windows", lambda: True)
+    monkeypatch.setattr(
+        runner.subprocess,
+        "Popen",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("Popen must not run on bypassed batch/cmd args")),
+    )
+
+    assert shell_safety.is_windows_batch(r"C:\tmp\tool.bat.") is True
+    assert shell_safety.is_windows_batch(r'"C:\tmp\tool.bat"') is True
+    assert shell_safety.is_windows_batch(r' "C:\tmp\tool.cmd. " ') is True
+
+    for bad_cmd in (
+        [r"C:\tmp\a&calc.bat", "safe_arg"],
+        [r"C:\tmp\tool.bat.", "a&calc"],
+        [r'"C:\tmp\tool.bat"', "a&calc"],
+        ["cmd.exe", "/r", "echo", "a&calc", "/c", "safe"],
+        ["cmd.exe", "/d", "/r", "echo", "a&calc", "/c", "safe"],
+        ["cmd.exe", "/recho&calc", "/c", "safe"],
+        ["cmd.exe", "echo", "a&calc", "/c", "safe"],
+        ["cmd.exe", "/t:0a&calc", "/c", "safe"],
+    ):
+        assert shell_safety.windows_cmd_unsafe_reason(bad_cmd) is not None, f"expected rejection: {bad_cmd}"
+        with pytest.raises(ToolError, match="cmd.exe metacharacter"):
+            runner.run(bad_cmd)
+        with pytest.raises(ToolError, match="cmd.exe metacharacter"):
+            runner.spawn(bad_cmd)
+
+    # runner.run and runner.spawn pass effective cwd (REVERSE_ROOT by default) to search_path
+    seen_paths: list[str | None] = []
+
+    def spy_which(exe: str, path: str | None = None) -> str | None:
+        seen_paths.append(path)
+        if exe == "reltool" and path and str(tmp_path) in path:
+            return str(tmp_path / "reltool.bat")
+        return None
+
+    monkeypatch.setattr(runner, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(shell_safety.shutil, "which", spy_which)
+    with pytest.raises(ToolError, match="cmd.exe metacharacter"):
+        runner.run(["reltool", "x&calc"])
+    assert seen_paths and seen_paths[-1] is not None and str(tmp_path) in seen_paths[-1]
+
+    seen_paths.clear()
+    with pytest.raises(ToolError, match="cmd.exe metacharacter"):
+        runner.spawn(["reltool", "x&calc"])
+    assert seen_paths and seen_paths[-1] is not None and str(tmp_path) in seen_paths[-1]
+
+
 def test_runner_allows_safe_non_batch_and_clean_cmd_invocations(monkeypatch: pytest.MonkeyPatch) -> None:
     # Real Python subprocess with quotes/ampersands in -c must still work on all platforms.
     code, stdout, stderr = runner.run([sys.executable, "-c", 'print("ok & safe")'], timeout=15)
@@ -306,6 +358,29 @@ def test_toolbox_ghidra_gui_and_x64dbg_block_dangerous_flags_allow_safe_flags() 
                 toolbox._validate_launch_extra_args(spec, bad_args)
 
         toolbox._validate_launch_extra_args(spec, ["--help", "-v", "-t", "Session"])
+
+
+def test_toolbox_blocks_positional_path_arguments_and_unknown_flags_for_all_launchables() -> None:
+    for tool_id, bad_args in (
+        ("x64dbg", [r"C:\Windows\System32\calc.exe"]),
+        ("x64dbg", ["-t", r"C:\Windows\System32\calc.exe"]),
+        ("x64dbg", ["--", r"C:\Windows\System32\calc.exe"]),
+        ("cutter", [r"C:\Windows\System32\ntdll.dll"]),
+        ("cutter", ["-p", r"C:\outside\project.rzdb"]),
+        ("cutter", ["-A2x"]),
+        ("ghidra_gui", [r"C:\outside\project.gpr"]),
+        ("pe_bear", [r"C:\Windows\System32\ntdll.dll"]),
+        ("die_gui", [r"C:\Windows\System32\ntdll.dll"]),
+        ("diel", [r"C:\Windows\System32\ntdll.dll"]),
+        ("procmon64", ["/AcceptEula", r"C:\outside\capture.pml"]),
+    ):
+        spec = toolbox._spec(tool_id)
+        with pytest.raises(ToolError, match="forbidden extra_args"):
+            toolbox._validate_launch_extra_args(spec, bad_args)
+
+    # Safe non-path UI flags continue to pass on all GUI tools.
+    for tool_id in ("pe_bear", "die_gui", "diel"):
+        toolbox._validate_launch_extra_args(toolbox._spec(tool_id), ["--help"])
 
 
 # ── C4: enrich_error_dict canonical kind mapping & remedy override ──

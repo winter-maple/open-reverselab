@@ -19,33 +19,46 @@ def _is_windows() -> bool:
 
 def is_windows_batch(executable: str) -> bool:
     """True when `executable` is a Windows .bat/.cmd script invoked via cmd.exe."""
-    return _is_windows() and executable.strip().lower().endswith((".bat", ".cmd"))
+    if not _is_windows():
+        return False
+    cleaned = executable.strip().strip('"').strip().rstrip(". ").lower()
+    return cleaned.endswith((".bat", ".cmd"))
 
 
 def is_windows_cmd_shell(executable: str) -> bool:
     """True when `executable` refers to Windows `cmd` / `cmd.exe` (or `COMSPEC`)."""
     if not _is_windows():
         return False
-    cleaned = executable.strip().strip('"')
+    cleaned = executable.strip().strip('"').strip().rstrip(". ")
     if not cleaned:
         return False
     name = ntpath.basename(cleaned).lower()
     if name in {"cmd", "cmd.exe"}:
         return True
-    comspec = os.environ.get("COMSPEC", "").strip().strip('"')
+    comspec = os.environ.get("COMSPEC", "").strip().strip('"').strip().rstrip(". ")
     return bool(comspec and cleaned.lower() == comspec.lower())
 
 
+_CMD_EXEC_SWITCHES = ("/c", "/k", "/r")
+
+
 def _extract_cmd_shell_args(args: Sequence[str]) -> Sequence[str]:
-    """Return the command and arguments parsed by cmd.exe after `/c` or `/k`."""
+    """Return the command and arguments parsed by cmd.exe after `/c`, `/k`, or `/r`.
+
+    Only skips leading `/flag` options (stopping at the first non-switch or
+    metachar-bearing token) so payloads placed before a later `/c` cannot hide
+    behind it.
+    """
     tail = args[1:]
     for idx, arg in enumerate(tail):
         stripped = arg.strip()
         lowered = stripped.lower()
-        if lowered in {"/c", "/k"}:
+        if lowered in _CMD_EXEC_SWITCHES:
             return tail[idx + 1 :]
-        if lowered.startswith(("/c", "/k")) and len(lowered) > 2:
+        if lowered.startswith(_CMD_EXEC_SWITCHES) and len(lowered) > 2:
             return [stripped[2:], *tail[idx + 1 :]]
+        if not stripped.startswith("/") or any(ch in stripped for ch in CMD_METACHARS):
+            return tail
     return tail
 
 
@@ -83,7 +96,7 @@ def windows_cmd_unsafe_reason(
         rejection = reject_cmd_metachars(_extract_cmd_shell_args(args))
         return ("cmd.exe", rejection) if rejection else None
     if is_windows_batch(exe):
-        rejection = reject_cmd_metachars(args[1:])
+        rejection = reject_cmd_metachars(args)
         return ("batch", rejection) if rejection else None
     resolved = shutil.which(exe, path=search_path)
     if resolved:
@@ -91,6 +104,6 @@ def windows_cmd_unsafe_reason(
             rejection = reject_cmd_metachars(_extract_cmd_shell_args(args))
             return ("cmd.exe", rejection) if rejection else None
         if is_windows_batch(resolved):
-            rejection = reject_cmd_metachars(args[1:])
+            rejection = reject_cmd_metachars(args)
             return ("batch", rejection) if rejection else None
     return None

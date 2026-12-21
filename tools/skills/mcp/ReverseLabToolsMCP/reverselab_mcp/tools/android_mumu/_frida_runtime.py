@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import lzma
 import re
@@ -181,6 +182,7 @@ def _validate_adb_serial(serial: str) -> str:
 MAX_FRIDA_ARCHIVE_BYTES = 64 * 1024 * 1024   # 64 MiB compressed .xz ceiling
 MAX_FRIDA_BINARY_BYTES = 200 * 1024 * 1024   # 200 MiB decompressed ELF ceiling
 MAX_FRIDA_SIDECAR_BYTES = 64 * 1024 * 1024   # 64 MiB total sidecar .bin budget per script run
+MAX_FRIDA_PREVIEW_TOTAL_BYTES = 1024 * 1024  # 1 MiB raw (= 2 MiB hex) total preview budget per script run
 
 
 def _decompress_xz_bounded(archive: Path, max_bytes: int = MAX_FRIDA_BINARY_BYTES) -> bytes:
@@ -570,7 +572,7 @@ duration_seconds 上限 120；到时自动 detach 并写结果 JSON 到 exports/
     prelude = "" if _FRIDA_PRELUDE_MARKER in script_source else (_frida_bridge_prelude() + _frida_export_helper_js())
     combined_source = prelude + "\n" + script_source
     script = f"""
-import frida, json, threading, time
+import frida, json, os, threading, time, uuid
 from pathlib import Path
 serial = {json.dumps(target_serial, ensure_ascii=False)}
 target = {json.dumps(target, ensure_ascii=False)}
@@ -612,19 +614,25 @@ dropped = 0
 sidecar_bytes = 0
 sidecar_dropped = 0
 sidecar_truncated = False
+preview_bytes_total = 0
+preview_truncated = False
+written_sidecars = []
 msg_lock = threading.Lock()
 # A 120s window can accumulate unbounded send() traffic, and clip_response only
-# truncates the response — the JSON file on disk was written at full size.
+# truncates the response — the JSON file on disk was written at full size, while
+# piping the full JSON over stdout also hits runner.py's 8 MiB stdout ceiling.
 #
-# 不能简单截断 data_hex：extract_frida_buffers 就是从这个 JSON 读 data_hex 去
+# 不能简单截断 data_hex：extract_frida_buffers 就是从这个 JSON 读 data_file 去
 # carve PE/DEX 的，截断会让它切出一个半截 payload 还报成功 —— 比不限制更糟。
-# 所以二进制流写进同目录的 .bin 侧文件，JSON 里只留路径 + 摘要 + 前 4KiB 预览，
-# 并对单次运行的侧文件总字节数设上限，防止磁盘被无限打满。
+# 所以二进制流写进同目录的 .bin 侧文件，JSON 里只留路径 + 摘要 + 受总预算约束的
+# 预览，并在子进程内原子落盘主结果 JSON，stdout 仅回传紧凑元信息，彻底避免撞破
+# runner 8 MiB 截断上限。
 MAX_MESSAGES = 2000
 MAX_SIDECAR_BYTES = {MAX_FRIDA_SIDECAR_BYTES}
 PREVIEW_BYTES = 4096
+MAX_PREVIEW_TOTAL_BYTES = {MAX_FRIDA_PREVIEW_TOTAL_BYTES}
 def on_message(message, data):
-    global dropped, sidecar_bytes, sidecar_dropped, sidecar_truncated
+    global dropped, sidecar_bytes, sidecar_dropped, sidecar_truncated, preview_bytes_total, preview_truncated
     # Frida 17 unbundled the runtime bridges; the agent requests them at runtime
     # and the host is expected to answer with the bridge source.
     if message.get("type") == "send":
@@ -656,13 +664,24 @@ def on_message(message, data):
             data_len = len(data)
             item["data_size"] = data_len
             item["data_sha256"] = hashlib.sha256(data).hexdigest()
-            item["data_hex_preview"] = data[:PREVIEW_BYTES].hex()
-            item["data_preview_bytes"] = min(data_len, PREVIEW_BYTES)
+            preview_budget = max(0, MAX_PREVIEW_TOTAL_BYTES - preview_bytes_total)
+            preview_len = min(data_len, PREVIEW_BYTES, preview_budget)
+            if preview_len > 0:
+                item["data_hex_preview"] = data[:preview_len].hex()
+                item["data_preview_bytes"] = preview_len
+                preview_bytes_total += preview_len
+            else:
+                item["data_hex_preview"] = ""
+                item["data_preview_bytes"] = 0
+                if data_len > 0:
+                    preview_truncated = True
+                    item["data_preview_omitted"] = True
             if sidecar_bytes + data_len <= MAX_SIDECAR_BYTES:
                 index = len(messages)
                 blob_name = f"{{destination.stem}}.buf{{index:04d}}.bin"
                 blob_path = destination.parent / blob_name
                 blob_path.write_bytes(data)
+                written_sidecars.append(blob_path)
                 sidecar_bytes += data_len
                 item["data_file"] = blob_name
             else:
@@ -671,42 +690,113 @@ def on_message(message, data):
                 item["data_file_dropped"] = True
                 item["data_file_drop_reason"] = f"sidecar budget exceeded ({{MAX_SIDECAR_BYTES}} bytes)"
         messages.append(item)
-script_obj = session.create_script(source)
-script_obj.on("message", on_message)
-script_obj.load()
-if spawned_pid is not None:
-    dev.resume(spawned_pid)
-time.sleep(duration)
+tmp_dest = None
 try:
-    script_obj.unload()
-except Exception:
-    pass
-try:
-    session.detach()
-except Exception:
-    pass
-with msg_lock:
-    output_payload = {{
-        "device": {{"id": dev.id, "name": dev.name, "type": dev.type}},
+    script_obj = session.create_script(source)
+    script_obj.on("message", on_message)
+    script_obj.load()
+    if spawned_pid is not None:
+        dev.resume(spawned_pid)
+    time.sleep(duration)
+    try:
+        script_obj.unload()
+    except Exception:
+        pass
+    try:
+        session.detach()
+    except Exception:
+        pass
+    with msg_lock:
+        output_payload = {{
+            "device": {{"id": dev.id, "name": dev.name, "type": dev.type}},
+            "target": target,
+            "mode": mode,
+            "resolved_pid": resolved_pid,
+            "spawned_pid": spawned_pid,
+            "messages": list(messages),
+            "message_count": len(messages),
+            "messages_dropped": dropped,
+            "max_messages": MAX_MESSAGES,
+            "sidecar_bytes": sidecar_bytes,
+            "sidecar_max_bytes": MAX_SIDECAR_BYTES,
+            "sidecar_dropped": sidecar_dropped,
+            "sidecar_truncated": sidecar_truncated,
+            "preview_bytes_total": preview_bytes_total,
+            "preview_max_bytes": MAX_PREVIEW_TOTAL_BYTES,
+            "preview_truncated": preview_truncated,
+        }}
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dest = destination.with_name(f".{{destination.name}}.tmp.{{os.getpid()}}.{{uuid.uuid4().hex[:8]}}")
+    tmp_dest.write_text(json.dumps(output_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp_dest, destination)
+    tmp_dest = None
+    compact_meta = {{
+        "written_by_helper": True,
+        "output_path": str(destination),
+        "device": output_payload["device"],
         "target": target,
         "mode": mode,
         "resolved_pid": resolved_pid,
         "spawned_pid": spawned_pid,
-        "messages": list(messages),
-        "message_count": len(messages),
-        "messages_dropped": dropped,
+        "message_count": output_payload["message_count"],
+        "messages_dropped": output_payload["messages_dropped"],
         "max_messages": MAX_MESSAGES,
         "sidecar_bytes": sidecar_bytes,
         "sidecar_max_bytes": MAX_SIDECAR_BYTES,
         "sidecar_dropped": sidecar_dropped,
         "sidecar_truncated": sidecar_truncated,
+        "preview_bytes_total": preview_bytes_total,
+        "preview_max_bytes": MAX_PREVIEW_TOTAL_BYTES,
+        "preview_truncated": preview_truncated,
     }}
-print(json.dumps(output_payload, ensure_ascii=False))
+    print(json.dumps(compact_meta, ensure_ascii=False))
+except BaseException:
+    if tmp_dest is not None:
+        try:
+            tmp_dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for orphan in written_sidecars:
+        try:
+            orphan.unlink(missing_ok=True)
+        except OSError:
+            pass
+    raise
 """
-    result = _host_frida_json(script)
-    if "error" in result:
-        raise ToolError(str(result["error"]))
-    destination.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    sidecar_glob = f"{glob.escape(destination.stem)}.buf*.bin"
+    preexisting_sidecars = {p.name for p in destination.parent.glob(sidecar_glob)} if destination.parent.exists() else set()
+    tmp_glob = f".{glob.escape(destination.name)}.tmp.*"
+    preexisting_tmps = {p.name for p in destination.parent.glob(tmp_glob)} if destination.parent.exists() else set()
+
+    def _cleanup_new_orphans() -> None:
+        if not destination.parent.exists():
+            return
+        for pattern, pre in ((sidecar_glob, preexisting_sidecars), (tmp_glob, preexisting_tmps)):
+            for candidate in destination.parent.glob(pattern):
+                if candidate.name not in pre:
+                    try:
+                        candidate.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+    try:
+        helper_result = _host_frida_json(script)
+    except BaseException:
+        _cleanup_new_orphans()
+        raise
+    if "error" in helper_result:
+        _cleanup_new_orphans()
+        raise ToolError(str(helper_result["error"]))
+
+    if helper_result.get("written_by_helper"):
+        try:
+            result = json.loads(destination.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            _cleanup_new_orphans()
+            raise ToolError(f"failed to load Frida output written to {destination}: {exc}") from exc
+    else:
+        result = helper_result
+        destination.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     audit_record = append_audit(
         {
             "action": "android_frida_run_script",

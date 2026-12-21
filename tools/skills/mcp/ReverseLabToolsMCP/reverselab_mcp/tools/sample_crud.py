@@ -9,8 +9,17 @@ from typing import Any
 from reverselab_core.winlinks import safe_walk
 
 from ..audit import append_audit, audit_log_path
-from ..config import ALLOWED_ROOTS, DATA_ROOT, REVERSE_ROOT, SAMPLES_DIR, SAMPLE_QUARANTINE_DIR
+from ..config import (
+    ALLOWED_ROOTS,
+    AUDIT_DIR,
+    AUDIT_LOG,
+    DATA_ROOT,
+    REVERSE_ROOT,
+    SAMPLES_DIR,
+    SAMPLE_QUARANTINE_DIR,
+)
 from ..errors import ToolError
+from ..evidence_ledger import EVIDENCE_DIR
 from ..paths import ensure_under, is_relative_to, resolve_existing_under
 from ..utils import slug
 from .triage import hashes
@@ -51,25 +60,35 @@ def _validate_name_component(raw: str, label: str) -> str:
     return slug(cleaned)
 
 
-def _sample_destination(name: str, subdir: str = "") -> Path:
-    safe_name = _validate_name_component(name, "destination name")
+def _validate_subdir_segments(subdir: str, label: str = "sample subdir") -> list[str]:
     safe_parts: list[str] = []
     raw_subdir = subdir.strip()
-    if raw_subdir:
+    if not raw_subdir:
+        return safe_parts
+    if (
+        raw_subdir.startswith("/")
+        or raw_subdir.startswith("\\")
+        or Path(raw_subdir).is_absolute()
+        or (len(raw_subdir) >= 2 and raw_subdir[1] == ":")
+    ):
+        raise ToolError(f"invalid {label} (absolute path not allowed): {subdir!r}")
+    for raw_segment in raw_subdir.replace("\\", "/").split("/"):
+        segment = raw_segment.strip()
+        if not segment:
+            continue
         if (
-            raw_subdir.startswith("/")
-            or raw_subdir.startswith("\\")
-            or Path(raw_subdir).is_absolute()
-            or (len(raw_subdir) >= 2 and raw_subdir[1] == ":")
+            segment in {".", ".."}
+            or not segment.strip("._")
+            or (len(segment) >= 2 and segment[1] == ":")
         ):
-            raise ToolError(f"invalid sample subdir (absolute path not allowed): {subdir!r}")
-        for raw_segment in raw_subdir.replace("\\", "/").split("/"):
-            segment = raw_segment.strip()
-            if not segment:
-                continue
-            if segment in {".", ".."} or (len(segment) >= 2 and segment[1] == ":"):
-                raise ToolError(f"invalid path segment {segment!r} in sample subdir: {subdir!r}")
-            safe_parts.append(slug(segment))
+            raise ToolError(f"invalid path segment {segment!r} in {label}: {subdir!r}")
+        safe_parts.append(slug(segment))
+    return safe_parts
+
+
+def _sample_destination(name: str, subdir: str = "") -> Path:
+    safe_name = _validate_name_component(name, "destination name")
+    safe_parts = _validate_subdir_segments(subdir, "sample subdir")
     destination = SAMPLES_DIR.joinpath(*safe_parts, safe_name)
     return ensure_under(destination, [SAMPLES_DIR], "sample destination")
 
@@ -106,15 +125,53 @@ def _copy_or_move(source: Path, destination: Path, overwrite: bool, move: bool) 
 _MOVABLE_REPO_TOP_DIRS: frozenset[str] = frozenset(
     {"samples", "exports", "patches", "projects", "cases", "tmp", "work", "downloads", "lab"}
 )
+_PROTECTED_SUBDIRS_REL: tuple[tuple[str, ...], ...] = (
+    ("exports", "misc", "audit"),
+    ("exports", "evidence"),
+)
+
+
+def _is_under_resolved(target: Path, base: Path) -> bool:
+    try:
+        return target.is_relative_to(base.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _check_move_source_allowed(source: Path) -> None:
-    """Prevent import_sample(move_source=True) from moving repository source/config files."""
+    """Prevent import_sample(move_source=True) from moving protected repo/data/audit/evidence files."""
     resolved_src = source.resolve()
-    repo_root = REVERSE_ROOT.resolve()
-    if not resolved_src.is_relative_to(repo_root):
+
+    roots_to_check: list[Path] = [REVERSE_ROOT.resolve()]
+    if DATA_ROOT is not None:
+        try:
+            data_resolved = DATA_ROOT.resolve()
+            if data_resolved not in roots_to_check:
+                roots_to_check.append(data_resolved)
+        except (OSError, RuntimeError):
+            pass
+    roots_to_check.sort(key=lambda p: len(p.parts), reverse=True)
+
+    protected_paths: list[Path] = [AUDIT_DIR, AUDIT_LOG, audit_log_path(), EVIDENCE_DIR]
+    for root in roots_to_check:
+        for rel_parts in _PROTECTED_SUBDIRS_REL:
+            protected_paths.append(root.joinpath(*rel_parts))
+
+    for protected in protected_paths:
+        if _is_under_resolved(resolved_src, protected):
+            raise ToolError(
+                f"refusing to move protected audit/evidence file with import_sample(move_source=True): {source}; "
+                "use move_source=False (copy) instead"
+            )
+
+    matched_root: Path | None = None
+    for root in roots_to_check:
+        if resolved_src.is_relative_to(root):
+            matched_root = root
+            break
+    if matched_root is None:
         return
-    rel = resolved_src.relative_to(repo_root)
+    rel = resolved_src.relative_to(matched_root)
     if len(rel.parts) < 2 or rel.parts[0].lower() not in _MOVABLE_REPO_TOP_DIRS:
         raise ToolError(
             f"refusing to move protected repository file with import_sample(move_source=True): {source}; "
@@ -183,8 +240,9 @@ def _relative_to_samples(target: Path) -> Path:
 def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     """列出 samples 下样本，可按子目录过滤。"""
     base = SAMPLES_DIR
-    if subdir.strip():
-        base = SAMPLES_DIR.joinpath(*[slug(part) for part in subdir.replace("\\", "/").split("/") if part.strip()])
+    safe_parts = _validate_subdir_segments(subdir, "samples subdir")
+    if safe_parts:
+        base = SAMPLES_DIR.joinpath(*safe_parts)
     base = ensure_under(base, [SAMPLES_DIR], "samples subdir")
     if not base.exists():
         return {

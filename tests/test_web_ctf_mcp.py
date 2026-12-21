@@ -128,3 +128,88 @@ def test_ctf_autopilot_round_invokes_controller(tmp_path, monkeypatch):
     assert "--allow-network-cve" in called["cmd"]
     assert called["cmd"][called["cmd"].index("--max-actions") + 1] == "2"
     assert called["timeout"] == 60
+
+
+def test_resolve_manifest_file_no_existence_oracle_and_enforces_filename(tmp_path, monkeypatch):
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.errors import ToolError, enrich_error_dict
+
+    ws = tmp_path / "ws"
+    extra_root = tmp_path / "extra"
+    ws.mkdir()
+    extra_root.mkdir()
+    outside_existing = tmp_path / "outside_exists.txt"
+    outside_existing.write_text("secret", encoding="utf-8")
+    outside_missing = tmp_path / "outside_never_existed.txt"
+
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", ws)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [ws, extra_root])
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(web_ctf, "REVERSE_ROOT", ws)
+    monkeypatch.setattr(web_ctf, "ALLOWED_ROOTS", [ws, extra_root])
+
+    # Out-of-bounds existing and non-existing paths must produce the same out_of_bounds error (no oracle).
+    cats: list[str] = []
+    for probe in (outside_existing, outside_missing):
+        try:
+            web_ctf._resolve_manifest_file(str(probe))
+            raise AssertionError(f"expected ToolError for out-of-bounds path: {probe}")
+        except ToolError as exc:
+            assert "outside allowed roots" in str(exc)
+            cats.append(enrich_error_dict({"error": str(exc)})["error_detail"]["category"])
+    assert cats == ["out_of_bounds", "out_of_bounds"]
+
+    # Fallback ALLOWED_ROOTS branch must still enforce expected_name == "ai_manifest.json".
+    wrong_name = extra_root / "other.json"
+    wrong_name.write_text("{}", encoding="utf-8")
+    try:
+        web_ctf._resolve_manifest_file(str(wrong_name))
+        raise AssertionError("expected ValueError for non-ai_manifest.json in fallback ALLOWED_ROOTS")
+    except ValueError as exc:
+        assert "expected ai_manifest.json" in str(exc)
+
+    valid_extra = extra_root / "ai_manifest.json"
+    valid_extra.write_text("{}", encoding="utf-8")
+    assert web_ctf._resolve_manifest_file(str(valid_extra)) == valid_extra.resolve()
+
+
+def test_burp_launch_validates_extra_args_and_path_boundaries(tmp_path, monkeypatch):
+    from reverselab_mcp import paths as mcp_paths
+
+    ws = tmp_path / "ws"
+    burp_dir = ws / "tools" / "ctf-website" / "burp"
+    burp_dir.mkdir(parents=True)
+    jar = burp_dir / "burpsuite_community.jar"
+    jar.write_bytes(b"jar")
+    cfg = ws / "exports" / "ctf-website" / "burp-config.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside.burp"
+
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", ws)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [ws])
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(web_ctf, "REVERSE_ROOT", ws)
+    monkeypatch.setattr(web_ctf, "ALLOWED_ROOTS", [ws])
+    monkeypatch.setattr(web_ctf, "BURP_DIR", burp_dir)
+
+    # Safe flags + in-workspace config path pass.
+    ok_res = web_ctf.burp_launch(
+        extra_args=f"--disable-extensions --config-file={cfg}",
+        launch=False,
+    )
+    assert "error" not in ok_res
+    assert "--disable-extensions" in ok_res["command"]
+    assert f"--config-file={cfg.resolve()}" in ok_res["command"]
+
+    # Out-of-bounds path flags, positional paths, and unallowlisted flags are rejected.
+    for bad_args in (
+        f"--project-file {outside}",
+        f"--project-file={outside}",
+        f"--config-file {outside}",
+        f"--user-config-file={outside}",
+        str(outside),
+        f"--collaborator-config={outside}",
+    ):
+        res = web_ctf.burp_launch(extra_args=bad_args, launch=False)
+        assert "error" in res, f"expected rejection for burp extra_args={bad_args!r}"

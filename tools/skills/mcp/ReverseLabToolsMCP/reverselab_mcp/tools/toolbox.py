@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import shutil
 import shlex
 import subprocess
@@ -227,6 +228,54 @@ _FORBIDDEN_SHORT_OPTION_LETTERS: dict[str, frozenset[str]] = {
 }
 
 
+_SAFE_OPTION_VALUE_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
+_CUTTER_COMPACT_INT_OPT_RE = re.compile(r"^(?:-A[0-3]|-B(?:0[xX][0-9A-Fa-f]+|[0-9]+)|-b(?:16|32|64))$")
+
+_ALLOWED_NO_VALUE_FLAGS: dict[str, frozenset[str]] = {
+    "cutter": frozenset({"-h", "--help", "-v", "--version", "-w", "-n", "-d", "--no-plugins", "--no-python"}),
+    "die_gui": frozenset({"-h", "--help", "-v", "--version"}),
+    "diel": frozenset({"-h", "--help", "-v", "--version"}),
+    "pe_bear": frozenset({"-h", "--help", "-v", "--version"}),
+    "ghidra_gui": frozenset({"-h", "--help", "-v", "--version"}),
+    "procmon": frozenset({"/accepteula", "/quiet", "/minimized", "/noconnect", "/nofilter", "/pagingfile", "/help", "/?"}),
+    "procmon64": frozenset({"/accepteula", "/quiet", "/minimized", "/noconnect", "/nofilter", "/pagingfile", "/help", "/?"}),
+    "procmon64a": frozenset({"/accepteula", "/quiet", "/minimized", "/noconnect", "/nofilter", "/pagingfile", "/help", "/?"}),
+    "x32dbg": frozenset({"-h", "--help", "-v", "--version"}),
+    "x64dbg": frozenset({"-h", "--help", "-v", "--version"}),
+    "x96dbg": frozenset({"-h", "--help", "-v", "--version"}),
+    "x32dbg_unsigned": frozenset({"-h", "--help", "-v", "--version"}),
+    "x64dbg_unsigned": frozenset({"-h", "--help", "-v", "--version"}),
+}
+
+_ALLOWED_VALUE_FLAGS: dict[str, frozenset[str]] = {
+    "cutter": frozenset({"-a", "-b", "-f"}),
+    "procmon": frozenset({"/runtime"}),
+    "procmon64": frozenset({"/runtime"}),
+    "procmon64a": frozenset({"/runtime"}),
+    "x32dbg": frozenset({"-t", "--title"}),
+    "x64dbg": frozenset({"-t", "--title"}),
+    "x96dbg": frozenset({"-t", "--title"}),
+    "x32dbg_unsigned": frozenset({"-t", "--title"}),
+    "x64dbg_unsigned": frozenset({"-t", "--title"}),
+}
+
+
+def _validate_safe_option_value(spec: ToolSpec, flag: str, value: str) -> None:
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or ".." in cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ":" in cleaned
+        or not _SAFE_OPTION_VALUE_RE.fullmatch(cleaned)
+    ):
+        raise ToolError(
+            f"refusing forbidden extra_args flag value {value!r} for {flag!r} on {spec.tool_id}; "
+            "pass file targets via target_path instead"
+        )
+
+
 def _validate_launch_extra_args(spec: ToolSpec, extra_list: list[str]) -> None:
     if not extra_list:
         return
@@ -234,15 +283,15 @@ def _validate_launch_extra_args(spec: ToolSpec, extra_list: list[str]) -> None:
         rejection = reject_cmd_metachars(extra_list)
         if rejection:
             raise ToolError(f"refusing to launch {spec.tool_id} with unsafe extra_args: {rejection}")
+
     blocked = _FORBIDDEN_LAUNCH_FLAGS.get(spec.tool_id)
     blocked_short = _FORBIDDEN_SHORT_OPTION_LETTERS.get(spec.tool_id)
-    if not blocked and not blocked_short:
-        return
-
     is_procmon = spec.tool_id.startswith("procmon")
     is_ghidra_gui = spec.tool_id == "ghidra_gui"
     is_xdbg = spec.tool_id in _X64DBG_TOOL_IDS
+    is_cutter = spec.tool_id == "cutter"
 
+    # First pass: preserve explicit security diagnostics for known dangerous flags.
     for arg in extra_list:
         stripped = arg.strip()
         if not stripped:
@@ -292,6 +341,84 @@ def _validate_launch_extra_args(spec: ToolSpec, extra_list: list[str]) -> None:
                     f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}; "
                     "use dedicated MCP tools instead of passing script/command execution flags"
                 )
+
+    # Second pass: strict per-tool allowlist (forbids positional/path arguments and unknown flags).
+    allowed_no_val = _ALLOWED_NO_VALUE_FLAGS.get(spec.tool_id, frozenset())
+    allowed_val = _ALLOWED_VALUE_FLAGS.get(spec.tool_id, frozenset())
+    idx = 0
+    while idx < len(extra_list):
+        arg = extra_list[idx]
+        stripped = arg.strip()
+        if not stripped:
+            idx += 1
+            continue
+
+        if is_procmon:
+            norm = ("/" + stripped.lstrip("-")) if stripped.startswith("-") else stripped
+            if not norm.startswith("/"):
+                raise ToolError(
+                    f"refusing forbidden extra_args positional argument {arg!r} for {spec.tool_id}; "
+                    "positional/path arguments are not permitted in extra_args"
+                )
+            if "=" in norm or ":" in norm:
+                sep = "=" if "=" in norm else ":"
+                flag_part, val_part = norm.split(sep, 1)
+                flag_low = flag_part.strip().lower()
+                if flag_low in allowed_val:
+                    _validate_safe_option_value(spec, flag_part, val_part)
+                    idx += 1
+                    continue
+                raise ToolError(
+                    f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}"
+                )
+            flag_low = norm.lower()
+            if flag_low in allowed_no_val:
+                idx += 1
+                continue
+            if flag_low in allowed_val:
+                if idx + 1 >= len(extra_list):
+                    raise ToolError(f"extra_args flag {arg!r} requires a value for {spec.tool_id}")
+                _validate_safe_option_value(spec, arg, extra_list[idx + 1])
+                idx += 2
+                continue
+            raise ToolError(
+                f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}"
+            )
+
+        norm = ("-" + stripped[1:]) if (is_xdbg and stripped.startswith("/")) else stripped
+        if not norm.startswith("-") or norm == "--":
+            raise ToolError(
+                f"refusing forbidden extra_args positional argument {arg!r} for {spec.tool_id}; "
+                "use target_path to open a validated workspace file"
+            )
+
+        if is_cutter and _CUTTER_COMPACT_INT_OPT_RE.fullmatch(norm):
+            idx += 1
+            continue
+
+        if "=" in norm:
+            flag_part, val_part = norm.split("=", 1)
+            flag_low = flag_part.strip().lower()
+            if flag_low in allowed_val:
+                _validate_safe_option_value(spec, flag_part, val_part)
+                idx += 1
+                continue
+            raise ToolError(f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}")
+
+        flag_low = norm.lower()
+        if flag_low in allowed_no_val:
+            idx += 1
+            continue
+        if flag_low in allowed_val:
+            if idx + 1 >= len(extra_list):
+                raise ToolError(f"extra_args flag {arg!r} requires a value for {spec.tool_id}")
+            _validate_safe_option_value(spec, arg, extra_list[idx + 1])
+            idx += 2
+            continue
+        raise ToolError(
+            f"refusing forbidden extra_args flag {arg!r} for {spec.tool_id}; "
+            "only allowlisted non-path UI/inspection flags are permitted"
+        )
 
 
 def _split_extra_args(extra_args: str) -> list[str]:

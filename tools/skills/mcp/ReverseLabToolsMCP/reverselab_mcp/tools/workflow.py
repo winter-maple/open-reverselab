@@ -137,13 +137,14 @@ def _triage_highlights(triage_result: dict[str, Any]) -> dict[str, Any]:
 def _summary_path_from_step(step: dict[str, Any], fallback: str) -> str:
     if not isinstance(step, dict):
         return fallback
-    if step.get("status") not in {"ok", "partial"}:
+    status = str(step.get("status") or "").strip().lower()
+    if status not in {"ok", "partial"}:
         return fallback
     if step.get("error"):
         return fallback
     if "ok" in step and step.get("ok") is not True:
         return fallback
-    if "returncode" in step and step.get("returncode") != 0:
+    if "returncode" in step and step.get("returncode") not in (None, 0) and status != "partial":
         return fallback
     summary = step.get("summary")
     if not isinstance(summary, dict) or not summary:
@@ -197,7 +198,7 @@ def _write_battleplan_report(
     lines.extend(["", "## 2. Generated Artifacts", ""])
     artifacts: list[str] = []
     for step_name, result in steps.items():
-        if result.get("status") != "ok":
+        if result.get("status") not in {"ok", "partial"}:
             continue
         for artifact in _artifact_paths(result):
             if artifact and artifact not in artifacts:
@@ -249,7 +250,17 @@ def _write_battleplan_report(
     for step_name, result in steps.items():
         status = result.get("status", "unknown")
         lines.append(f"- `{step_name}`: `{status}`")
-        if status != "ok":
+        if status == "partial":
+            note = result.get("reason") or (
+                "analysis timed out (partial summary exported)"
+                if result.get("analysis_timed_out")
+                else "partial result"
+            )
+            lines.append(f"  - note: `{note}`")
+        elif status == "skipped":
+            if result.get("reason"):
+                lines.append(f"  - reason: `{result.get('reason', '')}`")
+        elif status != "ok":
             lines.append(f"  - error: `{result.get('error', '')}`")
 
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -370,11 +381,12 @@ overwrite_note=True（默认）会**覆盖同名的既有分析笔记** —— �
 
     battleplan = _write_battleplan_report(sample, steps, report_path)
     ok_count = sum(1 for result in steps.values() if result.get("status") == "ok")
+    partial_count = sum(1 for result in steps.values() if result.get("status") == "partial")
     error_count = sum(1 for result in steps.values() if result.get("status") == "error")
     skipped_count = sum(1 for result in steps.values() if result.get("status") == "skipped")
     artifact_paths: list[str] = [str(battleplan)]
     for result in steps.values():
-        if result.get("status") == "ok":
+        if result.get("status") in {"ok", "partial"}:
             artifact_paths.extend(path for path in _artifact_paths(result) if path not in artifact_paths)
 
     manifest_path = (
@@ -387,6 +399,7 @@ overwrite_note=True（默认）会**覆盖同名的既有分析笔记** —— �
         "summary_path": effective_summary,
         "battleplan_path": str(battleplan),
         "ok_count": ok_count,
+        "partial_count": partial_count,
         "error_count": error_count,
         "skipped_count": skipped_count,
         "artifact_paths": artifact_paths,
@@ -400,6 +413,7 @@ overwrite_note=True（默认）会**覆盖同名的既有分析笔记** —— �
         "battleplan_path": str(battleplan),
         "manifest_path": str(manifest_path),
         "ok_count": ok_count,
+        "partial_count": partial_count,
         "error_count": error_count,
         "skipped_count": skipped_count,
         "artifact_paths": artifact_paths,
@@ -661,11 +675,42 @@ def _build_action_queue(manifest: dict[str, Any], max_actions: int) -> list[dict
     return actions[: max(1, max_actions)]
 
 
+def _is_valid_summary_file(raw_path: str) -> bool:
+    cleaned = raw_path.strip()
+    if not cleaned:
+        return False
+    try:
+        return Path(cleaned).is_file()
+    except OSError:
+        return False
+
+
 def _execute_action(action: dict[str, Any]) -> dict[str, Any]:
     kind = action.get("kind")
     params = action.get("params", {}) if isinstance(action.get("params"), dict) else {}
     if kind == "sample_full_workup":
-        return _safe_step("sample_full_workup", sample_full_workup, **params)
+        result = _safe_step("sample_full_workup", sample_full_workup, **params)
+        if result.get("status") in {"ok", "partial"}:
+            new_summary = str(result.get("summary_path") or "").strip()
+            has_valid_summary = _is_valid_summary_file(new_summary)
+            error_count = int(result.get("error_count", 0) or 0)
+            if params.get("run_ghidra") and not has_valid_summary:
+                result = {
+                    **result,
+                    "status": "error",
+                    "error": str(
+                        result.get("error") or "sample_full_workup did not produce a valid static summary"
+                    ),
+                }
+            elif not params.get("run_ghidra") and error_count > 0 and not has_valid_summary:
+                result = {
+                    **result,
+                    "status": "error",
+                    "error": str(
+                        result.get("error") or f"sample_full_workup failed with error_count={error_count}"
+                    ),
+                }
+        return result
     if kind == "make_x64dbg_breakpoint_script":
         sample_name = Path(params.get("sample_path", "sample")).name or "sample"
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -744,13 +789,15 @@ execute=False（默认）只规划、列出将要执行的动作，不产生副�
                     params["summary_path"] = current_summary
                 result = _execute_action(action)
                 executed.append({"action": action, "result": result})
-                if result.get("status") == "ok":
-                    aid = str(action.get("id", "")).strip()
-                    if aid and aid not in completed_set:
-                        completed_list.append(aid)
-                        completed_set.add(aid)
-                        manifest_updated = True
+                if result.get("status") in {"ok", "partial"}:
                     new_summary = str(result.get("summary_path", "")).strip()
+                    error_count = int(result.get("error_count", 0) or 0)
+                    if not (error_count > 0 and not new_summary):
+                        aid = str(action.get("id", "")).strip()
+                        if aid and aid not in completed_set:
+                            completed_list.append(aid)
+                            completed_set.add(aid)
+                            manifest_updated = True
                     if new_summary and not manifest.get("summary_path"):
                         manifest["summary_path"] = new_summary
                         current_summary = new_summary

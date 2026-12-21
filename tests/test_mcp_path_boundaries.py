@@ -283,6 +283,75 @@ def test_import_sample_move_source_blocks_protected_repo_files(tmp_path, monkeyp
     assert Path(moved["destination_path"]).read_bytes() == b"DATA"
 
 
+def test_import_sample_move_source_protects_data_root_audit_evidence_and_list_samples_subdir(
+    tmp_path,
+    monkeypatch,
+):
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import sample_crud
+
+    repo = tmp_path / "repo"
+    data = tmp_path / "lab-data"
+    for p in (
+        repo / "samples",
+        repo / "exports" / "misc" / "audit",
+        repo / "exports" / "evidence",
+        data / "notes",
+        data / "exports" / "staging",
+        data / "exports" / "misc" / "audit",
+        data / "exports" / "evidence",
+    ):
+        p.mkdir(parents=True)
+
+    repo_audit = repo / "exports" / "misc" / "audit" / "reverse_lab_tools_audit.jsonl"
+    repo_audit.write_text("{}\n", encoding="utf-8")
+    repo_ev = repo / "exports" / "evidence" / "ev_demo_1234.json"
+    repo_ev.write_text("{}", encoding="utf-8")
+    data_note = data / "notes" / "important.md"
+    data_note.write_text("# secret\n", encoding="utf-8")
+    data_env = data / ".env"
+    data_env.write_text("TOKEN=1\n", encoding="utf-8")
+    data_audit = data / "exports" / "misc" / "audit" / "reverse_lab_tools_audit.jsonl"
+    data_audit.write_text("{}\n", encoding="utf-8")
+    data_ev = data / "exports" / "evidence" / "ev_data_5678.json"
+    data_ev.write_text("{}", encoding="utf-8")
+    data_staged = data / "exports" / "staging" / "drop.bin"
+    data_staged.write_bytes(b"DATA_DROP")
+
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", repo)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [repo, data])
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", data)
+    monkeypatch.setattr(sample_crud, "REVERSE_ROOT", repo)
+    monkeypatch.setattr(sample_crud, "ALLOWED_ROOTS", [repo, data])
+    monkeypatch.setattr(sample_crud, "DATA_ROOT", data)
+    monkeypatch.setattr(sample_crud, "SAMPLES_DIR", repo / "samples")
+    monkeypatch.setattr(sample_crud, "AUDIT_DIR", repo / "exports" / "misc" / "audit")
+    monkeypatch.setattr(sample_crud, "AUDIT_LOG", repo_audit)
+    monkeypatch.setattr(sample_crud, "EVIDENCE_DIR", repo / "exports" / "evidence")
+
+    # Audit logs and evidence ledger files under both REVERSE_ROOT and DATA_ROOT cannot be moved.
+    for protected in (repo_audit, repo_ev, data_audit, data_ev):
+        with pytest.raises(ToolError, match="refusing to move protected audit/evidence file"):
+            sample_crud.import_sample(str(protected), move_source=True)
+        assert protected.exists()
+
+    # Non-movable top-level paths under DATA_ROOT (notes/, .env) are blocked just like under REVERSE_ROOT.
+    for protected in (data_note, data_env):
+        with pytest.raises(ToolError, match="refusing to move protected repository file"):
+            sample_crud.import_sample(str(protected), move_source=True)
+        assert protected.exists()
+
+    # Movable staging file under DATA_ROOT/exports/staging/ still succeeds.
+    moved = sample_crud.import_sample(str(data_staged), move_source=True)
+    assert not data_staged.exists()
+    assert Path(moved["destination_path"]).read_bytes() == b"DATA_DROP"
+
+    # list_samples(subdir=...) rejects traversal / dot-only / absolute segments instead of slugging to 'sample'.
+    for bad_subdir in ("..", "../outside", "..\\outside", "ok/../escape", ".", "...", "/etc", "C:\\Windows"):
+        with pytest.raises(ToolError, match="invalid"):
+            sample_crud.list_samples(subdir=bad_subdir)
+
+
 def test_error_projection_does_not_shadow_resource_not_found():
     from reverselab_mcp.error_projection import classify
 

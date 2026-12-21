@@ -55,7 +55,14 @@ from ..kb_index import (  # noqa: F401 - compatibility re-exports for tests
     search_kb_board,
     signal_matches as _signal_matches,
 )
-from ..paths import anchor_path, ensure_child_path, ensure_under
+from ..paths import (
+    anchor_path,
+    ensure_child_path,
+    ensure_under,
+    ensure_under as _paths_ensure_under,
+    is_root_itself,
+    resolve_existing_under,
+)
 from ..registry import _tool
 from ..runner import (
     CMD_METACHARS,
@@ -390,12 +397,22 @@ def _resolve_manifest_file(manifest_path: str) -> Path:
     except ValueError as exc:
         if "outside workspace root" not in str(exc):
             raise
-        candidate = Path(manifest_path).expanduser()
-        if not candidate.is_absolute():
-            candidate = REVERSE_ROOT / candidate
-        resolved = ensure_under(candidate.resolve(strict=True), ALLOWED_ROOTS, "manifest path")
+        anchored = anchor_path(manifest_path)
+        preliminary = ensure_under(anchored, ALLOWED_ROOTS, "manifest path")
+        if preliminary.name != "ai_manifest.json":
+            raise ValueError(f"expected ai_manifest.json, got: {preliminary}") from exc
+        if ensure_under is _paths_ensure_under:
+            resolved = resolve_existing_under(manifest_path, ALLOWED_ROOTS, "manifest path")
+        else:
+            try:
+                resolved = anchored.resolve(strict=True)
+            except FileNotFoundError as fnf:
+                raise ToolError(f"manifest path does not exist: {manifest_path}") from fnf
+            resolved = ensure_under(resolved, ALLOWED_ROOTS, "manifest path")
     else:
         resolved = ensure_under(resolved, ALLOWED_ROOTS, "manifest path")
+    if resolved.name != "ai_manifest.json":
+        raise ValueError(f"expected ai_manifest.json, got: {resolved}")
     if not resolved.is_file():
         raise ValueError(f"not a file: {resolved}")
     return resolved
@@ -706,6 +723,75 @@ def burp_status() -> dict[str, Any]:
     }
 
 
+_BURP_NO_VALUE_FLAGS: frozenset[str] = frozenset(
+    {
+        "-h",
+        "--help",
+        "-v",
+        "--version",
+        "--diagnostics",
+        "--disable-extensions",
+        "--disable-auto-update",
+        "--unpause-spider-and-scanner",
+        "--use-defaults",
+    }
+)
+_BURP_PATH_FLAGS: frozenset[str] = frozenset(
+    {
+        "--project-file",
+        "--config-file",
+        "--user-config-file",
+    }
+)
+
+
+def _validate_burp_extra_args(arg_list: list[str]) -> list[str]:
+    validated: list[str] = []
+    idx = 0
+    while idx < len(arg_list):
+        arg = arg_list[idx]
+        stripped = arg.strip()
+        if not stripped:
+            idx += 1
+            continue
+        flag_low = stripped.lower()
+        if flag_low in _BURP_NO_VALUE_FLAGS:
+            validated.append(stripped)
+            idx += 1
+            continue
+        if "=" in stripped:
+            flag, raw_val = stripped.split("=", 1)
+            key = flag.strip().lower()
+            if key in _BURP_PATH_FLAGS:
+                val = raw_val.strip()
+                if not val:
+                    raise ToolError(f"Burp flag {flag!r} requires a path value")
+                resolved = ensure_under(anchor_path(val), ALLOWED_ROOTS, f"burp {key}")
+                if is_root_itself(resolved, ALLOWED_ROOTS):
+                    raise ToolError(f"refusing to pass workspace root itself to Burp {key}: {resolved}")
+                validated.append(f"{key}={resolved}")
+                idx += 1
+                continue
+            raise ToolError(f"refusing forbidden Burp extra_args flag {arg!r}")
+        if flag_low in _BURP_PATH_FLAGS:
+            if idx + 1 >= len(arg_list) or not arg_list[idx + 1].strip():
+                raise ToolError(f"Burp flag {stripped!r} requires a path value")
+            val = arg_list[idx + 1].strip()
+            resolved = ensure_under(anchor_path(val), ALLOWED_ROOTS, f"burp {flag_low}")
+            if is_root_itself(resolved, ALLOWED_ROOTS):
+                raise ToolError(f"refusing to pass workspace root itself to Burp {flag_low}: {resolved}")
+            validated.extend([flag_low, str(resolved)])
+            idx += 2
+            continue
+        raise ToolError(
+            f"refusing forbidden Burp extra_args argument {arg!r}; "
+            "allowed flags: --help, --version, --diagnostics, --disable-extensions, "
+            "--disable-auto-update, --unpause-spider-and-scanner, --use-defaults, "
+            "--project-file, --config-file, --user-config-file (paths must stay inside allowed roots)"
+        )
+    return validated
+
+
 @_tool()
 def burp_launch(extra_args: str = "", launch: bool = False) -> dict[str, Any]:
     """生成或可选启动 Burp Suite。默认 launch=False，只返回命令，不弹 GUI。"""
@@ -719,6 +805,10 @@ def burp_launch(extra_args: str = "", launch: bool = False) -> dict[str, Any]:
         arg_list = _split_args(extra_args)
     except ValueError as e:
         return {"error": f"cannot parse extra_args: {e}"}
+    try:
+        arg_list = _validate_burp_extra_args(arg_list)
+    except ToolError as e:
+        return {"error": str(e)}
     cmd = ["java", "-jar", str(jars[0]), *arg_list]
     response: dict[str, Any] = {
         "jar": _display_path(jars[0]),

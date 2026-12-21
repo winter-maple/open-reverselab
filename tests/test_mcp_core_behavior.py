@@ -382,6 +382,112 @@ def test_workflow_sample_full_workup_and_autopilot_round(
     assert isinstance(round_res["action_queue"], list)
 
 
+def test_workflow_partial_summary_preservation_and_autopilot_failed_workup_retry(
+    isolated_workspace: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sample = isolated_workspace["samples"] / "demo_partial.exe"
+    sample.write_bytes(_minimal_pe_bytes())
+    partial_summary = isolated_workspace["ghidra"] / "demo_partial-ghidra-summary.json"
+    partial_summary.write_text(json.dumps(_synthetic_summary("demo_partial.exe")), encoding="utf-8")
+
+    monkeypatch.setattr(
+        triage,
+        "triage_pe",
+        lambda path, write_markdown=False: {
+            "hashes": triage.hashes(Path(path)),
+            "die": {"returncode": 0, "stdout": {}},
+            "rizin_info": {"returncode": 0, "stdout": {"info": {"arch": "x86", "bits": 64, "bintype": "pe"}}},
+            "sections": {"returncode": 0, "stdout": {"sections": []}},
+            "imports": {"returncode": 0, "stdout": {"imports": []}},
+            "strings": {"returncode": 0, "stdout": {"strings": []}},
+        },
+    )
+    monkeypatch.setattr(
+        triage,
+        "rizin_imports",
+        lambda path, limit=5000: {"returncode": 0, "stdout": {"imports": []}},
+    )
+    # 1. Partial static_headless_analyze (even with non-zero returncode) must preserve summary_path,
+    # count partial_count, include summary_path in artifact_paths, and avoid empty error lines.
+    monkeypatch.setattr(
+        workflow.static_analysis,
+        "static_headless_analyze",
+        lambda *_a, **_kw: {
+            "status": "partial",
+            "returncode": 1,
+            "analysis_timed_out": True,
+            "summary_path": str(partial_summary),
+            "summary": _synthetic_summary("demo_partial.exe"),
+        },
+    )
+    partial_workup = workflow.sample_full_workup(
+        sample_path=str(sample),
+        summary_path="",
+        run_ghidra=True,
+        generate_rules=False,
+        overwrite_note=True,
+    )
+    assert partial_workup["summary_path"] == str(partial_summary)
+    assert partial_workup["partial_count"] == 1
+    assert str(partial_summary) in partial_workup["artifact_paths"]
+    bp_text = Path(partial_workup["battleplan_path"]).read_text(encoding="utf-8")
+    assert str(partial_summary) in bp_text
+    assert "- `ghidra_headless`: `partial`" in bp_text
+    assert "  - error: ``" not in bp_text
+
+    # 2. sample_autopilot_round must NOT mark run_ghidra_full_workup completed when workup fails
+    # to produce a valid summary_path; once a valid summary is produced, it marks completed.
+    manifest_file = isolated_workspace["reports"] / "demo_partial-battleplan-20261221-000000.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "sample_path": str(sample),
+                "summary_path": "",
+                "steps": {},
+                "completed_actions": [],
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        workflow,
+        "sample_full_workup",
+        lambda **_kw: {
+            "sample_path": str(sample),
+            "summary_path": "",
+            "ok_count": 1,
+            "partial_count": 0,
+            "error_count": 2,
+            "skipped_count": 1,
+            "steps": {"ghidra_headless": {"status": "error", "error": "backend failed"}},
+        },
+    )
+    failed_round = workflow.sample_autopilot_round(manifest_path=str(manifest_file), max_actions=1, execute=True)
+    assert "run_ghidra_full_workup" not in failed_round["completed_actions"]
+    persisted_after_fail = json.loads(manifest_file.read_text(encoding="utf-8"))
+    assert "run_ghidra_full_workup" not in persisted_after_fail.get("completed_actions", [])
+
+    monkeypatch.setattr(
+        workflow,
+        "sample_full_workup",
+        lambda **_kw: {
+            "sample_path": str(sample),
+            "summary_path": str(partial_summary),
+            "ok_count": 5,
+            "partial_count": 1,
+            "error_count": 0,
+            "skipped_count": 0,
+            "steps": {"ghidra_headless": {"status": "partial"}},
+        },
+    )
+    ok_round = workflow.sample_autopilot_round(manifest_path=str(manifest_file), max_actions=1, execute=True)
+    assert "run_ghidra_full_workup" in ok_round["completed_actions"]
+    assert ok_round["summary_path"] == str(partial_summary)
+
+
 def test_unpack_intake_carve_parse_solve_replay_postprocess(isolated_workspace: dict[str, Path]) -> None:
     # 1. Carve both embedded PE and DEX from a synthetic memory dump
     pe_blob = _minimal_pe_bytes()

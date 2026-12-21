@@ -250,7 +250,7 @@ def run(
     max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> tuple[int, str, str]:
     if args:
-        _check_windows_cmd_safety(args, env=env, verb="run")
+        _check_windows_cmd_safety(args, env=env, cwd=REVERSE_ROOT, verb="run")
 
     startupinfo = None
     creationflags = 0
@@ -423,8 +423,9 @@ def spawn(
     close_fds: bool = True,
     start_new_session: bool = False,
 ) -> subprocess.Popen[bytes]:
+    effective_cwd = cwd or REVERSE_ROOT
     if args:
-        _check_windows_cmd_safety(args, cwd=cwd, verb="launch")
+        _check_windows_cmd_safety(args, cwd=effective_cwd, verb="launch")
 
     startupinfo = None
     creationflags = 0
@@ -434,7 +435,7 @@ def spawn(
         creationflags = subprocess.CREATE_NO_WINDOW
 
     popen_kwargs: dict[str, Any] = {
-        "cwd": str(cwd or REVERSE_ROOT),
+        "cwd": str(effective_cwd),
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,

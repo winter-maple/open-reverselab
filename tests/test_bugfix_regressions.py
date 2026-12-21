@@ -116,6 +116,113 @@ def test_frida_run_script_defines_destination(tmp_path, monkeypatch):
     assert "destination = Path(" in captured_source["source"]
 
 
+def test_frida_run_script_atomic_output_preview_budget_and_orphan_cleanup(tmp_path, monkeypatch):
+    import json
+    import os
+
+    out_dir = tmp_path / "frida_out"
+    out_dir.mkdir()
+    dest = out_dir / "capture.json"
+    fake_pkg_dir = tmp_path / "fake_site"
+    fake_pkg_dir.mkdir()
+    # Stub `frida` module on PYTHONPATH so the generated helper runs in a real
+    # child process through runner.run (exercising the 8 MiB stdout ceiling).
+    (fake_pkg_dir / "frida.py").write_text(
+        """
+class _FakeScript:
+    def __init__(self, _src):
+        self._cb = None
+    def on(self, event, cb):
+        if event == "message":
+            self._cb = cb
+    def load(self):
+        blob = b"\\xAB" * 4096
+        for idx in range(1200):
+            self._cb({"type": "send", "payload": {"event": "buf", "idx": idx}}, blob)
+    def unload(self):
+        pass
+
+class _FakeSession:
+    def create_script(self, src):
+        return _FakeScript(src)
+    def detach(self):
+        pass
+
+class _FakeDevice:
+    id = "127.0.0.1:16384"
+    name = "MuMu"
+    type = "usb"
+    def attach(self, _pid):
+        return _FakeSession()
+
+class _FakeMgr:
+    def enumerate_devices(self):
+        return [_FakeDevice()]
+
+def get_device_manager():
+    return _FakeMgr()
+""",
+        encoding="utf-8",
+    )
+
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", tmp_path)
+    patch_android_everywhere(monkeypatch, "_serial", lambda serial="": serial.strip() or "127.0.0.1:16384")
+    patch_android_everywhere(monkeypatch, "append_audit", lambda payload: {"operation_id": "test"})
+
+    captured_stdout_len: list[int] = []
+
+    def run_helper_in_real_subprocess(helper_source: str) -> dict:
+        env = os.environ.copy()
+        prev_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{fake_pkg_dir}{os.pathsep}{prev_pp}" if prev_pp else str(fake_pkg_dir)
+        code, stdout, stderr = runner.run([sys.executable, "-"], timeout=60, env=env, input_text=helper_source)
+        assert code == 0, f"helper subprocess failed: {stderr}"
+        captured_stdout_len.append(len(stdout))
+        assert len(stdout) < 4096
+        return json.loads(stdout)
+
+    monkeypatch.setattr(_frida_runtime, "_host_frida_json", run_helper_in_real_subprocess)
+
+    res = _frida_runtime.android_frida_run_script(
+        target="1234",
+        script_source="send({ok: 1});",
+        duration_seconds=1,
+        output_path=str(dest),
+    )
+    assert captured_stdout_len and captured_stdout_len[0] < 4096
+    assert dest.is_file()
+    assert res["message_count"] == 1200
+    assert len(res["result"]["messages"]) == 1200
+    assert res["result"]["preview_bytes_total"] == _frida_runtime.MAX_FRIDA_PREVIEW_TOTAL_BYTES
+    assert res["result"]["preview_truncated"] is True
+    assert res["result"]["messages"][0]["data_preview_bytes"] == 4096
+    assert res["result"]["messages"][-1]["data_preview_bytes"] == 0
+    assert res["result"]["messages"][-1]["data_preview_omitted"] is True
+    assert (out_dir / "capture.buf0000.bin").is_file()
+    assert (out_dir / "capture.buf1199.bin").is_file()
+
+    # Failure mid-run must clean up newly created orphan .buf*.bin sidecars while keeping unrelated files.
+    fail_dest = out_dir / "failcap.json"
+    unrelated = out_dir / "keep_me.bin"
+    unrelated.write_bytes(b"keep")
+
+    def failing_host_frida(_helper_source: str) -> dict:
+        (out_dir / "failcap.buf0000.bin").write_bytes(b"orphan1")
+        (out_dir / "failcap.buf0001.bin").write_bytes(b"orphan2")
+        raise ToolError("host frida helper failed: simulated timeout")
+
+    monkeypatch.setattr(_frida_runtime, "_host_frida_json", failing_host_frida)
+    with pytest.raises(ToolError, match="simulated timeout"):
+        _frida_runtime.android_frida_run_script(
+            target="1234",
+            script_source="send({ok: 1});",
+            output_path=str(fail_dest),
+        )
+    assert not (out_dir / "failcap.buf0000.bin").exists()
+    assert not (out_dir / "failcap.buf0001.bin").exists()
+    assert unrelated.is_file()
+
+
 # ── 4. Inverted as_root ternary in MuMu shell fallback ──
 
 def test_exec_shell_mumu_fallback_as_root(monkeypatch):
