@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import base64
+import posixpath
 from pathlib import Path
 from typing import Any
 
 from ...audit import append_audit, audit_log_path
 from ...config import ANDROID_EXPORTS_DIR
 from ...errors import ToolError
-from ...paths import anchor_path, ensure_under, resolve_file
+from ...paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ...registry import _tool
 from ...utils import slug
 from ._exec import _adb, _sh_quote, _shell, _shell_stdout, _su_cmd
@@ -52,10 +53,12 @@ def _pull_via_mumu_shell(remote_path: str, destination: Path, timeout: int = 300
 def _push_via_mumu_shell(source: Path, remote_path: str, timeout: int = 300) -> None:
     data = base64.b64encode(source.read_bytes()).decode("ascii")
     remote_b64 = f"{remote_path}.reverselab.b64"
+    remote_dir = posixpath.dirname(remote_path) or "."
+    quoted_dir = _sh_quote(remote_dir)
     quoted_path = _sh_quote(remote_path)
     quoted_b64 = _sh_quote(remote_b64)
     try:
-        setup = _su_cmd(f"mkdir -p $(dirname {quoted_path}) && : > {quoted_b64}")
+        setup = _su_cmd(f"mkdir -p {quoted_dir} && : > {quoted_b64}")
         _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", setup], timeout=timeout, check=True)
         chunk_size = 32768
         for index in range(0, len(data), chunk_size):
@@ -73,12 +76,12 @@ def _push_via_mumu_shell(source: Path, remote_path: str, timeout: int = 300) -> 
 
 
 def _remote_path_exists(path: str, serial: str = "", as_root: bool = True) -> bool:
-    code = _shell(f"test -e {_sh_quote(path)}", serial=serial, as_root=as_root, timeout=20).get("returncode", 1)
+    code = _shell(f"test -e {_sh_quote(path)}", serial=serial, as_root=as_root, timeout=20, check=False).get("returncode", 1)
     return code == 0
 
 
 def _remote_dir_exists(path: str, serial: str = "", as_root: bool = True) -> bool:
-    code = _shell(f"test -d {_sh_quote(path)}", serial=serial, as_root=as_root, timeout=20).get("returncode", 1)
+    code = _shell(f"test -d {_sh_quote(path)}", serial=serial, as_root=as_root, timeout=20, check=False).get("returncode", 1)
     return code == 0
 
 
@@ -149,26 +152,34 @@ def _list_remote_tree(path: str, serial: str = "", max_depth: int = 2, max_entri
 
 
 def _archive_remote_dir(remote_dir: str, local_destination: Path, serial: str = "", timeout: int = 600) -> dict[str, Any]:
-    archive_name = f"reverselab-{slug(Path(remote_dir).name or 'dir')}.tgz"
+    normalized_remote = remote_dir.rstrip("/") or "/"
+    leaf = posixpath.basename(normalized_remote)
+    if not leaf:
+        raise ToolError(f"refusing to archive remote root directory: {remote_dir!r}")
+    parent = posixpath.dirname(normalized_remote) or "/"
+    archive_name = f"reverselab-{slug(leaf)}.tgz"
     remote_archive = f"/sdcard/Download/{archive_name}"
-    parent = str(Path(remote_dir).parent).replace("\\", "/")
-    leaf = Path(remote_dir).name
     _shell(f"rm -f {_sh_quote(remote_archive)}", serial=serial, as_root=True, timeout=30)
-    _shell(
-        f"tar -czf {_sh_quote(remote_archive)} -C {_sh_quote(parent)} {_sh_quote(leaf)}",
-        serial=serial,
-        as_root=True,
-        timeout=timeout,
-    )
-    local_destination.parent.mkdir(parents=True, exist_ok=True)
     try:
-        _adb(["pull", remote_archive, str(local_destination)], serial=_serial(serial), timeout=timeout, check=True)
-    except Exception:
-        if not _is_default_mumu_serial(serial):
-            raise
-        _pull_via_mumu_shell(remote_archive, local_destination, timeout=timeout)
+        _shell(
+            f"tar -czf {_sh_quote(remote_archive)} -C {_sh_quote(parent)} {_sh_quote(leaf)}",
+            serial=serial,
+            as_root=True,
+            timeout=timeout,
+            check=True,
+        )
+        local_destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            _adb(["pull", remote_archive, str(local_destination)], serial=_serial(serial), timeout=timeout, check=True)
+        except Exception:
+            if not _is_default_mumu_serial(serial):
+                raise
+            _pull_via_mumu_shell(remote_archive, local_destination, timeout=timeout)
     finally:
-        _shell(f"rm -f {_sh_quote(remote_archive)}", serial=serial, as_root=True, timeout=30)
+        try:
+            _shell(f"rm -f {_sh_quote(remote_archive)}", serial=serial, as_root=True, timeout=30, check=False)
+        except Exception:
+            pass
     return {
         "remote_dir": remote_dir,
         "remote_archive": remote_archive,
@@ -284,8 +295,9 @@ def android_pull_file(remote_path: str, serial: str = "", output_path: str = "")
         raise ToolError("remote_path is required")
     target = _serial(serial)
     if output_path.strip():
-        destination = anchor_path(output_path).resolve()
-        ensure_under(destination, [ANDROID_EXPORTS_DIR], "android pull output")
+        destination = ensure_under(anchor_path(output_path), [ANDROID_EXPORTS_DIR], "android pull output")
+        if is_root_itself(destination, [ANDROID_EXPORTS_DIR]):
+            raise ToolError(f"refusing to write android pull output to exports root itself: {destination}")
         destination.parent.mkdir(parents=True, exist_ok=True)
     else:
         destination = _android_output_path("", f"pull-{slug(Path(remote_path).name or 'artifact')}", Path(remote_path).suffix or ".bin")

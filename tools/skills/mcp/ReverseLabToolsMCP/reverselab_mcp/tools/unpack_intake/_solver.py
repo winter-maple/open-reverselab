@@ -86,14 +86,26 @@ def _crypto_transform_candidates(
         errors.append(f"pycryptodome unavailable for block/stream cipher solving: {exc}")
         AES = ARC4 = DES = DES3 = None  # type: ignore[assignment]
 
-    bounded_keys = keys[:_MAX_SOLVE_ITEMS]
-    bounded_ivs = ivs[:_MAX_SOLVE_ITEMS]
-    bounded_inputs = [blob for blob in inputs[:_MAX_SOLVE_ITEMS] if 0 < len(blob) <= _MAX_SOLVE_INPUT_BYTES]
+    bounded_keys = list(dict.fromkeys(keys))[:_MAX_SOLVE_ITEMS]
+    bounded_ivs = list(dict.fromkeys(ivs))[:_MAX_SOLVE_ITEMS]
+    bounded_inputs = list(
+        dict.fromkeys(blob for blob in inputs if 0 < len(blob) <= _MAX_SOLVE_INPUT_BYTES)
+    )[:_MAX_SOLVE_ITEMS]
 
     capped = False
     for key in bounded_keys:
         if capped:
             break
+        des3_valid = False
+        if DES3 and len(key) == 24:
+            try:
+                if hasattr(DES3, "adjust_key_parity"):
+                    DES3.adjust_key_parity(key)
+                else:
+                    DES3.new(key, DES3.MODE_ECB)
+                des3_valid = True
+            except ValueError as exc:
+                errors.append(f"3DES skipped degenerate key: {exc}")
         for data in bounded_inputs:
             if capped:
                 break
@@ -133,7 +145,7 @@ def _crypto_transform_candidates(
                         capped = True
                 except Exception as exc:
                     errors.append(f"ARC4 failed: {exc}")
-            if not capped and DES and len(key) in (8, 24) and data:
+            if not capped and DES and data and len(data) % 8 == 0 and (len(key) == 8 or (len(key) == 24 and des3_valid)):
                 klass = DES if len(key) == 8 else DES3
                 cipher_specs = [
                     (
@@ -158,8 +170,6 @@ def _crypto_transform_candidates(
                         break
                     for direction in ["decrypt", "encrypt"]:
                         try:
-                            if len(data) % block_size != 0:
-                                continue
                             out = getattr(maker(), direction)(data)
                             if add(label, direction, out, key, used_iv):
                                 capped = True
@@ -175,8 +185,10 @@ def _crypto_transform_candidates(
 
 def _hash_candidates(keys: list[bytes], inputs: list[bytes]) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
-    bounded_keys = keys[:_MAX_SOLVE_ITEMS]
-    bounded_inputs = [blob for blob in inputs[:_MAX_SOLVE_ITEMS] if len(blob) <= _MAX_SOLVE_INPUT_BYTES]
+    bounded_keys = list(dict.fromkeys(keys))[:_MAX_SOLVE_ITEMS]
+    bounded_inputs = list(
+        dict.fromkeys(blob for blob in inputs if len(blob) <= _MAX_SOLVE_INPUT_BYTES)
+    )[:_MAX_SOLVE_ITEMS]
     for data in bounded_inputs:
         for name, maker in [
             ("md5", hashlib.md5),

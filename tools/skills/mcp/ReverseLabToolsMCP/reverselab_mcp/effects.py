@@ -263,8 +263,8 @@ EFFECTS: dict[str, dict[str, bool]] = {
     # 也要能返回空清单）。这是幂等的目录创建，不构成 readOnlyHint=False 的理由 ——
     # 否则宿主 agent 会把「列个样本」当成需要确认的写操作。
     "list_samples": READ_ONLY,
-    "rename_sample": {"writes_filesystem": True, "idempotent": False},
-    "copy_sample": {"writes_filesystem": True, "idempotent": False},
+    "rename_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},  # overwrite=True 会覆盖既有目标样本
+    "copy_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},    # overwrite=True 会覆盖既有目标样本
     "move_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
     # move=True：源文件从 samples/ 移走；overwrite=True 时会 unlink 既有隔离副本
     "quarantine_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
@@ -329,7 +329,10 @@ EFFECTS: dict[str, dict[str, bool]] = {
         "idempotent": False,
     },
     "make_procmon_filters": WRITES_ARTIFACT_WITH_PROCESS,
-    "triage_to_notes": WRITES_ARTIFACT_WITH_PROCESS,
+    "triage_to_notes": {
+        **WRITES_ARTIFACT_WITH_PROCESS,
+        "may_discard_data": True,   # overwrite=True 会覆盖既有分析笔记
+    },
     "extract_iocs_from_summary": WRITES_ARTIFACT_WITH_PROCESS,
     "refine_ioc_sources": WRITES_ARTIFACT,
     "make_yara_stub": WRITES_ARTIFACT_WITH_PROCESS,

@@ -6,7 +6,7 @@ from typing import Any
 
 from ..config import NOTES_DIR
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, resolve_file, resolve_summary
+from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
 from .procmon_filters import PRESET_FILTERS
@@ -23,8 +23,9 @@ def _resolve_output_path(output_path: str, sample_name: str, overwrite: bool) ->
     if not output_path:
         path = _default_output_path(sample_name)
     else:
-        path = anchor_path(output_path).resolve()
-        ensure_under(path, [NOTES_DIR], "analysis note output")
+        path = ensure_under(anchor_path(output_path), [NOTES_DIR], "analysis note output")
+        if is_root_itself(path, [NOTES_DIR]):
+            raise ToolError(f"refusing to write analysis note to notes root itself: {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not overwrite:
         raise ToolError(f"output note already exists, pass overwrite=True or choose another output_path: {path}")

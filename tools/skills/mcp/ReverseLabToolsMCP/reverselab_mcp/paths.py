@@ -38,7 +38,7 @@ def is_relative_to(path: Path, root: Path) -> bool:
             except ValueError:
                 path.resolve().relative_to(data_equiv)
                 return True
-        except ValueError:
+        except (ValueError, OSError, RuntimeError):
             pass
     return False
 
@@ -131,15 +131,23 @@ def resolve_patch_output(path: str) -> Path:
     resolved = _safe_resolve(anchor_path(path), strict=False, label="patch output", display=path)
     if not is_relative_to(resolved, PATCHES_DIR.resolve()):
         raise ToolError(f"patch output path is outside patches directory: {resolved}")
+    if is_root_itself(resolved, [PATCHES_DIR]):
+        raise ToolError(f"refusing to write patch output to patches root itself: {resolved}")
     return resolved
 
 
 def is_root_itself(resolved: Path, roots: list[Path]) -> bool:
     """Return True if `resolved` equals any root or its DATA_ROOT equivalent."""
-    rev_resolved = REVERSE_ROOT.resolve()
+    try:
+        rev_resolved = REVERSE_ROOT.resolve()
+    except (OSError, RuntimeError):
+        rev_resolved = REVERSE_ROOT
     has_data = DATA_ROOT is not None and safe_exists(DATA_ROOT)
     for root in roots:
-        root_resolved = root.resolve()
+        try:
+            root_resolved = root.resolve()
+        except (OSError, RuntimeError):
+            continue
         if resolved == root_resolved:
             return True
         if has_data and DATA_ROOT is not None:
@@ -147,7 +155,7 @@ def is_root_itself(resolved: Path, roots: list[Path]) -> bool:
                 rel_to_repo = root_resolved.relative_to(rev_resolved)
                 if resolved == (DATA_ROOT / rel_to_repo).resolve():
                     return True
-            except ValueError:
+            except (ValueError, OSError, RuntimeError):
                 pass
     return False
 

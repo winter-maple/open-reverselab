@@ -18,6 +18,7 @@ from .winlinks import has_reparse_ancestor, is_reparse_point, safe_walk
 DEFAULT_MAX_EXTRACT_BYTES = 256 * 1024 * 1024  # 256 MiB
 DEFAULT_MAX_EXTRACT_FILES = 10_000
 MAX_SCAN_FILE_BYTES = 16 * 1024 * 1024  # 16 MiB per scanned source file
+MAX_ASAR_HEADER_BYTES = 32 * 1024 * 1024  # 32 MiB max ASAR JSON header
 _WINDOWS_RESERVED_DEVICE_NAMES = frozenset(
     {
         "CON",
@@ -51,11 +52,15 @@ class AsarArchive:
         self.header_size: int = 0
         self.files: dict[str, tuple[int, int]] = {}  # rel_path -> (offset, size)
 
-    def load(self) -> None:
+    def load(self, *, max_header_bytes: int | None = None) -> None:
         self.asar_path = Path(self.file_path)
         self._file_size = self.asar_path.stat().st_size
         if self._file_size < 16:
             raise ValueError("File too small to be a valid ASAR archive.")
+
+        header_limit = MAX_ASAR_HEADER_BYTES if max_header_bytes is None else max_header_bytes
+        if header_limit < 0:
+            raise ValueError(f"max_header_bytes must be >= 0, got {header_limit}")
 
         with open(self.asar_path, "rb") as f:
             header_prefix = f.read(16)
@@ -71,6 +76,10 @@ class AsarArchive:
             header_size = 8 + payload_size
             if header_size < 16 or header_size > self._file_size or 16 + json_len > header_size:
                 raise ValueError("Corrupt ASAR: header length exceeds file size.")
+            if json_len > header_limit:
+                raise ValueError(
+                    f"ASAR header size ({json_len} bytes) exceeds maximum allowed limit ({header_limit} bytes)."
+                )
 
             header_bytes = f.read(json_len)
             if len(header_bytes) < json_len:
@@ -100,12 +109,14 @@ class AsarArchive:
                     continue
                 self.files[rel] = (offset, size)
 
-    def read_file(self, rel_path: str) -> bytes | None:
+    def read_file(self, rel_path: str, *, max_bytes: int | None = None) -> bytes | None:
         rel = rel_path.replace("\\", "/").lstrip("/")
         if rel not in self.files:
             return None
         offset, size = self.files[rel]
         if offset < 0 or size < 0:
+            return None
+        if max_bytes is not None and size > max_bytes:
             return None
         start = self._data_offset + offset
         if start < self._data_offset or start + size > self._file_size:
@@ -167,8 +178,11 @@ class AsarArchive:
                     content = f.read(size)
                 except OSError:
                     continue
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                out_path.write_bytes(content)
+                try:
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    out_path.write_bytes(content)
+                except (FileExistsError, IsADirectoryError, NotADirectoryError):
+                    continue
                 total_bytes += len(content)
                 count += 1
         return count
@@ -289,13 +303,13 @@ def inspect_electron_app(
             return {"error": f"Failed to parse ASAR archive: {e}", "is_electron": False}
 
         if extract_to:
-            os.makedirs(extract_to, exist_ok=True)
             try:
+                os.makedirs(extract_to, exist_ok=True)
                 asar.extract_all(extract_to)
-            except ValueError as e:
+            except (ValueError, OSError) as e:
                 return {"error": f"Failed to extract ASAR archive: {e}", "is_electron": True}
 
-        pkg_bytes = asar.read_file("package.json")
+        pkg_bytes = asar.read_file("package.json", max_bytes=MAX_SCAN_FILE_BYTES)
         if pkg_bytes:
             try:
                 package_json = json.loads(pkg_bytes.decode("utf-8"))
@@ -325,8 +339,9 @@ def inspect_electron_app(
         pkg_path = os.path.join(target_path, "package.json")
         if os.path.isfile(pkg_path) and not is_reparse_point(pkg_path):
             try:
-                with open(pkg_path, encoding="utf-8", errors="replace") as f:
-                    package_json = json.load(f)
+                if os.path.getsize(pkg_path) <= MAX_SCAN_FILE_BYTES:
+                    with open(pkg_path, encoding="utf-8", errors="replace") as f:
+                        package_json = json.load(f)
             except Exception:
                 pass
 

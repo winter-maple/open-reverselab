@@ -12,7 +12,7 @@ from typing import Any
 from ...audit import append_audit, audit_log_path
 from ...config import ANDROID_EXPORTS_DIR
 from ...errors import ToolError
-from ...paths import anchor_path, ensure_under, resolve_file
+from ...paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ...registry import _tool
 from ...schemas import AndroidDeviceInfoResult, AndroidListPackagesResult
 from ...utils import contains, slug
@@ -83,13 +83,18 @@ def android_device_info(serial: str = "") -> AndroidDeviceInfoResult:
         for key in list(props):
             props[key] = _shell(f"getprop {key}", serial=target, timeout=20)["stdout"].strip()
     shell_id = _shell("id", serial=target, timeout=20)
-    root_id = _shell("id", serial=target, as_root=True, timeout=20)
+    root_id: dict[str, Any]
+    try:
+        root_id = _shell("id", serial=target, as_root=True, timeout=20)
+    except ToolError:
+        root_id = {"stdout": "", "stderr": "", "returncode": 1}
+    root_stdout = str(root_id.get("stdout", ""))
     return {
         "serial": target,
         "properties": props,
-        "shell_id": shell_id.get("stdout", "").strip(),
-        "root_id": root_id.get("stdout", "").strip(),
-        "root_available": "uid=0(root)" in root_id.get("stdout", ""),
+        "shell_id": str(shell_id.get("stdout", "")).strip(),
+        "root_id": root_stdout.strip(),
+        "root_available": "uid=0(root)" in root_stdout,
     }
 
 
@@ -431,8 +436,9 @@ def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[
     remote_path = "/sdcard/Download/reverselab-screenshot.png"
     _shell(f"screencap -p {_sh_quote(remote_path)}", serial=target, timeout=60)
     if output_path.strip():
-        destination = anchor_path(output_path).resolve()
-        ensure_under(destination, [ANDROID_EXPORTS_DIR], "android screenshot output")
+        destination = ensure_under(anchor_path(output_path), [ANDROID_EXPORTS_DIR], "android screenshot output")
+        if is_root_itself(destination, [ANDROID_EXPORTS_DIR]):
+            raise ToolError(f"refusing to write android screenshot to exports root itself: {destination}")
         destination.parent.mkdir(parents=True, exist_ok=True)
     else:
         destination = _android_output_path("", "mumu-screenshot", ".png")

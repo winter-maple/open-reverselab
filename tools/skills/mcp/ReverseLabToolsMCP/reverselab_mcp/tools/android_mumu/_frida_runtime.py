@@ -280,7 +280,7 @@ def _android_frida_ensure_server_adb(serial: str, version: str, arch: str, remot
     chmod_result = _shell(f"chmod 755 {_sh_quote(remote_path)}", serial=serial, as_root=True, timeout=30)
     start_result = _shell(f"nohup {_sh_quote(remote_path)} </dev/null >/dev/null 2>&1 &", serial=serial, as_root=True, timeout=30)
     time.sleep(3)
-    ps_result = _shell("ps -A | grep frida-server", serial=serial, as_root=True, timeout=30)
+    ps_result = _shell("ps -A | grep frida-server", serial=serial, as_root=True, timeout=30, check=False)
     return {
         "binary_path": str(binary),
         "remote_path": remote_path,
@@ -489,7 +489,7 @@ def _host_frida_json(source: str) -> dict[str, Any]:
 def android_frida_status(serial: str = "") -> dict[str, Any]:
     """检查 frida-server 进程和桌面端 Frida 是否能枚举该设备。"""
     target = _serial(serial)
-    ps_result = _shell("ps -A | grep frida-server", serial=target, as_root=True, timeout=20)
+    ps_result = _shell("ps -A | grep frida-server", serial=target, as_root=True, timeout=20, check=False)
     script = f"""
 import frida, json
 serial = {json.dumps(target, ensure_ascii=False)}

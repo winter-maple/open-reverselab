@@ -129,3 +129,51 @@ def test_evidence_ledger_prunes_oldest_and_survives_stat_error(tmp_path, monkeyp
     monkeypatch.setattr(Path, "stat", flaky_stat)
     listed = evidence_ledger.list_evidence(limit=10)
     assert len(listed) == 3
+
+
+def test_load_source_data_reraises_out_of_bounds_and_preserves_missing_id(tmp_path, monkeypatch):
+    from reverselab_mcp import error_projection, evidence_ledger, paths as mcp_paths, static_config
+
+    ghidra_dir = tmp_path / "exports" / "windows" / "ghidra"
+    ida_dir = tmp_path / "exports" / "windows" / "ida"
+    ev_dir = tmp_path / "exports" / "evidence"
+    for d in (ghidra_dir, ida_dir, ev_dir):
+        d.mkdir(parents=True)
+
+    monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", ev_dir)
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+    monkeypatch.setattr(static_config, "IDA_EXPORTS_DIR", ida_dir)
+
+    # Out-of-bounds paths must NOT be swallowed/downgraded to invalid_input
+    for oob_ref in ("../../etc/passwd", "samples/secret.bin", "AGENTS.md", "..", str(tmp_path / "outside.json")):
+        with pytest.raises(ToolError) as exc_info:
+            inspect_analysis_view(oob_ref)
+        assert error_projection.classify(exc_info.value) == "out_of_bounds", (
+            f"{oob_ref!r} should remain out_of_bounds, got: {exc_info.value}"
+        )
+
+    # Missing summary inside ghidra_dir keeps its specific summary-missing ToolError (invalid_input)
+    missing_summary = ghidra_dir / "missing-ghidra-summary.json"
+    with pytest.raises(ToolError, match="summary does not exist") as miss_info:
+        inspect_analysis_view(str(missing_summary))
+    assert error_projection.classify(miss_info.value) == "invalid_input"
+
+    # Corrupt JSON summary inside ghidra_dir surfaces unsupported_target
+    bad_summary = ghidra_dir / "corrupt-ghidra-summary.json"
+    bad_summary.write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(ToolError, match="not JSON") as bad_info:
+        inspect_analysis_view(str(bad_summary))
+    assert error_projection.classify(bad_info.value) == "unsupported_target"
+
+    # Missing bare evidence_id reports not found (invalid_input), NOT out_of_bounds
+    with pytest.raises(ToolError, match="Evidence or summary not found") as id_info:
+        inspect_analysis_view("ev_nonexistent_1234")
+    assert error_projection.classify(id_info.value) == "invalid_input"
+
+    # get_evidence rejects path traversal instead of stripping to basename
+    ev_id = evidence_ledger.record_evidence("a.bin", "triage", {"items": [1]})
+    assert get_evidence(ev_id) is not None
+    assert get_evidence(f"../../{ev_id}") is None
+    assert get_evidence(f"../{ev_id}") is None

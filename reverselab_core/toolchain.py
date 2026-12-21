@@ -55,6 +55,76 @@ def _python_dir_version(path: Path) -> tuple[int, str]:
         return -1, name
 
 
+def _scandir_entries_resilient(directory: Path) -> list[tuple[str, Path]]:
+    """List `(name, path)` entries under `directory`, isolating per-entry OSError.
+
+    Preserves valid NTFS junctions (such as `tools/common/ghidra_*_PUBLIC` and
+    `tools/windows/Cutter`) while ensuring a single unreadable/broken entry
+    does not zero out sibling matches.
+    """
+    entries: list[tuple[str, Path]] = []
+    try:
+        with os.scandir(directory) as it:
+            while True:
+                try:
+                    entry = next(it)
+                except StopIteration:
+                    break
+                except OSError:
+                    continue
+                try:
+                    name = entry.name
+                    path = Path(entry.path)
+                except OSError:
+                    continue
+                entries.append((name, path))
+    except OSError:
+        return entries
+    return entries
+
+
+def _resilient_glob(base: Path, pattern: str) -> list[Path]:
+    """Segment-by-segment non-recursive glob using `os.scandir()` with per-entry OSError isolation.
+
+    Unlike `bounded_glob()`, this preserves valid NTFS junctions for tool discovery
+    while preventing one broken sibling entry from zeroing out the entire directory.
+    """
+    normalized = pattern.replace("\\", "/").strip("/")
+    if not normalized:
+        return []
+    parts = [p for p in normalized.split("/") if p and p != "."]
+    if not parts or "**" in parts or ".." in parts:
+        return []
+    current: list[Path] = [base]
+    for idx, part in enumerate(parts):
+        is_last = idx == len(parts) - 1
+        has_glob = any(ch in part for ch in "*?[")
+        nxt: list[Path] = []
+        for parent in current:
+            if not has_glob:
+                cand = parent / part
+                if is_last:
+                    if safe_exists(cand):
+                        nxt.append(cand)
+                elif safe_is_dir(cand):
+                    nxt.append(cand)
+                continue
+            if not safe_is_dir(parent):
+                continue
+            for name, cand in _scandir_entries_resilient(parent):
+                if not fnmatch.fnmatch(name, part):
+                    continue
+                if is_last:
+                    if safe_exists(cand):
+                        nxt.append(cand)
+                elif safe_is_dir(cand):
+                    nxt.append(cand)
+        current = nxt
+        if not current:
+            break
+    return current
+
+
 def discover_host_python(is_windows: bool | None = None) -> Path:
     """Discover host Python via env var, Windows Python install dir, or `sys.executable`."""
     win = (os.name == "nt") if is_windows is None else is_windows
@@ -68,14 +138,11 @@ def discover_host_python(is_windows: bool | None = None) -> Path:
         if local_app_data:
             py_root = Path(local_app_data) / "Programs" / "Python"
             if safe_is_dir(py_root):
-                try:
-                    candidates = sorted(
-                        py_root.glob("Python3*/python.exe"),
-                        key=_python_dir_version,
-                        reverse=True,
-                    )
-                except OSError:
-                    candidates = []
+                candidates = sorted(
+                    _resilient_glob(py_root, "Python3*/python.exe"),
+                    key=_python_dir_version,
+                    reverse=True,
+                )
                 for candidate in candidates:
                     if safe_exists(candidate):
                         return candidate
@@ -166,10 +233,7 @@ def resolve_registry_path(value: str, root: Path) -> Path:
                                 matches.append(candidate)
             else:
                 pattern = "/".join(pattern_parts)
-                try:
-                    matches = [p for p in base_dir.glob(pattern) if safe_is_file(p)]
-                except OSError:
-                    matches = []
+                matches = [p for p in _resilient_glob(base_dir, pattern) if safe_is_file(p)]
             if matches:
                 def _sort_key(p: Path) -> tuple[float, str]:
                     try:
@@ -282,10 +346,7 @@ def find_glob_entry(
     reverse: bool = False,
 ) -> Path:
     """Find first match for a non-recursive glob pattern under `dir_path`, raising if absent."""
-    try:
-        candidates = sorted(dir_path.glob(pattern), reverse=reverse)
-    except OSError:
-        candidates = []
+    candidates = sorted(_resilient_glob(dir_path, pattern), reverse=reverse)
     if not candidates:
         raise FileNotFoundError(
             f"{name} not found at {dir_path / pattern}. "
@@ -303,10 +364,7 @@ def find_first_glob_entry(
 ) -> Path:
     """Try multiple glob patterns in order; return the first matching directory or file."""
     for pattern in patterns:
-        try:
-            candidates = sorted(dir_path.glob(pattern), reverse=reverse)
-        except OSError:
-            candidates = []
+        candidates = sorted(_resilient_glob(dir_path, pattern), reverse=reverse)
         if candidates:
             return candidates[0]
     raise FileNotFoundError(

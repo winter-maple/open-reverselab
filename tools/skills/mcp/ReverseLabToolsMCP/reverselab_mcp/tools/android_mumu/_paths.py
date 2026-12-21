@@ -9,7 +9,8 @@ from datetime import datetime
 from pathlib import Path
 
 from ...config import ANDROID_EXPORTS_DIR
-from ...paths import anchor_path, ensure_child_path, ensure_under
+from ...errors import ToolError
+from ...paths import anchor_path, ensure_child_path, ensure_under, is_root_itself
 from ...utils import slug
 
 
@@ -30,8 +31,9 @@ def _clip_output(text: str, limit: int = _OUTPUT_CLIP_CHARS) -> str:
 
 def _android_output_path(output_path: str, prefix: str, suffix: str) -> Path:
     if output_path.strip():
-        destination = anchor_path(output_path).resolve()
-        ensure_under(destination, [ANDROID_EXPORTS_DIR], "android output path")
+        destination = ensure_under(anchor_path(output_path), [ANDROID_EXPORTS_DIR], "android output path")
+        if is_root_itself(destination, [ANDROID_EXPORTS_DIR]):
+            raise ToolError(f"refusing to write android output to exports root itself: {destination}")
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         destination = ANDROID_EXPORTS_DIR / f"{prefix}-{stamp}{suffix}"
@@ -71,8 +73,9 @@ def _app_output_dir(package_name: str) -> Path:
 
 def _app_output_path(package_name: str, category: str, prefix: str, suffix: str, output_path: str = "") -> Path:
     if output_path.strip():
-        destination = anchor_path(output_path).resolve()
-        ensure_under(destination, [ANDROID_EXPORTS_DIR], "android app output path")
+        destination = ensure_under(anchor_path(output_path), [ANDROID_EXPORTS_DIR], "android app output path")
+        if is_root_itself(destination, [ANDROID_EXPORTS_DIR]):
+            raise ToolError(f"refusing to write android app output to exports root itself: {destination}")
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         destination = _app_output_dir(package_name) / category / f"{prefix}-{stamp}{suffix}"

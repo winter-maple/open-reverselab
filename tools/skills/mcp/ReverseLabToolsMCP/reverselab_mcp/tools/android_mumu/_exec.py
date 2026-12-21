@@ -128,10 +128,17 @@ def _adb(args: list[str], serial: str = "", timeout: int = 60, check: bool = Tru
     return code, stdout, stderr
 
 
-def _shell(command: str, serial: str = "", as_root: bool = False, timeout: int = 30) -> dict[str, Any]:
+def _shell(
+    command: str,
+    serial: str = "",
+    as_root: bool = False,
+    timeout: int = 30,
+    check: bool = True,
+) -> dict[str, Any]:
     code = 0
     stdout = ""
     stderr = ""
+    inner_command_failed = False
     try:
         if as_root:
             for dialect, candidate in _root_shell_candidates(command, serial=serial):
@@ -144,16 +151,23 @@ def _shell(command: str, serial: str = "", as_root: bool = False, timeout: int =
                 if _is_adb_transport_error(diag):
                     raise ToolError(f"adb command failed: returncode={code}; stderr={diag}")
                 if not _is_su_dialect_error(diag):
+                    inner_command_failed = True
                     break
             else:
-                raise ToolError(f"root shell failed: {stderr or stdout}")
+                raise ToolError(f"root shell failed: returncode={code}; stderr={stderr or stdout}")
         else:
-            code, stdout, stderr = _adb(["shell", command], serial=serial, timeout=timeout, check=True)
+            code, stdout, stderr = _adb(["shell", command], serial=serial, timeout=timeout, check=check)
     except Exception:
         if not _is_default_mumu_serial(serial):
             raise
         wrapped = _su_cmd(command) if as_root else command
-        code, stdout, stderr = _mumu_cli(["sh", "--vmindex", _mumu_vmindex(), "--cmd", wrapped], timeout=timeout, check=True)
+        code, stdout, stderr = _mumu_cli(
+            ["sh", "--vmindex", _mumu_vmindex(), "--cmd", wrapped],
+            timeout=timeout,
+            check=check,
+        )
+    if inner_command_failed and check and code != 0:
+        raise ToolError(f"root shell command failed: returncode={code}; stderr={stderr or stdout}")
     return {
         "command": command,
         "as_root": as_root,
@@ -180,8 +194,14 @@ def _su_cmd(inner: str) -> str:
     return f"su -c {_sh_quote(inner)}"
 
 
-def _shell_stdout(command: str, serial: str = "", as_root: bool = False, timeout: int = 30) -> str:
-    return _shell(command, serial=serial, as_root=as_root, timeout=timeout).get("stdout", "")
+def _shell_stdout(
+    command: str,
+    serial: str = "",
+    as_root: bool = False,
+    timeout: int = 30,
+    check: bool = True,
+) -> str:
+    return _shell(command, serial=serial, as_root=as_root, timeout=timeout, check=check).get("stdout", "")
 
 
 @_tool()

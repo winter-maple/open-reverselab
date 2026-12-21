@@ -10,10 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from ...config import EXPORTS_ROOT, SAMPLES_DIR, SCRIPTS_DIR
+from ...errors import ToolError
 from ...paths import resolve_file
 
 UNPACK_EXPORTS_DIR = EXPORTS_ROOT / "unpack"
 UNPACKED_SAMPLES_DIR = SAMPLES_DIR / "unpacked"
+MAX_UNPACK_SOURCE_BYTES = 128 * 1024 * 1024  # 128 MiB cap for binary dump/payload reads
+MAX_UNPACK_JSON_BYTES = 32 * 1024 * 1024  # 32 MiB cap for Frida/unpack JSON reads
 
 
 def _pkg() -> Any:
@@ -44,8 +47,14 @@ def _stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
 
 
-def _read_source(path: str) -> tuple[Path, bytes]:
+def _read_source(path: str, *, max_bytes: int | None = None) -> tuple[Path, bytes]:
     source = resolve_file(path)
+    limit = MAX_UNPACK_SOURCE_BYTES if max_bytes is None else max_bytes
+    size = source.stat().st_size
+    if size > limit:
+        raise ToolError(
+            f"file too large for unpack source read ({size} bytes > max {limit} bytes): {source}"
+        )
     return source, source.read_bytes()
 
 
@@ -64,8 +73,14 @@ def _entropy(data: bytes) -> float:
     return round(value, 4)
 
 
-def _load_json(path: str) -> tuple[Path, dict[str, Any]]:
+def _load_json(path: str, *, max_bytes: int | None = None) -> tuple[Path, dict[str, Any]]:
     source = resolve_file(path)
+    limit = MAX_UNPACK_JSON_BYTES if max_bytes is None else max_bytes
+    size = source.stat().st_size
+    if size > limit:
+        raise ToolError(
+            f"file too large for unpack JSON read ({size} bytes > max {limit} bytes): {source}"
+        )
     data = json.loads(source.read_text(encoding="utf-8", errors="replace"))
     if not isinstance(data, dict):
         raise ValueError(f"JSON root is not an object: {source}")

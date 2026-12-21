@@ -5,7 +5,8 @@ from typing import Any
 
 from ..audit import audit_log_path, read_audit_records
 from ..config import REPORTS_DIR
-from ..paths import anchor_path, is_relative_to
+from ..errors import ToolError
+from ..paths import anchor_path, ensure_under, is_root_itself
 from ..utils import slug
 from ..registry import _tool
 
@@ -77,9 +78,9 @@ def generate_patch_report(
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     if output_path:
-        out = anchor_path(output_path).resolve()
-        if not is_relative_to(out, REPORTS_DIR.resolve()):
-            raise ValueError(f"patch report output path must be under reports: {out}")
+        out = ensure_under(anchor_path(output_path), [REPORTS_DIR], "patch report output")
+        if is_root_itself(out, [REPORTS_DIR]):
+            raise ToolError(f"refusing to write patch report to reports root itself: {out}")
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         name_part = slug(source_contains or destination_contains or "patches")

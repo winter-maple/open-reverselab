@@ -210,6 +210,9 @@ def test_exception_reasons_are_substantive():
         ("run_ctf_tool", False, True, True),
         ("toolbox_launch", False, True, True),
         ("ghidra_headless_analyze", False, False, True),
+        ("triage_to_notes", False, True, True),
+        ("rename_sample", False, True, False),
+        ("copy_sample", False, True, False),
     ],
 )
 def test_spot_check_annotations(name, expect_readonly, expect_destructive, expect_open_world):

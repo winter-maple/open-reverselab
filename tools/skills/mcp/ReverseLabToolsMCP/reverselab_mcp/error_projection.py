@@ -25,6 +25,7 @@ REA 的做法是每个错误带三个字段（category / message / remediation�
 from __future__ import annotations
 
 import re
+import subprocess
 from typing import Any
 
 # ── 分类 ────────────────────────────────────────────────────────────
@@ -44,29 +45,31 @@ CATEGORIES = (
 # 按「稳定的前缀」匹配，不用正则扫全文 —— 全文匹配容易误判
 # （例如某个合法路径里含 "not found"）。
 _MESSAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    # 越界：ensure_under / ensure_child_path / resolve_patch_output / resolve_summary / root guards
+    # 越界与安全策略拒绝：ensure_under / ensure_child_path / resolve_patch_output / resolve_summary / root guards / extra_args allowlist
     (
         "out_of_bounds",
         re.compile(
-            r"^(?:refusing to |.*?\b(?:escapes its root|is outside allowed roots|outside allowed|"
+            r"^(?:refusing (?:to |forbidden )|.*?\b(?:escapes its root|is outside allowed roots|outside allowed|"
             r"is outside [^\n]*?directory|is outside exports\\windows\\ghidra|must be under)\b)",
             re.I,
         ),
     ),
-    # 冲突：目标已存在、源目标相同
+    # 冲突：目标已存在、源目标相同、已在隔离区
     (
         "conflict",
         re.compile(
             r"^(?:destination already exists|target already exists|.*?\balready exists\b|"
-            r"source and destination are identical|new_name resolves to the same path)",
+            r"source and destination are identical|source and destination resolve to the same|"
+            r"new_name resolves to the same path|sample is already in quarantine)",
             re.I,
         ),
     ),
-    # 设备/服务不可达（放于 missing_dependency 之前，避免 `device not found:` 被通配 `not found:` 遮蔽）
+    # 设备/远端服务不可达（放于 missing_dependency 之前，避免 `device not found:` / `HTTP Error 404: Not Found` 被误判）
     (
         "unavailable",
         re.compile(
-            r"^(?:.*?\b(?:device not found|device offline|no devices|failed to connect|"
+            r"^(?:HTTP Error \d{3}\b|<urlopen error |cannot locate the ReverseLab workspace root|"
+            r".*?\b(?:device not found|device offline|no devices|failed to connect|"
             r"cannot connect|adb command failed|job .* not found|unknown job_id)\b)",
             re.I,
         ),
@@ -75,27 +78,32 @@ _MESSAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "invalid_input",
         re.compile(
-            r"^(?:(?:file|target|artifact|summary|path|sample|manifest|process|function|case|evidence|note|ioc)\b[^\n:]{0,48}\s+not found(?::|\b)|"
-            r"evidence or summary not found\b)",
+            r"^(?:(?:file|target|artifact|summary|path|sample|manifest|process|function|case|evidence|note|ioc|facet)\b[^\n:]{0,48}\s+not found(?::|\b)|"
+            r"evidence or summary not found\b|no (?:static summary|battleplan manifest) found\b|"
+            r"no breakpoints generated\b)",
             re.I,
         ),
     ),
-    # 缺依赖：外部工具/解释器找不到（含 check_tool 的 `<tool> not found: <path>`）
+    # 缺依赖：外部工具/解释器/JAR 找不到（含 check_tool 的 `<tool> not found: <path>`、IDA `not found;`、Burp `not found under`）
     (
         "missing_dependency",
         re.compile(
-            r"^(?:[^\n:]{1,64}\s+not found:|.*?\b(?:not found on PATH|is not installed|"
-            r"not installed|host python not found|tool not installed)\b|"
+            r"^(?:[^\n:;]{1,64}\s+not found(?::|;| under\b)|IDA summary exporter missing:|"
+            r".*?\b(?:not found on PATH|is not installed|not installed|host python not found|tool not installed)\b|"
             r"unknown tool_id|tool has no safe version probe)",
             re.I,
         ),
     ),
-    # 目标格式不支持
+    # 目标格式或平台不支持
     (
         "unsupported_target",
         re.compile(
-            r"^(?:unsupported |unknown summary export schema|.*?\bis not JSON\b|"
-            r".*?\bnot a JSON summary\b|.*?\broot is not an object\b)",
+            r"^(?:unsupported |unknown summary export schema|not a PE/MZ file|file too small for PE header|"
+            r"PE (?:header is outside|optional header|declares a COM descriptor)|"
+            r"section table exceeds readable|tool (?:is not configured for|does not support)|"
+            r"mumu-cli is Windows-only|"
+            r".*?\b(?:is not JSON|not a JSON summary|root is not an object|payload is not an object|"
+            r"not an ELF binary|is supported on [^\n]+, not on)\b|.*?缺少必需的数组字段)",
             re.I,
         ),
     ),
@@ -104,13 +112,31 @@ _MESSAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "invalid_input",
         re.compile(
             r"^(?:(?:file|target|artifact|summary|path|sample|manifest)\s+does not exist:|"
-            r"not a file:|not a directory:|invalid |unknown |.*?\b(?:is required|must be|"
-            r"must contain|cannot be empty|is empty)\b)",
+            r"not a file:|not a directory:|invalid |unknown |cannot (?:resolve|parse)\b|"
+            r"no valid |expected |missing (?:placeholders|npm package|PyPI package)\b|"
+            r"patch exceeds file size|write range \[[^\n]+\) exceeds file size|"
+            r"RVA\b.*?(?:not mapped|virtual tail)|VA\b.*?below image base|"
+            r".*?\b(?:is required|must (?:be|contain|not|use|equal|decode)|cannot be empty|"
+            r"is empty|contains an invalid|too short or empty|requires a (?:path )?value|"
+            r"expected exactly|has no valid|pass \w+ explicitly|provide \w+ explicitly|"
+            r"file too large|exceeds max(?:imum)? (?:read |file )?(?:size|bytes|limit))\b)",
             re.I,
         ),
     ),
-    # 执行失败：外部命令非零退出
-    ("execution_failure", re.compile(r"^(?:.*?\b(?:failed|returncode=|exit code)\b)", re.I)),
+    # 执行失败：外部命令非零退出、超时、输出截断/损坏/校验不匹配
+    (
+        "execution_failure",
+        re.compile(
+            r"^(?:timeout after \d+|exceeded \d+s\b|"
+            r".*?\b(?:failed|returncode=|exit code|timed out|did not export a fresh summary|"
+            r"returned (?:non-JSON|non-hex|unexpected|a summary that does not match|a different summary)|"
+            r"published a summary that does not match|"
+            r"summary (?:run_id|target_sha256) mismatch|"
+            r"archive (?:is truncated|exceeds maximum)|payload looks truncated|"
+            r"download exceeded|pull output was truncated|response exceeded)\b)",
+            re.I,
+        ),
+    ),
     # 兜底参数/路径错误
     (
         "invalid_input",
@@ -212,6 +238,30 @@ REMEDIATION_BY_MESSAGE: tuple[tuple[str, str], ...] = (
         "no devices",
         "没有可用设备。启动 MuMu 模拟器，或检查 USB 调试授权。",
     ),
+    (
+        "refusing forbidden",
+        "参数包含被安全策略禁止的选项或位置参数。只传白名单允许的 flag，文件路径请通过专用参数传入。",
+    ),
+    (
+        "ida pro not found",
+        "IDA Pro 未找到。设 REVERSELAB_IDA_EXE 或 IDA_HOME，或改用 static_headless_analyze(backend='auto') 自动回落 Ghidra。",
+    ),
+    (
+        "burp suite jar not found",
+        "未找到 Burp Suite JAR。把 burpsuite*.jar 放到 tools/ctf-website/burp/，用 burp_status 确认。",
+    ),
+    (
+        "http error ",
+        "远端 HTTP 服务返回错误状态码。核对目标 URL、请求头/认证信息及返回体，确认服务端点可达。",
+    ),
+    (
+        "timeout after",
+        "外部命令执行超时。增大 timeout 参数、缩小目标范围，或检查目标进程是否阻塞。",
+    ),
+    (
+        "file too large",
+        "文件超过单次内存读取上限。改用分段/流式工具或缩小目标文件后再读取。",
+    ),
 )
 
 
@@ -223,6 +273,8 @@ def classify(exc: BaseException) -> str:
         if pattern.match(message):
             return category
 
+    if isinstance(exc, (subprocess.TimeoutExpired, TimeoutError)):
+        return "execution_failure"
     if isinstance(exc, (FileNotFoundError, IsADirectoryError, NotADirectoryError)):
         return "invalid_input"
     if isinstance(exc, (ValueError, TypeError, KeyError)):

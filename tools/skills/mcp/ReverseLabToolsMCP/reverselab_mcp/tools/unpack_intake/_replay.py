@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ...paths import anchor_path, ensure_under
+from ...errors import ToolError
+from ...paths import anchor_path, ensure_under, is_root_itself
 from ...registry import _tool
 from ...utils import slug
 from ._common import (
@@ -165,12 +166,12 @@ def make_crypto_replay_scaffold(
     evidence = _crypto_evidence_from_messages(messages, source=source, data=data)
     out_dir = _scripts_dir() / "crypto_replay"
     out_dir.mkdir(parents=True, exist_ok=True)
-    destination = (
-        anchor_path(output_path).resolve()
-        if output_path.strip()
-        else out_dir / f"{slug(source.stem)}-crypto-replay-{_stamp()}.py"
-    )
-    ensure_under(destination, [out_dir], "crypto replay output")
+    if output_path.strip():
+        destination = ensure_under(anchor_path(output_path), [out_dir], "crypto replay output")
+        if is_root_itself(destination, [out_dir]):
+            raise ToolError(f"refusing to write crypto replay script to output root itself: {destination}")
+    else:
+        destination = out_dir / f"{slug(source.stem)}-crypto-replay-{_stamp()}.py"
     destination.parent.mkdir(parents=True, exist_ok=True)
     script = _replay_script_text(evidence, str(source), algorithm_hint)
     destination.write_text(script, encoding="utf-8")

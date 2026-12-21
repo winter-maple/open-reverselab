@@ -9,7 +9,8 @@ from typing import Any
 from collections.abc import Callable
 
 from ..config import DEBUG_SCRIPTS_DIR, REPORTS_DIR
-from ..paths import anchor_path, ensure_under, resolve_file
+from ..errors import ToolError
+from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ..utils import slug
 from . import (
     analysis_notes,
@@ -169,6 +170,8 @@ def _write_battleplan_report(
     sample_name = Path(sample_path).name
     if output_path:
         path = ensure_under(anchor_path(output_path), [REPORTS_DIR], "battleplan report")
+        if is_root_itself(path, [REPORTS_DIR]):
+            raise ToolError(f"refusing to write battleplan report to reports root itself: {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

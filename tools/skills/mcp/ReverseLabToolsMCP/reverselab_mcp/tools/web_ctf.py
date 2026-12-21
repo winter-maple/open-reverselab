@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -532,6 +533,13 @@ def _reject_cmd_metachars(arg_list: list[str]) -> str | None:
     return _runner_reject_cmd_metachars(arg_list)
 
 
+def _posix_sh_exe() -> str:
+    """Return explicit POSIX sh rather than user's login $SHELL (which may be fish/csh/nologin)."""
+    if Path("/bin/sh").exists():
+        return "/bin/sh"
+    return shutil.which("sh") or "/bin/sh"
+
+
 def _tool_command(tool: str) -> tuple[list[str] | None, dict]:
     entry = _CTF_TOOL_MAP[tool]
     script_path = entry["script"]
@@ -545,7 +553,7 @@ def _tool_command(tool: str) -> tuple[list[str] | None, dict]:
                     "warning": f"{tool} source script is missing; using wrapper fallback",
                     "via_cmd": True,
                 }
-            argv = [str(candidate)] if os.access(candidate, os.X_OK) else [os.environ.get("SHELL", "sh"), str(candidate)]
+            argv = [str(candidate)] if os.access(candidate, os.X_OK) else [_posix_sh_exe(), str(candidate)]
             return argv, {
                 "warning": f"{tool} source script is missing; using POSIX wrapper fallback"
             }

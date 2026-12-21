@@ -68,7 +68,7 @@ MAX_FETCH_URLS = 20
 MAX_FETCH_CHARACTERS = 50000
 
 
-def _env_float(name: str, default: float) -> float:
+def _env_float(name: str, default: float, *, allow_zero: bool = True) -> float:
     raw = (os.environ.get(name) or "").strip()
     if not raw:
         return default
@@ -76,7 +76,7 @@ def _env_float(name: str, default: float) -> float:
         value = float(raw)
     except ValueError:
         return default
-    if not math.isfinite(value) or value < 0:
+    if not math.isfinite(value) or (value < 0 if allow_zero else value <= 0):
         return default
     return value
 
@@ -89,8 +89,8 @@ COOLDOWN_429 = _env_float("EXA_POOL_COOLDOWN_429", 60.0)
 COOLDOWN_QUOTA = _env_float("EXA_POOL_COOLDOWN_QUOTA", 300.0)
 COOLDOWN_NETWORK = _env_float("EXA_POOL_COOLDOWN_NETWORK", 15.0)
 INVALID_401 = _env_float("EXA_POOL_INVALID_401", 3600.0)
-HTTP_TIMEOUT = _env_float("EXA_POOL_TIMEOUT", 60.0)
-LOCK_TIMEOUT = _env_float("EXA_POOL_LOCK_TIMEOUT", 10.0)
+HTTP_TIMEOUT = _env_float("EXA_POOL_TIMEOUT", 60.0, allow_zero=False)
+LOCK_TIMEOUT = _env_float("EXA_POOL_LOCK_TIMEOUT", 10.0, allow_zero=False)
 
 
 def _parse_cost_total(cost_obj: Any) -> float:

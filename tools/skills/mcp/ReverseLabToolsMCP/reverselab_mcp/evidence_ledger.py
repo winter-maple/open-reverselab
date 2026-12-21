@@ -11,6 +11,7 @@ from datetime import datetime, UTC
 import hashlib
 import json
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from .utils import slug
 
 EVIDENCE_DIR = REVERSE_ROOT / "exports" / "evidence"
 MAX_EVIDENCE_RECORDS = 500
+_BARE_EVIDENCE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 def _safe_mtime_ns(path: Path) -> int:
@@ -120,9 +122,10 @@ def get_evidence(evidence_id: str) -> dict[str, Any] | None:
     """Retrieves an evidence record by evidence_id."""
     if not EVIDENCE_DIR.exists():
         return None
-    clean_id = Path(evidence_id).name
-    if not clean_id.startswith("ev_"):
-        clean_id = f"ev_{clean_id}"
+    raw = evidence_id.strip()
+    if not raw or "/" in raw or "\\" in raw or ".." in raw:
+        return None
+    clean_id = raw if raw.startswith("ev_") else f"ev_{raw}"
 
     safe_id = slug(clean_id)
     try:
@@ -173,17 +176,30 @@ def list_evidence(limit: int = 30) -> list[dict[str, Any]]:
 
 
 def _load_source_data(source_ref: str) -> tuple[str, dict[str, Any]]:
-    """Loads payload from an evidence_id OR a Ghidra summary path."""
-    rec = get_evidence(source_ref)
-    if rec and "data" in rec:
-        return rec["evidence_id"], rec["data"]
+    """Loads payload from an evidence_id OR a Ghidra/IDA summary path."""
+    cleaned = source_ref.strip()
+    if not cleaned:
+        raise ToolError("source_ref is required")
+
+    is_bare_id = bool(_BARE_EVIDENCE_ID_RE.fullmatch(cleaned))
+    if is_bare_id:
+        rec = get_evidence(cleaned)
+        if rec and "data" in rec:
+            return rec["evidence_id"], rec["data"]
+
     try:
-        summary_candidate = resolve_summary(source_ref)
-        if summary_candidate.is_file():
+        summary_candidate = resolve_summary(cleaned)
+    except ToolError as exc:
+        if not is_bare_id:
+            raise
+        raise ToolError(f"Evidence or summary not found for reference: {source_ref}") from exc
+
+    if summary_candidate.is_file():
+        try:
             data = json.loads(summary_candidate.read_text(encoding="utf-8", errors="replace"))
-            return summary_candidate.name, data
-    except ToolError:
-        pass
+        except json.JSONDecodeError as exc:
+            raise ToolError(f"summary is not JSON: {summary_candidate}") from exc
+        return summary_candidate.name, data
 
     raise ToolError(f"Evidence or summary not found for reference: {source_ref}")
 

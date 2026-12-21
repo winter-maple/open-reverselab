@@ -72,6 +72,8 @@ TEXT_EXTENSIONS = {
     ".yar",
 }
 
+MAX_WORKSPACE_TEXT_BYTES = 32 * 1024 * 1024  # 32 MiB cap before loading text into memory
+
 
 def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
     if not path:
@@ -185,6 +187,11 @@ def workspace_read_text(path: str, max_chars: int = 12000, offset: int = 0) -> d
     路径必须落在白名单目录内，扩展名必须是文本类，越界或二进制拒绝。"""
     target = _resolve_text_target(path, must_exist=True)
     stat = target.stat()
+    if stat.st_size > MAX_WORKSPACE_TEXT_BYTES:
+        raise ToolError(
+            f"file too large for workspace_read_text ({stat.st_size} bytes > "
+            f"max {MAX_WORKSPACE_TEXT_BYTES} bytes): {target}"
+        )
     limit = max(1, max_chars)
     start = max(0, offset)
     text = target.read_text(encoding="utf-8", errors="replace")
@@ -230,13 +237,23 @@ def workspace_write_text(
     elif not target.parent.exists():
         raise ToolError(f"parent directory does not exist: {target.parent}")
 
-    before_content = target.read_text(encoding="utf-8", errors="replace") if existed_before else ""
-    if normalized_mode == "replace":
-        final_content = content
-    elif normalized_mode == "append":
-        final_content = before_content + content
+    if existed_before:
+        before_size = target.stat().st_size
+        if normalized_mode == "replace":
+            final_content = content
+        else:
+            if before_size > MAX_WORKSPACE_TEXT_BYTES:
+                raise ToolError(
+                    f"file too large for workspace_write_text {normalized_mode} ({before_size} bytes > "
+                    f"max {MAX_WORKSPACE_TEXT_BYTES} bytes): {target}"
+                )
+            before_content = target.read_text(encoding="utf-8", errors="replace")
+            final_content = (
+                before_content + content if normalized_mode == "append" else content + before_content
+            )
     else:
-        final_content = content + before_content
+        before_size = 0
+        final_content = content
 
     _atomic_write_text(target, final_content)
     stat = target.stat()
@@ -247,7 +264,7 @@ def workspace_write_text(
             "path": str(target),
             "mode": normalized_mode,
             "existed_before": existed_before,
-            "size_before": len(before_content.encode("utf-8")),
+            "size_before": before_size,
             "size_after": stat.st_size,
         }
     )

@@ -79,6 +79,40 @@ def _module_sources() -> dict[str, str]:
     return sources
 
 
+_VALID_OPEN_MODE_CHARS = frozenset("rwxabt+U")
+_WRITE_OPEN_MODE_CHARS = frozenset("wax+")
+
+
+def _extract_write_open_mode(node: ast.Call) -> bool:
+    """Return True if `node` calls `open(...)` / `io.open(...)` / `Path.open(...)` with a write/append/update mode."""
+    mode_val: str | None = None
+    for kw in node.keywords:
+        if kw.arg == "mode" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+            mode_val = kw.value.value
+            break
+    if mode_val is None:
+        func = node.func
+        mode_arg: ast.expr | None = None
+        if isinstance(func, ast.Name) and func.id == "open":
+            mode_arg = node.args[1] if len(node.args) >= 2 else None
+        elif (
+            isinstance(func, ast.Attribute)
+            and func.attr == "open"
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "io"
+        ):
+            mode_arg = node.args[1] if len(node.args) >= 2 else None
+        elif isinstance(func, ast.Attribute) and func.attr == "open":
+            # Path.open(mode="r", ...) takes mode as its first positional arg; exclude opener.open(url)
+            if not (isinstance(func.value, ast.Name) and func.value.id == "opener"):
+                mode_arg = node.args[0] if node.args else None
+        if isinstance(mode_arg, ast.Constant) and isinstance(mode_arg.value, str):
+            mode_val = mode_arg.value
+    if not mode_val or len(mode_val) > 4:
+        return False
+    return set(mode_val) <= _VALID_OPEN_MODE_CHARS and bool(set(mode_val) & _WRITE_OPEN_MODE_CHARS)
+
+
 @cache
 def _call_names(body: str) -> frozenset[str]:
     """函数体里出现的所有被调函数名，裸名与限定名都收。
@@ -102,7 +136,7 @@ def _call_names(body: str) -> frozenset[str]:
             names.add(func.id)
         elif isinstance(func, ast.Attribute):
             names.add(func.attr)
-            # 前缀是名字时补限定名（os.remove / shutil.move / Path.unlink）
+            # 前缀是名字时补限定名（os.remove / shutil.move / Path.unlink / opener.open）
             if isinstance(func.value, ast.Name):
                 names.add(f"{func.value.id}.{func.attr}")
             # 前缀也是属性时再补一层（shutil.os.remove 这类不常见，但顺手）
@@ -110,6 +144,8 @@ def _call_names(body: str) -> frozenset[str]:
                 inner = func.value
                 if isinstance(inner.value, ast.Name):
                     names.add(f"{inner.value.id}.{inner.attr}.{func.attr}")
+        if _extract_write_open_mode(node):
+            names.add("open_write")
     return frozenset(names)
 
 
@@ -160,11 +196,13 @@ WRITE_CALLS = {
     "copy2",
     "copytree",
     "rmtree",
+    "safe_rmtree",
     "unlink",
     "os.remove",
     "shutil.move",
     "shutil.copy",
     "shutil.rmtree",
+    "open_write",
 }
 
 # 会联网的调用名。
@@ -172,10 +210,12 @@ WRITE_CALLS = {
 # 匹配它们会让扫描器对 30 多个只读工具误报。
 # 也刻意不含裸 "socket" —— `_tcp_open` 用 socket 探 adb 端口的本地连通性，
 # 是 loopback 检查而非外部网络访问（adb 本身走本地 127.0.0.1:16384）。
-# 真需要判定外部网络时按调用名精确匹配具体客户端。
+# 真需要判定外部网络时按调用名精确匹配具体客户端（含 urllib.request.build_opener / opener.open）。
 NETWORK_CALLS = {
     "urlopen",
     "urlretrieve",
+    "build_opener",
+    "opener.open",
     "HTTPConnection",
     "HTTPSConnection",
 }
@@ -549,4 +589,55 @@ def test_os_remove_is_flagged_as_write():
     probe = "def f():\n    os.remove(path)\n"
     assert _call_names(probe) & WRITE_CALLS, (
         "os.remove 未被识别为写文件 —— 标记集与提取器又不匹配了"
+    )
+
+
+def test_open_write_modes_and_safe_rmtree_are_flagged_while_reads_are_not():
+    """写模式 open(...) / Path.open(...) 与 safe_rmtree 必须命中 WRITE_CALLS，只读 open 不得误报。"""
+    for snippet in (
+        "def f(p):\n    open(p, 'w')\n",
+        "def f(p):\n    open(p, 'r+b')\n",
+        "def f(p):\n    open(p, mode='wb')\n",
+        "def f(p):\n    open(p, 'a', encoding='utf-8')\n",
+        "def f(p):\n    p.open('r+b')\n",
+        "def f(p):\n    p.open(mode='w')\n",
+        "def f(p):\n    safe_rmtree(p)\n",
+    ):
+        assert _call_names(snippet) & WRITE_CALLS, f"未能识别写操作: {snippet}"
+
+    for read_snippet in (
+        "def f(p):\n    open(p, 'rb')\n",
+        "def f(p):\n    open(p, encoding='utf-8')\n",
+        "def f(p):\n    p.open('r', encoding='utf-8')\n",
+        "def f(opener):\n    opener.open('https://example.test/w')\n",
+    ):
+        assert not (_call_names(read_snippet) & WRITE_CALLS), f"只读/网络调用被误判为写文件: {read_snippet}"
+
+
+def test_network_and_write_markers_hit_real_tool_implementations():
+    """防止 NETWORK_CALLS / open_write / safe_rmtree 再次退化为 0% 命中的死规则。"""
+    impls = _tool_impls()
+    sources = _module_sources()
+    network_hits: list[str] = []
+    open_write_hits: list[str] = []
+    safe_rmtree_hits: list[str] = []
+
+    for tool, target in impls.items():
+        mod, _, func = target.partition(".")
+        calls = _transitive_calls(sources.get(mod, ""), func, sources=sources, module_name=mod)
+        if calls & NETWORK_CALLS:
+            network_hits.append(tool)
+        if "open_write" in calls:
+            open_write_hits.append(tool)
+        if "safe_rmtree" in calls:
+            safe_rmtree_hits.append(tool)
+
+    assert "http_probe" in network_hits and "mcp_update_audit" in network_hits, (
+        f"NETWORK_CALLS 未命中真实 HTTP 工具（当前命中={network_hits}）"
+    )
+    assert "patch_bytes" in open_write_hits, (
+        f"open_write 未命中真实写模式 open 工具（当前命中={open_write_hits}）"
+    )
+    assert "workspace_delete_artifact" in safe_rmtree_hits, (
+        f"safe_rmtree 未命中真实目录删除工具（当前命中={safe_rmtree_hits}）"
     )
