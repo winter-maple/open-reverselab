@@ -82,14 +82,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          uv sync --project tools/skills/mcp/ReverseLabToolsMCP
-          uv sync --project tools/skills/mcp/ExaPoolMCP
+          uv sync --locked --project tools/skills/mcp/ReverseLabToolsMCP
+          uv sync --locked --project tools/skills/mcp/ExaPoolMCP
       # 必须在项目自己的 uv 环境里跑：pyrefly 从"运行它的解释器"解析第三方包，
       # 不会去读项目里的 .venv。
       - name: ReverseLabToolsMCP type check (pyrefly)
         shell: pwsh
         working-directory: tools/skills/mcp/ReverseLabToolsMCP
-        run: uv run --with "pyrefly>=1.0,<2" pyrefly check
+        run: uv run --locked pyrefly check
       - name: PowerShell syntax check
         shell: pwsh
         run: |
@@ -114,11 +114,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          uv run --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
-          uv run --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py --help
-          uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog
-          uv run --project tools/skills/mcp/ReverseLabToolsMCP --with "pytest>=9.0.3,<10" --with "pyyaml>=6,<7" pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py -q -rs
-          uv run --project tools/skills/mcp/ExaPoolMCP --with "pytest>=9.0.3,<10" --with "pyyaml>=6,<7" pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
+          uv run --locked --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py --help
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py tests/test_p2_core_mcp_quality.py -q -rs
+          uv run --locked --project tools/skills/mcp/ExaPoolMCP pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
 
   linux-smoke:
     runs-on: ubuntu-latest
@@ -156,12 +156,12 @@ jobs:
           python -m pytest -rs
       - name: MCP sync, type check, live contract tests & healthcheck
         run: |
-          uv sync --project tools/skills/mcp/ReverseLabToolsMCP
-          uv sync --project tools/skills/mcp/ExaPoolMCP
-          uv run --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
-          uv run --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py --help
-          (cd tools/skills/mcp/ReverseLabToolsMCP && uv run --with "pyrefly>=1.0,<2" pyrefly check)
-          uv run --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog
-          uv run --project tools/skills/mcp/ReverseLabToolsMCP --with "pytest>=9.0.3,<10" --with "pyyaml>=6,<7" pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py -q -rs
-          uv run --project tools/skills/mcp/ExaPoolMCP --with "pytest>=9.0.3,<10" --with "pyyaml>=6,<7" pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
+          uv sync --locked --project tools/skills/mcp/ReverseLabToolsMCP
+          uv sync --locked --project tools/skills/mcp/ExaPoolMCP
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
+          uv run --locked --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py --help
+          (cd tools/skills/mcp/ReverseLabToolsMCP && uv run --locked pyrefly check)
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py tests/test_p2_core_mcp_quality.py -q -rs
+          uv run --locked --project tools/skills/mcp/ExaPoolMCP pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
           python scripts/misc/lab_healthcheck.py

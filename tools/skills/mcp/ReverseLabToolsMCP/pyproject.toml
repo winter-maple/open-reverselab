@@ -10,6 +10,13 @@ dependencies = [
   "open-reverselab",
 ]
 
+[dependency-groups]
+dev = [
+  "pytest>=9.0.3,<10",
+  "pyyaml>=6.0,<7",
+  "pyrefly>=1.0,<2",
+]
+
 [tool.uv]
 package = false
 

@@ -58,7 +58,8 @@ PROBE_CASES: tuple[tuple[str, dict[str, Any]], ...] = (
     ("pe_address_to_offset", {"path": "__reverselab_probe_missing__.exe", "address": 1}),
     ("workspace_read_text", {"path": "/__probe_outside_root__/x.txt"}),
     ("workspace_read_text", {"path": "notes/__reverselab_probe_missing__.md"}),
-    ("list_samples", {"subdir": "__reverselab_probe_missing__"}),
+    # schema-bearing 纯只读工具，未知 board 稳定触发 ToolError -> invalid_input 投影
+    ("kb_router", {"query": "sqli", "board": "__reverselab_probe_invalid_board__"}),
     # reverselab.envelope.v1 只读格式适配器探针（缺文件在进入外部引擎前即返回）
     ("dotnet_metadata", {"path": "__reverselab_probe_missing__.exe"}),
     ("dotnet_list_types", {"path": "__reverselab_probe_missing__.exe"}),
@@ -78,6 +79,24 @@ def _load_server_config() -> dict[str, Any]:
     if not isinstance(server, dict):
         raise SystemExit("reverse_lab_tools 不在 .mcp.json 里")
     return server
+
+
+def _extract_jsonrpc_error(result: Any) -> Any:
+    """识别裸 JSON-RPC error 响应（兼容 reader 包装形式与原始 error 对象）。"""
+    if not isinstance(result, dict):
+        return None
+    if "_jsonrpc_error" in result:
+        return result["_jsonrpc_error"]
+    if "jsonrpc" in result and "error" in result and result["error"] is not None:
+        return result["error"]
+    if (
+        "content" not in result
+        and "structuredContent" not in result
+        and isinstance(result.get("code"), int)
+        and isinstance(result.get("message"), str)
+    ):
+        return result
+    return None
 
 
 # 必须边写边读，不能一次灌完再收。
@@ -114,7 +133,12 @@ def _run_server(calls: list[tuple[str, dict[str, Any]]]) -> dict[int, Any]:
                 continue
             if isinstance(msg.get("id"), int):
                 with lock:
-                    responses[msg["id"]] = msg.get("result") or msg.get("error")
+                    if "error" in msg and msg["error"] is not None:
+                        responses[msg["id"]] = {"_jsonrpc_error": msg["error"]}
+                    elif "result" in msg:
+                        responses[msg["id"]] = msg["result"]
+                    else:
+                        responses[msg["id"]] = msg
 
     thread = threading.Thread(target=reader, daemon=True)
     thread.start()
@@ -140,7 +164,7 @@ def _run_server(calls: list[tuple[str, dict[str, Any]]]) -> dict[int, Any]:
         for _ in range(100):
             with lock:
                 if 1 in responses:
-                    init_ok = True
+                    init_ok = _extract_jsonrpc_error(responses[1]) is None
                     break
             if proc.poll() is not None:
                 break
@@ -188,8 +212,11 @@ def check_tools_advertised(responses: dict[int, Any]) -> tuple[list[str], list[s
     """每个注册的工具都要出现在 tools/list 里。"""
     failures: list[str] = []
     notes: list[str] = []
-    listed = responses.get(2) or {}
-    tools = listed.get("tools")
+    listed = responses.get(2)
+    rpc_err = _extract_jsonrpc_error(listed)
+    if rpc_err is not None:
+        return [f"tools/list 返回了 JSON-RPC error: {rpc_err}"], notes
+    tools = listed.get("tools") if isinstance(listed, dict) else None
     if not isinstance(tools, list):
         return ["tools/list 没有返回 tools 数组"], notes
 
@@ -251,30 +278,44 @@ def check_error_detail_survives_schema(responses: dict[int, Any]) -> tuple[list[
             failures.append(f"{name}: 没有响应（server 可能崩了）")
             continue
 
-        structured = result.get("structuredContent") or {}
+        rpc_err = _extract_jsonrpc_error(result)
+        if rpc_err is not None:
+            failures.append(f"{name}: 返回了裸 JSON-RPC error，未经 error_detail 投影: {rpc_err}")
+            continue
+
+        structured = result.get("structuredContent")
+        structured_dict = structured if isinstance(structured, dict) else {}
         text = ""
         for block in result.get("content") or []:
             if isinstance(block, dict) and block.get("type") == "text":
                 text = block.get("text", "")
                 break
 
-        # 成功返回（工具没报错）也算通过 —— 说明这次探针没触发错误路径
-        if not structured.get("error") and "error" not in text:
-            notes.append(f"{name}: 探针未触发错误（跳过）")
-            continue
-
-        # 错误路径：error_detail 至少要在**文本投影**里出现。
-        # 结构化内容可能被 output schema 裁掉 —— 参数校验失败时，广告的
-        # schema 描述的是成功路径的键，不含 error_detail。agent 读 text
-        # 一样能拿到完整信息，所以文本投影是硬要求，structuredContent 不是。
-        if "error_detail" not in text:
-            failures.append(f"{name}: 错误路径的文本投影里没有 error_detail")
+        if not text.strip():
+            failures.append(f"{name}: 探针响应缺少文本内容（未触发 error_detail 投影）")
             continue
 
         try:
             projected = json.loads(text)
         except json.JSONDecodeError:
             failures.append(f"{name}: 错误响应的文本不是合法 JSON")
+            continue
+
+        if not isinstance(projected, dict):
+            failures.append(f"{name}: 探针响应的 JSON 根不是对象")
+            continue
+
+        # 探针必须真实触发错误路径；返回成功结果属于探针失效，必须失败而非静默跳过
+        if not projected.get("error") and not structured_dict.get("error"):
+            failures.append(f"{name}: 探针未触发错误（返回了正常结果，禁止静默跳过）")
+            continue
+
+        # 错误路径：error_detail 至少要在**文本投影**里出现。
+        # 结构化内容可能被 output schema 裁掉 —— 参数校验失败时，广告的
+        # schema 描述的是成功路径的键，不含 error_detail。agent 读 text
+        # 一样能拿到完整信息，所以文本投影是硬要求，structuredContent 不是。
+        if "error_detail" not in projected:
+            failures.append(f"{name}: 错误路径的文本投影里没有 error_detail")
             continue
 
         detail = projected.get("error_detail")
@@ -288,7 +329,7 @@ def check_error_detail_survives_schema(responses: dict[int, Any]) -> tuple[list[
             failures.append(f"{name}: error_detail.remediation 为空")
             continue
 
-        if "error_detail" not in structured:
+        if "error_detail" not in structured_dict:
             notes.append(
                 f"{name}: error_detail 在文本里，structuredContent 被 output schema 裁掉（可接受）"
             )

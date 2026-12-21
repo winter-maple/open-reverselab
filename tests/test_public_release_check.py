@@ -681,3 +681,83 @@ def test_no_pycache_written_and_fail_closed_edge_cases(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["public_release_check.py", "--root", str(repo), "--staged"])
     rc = public_release_check.main()
     assert rc == 1
+
+
+# ── P1-22: staged deletion-only commits (`git rm`) vs truly empty staging ──
+
+
+def test_staged_pure_deletion_commit_passes_while_empty_staging_fails(tmp_path):
+    """Pure `git rm` staged commit must PASS; truly empty index must still FAIL."""
+    repo = tmp_path / "deletion_repo"
+    _init_repo(repo)
+    (repo / "keep.txt").write_text("keep\n", encoding="utf-8")
+    (repo / "remove_me.txt").write_text("bye\n", encoding="utf-8")
+    _git(repo, "add", "keep.txt", "remove_me.txt")
+    commit_proc = _git(repo, "-c", "user.email=123+bot@users.noreply.github.com", "commit", "-q", "-m", "init")
+    assert commit_proc.returncode == 0, commit_proc.stderr
+
+    # 1. Truly empty staging area (neither ACMR nor D) -> must FAIL with empty candidate
+    empty_proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(repo), "--staged"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert empty_proc.returncode == 1, empty_proc.stdout
+    empty_report = json.loads(empty_proc.stdout)
+    assert empty_report["overall"] == "FAIL"
+    assert any("release candidate is empty" in f for f in empty_report["failures"]), empty_report
+
+    # 2. Pure `git rm` (only --diff-filter=D non-empty, --diff-filter=ACMR empty) -> must PASS
+    rm_proc = _git(repo, "rm", "-q", "remove_me.txt")
+    assert rm_proc.returncode == 0, rm_proc.stderr
+    del_proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(repo), "--staged"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert del_proc.returncode == 0, f"deletion-only staged commit failed: {del_proc.stdout}\n{del_proc.stderr}"
+    del_report = json.loads(del_proc.stdout)
+    assert del_report["overall"] == "PASS"
+    assert del_report["failures"] == []
+
+    # 3. Staged deletion + staged secret file -> must still scan ACMR and FAIL
+    synthetic_token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+    (repo / "leaked.txt").write_text(f"token={synthetic_token}\n", encoding="utf-8")
+    _git(repo, "add", "leaked.txt")
+    mixed_proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(repo), "--staged"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert mixed_proc.returncode == 1, mixed_proc.stdout
+    mixed_report = json.loads(mixed_proc.stdout)
+    assert mixed_report["overall"] == "FAIL"
+    assert any("GitHub token" in f and "leaked.txt" in f for f in mixed_report["failures"]), mixed_report
+
+    # 4. Empty --paths-from still fails with release candidate is empty
+    empty_paths = tmp_path / "empty_paths.txt"
+    empty_paths.write_text("\n", encoding="utf-8")
+    paths_proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(repo), "--paths-from", str(empty_paths)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert paths_proc.returncode == 1, paths_proc.stdout
+    paths_report = json.loads(paths_proc.stdout)
+    assert any("release candidate is empty" in f for f in paths_report["failures"]), paths_report

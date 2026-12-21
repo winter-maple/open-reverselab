@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import config as _cfg
+
 _WINDOWS_RESERVED_DEVICE_NAMES = frozenset(
     {
         "CON",
@@ -82,8 +84,10 @@ def match_any(item: dict[str, Any], query: str, fields: list[str]) -> bool:
 SPILL_KEEP = 50
 # 测试隔离钩子：conftest.py 将未覆盖 config.REVERSE_ROOT 的测试溢出重定向到 tmp_path，
 # 避免单测往真实 exports/misc/spill/ 写垃圾文件。
+# 必须在模块导入期绑定默认 REVERSE_ROOT，避免首个触发 _spill_oversized 的单测在
+# monkeypatch config.REVERSE_ROOT 后把临时路径固化成 _DEFAULT_REVERSE_ROOT。
 _SPILL_ROOT_FALLBACK: Path | None = None
-_DEFAULT_REVERSE_ROOT: Path | None = None
+_DEFAULT_REVERSE_ROOT: Path = _cfg.REVERSE_ROOT
 
 # MCP 客户端（omp / Claude Code）默认 30s 超时，超时后就不再读 stdio；服务端此时
 # 若还在写一份几百 KB 的响应，会阻塞在管道 write 上，之后**所有** MCP 调用一起超时，
@@ -180,11 +184,6 @@ def _spill_oversized(value: Any) -> str:
     用 slug 前缀 + 时间戳命名，同一秒内的多次溢出用序号区分。
     """
     try:
-        from . import config as _cfg
-
-        global _DEFAULT_REVERSE_ROOT
-        if _DEFAULT_REVERSE_ROOT is None:
-            _DEFAULT_REVERSE_ROOT = _cfg.REVERSE_ROOT
         base_root = (
             _SPILL_ROOT_FALLBACK
             if _SPILL_ROOT_FALLBACK is not None and _cfg.REVERSE_ROOT == _DEFAULT_REVERSE_ROOT

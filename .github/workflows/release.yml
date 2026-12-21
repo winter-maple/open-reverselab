@@ -13,13 +13,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish-release:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
     env:
-      GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ github.ref_name }}
       PYTHONIOENCODING: utf-8
     steps:
@@ -33,12 +32,17 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install test and lint tools
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
 
-      - name: Validate tag, version, tests, lint, and public release boundary
+      - name: Install Python test and lint tools
+        run: python -m pip install "pytest>=9.0.3,<10" "pyyaml>=6,<7" "ruff>=0.11,<1" "uv>=0.6,<1"
+
+      - name: Validate release tag and pyproject.toml version parity
         run: |
           python - <<'PY'
           import os
@@ -67,10 +71,68 @@ jobs:
                   )
               print(f"Verified tag {tag} matches {manifest} version {pkg_ver}")
           PY
-          ruff check .
-          python -m pytest -q
+
+      - name: Public release boundary and health checks
+        run: |
           python scripts/misc/public_release_check.py
+          python scripts/misc/lab_healthcheck.py
+
+      - name: KB, frontmatter, SEO, counts, signals & dead-link audits
+        run: |
+          python scripts/misc/kb_doc_audit.py
+          python scripts/misc/add_frontmatter.py --verify
+          python scripts/misc/generate_llms_txt.py
+          python scripts/misc/seo_audit.py
           python scripts/misc/check_doc_counts.py
+          python scripts/misc/sync_kb_index_signals.py --check
+          python scripts/misc/check_dead_links.py
+
+      - name: Ruff lint & Python unit tests
+        run: |
+          ruff check .
+          python -m pytest -rs
+
+      - name: MCP locked sync, type check, live metadata & contract suites
+        run: |
+          uv sync --locked --project tools/skills/mcp/ReverseLabToolsMCP
+          uv sync --locked --project tools/skills/mcp/ExaPoolMCP
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP python tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py --help
+          uv run --locked --project tools/skills/mcp/ExaPoolMCP python tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py --help
+          (cd tools/skills/mcp/ReverseLabToolsMCP && uv run --locked pyrefly check)
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py tests/test_p2_core_mcp_quality.py -q -rs
+          uv run --locked --project tools/skills/mcp/ExaPoolMCP pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
+
+      - name: Install site dependencies
+        working-directory: site
+        run: npm ci
+
+      - name: Build VitePress site and verify links
+        working-directory: site
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          npm run build
+          npm run verify-links
+
+  publish-release:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.ref_name }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
 
       - name: Extract changelog notes
         run: |

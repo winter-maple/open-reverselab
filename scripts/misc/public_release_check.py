@@ -379,6 +379,25 @@ def _published_personal_emails() -> list[str]:
     return seen
 
 
+def staged_deleted_files() -> list[str]:
+    out = subprocess.check_output(
+        [
+            "git",
+            "-c",
+            "core.quotePath=false",
+            "-C",
+            str(ROOT),
+            "diff",
+            "--cached",
+            "--name-only",
+            "--diff-filter=D",
+        ],
+        text=True,
+        encoding="utf-8",
+    )
+    return [line for line in out.splitlines() if line]
+
+
 def tracked_files(staged: bool = False) -> list[Path]:
     command = (
         ["git", "-c", "core.quotePath=false", "-C", str(ROOT), "diff", "--cached", "--name-only", "--diff-filter=ACMR"]
@@ -419,6 +438,7 @@ def main() -> int:
         ROOT = args.root.expanduser().resolve()
     failures: list[str] = []
     advisories: list[str] = []
+    staged_deletions: list[str] = []
     if args.paths_from:
         files = []
         for raw_line in args.paths_from.read_text(encoding="utf-8").splitlines():
@@ -437,8 +457,10 @@ def main() -> int:
                 files.append(resolved_candidate)
     else:
         files = tracked_files(staged=args.staged)
+        if args.staged and not files:
+            staged_deletions = staged_deleted_files()
     scoped = args.staged or args.paths_from is not None
-    if scoped and not files and not failures:
+    if scoped and not files and not staged_deletions and not failures:
         failures.append("release candidate is empty")
     private_roots = [x for x in os.environ.get("REVERSELAB_PRIVATE_ROOTS", "").split(os.pathsep) if x]
     scanned_texts: dict[str, str] = {}

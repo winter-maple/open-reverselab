@@ -93,10 +93,11 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
     ]
     if shutil.which("uv"):
         mcp_project = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+        exa_project = ROOT / "tools" / "skills" / "mcp" / "ExaPoolMCP"
         checks.append(
             (
                 "mcp pyrefly",
-                ["uv", "run", "--with", "pyrefly", "pyrefly", "check"],
+                ["uv", "run", "--locked", "pyrefly", "check"],
                 mcp_project,
                 300,
             )
@@ -104,6 +105,7 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
         metadata_cmd = [
             "uv",
             "run",
+            "--locked",
             "--project",
             str(mcp_project),
             "python",
@@ -118,12 +120,9 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
                 [
                     "uv",
                     "run",
+                    "--locked",
                     "--project",
                     str(mcp_project),
-                    "--with",
-                    "pytest",
-                    "--with",
-                    "pyyaml",
                     "pytest",
                     "tests/test_mcp_audit_coverage.py",
                     "tests/test_mcp_input_guard.py",
@@ -131,6 +130,28 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
                     "tests/test_mcp_tool_profiles.py",
                     "tests/test_mcp_artifact_edges.py",
                     "tests/test_mcp_tool_effects.py",
+                    "tests/test_mcp_core_behavior.py",
+                    "tests/test_demo_walkthrough.py",
+                    "tests/test_p2_core_mcp_quality.py",
+                    "-q",
+                ],
+                ROOT,
+                300,
+            )
+        )
+        checks.append(
+            (
+                "exapool live tests",
+                [
+                    "uv",
+                    "run",
+                    "--locked",
+                    "--project",
+                    str(exa_project),
+                    "pytest",
+                    "tests/test_audit_scripts_and_exapool.py",
+                    "-k",
+                    "exapool",
                     "-q",
                 ],
                 ROOT,

@@ -672,6 +672,7 @@ def test_compact_pe32_headers_and_patch_pe_bytes_boundaries_and_audit(
 
 
 def test_toolbox_list_uses_safe_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+    expected_count = len(toolbox.TOOLBOX)
     calls: list[Path] = []
 
     def fake_safe_exists(p: Path) -> bool:
@@ -680,9 +681,9 @@ def test_toolbox_list_uses_safe_exists(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(toolbox, "safe_exists", fake_safe_exists)
     res = toolbox.toolbox_list()
-    assert res["tool_count"] == len(toolbox.TOOLBOX)
+    assert res["tool_count"] == expected_count
     assert res["available_count"] == 0
-    assert len(calls) == len(toolbox.TOOLBOX)
+    assert len(calls) == expected_count
 
 
 def test_procmon_export_csv_terminates_proc_on_timeout_and_exception(
