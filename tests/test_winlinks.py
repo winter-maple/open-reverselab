@@ -31,7 +31,7 @@ def test_normal_file_and_directory():
 
 def test_junction_detection():
     if sys.platform != "win32":
-        return
+        pytest.skip("NTFS junction test requires Windows")
 
     import _winapi
     with tempfile.TemporaryDirectory() as td:
@@ -63,8 +63,8 @@ def test_symlink_detection():
         link = p_td / "link.txt"
         try:
             link.symlink_to(f)
-        except (OSError, NotImplementedError):
-            return
+        except (OSError, NotImplementedError) as exc:
+            pytest.skip(f"symlink creation not permitted: {exc}")
 
         assert winlinks.is_reparse_point(link)
         # file symlink is not a directory junction

@@ -70,6 +70,24 @@ def _load_sidebar_module():
     return module
 
 
+def _count_mcp_profiles() -> dict[str, int]:
+    """Derive per-profile MCP tool counts from reverselab_mcp.registry.profile_summary()."""
+    try:
+        pkg_root = str(MCP_PKG_ROOT)
+        if pkg_root not in sys.path:
+            sys.path.insert(0, pkg_root)
+        from reverselab_mcp.registry import profile_summary
+
+        summary = profile_summary()
+        return {
+            name: int(meta["tool_count"])
+            for name, meta in (summary.get("profiles") or {}).items()
+            if isinstance(meta, dict) and "tool_count" in meta
+        }
+    except Exception:
+        return {}
+
+
 def real_counts() -> dict:
     sidebar = _load_sidebar_module()
     per_board = sidebar.board_counts()
@@ -84,6 +102,7 @@ def real_counts() -> dict:
         "articles": sum(v["articles"] for v in per_board.values()),
         "registry_tools": len(registry.get("tools") or []),
         "mcp_tools": mcp_tools,
+        "profiles": _count_mcp_profiles(),
     }
 
 
@@ -144,21 +163,17 @@ def check_global_article_counts(counts: dict, failures: list[str]) -> None:
     # 站点（部署源）
     _claim(failures, "site/index.md", r"(\d+) 篇文章", articles, "articles")
     _claim(failures, "site/en/index.md", r"(\d+) articles", articles, "articles")
+    _claim(failures, "site/en/index.md", r"(\d+) executable knowledge-base articles", articles, "articles")
     _claim(failures, "site/faq.md", r"\*\*(\d+) 篇深度技术文章\*\*", articles, "articles")
     _claim(failures, "site/en/faq.md", r"\*\*(\d+) in-depth technical articles\*\*", articles, "articles")
     for pattern in (
         r"(\d+) 篇可执行知识库",
         r"(\d+) executable knowledge-base articles",
     ):
-        text = _read("site/.vitepress/config.mts")
-        for m in re.finditer(pattern, text):
-            if int(m.group(1)) != articles:
-                line = text[: m.start()].count("\n") + 1
-                failures.append(
-                    f"site/.vitepress/config.mts:{line}: articles says {m.group(1)}, actual {articles}"
-                )
+        _claim(failures, "site/.vitepress/config.mts", pattern, articles, "articles")
 
-    # 仓库文档
+    # GitHub issue template & 仓库文档
+    _claim(failures, ".github/ISSUE_TEMPLATE/config.yml", r"Browse all (\d+) KB articles", articles, "articles")
     _claim(failures, "README.md", r"\*\*(\d+) articles\*\*", articles, "articles")
     _claim(failures, "README.md", r"(\d+) articles, 5 boards", articles, "articles")
     _claim(failures, "README.zh.md", r"\*\*(\d+) 篇文章\*\*", articles, "articles")
@@ -190,7 +205,19 @@ def check_tool_counts(counts: dict, failures: list[str]) -> None:
         "mcp tools",
     )
     _claim(failures, "docs/mcp-metadata-layer.md", r"的 (\d+) 个工具原本只广告", mcp_tools, "mcp tools")
+    _claim(failures, ".github/ISSUE_TEMPLATE/config.yml", r"(\d+) MCP tools", mcp_tools, "mcp tools")
     _claim(failures, "AI-USAGE.md", r"全部 (\d+) 个工具", mcp_tools, "mcp tools")
+    _claim(failures, "AI-USAGE.md", r"`all`（(\d+)）", mcp_tools, "mcp profile all")
+    for profile_name, expected_count in (counts.get("profiles") or {}).items():
+        if profile_name == "all":
+            continue
+        _claim(
+            failures,
+            "AI-USAGE.md",
+            rf"`{re.escape(profile_name)}`（(\d+)）",
+            int(expected_count),
+            f"mcp profile {profile_name}",
+        )
     _claim(failures, "scripts/misc/gen_social_preview.py", r"· (\d+) 个 MCP 工具", mcp_tools, "mcp tools")
 
 
@@ -257,6 +284,7 @@ def check_board_counts(counts: dict, failures: list[str]) -> None:
         ("site/en/faq.md", r"(\d+) categories, (\d+) articles", r"\((\d+) articles?\)"),
     ):
         text = _read(rel)
+        seen_boards: set[str] = set()
         for line in text.splitlines():
             if "**" not in line:
                 continue
@@ -267,6 +295,7 @@ def check_board_counts(counts: dict, failures: list[str]) -> None:
                 expected_cat = per_board[board]["categories"]
                 m = re.search(pattern, line)
                 if m:
+                    seen_boards.add(board)
                     claimed_cat, claimed_art = int(m.group(1)), int(m.group(2))
                     if claimed_art != expected_art:
                         failures.append(
@@ -277,6 +306,7 @@ def check_board_counts(counts: dict, failures: list[str]) -> None:
                             f"{rel}: {board} 分类数 says {claimed_cat}, actual {expected_cat}"
                         )
                 elif expected_cat == 0:
+                    seen_boards.add(board)
                     fm = re.search(flat_pattern, line)
                     if not fm:
                         failures.append(f"{rel}: {board} missing flat article count")
@@ -284,6 +314,9 @@ def check_board_counts(counts: dict, failures: list[str]) -> None:
                         failures.append(
                             f"{rel}: {board} 篇数 says {fm.group(1)}, actual {expected_art}"
                         )
+        for missing_board in BOARDS:
+            if missing_board not in seen_boards:
+                failures.append(f"{rel}: no count claim matched for board {missing_board}")
 
     # README.md / README.zh.md 树状速览与 boards/*/README.md 口径校验
     for board in ("ctf-website", "apk-reverse", "pe-reverse", "general"):
@@ -395,7 +428,20 @@ def fix_doc_counts(counts: dict) -> list[str]:
             modified.append(rel)
 
     _apply_rules("site/index.md", [(r"(\d+) 篇文章", {1: articles})])
-    _apply_rules("site/en/index.md", [(r"(\d+) articles", {1: articles})])
+    _apply_rules(
+        "site/en/index.md",
+        [
+            (r"(\d+) articles", {1: articles}),
+            (r"(\d+) executable knowledge-base articles", {1: articles}),
+        ],
+    )
+    _apply_rules(
+        ".github/ISSUE_TEMPLATE/config.yml",
+        [
+            (r"Browse all (\d+) KB articles", {1: articles}),
+            (r"(\d+) MCP tools", {1: mcp_tools}),
+        ],
+    )
     _apply_rules(
         "site/.vitepress/config.mts",
         [
@@ -419,7 +465,15 @@ def fix_doc_counts(counts: dict) -> list[str]:
     )
     _apply_rules("tools/skills/mcp/ReverseLabToolsMCP/README.md", [(r"`@_tool\(\)` 共 (\d+) 个", {1: mcp_tools})])
     _apply_rules("docs/mcp-metadata-layer.md", [(r"的 (\d+) 个工具原本只广告", {1: mcp_tools})])
-    _apply_rules("AI-USAGE.md", [(r"全部 (\d+) 个工具", {1: mcp_tools})])
+    ai_usage_rules: list[tuple[str, dict[int, int]]] = [
+        (r"全部 (\d+) 个工具", {1: mcp_tools}),
+        (r"`all`（(\d+)）", {1: mcp_tools}),
+    ]
+    for profile_name, expected_count in (counts.get("profiles") or {}).items():
+        if profile_name == "all":
+            continue
+        ai_usage_rules.append((rf"`{re.escape(profile_name)}`（(\d+)）", {1: int(expected_count)}))
+    _apply_rules("AI-USAGE.md", ai_usage_rules)
     _apply_rules(
         "scripts/misc/gen_social_preview.py",
         [

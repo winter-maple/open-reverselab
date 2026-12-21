@@ -308,7 +308,7 @@ def test_prepush_check_aligns_with_ci_mcp_suites_and_locked_uv(monkeypatch: pyte
 def test_mcp_projects_declare_dev_dependency_groups_in_pyproject_and_uv_lock() -> None:
     for project_dir, required_pkgs in (
         (MCP_ROOT, ("pytest", "pyyaml", "pyrefly")),
-        (EXA_ROOT, ("pytest", "pyyaml")),
+        (EXA_ROOT, ("pytest", "pyyaml", "pyrefly")),
     ):
         pyproject = tomllib.loads((project_dir / "pyproject.toml").read_text(encoding="utf-8"))
         dev_deps = pyproject.get("dependency-groups", {}).get("dev", [])

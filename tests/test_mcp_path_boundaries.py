@@ -139,7 +139,7 @@ def test_sh_quote_survives_round_trip_through_shell(value):
 
     sh_exe = _find_posix_sh()
     if sh_exe is None:
-        return
+        pytest.skip("POSIX sh executable not available")
     result = subprocess.run(
         [sh_exe, "-c", f"printf %s {quoted}"],
         capture_output=True,

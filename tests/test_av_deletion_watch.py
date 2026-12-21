@@ -12,6 +12,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 from conftest import load_script_module
 
 
@@ -170,8 +172,8 @@ def test_baseline_preserved_on_partial_offline_subjunction(tmp_path, monkeypatch
             _winapi.CreateJunction(str(outside), str(junc))
         else:
             junc.symlink_to(outside, target_is_directory=True)
-    except (ImportError, OSError, AttributeError):
-        return
+    except (ImportError, OSError, AttributeError) as exc:
+        pytest.skip(f"junction/symlink creation unavailable: {exc}")
 
     manifest = watch.snapshot()
     assert len(manifest) == 3
@@ -238,8 +240,8 @@ def test_snapshot_resolves_junction_targets(tmp_path, monkeypatch, capsys):
             _winapi.CreateJunction(str(target_dir), str(junction_path))
         else:
             junction_path.symlink_to(target_dir, target_is_directory=True)
-    except (ImportError, OSError, AttributeError):
-        return
+    except (ImportError, OSError, AttributeError) as exc:
+        pytest.skip(f"junction/symlink creation unavailable: {exc}")
 
     manifest = watch.snapshot()
     assert "watched/keep.bin" in manifest
@@ -266,8 +268,8 @@ def test_snapshot_handles_directory_loop_without_recursion(tmp_path, monkeypatch
             _winapi.CreateJunction(str(watched), str(loop))
         else:
             loop.symlink_to(watched, target_is_directory=True)
-    except (ImportError, OSError, AttributeError):
-        return
+    except (ImportError, OSError, AttributeError) as exc:
+        pytest.skip(f"junction/symlink creation unavailable: {exc}")
 
     manifest = watch.snapshot()
     assert "watched/keep.bin" in manifest
@@ -289,8 +291,8 @@ def test_snapshot_aborted_on_broken_junction_unless_forced(tmp_path, monkeypatch
             _winapi.CreateJunction(str(outside), str(junc))
         else:
             junc.symlink_to(outside, target_is_directory=True)
-    except (ImportError, OSError, AttributeError):
-        return
+    except (ImportError, OSError, AttributeError) as exc:
+        pytest.skip(f"junction/symlink creation unavailable: {exc}")
 
     # 外部目标删除，造成断链
     (outside / "out.bin").unlink()
@@ -392,9 +394,9 @@ def test_sibling_junctions_are_separate_storage_boundaries(tmp_path, monkeypatch
         for i in range(10):
             (t / f"f{i}.bin").write_bytes(b"x")
     if not _make_junction(a, watched / "grp" / "linkA"):
-        return
+        pytest.skip("junction/symlink creation unavailable")
     if not _make_junction(b, watched / "grp" / "linkB"):
-        return
+        pytest.skip("junction/symlink creation unavailable")
 
     groups: dict[str, int] = {}
     manifest = watch.snapshot(groups=groups)
@@ -421,7 +423,7 @@ def test_junction_watched_root_is_a_single_boundary(tmp_path, monkeypatch):
     (target / "inner" / "mid.bin").write_bytes(b"m")
     (target / "inner" / "deep" / "low.bin").write_bytes(b"l")
     if not _make_junction(target, watched / "linked"):
-        return
+        pytest.skip("junction/symlink creation unavailable")
 
     monkeypatch.setattr(watch, "WATCHED_DIRS", ["watched/linked"])
     groups: dict[str, int] = {}

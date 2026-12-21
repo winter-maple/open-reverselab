@@ -102,6 +102,14 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
                 300,
             )
         )
+        checks.append(
+            (
+                "exapool pyrefly",
+                ["uv", "run", "--locked", "pyrefly", "check"],
+                exa_project,
+                300,
+            )
+        )
         metadata_cmd = [
             "uv",
             "run",

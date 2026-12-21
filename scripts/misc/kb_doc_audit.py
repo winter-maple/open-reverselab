@@ -85,13 +85,15 @@ STYLE_PHRASES = (
 
 
 def _load_registered_mcp_tools() -> frozenset[str]:
-    try:
-        from reverselab_mcp.effects import registered_tool_defs
+    from reverselab_mcp.effects import registered_tool_defs
 
-        tools_dir = MCP_PKG_ROOT / "reverselab_mcp" / "tools"
-        return frozenset(tool for tool, _mod, _fn, _node in registered_tool_defs(tools_dir))
-    except Exception:
-        return frozenset()
+    tools_dir = MCP_PKG_ROOT / "reverselab_mcp" / "tools"
+    if not tools_dir.is_dir():
+        raise FileNotFoundError(f"MCP tools directory not found: {tools_dir}")
+    tools = frozenset(tool for tool, _mod, _fn, _node in registered_tool_defs(tools_dir))
+    if not tools:
+        raise RuntimeError(f"no registered MCP tools discovered under {tools_dir}")
+    return tools
 
 
 def technique_files() -> list[Path]:
@@ -299,10 +301,15 @@ def _collect_all_ids(files: list[Path]) -> frozenset[str]:
     return frozenset(ids)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", dest="json_path", help="write the full audit report")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--allow-missing-mcp",
+        action="store_true",
+        help="explicitly allow skipping MCP drift audits if reverselab_mcp cannot be imported",
+    )
+    args = parser.parse_args(argv)
 
     if yaml is None:
         print(
@@ -313,7 +320,24 @@ def main() -> int:
 
     files = technique_files()
     known_ids = _collect_all_ids(files) if yaml is not None else None
-    registered_mcp = _load_registered_mcp_tools()
+    mcp_load_error: str | None = None
+    try:
+        registered_mcp = _load_registered_mcp_tools()
+    except Exception as exc:
+        if args.allow_missing_mcp:
+            print(
+                f"WARNING: skipping MCP drift checks (--allow-missing-mcp): {exc}",
+                file=sys.stderr,
+            )
+            registered_mcp = frozenset()
+        else:
+            mcp_load_error = f"mcp-registry-unavailable:{type(exc).__name__}: {exc}"
+            print(
+                f"ERROR: failed to load registered MCP tools ({exc}); "
+                "pass --allow-missing-mcp to explicitly bypass MCP drift checks.",
+                file=sys.stderr,
+            )
+            registered_mcp = frozenset()
 
     results = {
         path.relative_to(ROOT).as_posix(): audit(
@@ -325,12 +349,19 @@ def main() -> int:
         an_errors = local_link_errors(an_path, an_path.read_text(encoding="utf-8", errors="replace"))
         if an_errors:
             results[an_path.relative_to(ROOT).as_posix()] = an_errors
+    if mcp_load_error is not None:
+        results["<mcp-registry>"] = [mcp_load_error]
 
     failures = {path: items for path, items in results.items() if items}
     counts = Counter(item.split(":", 1)[0] for items in failures.values() for item in items)
     report = {
         "documents": len(files),
-        "passed": len(files) - sum(1 for k in failures if not k.endswith("attack-network.md")),
+        "passed": len(files)
+        - sum(
+            1
+            for k in failures
+            if not k.endswith("attack-network.md") and k != "<mcp-registry>"
+        ),
         "failed": len(failures),
         "failure_counts": dict(sorted(counts.items())),
         "failures": failures,

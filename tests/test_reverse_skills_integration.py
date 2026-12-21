@@ -46,13 +46,78 @@ def test_kb_read_file_rejects_traversal():
         raise AssertionError("path traversal must fail")
 
 
-def test_function_map_schema_separates_confidence_and_review_status():
-    header = "| Address | Current Name | Proposed Name | Purpose / Evidence | Confidence | Review Status |"
-    row = "| `0x401000` | `FUN_00401000` | `candidate_fun_00401000` | `signature` | `Low` | `Needs review` |"
+def test_function_map_schema_separates_confidence_and_review_status(tmp_path, monkeypatch):
+    sample = tmp_path / "demo.exe"
+    sample.write_bytes(b"MZ" + b"\x00" * 64)
+    summary_file = tmp_path / "demo-ghidra-summary.json"
+    summary_file.write_text("{}", encoding="utf-8")
+    notes_dir = tmp_path / "notes"
+    notes_dir.mkdir()
 
-    assert header.count("|") == row.count("|")
-    assert "`Low`" in row
-    assert "`Needs review`" in row
+    monkeypatch.setattr(analysis_notes, "NOTES_DIR", notes_dir)
+    monkeypatch.setattr(analysis_notes, "resolve_file", lambda _p: sample)
+    monkeypatch.setattr(analysis_notes, "resolve_summary", lambda _p: summary_file)
+    monkeypatch.setattr(
+        analysis_notes.triage,
+        "triage_pe",
+        lambda _p, write_markdown=False: {
+            "hashes": {"size": 66, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64},
+            "rizin_info": {"stdout": {"info": {"bintype": "pe", "arch": "x86", "bits": 64}}},
+            "die_scan": {"stdout": {}},
+            "die_entropy": {"stdout": {}},
+            "sections": {"stdout": {"sections": []}},
+            "imports": {"stdout": {"imports": []}},
+            "strings": {"stdout": {"strings": []}},
+        },
+    )
+    monkeypatch.setattr(
+        analysis_notes.ghidra_summary,
+        "load_summary",
+        lambda _p: (
+            summary_file,
+            {
+                "program": {"image_base": "0x400000"},
+                "functions": [
+                    {
+                        "name": "FUN_00401000",
+                        "entry": "0x401000",
+                        "signature": "int FUN_00401000(int)",
+                    }
+                ],
+                "imports": [],
+                "strings": [],
+            },
+        ),
+    )
+
+    result = analysis_notes.triage_to_notes(str(sample), summary_path=str(summary_file))
+    assert result["function_rows"] == 1
+    note_lines = Path(result["note_path"]).read_text(encoding="utf-8").splitlines()
+
+    fn_map_idx = note_lines.index("### Function Map")
+    table_lines = [line for line in note_lines[fn_map_idx + 1 : fn_map_idx + 10] if line.startswith("|")]
+    assert len(table_lines) >= 3, table_lines
+    header, _separator, row = table_lines[0], table_lines[1], table_lines[2]
+    header_cells = [cell.strip() for cell in header.strip("|").split("|")]
+    row_cells = [cell.strip() for cell in row.strip("|").split("|")]
+
+    assert header_cells == [
+        "Address",
+        "Current Name",
+        "Proposed Name",
+        "Purpose / Evidence",
+        "Confidence",
+        "Review Status",
+    ]
+    assert len(row_cells) == len(header_cells)
+    assert row_cells == [
+        "`0x401000`",
+        "`FUN_00401000`",
+        "`candidate_fun_00401000`",
+        "`signature`",
+        "`Low`",
+        "`Needs review`",
+    ]
 
 
 def test_symbol_evidence_cue_and_candidate_name_are_conservative():

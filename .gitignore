@@ -7,7 +7,7 @@
 .reverselab-local/
 .venv/
 dist/
-tmp/
+tmp/*
 .tmp/
 
 # Python / Node caches

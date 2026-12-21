@@ -17,7 +17,8 @@ Run the applicable local checks before submitting:
 - [ ] `ruff check .`
 - [ ] `python -m pytest -rs`
 - [ ] `python scripts/misc/check_doc_counts.py` & `python scripts/misc/kb_doc_audit.py` (if touching docs/KB/MCP)
-- [ ] `uv run --project tools/skills/mcp/ReverseLabToolsMCP pyrefly check tools/skills/mcp/ReverseLabToolsMCP` (if touching `reverselab_core` or MCP)
+- [ ] `cd tools/skills/mcp/ReverseLabToolsMCP && uv run --locked pyrefly check` (if touching `reverselab_core` or `ReverseLabToolsMCP`, honoring `pyrefly.toml`)
+- [ ] `cd tools/skills/mcp/ExaPoolMCP && uv run --locked pyrefly check` (if touching `ExaPoolMCP`)
 
 ## Public Release Boundary Checklist
 

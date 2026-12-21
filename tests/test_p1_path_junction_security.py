@@ -368,10 +368,10 @@ def test_h2_has_reparse_ancestor_and_safe_walk_cross_platform(tmp_path: Path) ->
     link = ws / "dir" / "sym"
     try:
         link.symlink_to(outside, target_is_directory=True)
-    except (OSError, NotImplementedError):
-        # Verify non-reparse behavior at minimum
+    except (OSError, NotImplementedError) as exc:
+        # Verify non-reparse behavior at minimum, then report the symlink skip honestly
         assert winlinks.has_reparse_ancestor(ws / "dir" / "ok.txt", stop_at=ws) is False
-        return
+        pytest.skip(f"symlink creation not permitted: {exc}")
 
     assert winlinks.has_reparse_ancestor(link / "nested" / "..", stop_at=ws) is True
     walked = [Path(r) / f for r, _d, fs in winlinks.safe_walk(ws) for f in fs]

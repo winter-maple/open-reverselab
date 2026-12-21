@@ -3,6 +3,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from conftest import load_script_module
 
 
@@ -51,7 +53,7 @@ def test_directory_usage_and_legacy_aliases_handle_real_junction(tmp_path):
     import sys
 
     if sys.platform != "win32":
-        return
+        pytest.skip("NTFS junction test requires Windows")
 
     import _winapi
 

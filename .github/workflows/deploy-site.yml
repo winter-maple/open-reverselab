@@ -57,11 +57,22 @@ jobs:
         working-directory: site
         run: npm ci
 
+      - name: Build & verify GitHub Pages sub-path
+        working-directory: site
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          VITEPRESS_BASE: /open-reverselab/
+        run: |
+          npm run build
+          npm run verify-links
+
       - name: Build site
         working-directory: site
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-        run: npm run build
+        run: |
+          npm run build
+          npm run verify-links
 
       - name: Deploy to Cloudflare Pages
         # 仅在显式开启仓库变量 ENABLE_CLOUDFLARE_DEPLOY=true 且配置对应 Secrets 时部署；

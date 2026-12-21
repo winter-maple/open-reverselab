@@ -18,6 +18,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from conftest import load_script_module
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -315,7 +317,7 @@ def test_hook_bodies_pass_posix_sh_syntax(tmp_path):
     """生成的 pre-commit 与 pre-push 脚本必须通过 POSIX sh -n 语法校验。"""
     sh_bin = shutil.which("sh")
     if sh_bin is None:
-        return
+        pytest.skip("sh executable not available")
     for name, body in (
         ("pre-commit", hooks_installer.HOOK_BODY),
         ("pre-push", hooks_installer.PREPUSH_BODY),
