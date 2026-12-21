@@ -206,8 +206,11 @@ def test_env_snapshot_redacts_at_password_schemeless_proxy_and_all_proxy():
 
 
 def test_ai_tool_guards_bat_command_path_and_extensionless_cmd(monkeypatch, tmp_path):
+    import reverselab_core.shell_safety as shell_safety
+
     ai_tool = load_script_module("scripts/misc/ai_tool.py", "ai_tool_cmd_guard_test")
-    monkeypatch.setattr(ai_tool.os, "name", "nt")
+    monkeypatch.setattr(ai_tool, "_is_windows", lambda: True)
+    monkeypatch.setattr(shell_safety, "_is_windows", lambda: True)
 
     with pytest.raises(SystemExit, match="cmd.exe"):
         ai_tool._argv_for_executable(Path(r"C:\bad&dir\tool.bat"), ["--version"])
@@ -247,7 +250,7 @@ def test_ai_tool_passes_custom_search_path_and_binds_python_registry_scripts(mon
 
     # 2) run_tool() passes custom env["PATH"] (including tools/bin) into _windows_cmd_unsafe_reason(search_path=...)
     seen_search_paths: list[str | None] = []
-    monkeypatch.setattr(ai_tool.os, "name", "nt")
+    monkeypatch.setattr(ai_tool, "_is_windows", lambda: True)
 
     def _spy_unsafe(argv, *, search_path=None):
         seen_search_paths.append(search_path)
@@ -274,6 +277,8 @@ def test_ai_tool_passes_custom_search_path_and_binds_python_registry_scripts(mon
 
 
 def test_ai_tool_blocks_python_bat_shim_cmd_metachars(monkeypatch, tmp_path):
+    import reverselab_core.shell_safety as shell_safety
+
     ai_tool = load_script_module("scripts/misc/ai_tool.py", "ai_tool_python_bat_test")
     bat_shim = tmp_path / "python.bat"
     bat_shim.write_text("@echo off\r\necho shim\r\n", encoding="ascii")
@@ -281,7 +286,8 @@ def test_ai_tool_blocks_python_bat_shim_cmd_metachars(monkeypatch, tmp_path):
     cmd_shim.write_text("@echo off\r\necho shim\r\n", encoding="ascii")
 
     # 1) Cross-platform check simulating Windows nt + python.BAT shim resolution
-    monkeypatch.setattr(ai_tool.os, "name", "nt")
+    monkeypatch.setattr(ai_tool, "_is_windows", lambda: True)
+    monkeypatch.setattr(shell_safety, "_is_windows", lambda: True)
     orig_which = ai_tool.shutil.which
     if sys.platform != "win32":
         monkeypatch.setattr(
@@ -780,6 +786,16 @@ def test_merge_sources_default_test_url_and_cve_kev_cache(tmp_path, monkeypatch)
     assert first["count"] == 1 and second["count"] == 1
     assert len(fetches) == 1
     assert cache_file.is_file()
+
+    # Modest positive mtime skew (e.g. Windows NTFS tick vs time.time()) must still hit cache
+    import os
+    import time
+
+    future = time.time() + 1.0
+    os.utime(cache_file, (future, future))
+    third = cve_mod.kev_lookup("CVE-2024-36401", cache_path=cache_file, cache_ttl=3600)
+    assert third["count"] == 1
+    assert len(fetches) == 1
 
     monkeypatch.delenv("NVD_API_KEY", raising=False)
     assert cve_mod.nvd_rate_limit_delay() >= 6.0

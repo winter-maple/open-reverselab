@@ -88,7 +88,9 @@ def load_kev_catalog(
     if cache_path is not None and cache_ttl > 0 and cache_path.is_file():
         try:
             age = time.time() - cache_path.stat().st_mtime
-            if 0 <= age <= cache_ttl:
+            # Allow modest negative clock skew (e.g. Windows NTFS timestamp
+            # granularity vs time.time() tick) while rejecting far-future mtimes.
+            if -60.0 <= age <= cache_ttl:
                 cached = json.loads(cache_path.read_text(encoding="utf-8"))
                 if isinstance(cached, dict) and isinstance(cached.get("vulnerabilities"), list):
                     return cached

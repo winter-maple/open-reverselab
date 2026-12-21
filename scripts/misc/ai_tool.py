@@ -124,6 +124,10 @@ def _posix_wrapper_candidates(command_path: Path) -> list[Path]:
     return [stem, command_path.with_suffix(".sh")]
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def _argv_for_executable(
     command_path: Path,
     extra_args: list[str],
@@ -135,7 +139,7 @@ def _argv_for_executable(
     if not command_path.is_absolute() and command_path.parts in {("python",), ("python3",)}:
         command = shutil.which(command, path=search_path) or sys.executable
     elif suffix in {".bat", ".cmd"}:
-        if os.name == "nt":
+        if _is_windows():
             rejection = _reject_cmd_metachars([command, *extra_args])
             if rejection:
                 raise SystemExit(f"refusing to run .bat/.cmd through cmd.exe: {rejection}")
@@ -151,7 +155,7 @@ def _argv_for_executable(
         # Let subprocess surface a clear FileNotFoundError for the original tool.
         return [str(command_path), *extra_args]
     argv = [command, *extra_args]
-    if os.name == "nt":
+    if _is_windows():
         unsafe = (
             _windows_cmd_unsafe_reason(argv, search_path=search_path)
             if search_path is not None
