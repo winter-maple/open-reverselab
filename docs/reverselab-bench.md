@@ -1,0 +1,61 @@
+# ReverseLab-Bench v1 — Offline Reverse-Engineering Benchmark & Ablation Harness
+
+`ReverseLab-Bench` (`reverselab.bench.v1`) is Open-ReverseLab's deterministic, zero-heavy-dependency benchmark and ablation harness for evaluating reverse-engineering AI agents and verifying platform regressions.
+
+## Design Goals
+
+1. **Zero real malware & zero private data**: All 11 synthetic binary/archive/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` test IPs only).
+2. **Zero heavy external dependencies**: Runs in < 1 second offline on Windows/Linux/macOS without IDA, Ghidra, Frida, MuMu, or third-party packages.
+3. **Quantitative ablation**: Measures the exact contribution of each architectural pillar (zero-dep native adapters, KB attack-network router, Case Investigation Ledger anti-hallucination guard, and slim MCP profiles).
+4. **External Agent / LLM pluggability**: Exports clean agent-facing workspaces (`tasks.json` + `submission_template.json` with zero ground-truth leakage) and grades any external agent's structured output objectively.
+
+## 12-Task Suite Coverage
+
+| # | Task ID | Domain | Tier | Profile | Evaluated Capabilities |
+|---:|---|---|---|---|---|
+| 1 | `pe_dotnet_branch_patch` | `pe` | L2 | `pe` | PE32+ CLR/BSJB metadata, RVA→offset mapping, copy-on-write JZ→NOP patch, x64 syscall stub detection |
+| 2 | `elf_checksec_hardening` | `elf` | L1 | `ctf` | ELF64 checksec (Full RELRO, Canary, NX, PIE, FORTIFY), dangerous imports, GDB breakpoint synthesis |
+| 3 | `elf_weak_binary_triage` | `elf` | L2 | `ctf` | Unhardened stripped ELF64, executable stack, high-entropy `.enc` section, explicit static `unknowns` |
+| 4 | `apk_axml_packer_jni` | `android` | L2 | `android` | Binary AXML manifest, permissions, exported components, DEX 035 sampling, arm64 JNI, packer detection |
+| 5 | `python_pyc_secret_extract` | `python` | L2 | `general` | Non-executing `.pyc` `_SafeMarshalReader` (no `marshal.loads()`), constant & import extraction |
+| 6 | `pyinstaller_carchive_pyz` | `python` | L2 | `pe` | PyInstaller v2.1 CArchive cookie/TOC, compressed PYZ module recovery, crypto-key `unknown` |
+| 7 | `electron_asar_audit` | `electron` | L2 | `general` | Electron `app.asar` parsing, BrowserWindow insecurity findings, IPC channel enumeration |
+| 8 | `static_summary_patch_diff` | `patch-diff` | L3 | `pe` | Cross-backend (`ida-summary-v1` vs `ghidra-summary-v2`) security-patch ranking & import diff |
+| 9 | `summary_ioc_yara_sigma` | `detection` | L2 | `pe` | IOC extraction (URL/IP/Registry/WinAPI) and YARA/Sigma rule synthesis |
+| 10 | `frida_hmac_crypto_solve` | `crypto` | L3 | `android` | Noise-filtered Frida crypto trace parsing & deterministic HMAC-SHA256 reproduction |
+| 11 | `kb_attack_network_routing` | `kb` | L1 | `core` | Multi-board KB signal routing (`ctf-website`, `general`, `pe-reverse`, `apk-reverse`) |
+| 12 | `case_ledger_anti_hallucination` | `governance` | L3 | `core` | Anti-hallucination guard blocking unbacked `confirmed`/`resolved` claims + Markdown provenance export |
+
+## 5 Built-in Ablation Presets
+
+| Preset | Purpose |
+|---|---|
+| `full_reverselab` | Full stack: slim profiles + KB router + zero-dep native adapters + Case Ledger anti-hallucination guard |
+| `no_native_adapters` | Disables zero-dep binary/format adapters to measure offline coverage drop without heavy engines |
+| `no_kb` | Disables KB attack-network router to measure technique routing recall drop |
+| `no_ledger_guard` | Bypasses Case Ledger anti-hallucination guard to measure ungrounded claim leakage |
+| `unprofiled_all_tools` | Replaces slim board profiles with `all` (132 tools) to quantify schema token overhead |
+
+## Quick Commands
+
+```bash
+# 1. Run full reference baseline (12/12 tasks)
+python scripts/misc/run_bench.py
+
+# 2. Run 5-preset ablation study and emit Markdown comparison table
+python scripts/misc/run_bench.py --ablation
+
+# 3. Export clean task pack for an external LLM / MCP Agent (no ground truth leaked)
+python scripts/misc/run_bench.py --export-tasks work/bench-pack
+
+# 4. Objectively grade an external agent's submissions JSON
+python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.json
+```
+
+## Module Layout
+
+- [reverselab_core/bench/fixtures.py](../reverselab_core/bench/fixtures.py): Deterministic synthetic binary/archive/trace builders
+- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 12-task catalog, workspace materializer, and objective grader
+- [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
+- [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
+- [tests/test_reverselab_bench.py](../tests/test_reverselab_bench.py): Regression and ablation invariant tests

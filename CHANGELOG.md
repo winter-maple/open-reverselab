@@ -4,6 +4,10 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added — ReverseLab-Bench v1 Offline Benchmark & Ablation Harness (v2.2)
+
+- `feat(bench)`：新增零重依赖离线合成逆向基准测试与消融框架 **ReverseLab-Bench v1**（[reverselab_core/bench/](reverselab_core/bench/__init__.py)、[scripts/misc/run_bench.py](scripts/misc/run_bench.py)、[docs/reverselab-bench.md](docs/reverselab-bench.md) 与 [tests/test_reverselab_bench.py](tests/test_reverselab_bench.py)），内置 12 个跨模态确定性合成任务（PE/.NET、ELF64×2、APK/AXML/DEX/JNI、Python `.pyc`/PyInstaller、Electron ASAR、跨后端补丁差分、IOC/YARA/Sigma、Frida HMAC、4 板块 KB 路由、Case Ledger 反幻觉），提供 5 组对照消融预设（`full_reverselab`、`no_native_adapters`、`no_kb`、`no_ledger_guard`、`unprofiled_all_tools`）以及面向外部 LLM/MCP Agent 的 `--export-tasks` / `--grade` 客观自动判分协议
+
 ### Added — Case Investigation Ledger & Zero-Dependency Native Format Adapters (v2.1)
 
 - `feat(core,mcp)`：新增跨会话 **Case Investigation Ledger**（[reverselab_core/case_ledger.py](reverselab_core/case_ledger.py) 与 `reverselab_mcp/tools/case_ledger.py`：`case_state`、`case_attach_evidence`、`case_record_claim`、`case_export_report`），在 `ai_manifest.json` 基础上扩展 `unknowns[]` 与反幻觉硬约束（`confirmed` 假设和 `resolved` 未知项必须绑定已登记 `evidence_id`），支持直接输出带证据溯源表的 Markdown 调查报告并纳入 `demo_walkthrough.py` 6 条端到端链路
