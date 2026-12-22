@@ -65,6 +65,11 @@ def main() -> None:
         help="tool profile to register (all, core, ctf, ops, general, android, pe, android-full); overrides env/local profile file",
     )
     parser.add_argument("--list-profiles", action="store_true", help="print tool counts and lists per profile as JSON and exit")
+    parser.add_argument(
+        "--enable-plugins",
+        action="store_true",
+        help="load opt-in third-party reverselab.mcp_tools entry-point plugins (or set REVERSELAB_ENABLE_PLUGINS=1)",
+    )
     register_smoke_args(parser)
     args = parser.parse_args()
 
@@ -81,7 +86,7 @@ def main() -> None:
         print(f"[{SERVER_NAME}] WARNING: {notice}", file=sys.stderr, flush=True)
 
     # 延迟实例化：--help / --list-profiles / smoke 子命令不需要初始化 FastMCP。
-    build_mcp(profile=args.profile).run()
+    build_mcp(profile=args.profile, enable_plugins=True if args.enable_plugins else None).run()
 
 
 if __name__ == "__main__":

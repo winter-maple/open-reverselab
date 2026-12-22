@@ -364,8 +364,10 @@ source = { editable = "../../../../" }
 [package.metadata]
 requires-dist = [
     { name = "httpx", extras = ["socks"], marker = "extra == 'proxy'", specifier = ">=0.27" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.2.0,<2" },
     { name = "pefile", marker = "extra == 'pe'", specifier = ">=2023.2" },
     { name = "pillow", marker = "extra == 'dev'", specifier = ">=10.0,<14" },
+    { name = "pycryptodome", marker = "extra == 'mcp'", specifier = ">=3.20.0,<5" },
     { name = "pymupdf", marker = "extra == 'pdf'", specifier = ">=1.24" },
     { name = "pyrefly", marker = "extra == 'dev'", specifier = ">=1.0,<2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3,<10" },
@@ -374,7 +376,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11,<1" },
     { name = "uv", marker = "extra == 'dev'", specifier = ">=0.6,<1" },
 ]
-provides-extras = ["dev", "pdf", "pe", "proxy", "ctf"]
+provides-extras = ["mcp", "dev", "pdf", "pe", "proxy", "ctf"]
 
 [[package]]
 name = "packaging"

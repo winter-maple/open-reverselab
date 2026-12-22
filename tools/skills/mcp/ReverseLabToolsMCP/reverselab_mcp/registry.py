@@ -196,7 +196,55 @@ _mcp_instance: Any = None
 _mcp_profile: str | None = None
 
 
-def build_mcp(profile: str | None = None) -> Any:
+def _plugins_enabled(explicit: bool | None = None) -> bool:
+    if explicit is not None:
+        return explicit
+    return os.environ.get("REVERSELAB_ENABLE_PLUGINS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def load_mcp_plugins(
+    server: Any,
+    *,
+    enabled: bool | None = None,
+    entry_points_fn: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Load opt-in `reverselab.mcp_tools` entry-point plugins onto `server`.
+
+    Disabled by default to prevent ambient Python packages from silently injecting
+    MCP tools into an agent session without explicit `--enable-plugins` or
+    `REVERSELAB_ENABLE_PLUGINS=1` consent.
+    """
+    if not _plugins_enabled(enabled):
+        return {"enabled": False, "loaded": [], "errors": []}
+
+    from reverselab_core.plugins import discover_mcp_tool_plugins
+
+    discovered = discover_mcp_tool_plugins(entry_points_fn=entry_points_fn)
+    loaded: list[str] = []
+    errors: list[dict[str, str]] = list(discovered["errors"])
+
+    for item in discovered["plugins"]:
+        ep_name = str(item["name"])
+        ep = item["entry_point"]
+        try:
+            registrar = ep.load()
+            if hasattr(registrar, "register") and callable(registrar.register):
+                registrar.register(server, _safe_call)
+            elif callable(registrar):
+                registrar(server, _safe_call)
+            else:
+                raise TypeError(
+                    f"MCP plugin {ep_name!r} must be callable or define .register(server, safe_call)"
+                )
+            loaded.append(ep_name)
+        except Exception as exc:
+            errors.append({"entry_point": ep_name, "error": str(exc)})
+            print(f"[{SERVER_NAME}] plugin load failed ({ep_name}): {exc}", file=sys.stderr, flush=True)
+
+    return {"enabled": True, "loaded": loaded, "errors": errors}
+
+
+def build_mcp(profile: str | None = None, *, enable_plugins: bool | None = None) -> Any:
     """实例化 FastMCP 并按激活 profile 落账注册项；同 profile 复用缓存。
 
     mcp SDK 只装在项目 uv 环境里，导入延迟到这里 —— 与 effects.annotations_for
@@ -208,7 +256,8 @@ def build_mcp(profile: str | None = None) -> Any:
     """
     global _ACTIVE_PROFILE, _mcp_instance, _mcp_profile
     active = _active_profile(profile)
-    if _mcp_instance is not None and _mcp_profile == active:
+    plugins_on = _plugins_enabled(enable_plugins)
+    if _mcp_instance is not None and _mcp_profile == active and not plugins_on:
         return _mcp_instance
 
     from mcp.server.fastmcp import FastMCP
@@ -225,8 +274,11 @@ def build_mcp(profile: str | None = None) -> Any:
             annotations=None if is_internal_probe else annotations_for(reg.tool_name),
             meta=None if is_internal_probe else (tool_meta(reg.tool_name, profile=active) or None),
         )(_safe_wrapper(reg))
-    _mcp_instance = server
-    _mcp_profile = active
+    if plugins_on:
+        load_mcp_plugins(server, enabled=True)
+    else:
+        _mcp_instance = server
+        _mcp_profile = active
     return server
 
 

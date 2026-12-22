@@ -5,13 +5,37 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "open-reverselab"
 version = "2.0.1"
-description = "Open-source reverse-engineering lab: shared zero-dependency core, CLI tooling, and executable KB"
+description = "Open-source reverse-engineering AI agent platform: zero-dependency core adapters, Case Investigation Ledger, ReverseLab-Bench, CLI, and executable KB"
 readme = "README.md"
 license = "GPL-3.0-only"
 requires-python = ">=3.11"
+keywords = ["reverse-engineering", "mcp", "ai-agent", "malware-analysis", "ctf", "binary-analysis"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+]
 dependencies = []
 
+[project.urls]
+Homepage = "https://winter-maple.github.io/open-reverselab"
+Repository = "https://github.com/winter-maple/open-reverselab"
+Issues = "https://github.com/winter-maple/open-reverselab/issues"
+
+[project.scripts]
+open-reverselab = "reverselab_core.cli:main"
+reverselab = "reverselab_core.cli:main"
+
 [project.optional-dependencies]
+mcp = [
+  "mcp>=1.2.0,<2",
+  "pycryptodome>=3.20.0,<5",
+]
 dev = [
   "pytest>=9.0.3,<10",
   "pyyaml>=6.0,<7",
@@ -25,5 +49,5 @@ pe = ["pefile>=2023.2"]
 proxy = ["httpx[socks]>=0.27"]
 ctf = ["requests>=2.31"]
 
-[tool.setuptools]
-packages = ["reverselab_core"]
+[tool.setuptools.packages.find]
+include = ["reverselab_core*"]

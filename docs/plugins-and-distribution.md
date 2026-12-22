@@ -1,0 +1,77 @@
+# Zero-Clone Distribution (`uvx` / PyPI) & Plugin Architecture
+
+Open-ReverseLab v3.0 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
+
+## 1. Zero-Clone CLI Usage (`open-reverselab` / `uvx`)
+
+Once published to PyPI (or installed directly from Git), users can run core workflows without cloning the entire repository:
+
+```bash
+# Run directly via uvx from Git (or PyPI once published)
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab plugins
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab inspect sample.apk --json
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab diff v1_summary.json v2_summary.json
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab bench --ablation
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab case demo-case --create --report
+
+# Launch the MCP server with slim profiles (with mcp extra)
+uvx --from "open-reverselab[mcp]" open-reverselab mcp --profile core
+```
+
+Available console scripts defined in [pyproject.toml](../pyproject.toml):
+- `open-reverselab`
+- `reverselab`
+
+## 2. Writing a Format Adapter Plugin (`reverselab.adapters`)
+
+Third-party Python packages can register custom binary/format analyzers (e.g. Mach-O, HarmonyOS HAP, Unity IL2CPP, proprietary firmware) under the `reverselab.adapters` entry-point group.
+
+**In your plugin package's `pyproject.toml`**:
+
+```toml
+[project.entry-points."reverselab.adapters"]
+my_firmware = "my_re_plugin:get_adapter"
+```
+
+**In `my_re_plugin.py`**:
+
+```python
+from pathlib import Path
+from reverselab_core.plugins import AdapterPlugin
+
+def inspect_my_firmware(path: Path) -> dict:
+    raw = path.read_bytes()
+    return {"magic": raw[:4].hex(), "size": len(raw)}
+
+def get_adapter() -> AdapterPlugin:
+    return AdapterPlugin(
+        name="my_firmware",
+        formats=(".fwimg",),
+        inspect_fn=inspect_my_firmware,
+        description="Custom firmware header analyzer",
+        version="0.1.0",
+        priority=80,
+    )
+```
+
+Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `python_bundle`, `electron`, `go`).
+
+## 3. Writing an Opt-In MCP Tool Plugin (`reverselab.mcp_tools`)
+
+To prevent ambient packages in a Python environment from silently injecting executable MCP tools into an AI agent session, `reverselab.mcp_tools` plugins are **disabled by default** and load only when the user explicitly opts in via `--enable-plugins` or `REVERSELAB_ENABLE_PLUGINS=1`.
+
+```toml
+[project.entry-points."reverselab.mcp_tools"]
+my_tools = "my_re_plugin:register_mcp_tools"
+```
+
+```python
+def register_mcp_tools(server, safe_call) -> None:
+    @server.tool(name="my_custom_probe")
+    def my_custom_probe(path: str) -> dict:
+        return safe_call(_impl, path)
+```
+
+## 4. Interactive MCP Tool Graph (VitePress Site)
+
+Run `python scripts/misc/gen_vitepress_sidebar.py` (or `python scripts/misc/sync_generated_docs.py --fix`) to generate `site/.vitepress/mcp-tool-graph.json` alongside `mcp-server-tools.json`. The VitePress MCP Directory page ([McpToolsPage.vue](../site/.vitepress/theme/McpToolsPage.vue) + [McpToolGraph.vue](../site/.vitepress/theme/McpToolGraph.vue)) renders a live, profile-pruned 4-stage artifact-edge DAG with node inspector, keyboard directory, and accessible edge contract table.

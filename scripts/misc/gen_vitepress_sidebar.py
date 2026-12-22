@@ -247,6 +247,81 @@ def build_mcp_server_tools() -> list[dict]:
     return sorted(items, key=lambda item: (item["module"], item["name"]))
 
 
+_GRAPH_STAGES: tuple[dict[str, str], ...] = (
+    {"id": "intake", "label_zh": "样本接入与初筛", "label_en": "Intake & Triage"},
+    {"id": "analysis", "label_zh": "静态 / 动态分析", "label_en": "Static & Dynamic Analysis"},
+    {"id": "transform", "label_zh": "提取 / 求解 / 补丁", "label_en": "Extraction, Solving & Patching"},
+    {"id": "outputs", "label_zh": "规则、视图与账本", "label_en": "Rules, Views & Case Ledger"},
+)
+
+_OUTPUT_MODULES = frozenset({"case_ledger", "yara_stub", "sigma_stub", "patch_reports", "analysis_notes", "workspace_crud"})
+_OUTPUT_TOOLS = frozenset({"inspect_analysis_view", "case_attach_evidence", "make_yara_stub", "make_sigma_stub", "generate_patch_report", "workspace_read_text"})
+_TRANSFORM_MODULES = frozenset({"ioc_extract", "crypto_unpack", "mutations", "rizin_write", "debug_scripts", "procmon_filters"})
+
+
+def _classify_graph_stage(tool_name: str, module: str, edges_in: int, edges_out: int) -> str:
+    if tool_name in _OUTPUT_TOOLS or module in _OUTPUT_MODULES or (edges_out == 0 and edges_in > 0):
+        return "outputs"
+    if edges_in == 0 and edges_out > 0:
+        return "intake"
+    if module in _TRANSFORM_MODULES:
+        return "transform"
+    return "analysis"
+
+
+def build_mcp_tool_graph(server_tools: list[dict] | None = None) -> dict:
+    """Export the wired MCP artifact-edge DAG for the interactive VitePress Tool Graph."""
+    from reverselab_mcp.artifact_edges import ARTIFACT_EDGES
+
+    tools = server_tools if server_tools is not None else build_mcp_server_tools()
+    by_name = {item["name"]: item for item in tools}
+
+    wired_names: set[str] = set()
+    edges_out_list: list[dict] = []
+    for edge in ARTIFACT_EDGES:
+        wired_names.add(edge.from_tool)
+        wired_names.add(edge.to_tool)
+        edges_out_list.append(
+            {
+                "from": edge.from_tool,
+                "from_key": edge.from_key,
+                "to": edge.to_tool,
+                "to_param": edge.to_param,
+                "format": edge.format,
+                "note": edge.note,
+            }
+        )
+
+    stage_order = {s["id"]: idx for idx, s in enumerate(_GRAPH_STAGES)}
+    nodes: list[dict] = []
+    for name in sorted(wired_names):
+        meta = by_name.get(name, {})
+        module = str(meta.get("module") or "unknown")
+        edges_in = int(meta.get("edges_in") or 0)
+        edges_out = int(meta.get("edges_out") or 0)
+        stage = _classify_graph_stage(name, module, edges_in, edges_out)
+        nodes.append(
+            {
+                "id": name,
+                "module": module,
+                "stage": stage,
+                "summary": str(meta.get("summary") or ""),
+                "profiles": list(meta.get("profiles") or []),
+                "read_only": bool(meta.get("read_only")),
+                "destructive": bool(meta.get("destructive")),
+                "open_world": bool(meta.get("open_world")),
+                "edges_in": edges_in,
+                "edges_out": edges_out,
+            }
+        )
+    nodes.sort(key=lambda n: (stage_order.get(n["stage"], 99), -(n["edges_in"] + n["edges_out"]), n["id"]))
+    return {
+        "stages": list(_GRAPH_STAGES),
+        "nodes": nodes,
+        "edges": edges_out_list,
+    }
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     sidebar = build_sidebar()
@@ -272,10 +347,17 @@ def main() -> None:
         json.dumps(server_tools, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
+    tool_graph = build_mcp_tool_graph(server_tools)
+    (OUT_DIR / "mcp-tool-graph.json").write_text(
+        json.dumps(tool_graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
     total_articles = sum(c["articles"] for c in counts.values())
     print(
-        f"boards={len(BOARDS)} articles={total_articles} mcp_server_tools={len(server_tools)} -> "
-        f"{OUT_DIR / 'sidebar.ts'}, {OUT_DIR / 'boards.json'}, {OUT_DIR / 'mcp-tools.json'}, {OUT_DIR / 'mcp-server-tools.json'}"
+        f"boards={len(BOARDS)} articles={total_articles} mcp_server_tools={len(server_tools)} "
+        f"graph_nodes={len(tool_graph['nodes'])} graph_edges={len(tool_graph['edges'])} -> "
+        f"{OUT_DIR / 'sidebar.ts'}, {OUT_DIR / 'boards.json'}, {OUT_DIR / 'mcp-tools.json'}, "
+        f"{OUT_DIR / 'mcp-server-tools.json'}, {OUT_DIR / 'mcp-tool-graph.json'}"
     )
 
 

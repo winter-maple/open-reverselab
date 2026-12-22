@@ -35,6 +35,7 @@ SIDEBAR_OUTPUT_FILES = (
     "boards.json",
     "mcp-tools.json",
     "mcp-server-tools.json",
+    "mcp-tool-graph.json",
 )
 
 

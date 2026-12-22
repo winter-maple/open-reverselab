@@ -1,0 +1,184 @@
+"""Tests for v3.0 entry_points plugin system, zero-clone CLI, and opt-in MCP plugins."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(MCP_ROOT) not in sys.path:
+    sys.path.insert(0, str(MCP_ROOT))
+
+from reverselab_core import cli  # noqa: E402
+from reverselab_core.bench.fixtures import (  # noqa: E402
+    build_apk_fixture,
+    build_elf64_fixture,
+    build_patch_diff_summaries,
+)
+from reverselab_core.plugins import (  # noqa: E402
+    ADAPTER_ENTRYPOINT_GROUP,
+    MCP_TOOL_ENTRYPOINT_GROUP,
+    AdapterPlugin,
+    detect_adapter_for_file,
+    discover_adapter_plugins,
+    discover_mcp_tool_plugins,
+    get_builtin_adapters,
+    inspect_with_adapter,
+)
+from reverselab_mcp import registry as mcp_registry  # noqa: E402
+
+
+class _FakeEntryPoint:
+    def __init__(self, name: str, obj: object, *, dist_name: str = "demo-pkg", value: str = "demo:plugin") -> None:
+        self.name = name
+        self._obj = obj
+        self.value = value
+        self.dist = SimpleNamespace(name=dist_name, version="0.1.0")
+
+    def load(self) -> object:
+        if isinstance(self._obj, Exception):
+            raise self._obj
+        return self._obj
+
+
+def test_builtin_adapters_auto_detect_apk_and_elf(tmp_path):
+    builtins = {p.name: p for p in get_builtin_adapters()}
+    assert {"apk", "elf", "python_bundle", "electron", "go"} <= set(builtins)
+
+    apk_path = tmp_path / "sample.bin"
+    apk_path.write_bytes(build_apk_fixture())
+    assert detect_adapter_for_file(apk_path, builtins) == builtins["apk"]
+
+    elf_path = tmp_path / "target_no_ext"
+    elf_path.write_bytes(build_elf64_fixture())
+    res = inspect_with_adapter(elf_path, include_entry_points=False)
+    assert res["adapter"] == "elf"
+    assert res["source"] == "builtin"
+    assert res["findings"]["arch"] == "x86_64"
+
+
+def test_entry_point_adapter_discovery_and_error_isolation(tmp_path):
+    custom_plugin = AdapterPlugin(
+        name="custom_firmware",
+        formats=(".fwimg",),
+        inspect_fn=lambda p: {"magic": p.read_bytes()[:4].hex(), "size": p.stat().st_size},
+        description="Custom firmware header inspector",
+        version="1.2.3",
+        priority=80,
+    )
+
+    def _fake_eps(*, group: str = ""):
+        assert group == ADAPTER_ENTRYPOINT_GROUP
+        return [
+            _FakeEntryPoint("custom_fw", lambda: custom_plugin, dist_name="acme-fw"),
+            _FakeEntryPoint("broken_plugin", RuntimeError("missing native lib"), dist_name="bad-pkg"),
+            _FakeEntryPoint("bad_type", lambda: "not-an-adapter", dist_name="wrong-pkg"),
+        ]
+
+    discovered = discover_adapter_plugins(entry_points_fn=_fake_eps)
+    assert "custom_firmware" in discovered["plugins"]
+    assert discovered["plugins"]["custom_firmware"].source == "entry_point:acme-fw"
+    assert len(discovered["errors"]) == 2
+
+    fw = tmp_path / "router.fwimg"
+    fw.write_bytes(b"FW01hello")
+    out = inspect_with_adapter(fw, entry_points_fn=_fake_eps)
+    assert out["adapter"] == "custom_firmware"
+    assert out["source"] == "entry_point:acme-fw"
+    assert out["findings"] == {"magic": "46573031", "size": 9}
+
+
+def test_mcp_tool_plugins_are_opt_in_and_isolated():
+    registered: list[str] = []
+
+    class _FakeServer:
+        def tool(self, name: str):
+            def _dec(fn):
+                registered.append(name)
+                return fn
+
+            return _dec
+
+    def _register_plugin(server, _safe_call):
+        server.tool("third_party_echo")(lambda x: {"echo": x})
+
+    def _fake_eps(*, group: str = ""):
+        assert group == MCP_TOOL_ENTRYPOINT_GROUP
+        return [
+            _FakeEntryPoint("third_party", _register_plugin, dist_name="third-party-re"),
+            _FakeEntryPoint("failing_ep", RuntimeError("boom"), dist_name="broken-re"),
+        ]
+
+    # Disabled by default
+    server = _FakeServer()
+    res_off = mcp_registry.load_mcp_plugins(server, enabled=False, entry_points_fn=_fake_eps)
+    assert res_off["enabled"] is False
+    assert registered == []
+
+    # Discover without executing
+    disc = discover_mcp_tool_plugins(entry_points_fn=_fake_eps)
+    assert len(disc["plugins"]) == 2
+    assert registered == []
+
+    # Opt-in loads good plugin and isolates failing plugin
+    res_on = mcp_registry.load_mcp_plugins(server, enabled=True, entry_points_fn=_fake_eps)
+    assert res_on["enabled"] is True
+    assert res_on["loaded"] == ["third_party"]
+    assert len(res_on["errors"]) == 1
+    assert registered == ["third_party_echo"]
+
+
+def test_cli_inspect_diff_plugins_case_and_bench(tmp_path, capsys):
+    # 1. plugins --json
+    assert cli.main(["plugins", "--json"]) == 0
+    plugins_out = json.loads(capsys.readouterr().out)
+    assert any(a["name"] == "elf" for a in plugins_out["adapters"])
+
+    # 2. inspect --json
+    elf = tmp_path / "demo.elf"
+    elf.write_bytes(build_elf64_fixture())
+    assert cli.main(["inspect", str(elf), "--json"]) == 0
+    ins_out = json.loads(capsys.readouterr().out)
+    assert ins_out["adapter"] == "elf"
+    assert ins_out["findings"]["checksec"]["relro"] == "full"
+
+    # 3. diff --json
+    before, after = build_patch_diff_summaries()
+    p_before = tmp_path / "v1.json"
+    p_after = tmp_path / "v2.json"
+    p_before.write_text(json.dumps(before), encoding="utf-8")
+    p_after.write_text(json.dumps(after), encoding="utf-8")
+    assert cli.main(["diff", str(p_before), str(p_after), "--json"]) == 0
+    diff_out = json.loads(capsys.readouterr().out)
+    assert diff_out["modified_functions"][0]["name"] == "parse_auth_header"
+
+    # 4. case --create + --report
+    (tmp_path / "cases").mkdir()
+    assert cli.main(["case", "cli-demo", "--root", str(tmp_path), "--create", "--target", "demo.elf", "--json"]) == 0
+    case_out = json.loads(capsys.readouterr().out)
+    assert case_out["case"] == "cli-demo"
+    assert cli.main(["case", "cli-demo", "--root", str(tmp_path), "--report"]) == 0
+    assert "# Investigation Report: cli-demo" in capsys.readouterr().out
+
+    # 5. bench --list-tasks --json
+    assert cli.main(["bench", "--list-tasks", "--json"]) == 0
+    tasks_out = json.loads(capsys.readouterr().out)
+    assert len(tasks_out) == 12
+
+
+def test_unknown_adapter_and_missing_file_errors(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        inspect_with_adapter(tmp_path / "missing.bin")
+    plain = tmp_path / "note.txt"
+    plain.write_text("hello", encoding="utf-8")
+    with pytest.raises(ValueError, match="could not auto-detect adapter"):
+        inspect_with_adapter(plain, include_entry_points=False)
+    with pytest.raises(ValueError, match="unknown adapter"):
+        inspect_with_adapter(plain, adapter_name="no_such_adapter", include_entry_points=False)

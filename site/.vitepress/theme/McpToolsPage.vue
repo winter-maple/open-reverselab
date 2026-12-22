@@ -3,6 +3,8 @@ import { ref, computed } from 'vue'
 import { useData } from 'vitepress'
 import mcpTools from '../mcp-tools.json'
 import mcpServerTools from '../mcp-server-tools.json'
+import mcpToolGraph from '../mcp-tool-graph.json'
+import McpToolGraph from './McpToolGraph.vue'
 
 interface McpTool {
   id: string
@@ -35,13 +37,15 @@ const isEn = computed(() => lang.value.startsWith('en'))
 
 const groups = mcpTools as McpGroup[]
 const serverTools = mcpServerTools as McpServerTool[]
+const graphEdgeCount = (mcpToolGraph as { edges: unknown[] }).edges.length
 
-const activeSection = ref<'mcp' | 'registry'>('mcp')
+const activeSection = ref<'mcp' | 'graph' | 'registry'>('mcp')
 const activeProfile = ref<string>('all')
 const activeSafety = ref<'all' | 'readonly' | 'mutating' | 'destructive'>('all')
 const searchQuery = ref<string>('')
+const selectedGraphNode = ref<string>('')
 
-const sectionTabOrder: Array<'mcp' | 'registry'> = ['mcp', 'registry']
+const sectionTabOrder: Array<'mcp' | 'graph' | 'registry'> = ['mcp', 'graph', 'registry']
 const profileOrder = ['all', 'core', 'ctf', 'ops', 'general', 'android', 'pe', 'android-full']
 const pruningProfileCount = profileOrder.length - 1
 
@@ -58,6 +62,12 @@ const onSectionTabKeydown = (event: KeyboardEvent) => {
   activeSection.value = sectionTabOrder[next]
   const el = document.getElementById(`rl-tools-tab-${sectionTabOrder[next]}`)
   el?.focus()
+  el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+const openInGraph = (toolName: string) => {
+  selectedGraphNode.value = toolName
+  activeSection.value = 'graph'
 }
 
 const boardNames: Record<string, Record<string, string>> = {
@@ -149,6 +159,9 @@ const t = computed(() => ({
   tabMcp: isEn.value
     ? `reverse_lab_tools MCP (${totalServerTools})`
     : `reverse_lab_tools MCP（${totalServerTools}）`,
+  tabGraph: isEn.value
+    ? `Interactive Tool Graph (${graphEdgeCount})`
+    : `交互式工具接线图（${graphEdgeCount}）`,
   tabRegistry: isEn.value
     ? `Managed External Registry (${totalRegistry})`
     : `受管外部工具注册表（${totalRegistry}）`,
@@ -205,24 +218,31 @@ const resetFilters = () => {
         id="rl-tools-tab-mcp"
         type="button"
         role="tab"
-        aria-controls="rl-tools-panel-mcp"
         class="rl-switch-btn"
         :tabindex="activeSection === 'mcp' ? 0 : -1"
         :aria-selected="activeSection === 'mcp'"
-        :class="{ active: activeSection === 'mcp' }"
         @click="activeSection = 'mcp'"
       >
         {{ t.tabMcp }}
       </button>
       <button
+        id="rl-tools-tab-graph"
+        type="button"
+        role="tab"
+        class="rl-switch-btn"
+        :tabindex="activeSection === 'graph' ? 0 : -1"
+        :aria-selected="activeSection === 'graph'"
+        @click="activeSection = 'graph'"
+      >
+        {{ t.tabGraph }}
+      </button>
+      <button
         id="rl-tools-tab-registry"
         type="button"
         role="tab"
-        aria-controls="rl-tools-panel-registry"
         class="rl-switch-btn"
         :tabindex="activeSection === 'registry' ? 0 : -1"
         :aria-selected="activeSection === 'registry'"
-        :class="{ active: activeSection === 'registry' }"
         @click="activeSection = 'registry'"
       >
         {{ t.tabRegistry }}
@@ -303,13 +323,45 @@ const resetFilters = () => {
               <span v-for="p in tool.profiles" :key="p" class="rl-meta-tag">{{ p }}</span>
               <span v-if="tool.open_world" class="rl-meta-tag is-accent">{{ t.network }}</span>
               <span v-if="tool.has_schema" class="rl-meta-tag is-primary">{{ t.schema }}</span>
-              <span v-if="tool.edges_in + tool.edges_out > 0" class="rl-meta-tag">
-                {{ tool.edges_in + tool.edges_out }} {{ t.edges }}
-              </span>
+              <button
+                v-if="tool.edges_in + tool.edges_out > 0"
+                type="button"
+                class="rl-meta-tag rl-meta-link"
+                @click="openInGraph(tool.name)"
+              >
+                {{ tool.edges_in + tool.edges_out }} {{ t.edges }} ↗
+              </button>
             </div>
           </div>
         </div>
       </section>
+    </div>
+
+    <div
+      v-else-if="activeSection === 'graph'"
+      id="rl-tools-panel-graph"
+      role="tabpanel"
+      aria-labelledby="rl-tools-tab-graph"
+    >
+      <div class="rl-profile-bar">
+        <span class="rl-profile-lbl">{{ t.profileLabel }}</span>
+        <button
+          v-for="p in profileOrder"
+          :key="p"
+          type="button"
+          class="rl-chip-btn"
+          :aria-pressed="activeProfile === p"
+          :class="{ active: activeProfile === p }"
+          @click="activeProfile = p"
+        >
+          {{ p }} <span class="rl-chip-num">{{ profileCounts[p] }}</span>
+        </button>
+      </div>
+      <McpToolGraph
+        v-model:selected-node-id="selectedGraphNode"
+        :active-profile="activeProfile"
+        :search-query="searchQuery"
+      />
     </div>
 
     <div
@@ -364,13 +416,18 @@ const resetFilters = () => {
 }
 .rl-section-switch {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scroll-snap-type: inline proximity;
   gap: 8px;
   border-bottom: 1px solid var(--rl-line);
   padding-bottom: 12px;
   margin-bottom: 16px;
 }
 .rl-switch-btn {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
   background: var(--rl-bg);
   border: 1px solid var(--rl-line);
   border-radius: 8px;
@@ -385,10 +442,20 @@ const resetFilters = () => {
   border-color: var(--rl-primary);
   color: var(--rl-primary);
 }
-.rl-switch-btn.active {
-  background: var(--rl-primary);
+.rl-switch-btn:focus-visible {
+  outline: 2px solid var(--rl-primary);
+  outline-offset: 2px;
+}
+.rl-switch-btn[aria-selected="true"] {
+  background: var(--rl-primary-soft);
   border-color: var(--rl-primary);
-  color: var(--rl-on-primary);
+  color: var(--rl-primary);
+}
+.rl-switch-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px -13px;
+  border-block-end: 3px solid var(--rl-primary);
 }
 .rl-filter-bar {
   display: flex;
@@ -589,5 +656,24 @@ const resetFilters = () => {
 .rl-meta-tag.is-accent {
   background: var(--rl-accent-soft);
   color: var(--rl-accent);
+}
+.rl-meta-link {
+  border: 1px solid var(--rl-line);
+  cursor: pointer;
+  color: var(--rl-primary);
+}
+.rl-meta-link:hover {
+  border-color: var(--rl-primary);
+  background: var(--rl-primary-soft);
+}
+.rl-meta-link:focus-visible {
+  outline: 2px solid var(--rl-primary);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rl-switch-btn,
+  .rl-chip-btn {
+    transition: none;
+  }
 }
 </style>

@@ -6,5 +6,6 @@ node_modules/
 .vitepress/boards.json
 .vitepress/mcp-tools.json
 .vitepress/mcp-server-tools.json
+.vitepress/mcp-tool-graph.json
 kb
 en/kb

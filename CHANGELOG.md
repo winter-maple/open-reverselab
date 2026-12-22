@@ -4,6 +4,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added — Zero-Clone CLI, `entry_points` Plugin Architecture & Interactive MCP Tool Graph (v3.0)
+
+- `feat(core,packaging)`：新增标准 Python `importlib.metadata.entry_points` 插件机制（[reverselab_core/plugins.py](reverselab_core/plugins.py)：`reverselab.adapters` 故障隔离格式适配器发现 + 显式 opt-in 的 `reverselab.mcp_tools` 扩展点）、零克隆统一 CLI 入口（[reverselab_core/cli.py](reverselab_core/cli.py)：`open-reverselab` / `reverselab`，支持 `inspect` / `diff` / `bench` / `plugins` / `case` / `mcp`）及 [pyproject.toml](pyproject.toml) `uvx`/PyPI 打包元数据与 `mcp` optional extra；同步更新 [ReverseLabToolsMCP/uv.lock](tools/skills/mcp/ReverseLabToolsMCP/uv.lock) 与 [docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)
+- `feat(site)`：`gen_vitepress_sidebar.py` 新增 `site/.vitepress/mcp-tool-graph.json` 导出（40 个接线节点、82 条产物传递边），并在 VitePress 站点 [McpToolsPage.vue](site/.vitepress/theme/McpToolsPage.vue) / [McpToolGraph.vue](site/.vitepress/theme/McpToolGraph.vue) 中落地支持按 Profile 实时裁剪、上下游 1-hop 溯源高亮、键盘节点索引与语义化明细表的交互式 MCP 工具接线图
+
 ### Added — ReverseLab-Bench v1 Offline Benchmark & Ablation Harness (v2.2)
 
 - `feat(bench)`：新增零重依赖离线合成逆向基准测试与消融框架 **ReverseLab-Bench v1**（[reverselab_core/bench/](reverselab_core/bench/__init__.py)、[scripts/misc/run_bench.py](scripts/misc/run_bench.py)、[docs/reverselab-bench.md](docs/reverselab-bench.md) 与 [tests/test_reverselab_bench.py](tests/test_reverselab_bench.py)），内置 12 个跨模态确定性合成任务（PE/.NET、ELF64×2、APK/AXML/DEX/JNI、Python `.pyc`/PyInstaller、Electron ASAR、跨后端补丁差分、IOC/YARA/Sigma、Frida HMAC、4 板块 KB 路由、Case Ledger 反幻觉），提供 5 组对照消融预设（`full_reverselab`、`no_native_adapters`、`no_kb`、`no_ledger_guard`、`unprofiled_all_tools`）以及面向外部 LLM/MCP Agent 的 `--export-tasks` / `--grade` 客观自动判分协议

@@ -127,3 +127,17 @@ def test_build_mcp_server_tools_exports_all_registered_tools():
         assert isinstance(t["read_only"], bool)
         assert isinstance(t["destructive"], bool)
         assert t["summary"], f"{t['name']} missing summary"
+
+
+def test_build_mcp_tool_graph_exports_valid_dag_payload():
+    graph = sidebar_gen.build_mcp_tool_graph()
+    assert len(graph["stages"]) == 4
+    node_ids = {n["id"] for n in graph["nodes"]}
+    assert len(node_ids) >= 35
+    assert len(graph["edges"]) >= 70
+    assert {"triage_apk", "triage_elf", "inspect_analysis_view", "case_attach_evidence"} <= node_ids
+    for edge in graph["edges"]:
+        assert edge["from"] in node_ids
+        assert edge["to"] in node_ids
+        assert edge["from_key"]
+        assert edge["to_param"]

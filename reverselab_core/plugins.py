@@ -1,0 +1,345 @@
+"""Zero-dependency plugin architecture using Python `importlib.metadata.entry_points`.
+
+Provides two cleanly separated extension points:
+  - `reverselab.adapters`: Third-party binary/format analyzers implementing `AdapterPlugin`.
+  - `reverselab.mcp_tools`: Opt-in third-party MCP tool registrars (explicitly gated behind
+    `REVERSELAB_ENABLE_PLUGINS=1` or `--enable-plugins` to protect agent safety invariants).
+
+Broken third-party packages are isolated into structured `errors` rather than crashing discovery.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata as importlib_metadata
+import re
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .apk_inspect import inspect_apk
+from .electron_inspect import inspect_electron_app
+from .elf_inspect import inspect_elf
+from .go_inspect import inspect_go_binary
+from .python_bundle_inspect import inspect_python_bundle
+
+PLUGIN_API_VERSION = "1"
+ADAPTER_ENTRYPOINT_GROUP = "reverselab.adapters"
+MCP_TOOL_ENTRYPOINT_GROUP = "reverselab.mcp_tools"
+
+_PLUGIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_PYINSTALLER_COOKIE_MAGIC = b"MEI\x0c\x0b\x0a\x0b\x0e"
+_GO_BUILDINFO_MAGIC = b"\xff Go buildinf:"
+
+
+@dataclass(frozen=True)
+class AdapterPlugin:
+    """Declarative contract for a static/format binary analyzer plugin."""
+
+    name: str
+    formats: tuple[str, ...]
+    inspect_fn: Callable[[Path], dict[str, Any]]
+    description: str = ""
+    version: str = "builtin"
+    source: str = "builtin"
+    priority: int = 50
+
+    def to_metadata(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "formats": list(self.formats),
+            "description": self.description,
+            "version": self.version,
+            "source": self.source,
+            "priority": self.priority,
+        }
+
+
+def _inspect_electron_path(path: Path) -> dict[str, Any]:
+    return inspect_electron_app(str(path))
+
+
+def _inspect_go_path(path: Path) -> dict[str, Any]:
+    return inspect_go_binary(str(path))
+
+
+def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
+    """Return built-in zero-dependency native adapters bundled in `reverselab_core`."""
+    return (
+        AdapterPlugin(
+            name="apk",
+            formats=(".apk", ".xapk"),
+            inspect_fn=inspect_apk,
+            description="Zero-dependency Android APK/AXML/DEX/JNI/packer analyzer",
+            version="builtin",
+            source="builtin",
+            priority=60,
+        ),
+        AdapterPlugin(
+            name="elf",
+            formats=(".elf", ".so", ".o", ".ko"),
+            inspect_fn=inspect_elf,
+            description="Zero-dependency ELF32/ELF64 checksec, symbols, and high-entropy section analyzer",
+            version="builtin",
+            source="builtin",
+            priority=50,
+        ),
+        AdapterPlugin(
+            name="python_bundle",
+            formats=(".pyc", ".pyz"),
+            inspect_fn=inspect_python_bundle,
+            description="Non-executing .pyc / PyInstaller CArchive+PYZ / Nuitka / Cython inspector",
+            version="builtin",
+            source="builtin",
+            priority=55,
+        ),
+        AdapterPlugin(
+            name="electron",
+            formats=(".asar",),
+            inspect_fn=_inspect_electron_path,
+            description="Electron ASAR & application tree security posture + IPC analyzer",
+            version="builtin",
+            source="builtin",
+            priority=60,
+        ),
+        AdapterPlugin(
+            name="go",
+            formats=(".go-bin",),
+            inspect_fn=_inspect_go_path,
+            description="Go binary buildinfo, module graph, and pclntab symbol analyzer",
+            version="builtin",
+            source="builtin",
+            priority=58,
+        ),
+    )
+
+
+def _select_entry_points(
+    group: str,
+    entry_points_fn: Callable[..., Any] | None = None,
+) -> list[Any]:
+    fn = entry_points_fn or importlib_metadata.entry_points
+    raw = fn(group=group)
+    return list(raw)
+
+
+def _validate_adapter(candidate: Any, *, ep_name: str, dist_label: str) -> AdapterPlugin:
+    if not isinstance(candidate, AdapterPlugin):
+        raise TypeError(f"entry point {ep_name!r} did not yield an AdapterPlugin (got {type(candidate).__name__})")
+    if not _PLUGIN_NAME_RE.fullmatch(candidate.name):
+        raise ValueError(f"invalid adapter plugin name {candidate.name!r} from {ep_name!r}")
+    if not callable(candidate.inspect_fn):
+        raise TypeError(f"adapter plugin {candidate.name!r} has non-callable inspect_fn")
+    formats = tuple(f.strip().lower() for f in candidate.formats if f.strip())
+    source = candidate.source if candidate.source and candidate.source != "builtin" else f"entry_point:{dist_label}"
+    return AdapterPlugin(
+        name=candidate.name,
+        formats=formats,
+        inspect_fn=candidate.inspect_fn,
+        description=candidate.description,
+        version=candidate.version or "0.0.0",
+        source=source,
+        priority=candidate.priority,
+    )
+
+
+def discover_adapter_plugins(
+    *,
+    include_builtins: bool = True,
+    entry_points_fn: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Discover built-in and `entry_points(group='reverselab.adapters')` format adapters."""
+    plugins: dict[str, AdapterPlugin] = {}
+    loaded: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+
+    if include_builtins:
+        for plugin in get_builtin_adapters():
+            plugins[plugin.name] = plugin
+            loaded.append(plugin.to_metadata())
+
+    try:
+        eps = _select_entry_points(ADAPTER_ENTRYPOINT_GROUP, entry_points_fn=entry_points_fn)
+    except Exception as exc:
+        errors.append({"entry_point": ADAPTER_ENTRYPOINT_GROUP, "error": str(exc)})
+        eps = []
+
+    for ep in eps:
+        ep_name = str(getattr(ep, "name", "<unknown>"))
+        dist_obj = getattr(ep, "dist", None)
+        dist_label = str(getattr(dist_obj, "name", ep_name)) if dist_obj is not None else ep_name
+        try:
+            loaded_obj = ep.load()
+            items: list[Any]
+            if isinstance(loaded_obj, AdapterPlugin):
+                items = [loaded_obj]
+            elif callable(loaded_obj):
+                produced = loaded_obj()
+                items = list(produced) if isinstance(produced, (list, tuple)) else [produced]
+            else:
+                raise TypeError(
+                    f"entry point {ep_name!r} must resolve to AdapterPlugin or zero-arg factory, got {type(loaded_obj).__name__}"
+                )
+            for item in items:
+                validated = _validate_adapter(item, ep_name=ep_name, dist_label=dist_label)
+                existing = plugins.get(validated.name)
+                if existing is None or validated.priority >= existing.priority:
+                    plugins[validated.name] = validated
+                loaded.append(validated.to_metadata())
+        except Exception as exc:
+            errors.append({"entry_point": ep_name, "error": str(exc)})
+
+    return {
+        "api_version": PLUGIN_API_VERSION,
+        "group": ADAPTER_ENTRYPOINT_GROUP,
+        "plugins": plugins,
+        "loaded": loaded,
+        "errors": errors,
+    }
+
+
+def discover_mcp_tool_plugins(
+    *,
+    entry_points_fn: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Discover opt-in `reverselab.mcp_tools` entry points without executing them."""
+    discovered: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    try:
+        eps = _select_entry_points(MCP_TOOL_ENTRYPOINT_GROUP, entry_points_fn=entry_points_fn)
+    except Exception as exc:
+        return {
+            "api_version": PLUGIN_API_VERSION,
+            "group": MCP_TOOL_ENTRYPOINT_GROUP,
+            "plugins": [],
+            "errors": [{"entry_point": MCP_TOOL_ENTRYPOINT_GROUP, "error": str(exc)}],
+        }
+
+    for ep in eps:
+        ep_name = str(getattr(ep, "name", "<unknown>"))
+        ep_value = str(getattr(ep, "value", ""))
+        dist_obj = getattr(ep, "dist", None)
+        dist_name = str(getattr(dist_obj, "name", "")) if dist_obj is not None else ""
+        dist_ver = str(getattr(dist_obj, "version", "")) if dist_obj is not None else ""
+        discovered.append(
+            {
+                "name": ep_name,
+                "value": ep_value,
+                "distribution": dist_name,
+                "version": dist_ver,
+                "entry_point": ep,
+            }
+        )
+
+    return {
+        "api_version": PLUGIN_API_VERSION,
+        "group": MCP_TOOL_ENTRYPOINT_GROUP,
+        "plugins": discovered,
+        "errors": errors,
+    }
+
+
+def detect_adapter_for_file(
+    path: Path,
+    plugins: dict[str, AdapterPlugin] | None = None,
+) -> AdapterPlugin | None:
+    """Auto-detect the best matching adapter using extension, magic bytes, and plugin priority."""
+    registry = plugins if plugins is not None else discover_adapter_plugins()["plugins"]
+    suffix = path.suffix.lower()
+
+    # 1. Explicit custom extension match with high priority (>= 70) wins first
+    high_prio_ext = sorted(
+        (p for p in registry.values() if suffix and suffix in p.formats and p.priority >= 70),
+        key=lambda p: (-p.priority, p.name),
+    )
+    if high_prio_ext:
+        return high_prio_ext[0]
+
+    # 2. Magic/content sniffing for built-in binary/archive formats
+    if path.is_file():
+        try:
+            with path.open("rb") as fh:
+                head = fh.read(4096)
+                fh.seek(0, 2)
+                size = fh.tell()
+                tail_size = min(size, 65536)
+                fh.seek(max(0, size - tail_size))
+                tail = fh.read(tail_size)
+        except OSError:
+            head = b""
+            tail = b""
+
+        if head.startswith(b"PK\x03\x04"):
+            try:
+                with zipfile.ZipFile(path, "r") as zf:
+                    if "AndroidManifest.xml" in zf.namelist() and "apk" in registry:
+                        return registry["apk"]
+            except (zipfile.BadZipFile, OSError):
+                pass
+
+        if _PYINSTALLER_COOKIE_MAGIC in tail and "python_bundle" in registry:
+            return registry["python_bundle"]
+
+        if len(head) >= 16 and head[2:4] == b"\r\n" and suffix == ".pyc" and "python_bundle" in registry:
+            return registry["python_bundle"]
+
+        if suffix == ".asar" and "electron" in registry:
+            return registry["electron"]
+
+        if _GO_BUILDINFO_MAGIC in head and "go" in registry:
+            return registry["go"]
+
+        if head.startswith(b"\x7fELF") and "elf" in registry:
+            return registry["elf"]
+
+    # 3. Fallback to any registered plugin matching file extension by (-priority, name)
+    ext_matches = sorted(
+        (p for p in registry.values() if suffix and suffix in p.formats),
+        key=lambda p: (-p.priority, p.name),
+    )
+    return ext_matches[0] if ext_matches else None
+
+
+def inspect_with_adapter(
+    path: str | Path,
+    *,
+    adapter_name: str = "",
+    include_entry_points: bool = True,
+    entry_points_fn: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Inspect `path` with an explicit or auto-detected AdapterPlugin."""
+    target = Path(path).expanduser().resolve()
+    if not target.exists():
+        raise FileNotFoundError(f"target path does not exist: {target}")
+
+    discovery = discover_adapter_plugins(
+        include_builtins=True,
+        entry_points_fn=entry_points_fn if include_entry_points else (lambda group="": []),
+    )
+    plugins: dict[str, AdapterPlugin] = discovery["plugins"]
+
+    clean_name = adapter_name.strip().lower()
+    if clean_name:
+        if clean_name not in plugins:
+            available = ", ".join(sorted(plugins))
+            raise ValueError(f"unknown adapter {adapter_name!r}; available: {available}")
+        selected = plugins[clean_name]
+    else:
+        detected = detect_adapter_for_file(target, plugins)
+        if detected is None:
+            available = ", ".join(sorted(plugins))
+            raise ValueError(
+                f"could not auto-detect adapter for {target.name}; specify --adapter ({available})"
+            )
+        selected = detected
+
+    findings = selected.inspect_fn(target)
+    return {
+        "schema": "reverselab.adapter_result.v1",
+        "adapter": selected.name,
+        "source": selected.source,
+        "version": selected.version,
+        "path": str(target),
+        "findings": findings,
+    }

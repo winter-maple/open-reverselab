@@ -40,6 +40,17 @@ from .manifest import (
     resolve_manifest_path,
     save_manifest,
 )
+from .plugins import (
+    ADAPTER_ENTRYPOINT_GROUP,
+    MCP_TOOL_ENTRYPOINT_GROUP,
+    PLUGIN_API_VERSION,
+    AdapterPlugin,
+    detect_adapter_for_file,
+    discover_adapter_plugins,
+    discover_mcp_tool_plugins,
+    get_builtin_adapters,
+    inspect_with_adapter,
+)
 from .python_bundle_inspect import inspect_python_bundle
 from .shell_safety import CMD_METACHARS, is_windows_batch, reject_cmd_metachars
 from .summary_diff import diff_static_summaries
@@ -53,7 +64,9 @@ from .winlinks import (
 )
 
 __all__ = [
+    "ADAPTER_ENTRYPOINT_GROUP",
     "ALLOWED_HTTP_SCHEMES",
+    "AdapterPlugin",
     "AsarArchive",
     "BOARD_ALIASES",
     "CLAIM_ACTIONS",
@@ -64,20 +77,27 @@ __all__ = [
     "HYPOTHESIS_STATUSES",
     "KB_BOARD_META",
     "KB_BOARDS",
+    "MCP_TOOL_ENTRYPOINT_GROUP",
     "NoRedirectHandler",
+    "PLUGIN_API_VERSION",
     "SafeRedirectHandler",
     "UNKNOWN_STATUSES",
     "WORKSPACE_BOARDS",
     "allowed_manifest_roots",
     "attach_evidence",
     "collect_evidence_ids",
+    "detect_adapter_for_file",
     "diff_static_summaries",
+    "discover_adapter_plugins",
+    "discover_mcp_tool_plugins",
     "ensure_case_ledger",
+    "get_builtin_adapters",
     "inspect_apk",
     "inspect_electron_app",
     "inspect_elf",
     "inspect_go_binary",
     "inspect_python_bundle",
+    "inspect_with_adapter",
     "is_junction",
     "is_link_or_junction",
     "is_reparse_point",
