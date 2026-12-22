@@ -8,7 +8,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 ---
 
-**An open-source reverse-engineering lab — executable knowledge base, 100+ MCP tools, Agent-native.**
+**An open-source reverse-engineering lab — executable knowledge base, 132 MCP tools, Case Investigation Ledger, and zero-clone CLI.**
 
 *From an input signal to an evidence chain, every step is runnable.*
 
@@ -29,10 +29,30 @@ ReverseLab is an opinionated, runnable attack-knowledge base for reverse enginee
 
 - **5 boards** spanning web, mobile, Windows, and cross-domain reverse work.
 - **204 articles** organized by attack surface, not by tooling.
-- **100+ MCP tools** exposed through `reverse_lab_tools` — `http_probe`, Frida, Ghidra, Rizin, YARA, triage, `kb_router`, … all callable from Claude Code, Codex, or any MCP-aware Agent.
+- **132 MCP tools** exposed through `reverse_lab_tools` across 7 slim pruning profiles (up to 92.4% tool-surface reduction) — `triage_apk`, `triage_elf`, `inspect_python_bundle`, `diff_static_summaries`, `case_*`, Frida, IDA/Ghidra, Rizin, YARA/Sigma, `kb_router`, … all callable from Claude Code, Codex, or any MCP-aware Agent.
 - **Directory-as-convention**: every artifact has a fixed home (`samples/`, `exports/`, `patches/`, `kb/`, `reports/`). Drop-in a sample, follow the chain, ship the report.
 
 The lab is built to be run, not browsed. If a step can't be executed, it doesn't belong in the KB.
+
+## Architecture & Benchmarks (v3.0)
+
+Open-ReverseLab pairs **zero-heavy-dependency native engines** (80% of triage & analysis works offline out of the box) with **progressive enhancement** when heavy backends (IDA Pro, Ghidra, Frida, MuMu) are present, governed by three platform invariants:
+
+1. **Case Investigation Ledger (Anti-Hallucination Guard)** — Cross-session `ai_manifest.json` ledger (`case_state`, `case_attach_evidence`, `case_record_claim`, `case_export_report`) enforcing that `confirmed` hypotheses and `resolved` unknowns **must cite a registered `evidence_id`**, emitting Markdown provenance reports.
+2. **Zero-Dependency Native Adapters & Cross-Version Patch Diff** — Pure-Python static engines for PE/.NET, ELF32/64 (`checksec` + GDB script), Android APK/AXML/DEX/JNI, non-executing `.pyc` / PyInstaller CArchive+PYZ, Electron ASAR, Go, PCAP, WASM, plus cross-backend IDA/Ghidra static summary security-patch diffing ([docs/static-analysis-backends.md](docs/static-analysis-backends.md)).
+3. **Zero-Clone CLI, `entry_points` Plugins & Interactive Tool Graph** — Run `open-reverselab inspect|diff|bench|plugins|case|mcp` via `uvx`, plug in custom binary adapters via Python `reverselab.adapters` (and opt-in `reverselab.mcp_tools`) without forking ([docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)), and explore all 40 wired tools / 82 artifact handoff edges interactively on the docs site.
+
+### ReverseLab-Bench v1 Ablation (`python scripts/misc/run_bench.py --ablation`)
+
+Reproducible 12-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar:
+
+| Preset | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction | Est. Tokens Saved/Task |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `full_reverselab` | **12/12 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **46.7** | **64.6%** | **22,178** |
+| `no_native_adapters` | 4/12 (33.3%) | 0.3333 | 33.3% | 100.0% | 0 | 46.7 | 64.6% | 22,178 |
+| `no_kb` | 11/12 (91.7%) | 0.9167 | 91.7% | 100.0% | 0 | 46.7 | 64.6% | 22,178 |
+| `no_ledger_guard` | 11/12 (91.7%) | 0.9167 | 91.7% | **0.0%** | **2** | 46.7 | 64.6% | 22,178 |
+| `unprofiled_all_tools` | 12/12 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 132.0 | **0.0%** | **0** |
 
 ## Who is this for
 
@@ -91,7 +111,15 @@ Pick the path that matches your role, not your platform — the platform differe
 
 **macOS / Linux** — run `./START_HERE.sh` from the repo root. It does the same first-run checks using POSIX shell wrappers under `tools/bin/`. Windows-only GUI/PE tools are skipped or reported as such.
 
-**1-minute zero-dependency walkthrough** — try 5 real analysis chains (KB routing, .NET PE copy-on-write patch + evasion scan, Electron ASAR + evidence slicing, static summary → IOC → YARA/Sigma, and Frida HMAC-SHA256 solver) in an isolated temp sandbox before installing IDA/Ghidra/MuMu:
+**Zero-clone CLI (`uvx`)** — inspect APK/ELF/Python/Electron/Go binaries, diff static summaries, or run `ReverseLab-Bench` without cloning the repository:
+
+```bash
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab plugins
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab inspect sample.elf --json
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab bench --ablation
+```
+
+**1-minute zero-dependency walkthrough** — try 6 real analysis chains (KB routing, .NET PE copy-on-write patch + evasion scan, Electron ASAR + evidence slicing, static summary → IOC → YARA/Sigma, Frida HMAC-SHA256 solver, and Case Investigation Ledger anti-hallucination + provenance report) in an isolated temp sandbox before installing IDA/Ghidra/MuMu:
 
 ```bash
 python scripts/misc/demo_walkthrough.py

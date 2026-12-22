@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Open-ReverseLab — AI Reverse Engineering Agent & MCP Lab
-description: "Open-source AI reverse-engineering agent & MCP lab: 204 articles + 100+ MCP tools, agent-native, conventions as contracts."
+description: "Open-source AI reverse-engineering agent & MCP platform (v3.0): 204 articles, 132 MCP tools, Case Investigation Ledger, ReverseLab-Bench, and zero-clone CLI."
 head:
   - - meta
     - property: og:locale
@@ -12,7 +12,7 @@ head:
   - - meta
     - property: og:description
       # 值里含 ": " 时必须加引号，否则 YAML 会把它当映射分隔符，vitepress build 直接失败
-      content: "Open-source AI reverse-engineering agent & MCP lab: 204 executable knowledge-base articles + 100+ MCP automation tools covering CTF, APK, PE, crypto and game-cheating reversing."
+      content: "Open-source AI reverse-engineering agent & MCP platform (v3.0): 204 executable knowledge-base articles, 132 MCP tools, Case Investigation Ledger, ReverseLab-Bench, and interactive tool graph."
 ---
 
 <HomePage />

@@ -8,7 +8,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 ---
 
-**开源逆向工程实验环境 —— 可执行的知识库，100+ MCP 工具，Agent 原生。**
+**开源逆向工程 Agent 平台 —— 可执行知识库、132 个 MCP 工具、反幻觉调查账本与零克隆 CLI。**
 
 *从入口信号到证据闭环，每一步都能跑。*
 
@@ -29,10 +29,30 @@ ReverseLab 是一份「观点鲜明、可直接跑」的逆向工程攻击知识
 
 - **5 大板块**，覆盖 Web、移动端、Windows、跨领域逆向。
 - **204 篇文章**，按攻击面而非按工具组织。
-- **100+ MCP 工具**，通过 `reverse_lab_tools` 暴露 —— `http_probe` / Frida / Ghidra / Rizin / YARA / triage / `kb_router` … 都能在 Claude Code、Codex 或任何 MCP 兼容的 Agent 中直接调用。
+- **132 个 MCP 工具**，通过 `reverse_lab_tools` 按 7 套裁剪 Profile 暴露（工具面最高缩减 92.4%）—— `triage_apk` / `triage_elf` / `inspect_python_bundle` / `diff_static_summaries` / `case_*` / Frida / IDA / Ghidra / Rizin / YARA / Sigma / `kb_router` … 均可在 Claude Code、Codex 或任意 MCP 兼容 Agent 中直接调用。
 - **目录即约定**：每个产物都有固定归宿（`samples/` / `exports/` / `patches/` / `kb/` / `reports/`）。样本丢进去，沿链走完，报告交出来。
 
 实验室是用来「跑」的，不是用来「翻」的。如果某一步不能被执行，它就不该进 KB。
+
+## v3.0 核心架构与实测基准
+
+Open-ReverseLab 采用 **「零重依赖原生引擎（开箱完成 80% 核心初筛与分析）+ 重型引擎（IDA / Ghidra / Frida / MuMu）渐进增强」** 架构，围绕三项核心能力构建：
+
+1. **Case Investigation Ledger（跨会话反幻觉调查账本）** —— 在 `ai_manifest.json` 中统一管理证据、假设与未知项（`case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report`），硬性约束 `confirmed` 假设与 `resolved` 未知项必须绑定已登记的 `evidence_id`，直接输出带证据溯源表的 Markdown 报告。
+2. **零依赖原生格式适配器与跨版本补丁差分** —— 纯 Python 实现 PE/.NET、ELF32/64（`checksec` + GDB 脚本）、Android APK/AXML/DEX/JNI、不执行字节码的 `.pyc` / PyInstaller CArchive+PYZ、Electron ASAR、Go、PCAP、WASM，以及跨后端 IDA/Ghidra 静态摘要安全补丁差分（见 [docs/static-analysis-backends.md](docs/static-analysis-backends.md)）。
+3. **零克隆 `uvx` CLI、`entry_points` 插件体系与交互式接线图** —— 支持 `uvx` 免克隆运行 `open-reverselab inspect|diff|bench|plugins|case|mcp`，通过 Python `reverselab.adapters`（与显式 opt-in 的 `reverselab.mcp_tools`）零改源码接入第三方适配器（见 [docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)），并在文档站点提供 40 节点 / 82 边的交互式 MCP 工具接线图。
+
+### ReverseLab-Bench v1 消融实测（`python scripts/misc/run_bench.py --ablation`）
+
+内置 12 项零重依赖离线合成逆向基准（见 [docs/reverselab-bench.md](docs/reverselab-bench.md)），量化验证各模块贡献：
+
+| 预设 | 通过率 | 平均分 | 证据落地率 | 幻觉拦截率 | 违规数 | 平均工具面 | 工具缩减 | 约省 Schema Token/任务 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `full_reverselab` | **12/12 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **46.7** | **64.6%** | **22,178** |
+| `no_native_adapters` | 4/12 (33.3%) | 0.3333 | 33.3% | 100.0% | 0 | 46.7 | 64.6% | 22,178 |
+| `no_kb` | 11/12 (91.7%) | 0.9167 | 91.7% | 100.0% | 0 | 46.7 | 64.6% | 22,178 |
+| `no_ledger_guard` | 11/12 (91.7%) | 0.9167 | 91.7% | **0.0%** | **2** | 46.7 | 64.6% | 22,178 |
+| `unprofiled_all_tools` | 12/12 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 132.0 | **0.0%** | **0** |
 
 ## 适合谁
 
@@ -91,7 +111,15 @@ kb/                                204 篇文章，5 大板块
 
 **macOS / Linux** —— 在仓库根目录运行 `./START_HERE.sh`。它做同样的首次检查，并使用 `tools/bin/` 下的 POSIX shell wrapper；Windows 专属的 GUI / PE 工具会被跳过或明确标注。
 
-**1 分钟零重依赖端到端体验** —— 无需先装 IDA / Ghidra / MuMu，即可在隔离临时沙箱内跑通 5 条真实分析主链（KB 信号路由、.NET PE 副本 patch + 规避检测、Electron ASAR 证据切片、静态摘要 → IOC → YARA/Sigma、Frida HMAC-SHA256 自动求解）：
+**零克隆 CLI（`uvx`）** —— 无需克隆整个仓库即可直接解析 APK/ELF/Python/Electron/Go 样本、做跨版本静态差分或运行 `ReverseLab-Bench`：
+
+```bash
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab plugins
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab inspect sample.elf --json
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab bench --ablation
+```
+
+**1 分钟零重依赖端到端体验** —— 无需先装 IDA / Ghidra / MuMu，即可在隔离临时沙箱内跑通 6 条真实分析主链（KB 信号路由、.NET PE 副本 patch + 规避检测、Electron ASAR 证据切片、静态摘要 → IOC → YARA/Sigma、Frida HMAC-SHA256 自动求解、Case Investigation Ledger 反幻觉验真与溯源报告）：
 
 ```bash
 python scripts/misc/demo_walkthrough.py

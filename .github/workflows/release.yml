@@ -32,6 +32,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Build wheel and sdist artifacts
+        run: |
+          python -m pip install "uv>=0.6,<1"
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          ls -la "$RUNNER_TEMP/dist"
+
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -87,10 +93,12 @@ jobs:
           python scripts/misc/sync_kb_index_signals.py --check
           python scripts/misc/check_dead_links.py
 
-      - name: Ruff lint & Python unit tests
+      - name: Ruff lint, benchmark & Python unit tests
         run: |
           ruff check .
           python -m pytest -rs
+          python scripts/misc/run_bench.py --ablation
+          uv build --out-dir "$RUNNER_TEMP/verify-dist"
 
       - name: MCP locked sync, type check, live metadata & contract suites
         run: |
@@ -134,6 +142,12 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+
+      - name: Build wheel and sdist artifacts
+        run: |
+          python -m pip install "uv>=0.6,<1"
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          ls -la "$RUNNER_TEMP/dist"
 
       - name: Extract changelog notes
         run: |
@@ -180,4 +194,4 @@ jobs:
             args+=(--generate-notes)
           fi
 
-          gh "${args[@]}"
+          gh "${args[@]}" "$RUNNER_TEMP"/dist/*.whl "$RUNNER_TEMP"/dist/*.tar.gz
