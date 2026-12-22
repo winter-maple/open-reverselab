@@ -65,14 +65,16 @@ def test_site_config_404_a11y_and_router_chaining() -> None:
     mcp_page = (ROOT / "site" / ".vitepress" / "theme" / "McpToolsPage.vue").read_text(encoding="utf-8")
     for token in (
         'id="rl-tools-tab-mcp"',
+        'id="rl-tools-tab-graph"',
         'id="rl-tools-tab-registry"',
-        'aria-controls="rl-tools-panel-mcp"',
-        'aria-controls="rl-tools-panel-registry"',
         'role="tabpanel"',
         'aria-labelledby="rl-tools-tab-mcp"',
+        'aria-labelledby="rl-tools-tab-graph"',
         'aria-labelledby="rl-tools-tab-registry"',
         ":tabindex=\"activeSection === 'mcp' ? 0 : -1\"",
         "onSectionTabKeydown",
+        ':aria-selected="activeSection === \'graph\'"',
+        '.rl-switch-btn[aria-selected="true"]::after',
         ":aria-pressed=\"activeSafety === item.id\"",
         ":aria-pressed=\"activeProfile === p\"",
     ):
