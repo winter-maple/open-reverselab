@@ -157,6 +157,41 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "inspect_analysis_view", "source_ref",
         "通过 evidence_id 对 Electron 架构分析（如 ipc_channels）进行分页切片读取",
     ),
+    ArtifactEdge(
+        "inspect_go_binary", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 Go 二进制静态初筛证据直接挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "analyze_electron_app", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 Electron 应用静态分析证据直接挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "case_state", "case",
+        "case_attach_evidence", "case",
+        "初始化或打开 Case 后向账本挂载证据",
+    ),
+    ArtifactEdge(
+        "case_attach_evidence", "case",
+        "case_record_claim", "case",
+        "挂载证据后在对应 Case 下登记/证实假设或解决未知项",
+    ),
+    ArtifactEdge(
+        "case_attach_evidence", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过已挂载的 evidence_id 按分面切片查看原始分析负载",
+    ),
+    ArtifactEdge(
+        "case_record_claim", "case",
+        "case_export_report", "case",
+        "完成假设验证与未知项收敛后导出带证据溯源表的 Markdown 报告",
+    ),
+    ArtifactEdge(
+        "case_export_report", "report_path",
+        "workspace_read_text", "path",
+        "读取导出的 Case 调查报告全文",
+    ),
 
     # ── 静态分析摘要主线（IDA-first / Ghidra 同构摘要 → 全套下游消费者）──
     *_summary_edges("static_headless_analyze", fmt=""),

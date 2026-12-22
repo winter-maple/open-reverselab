@@ -46,6 +46,7 @@ def build_base_manifest(
         "target": dict(target) if target is not None else {},
         "paths": dict(paths),
         "hypotheses": list(hypotheses) if hypotheses is not None else [],
+        "unknowns": [],
         "next_actions": list(next_actions) if next_actions is not None else [],
         "next_round_focus": [],
         "attack_paths": [],

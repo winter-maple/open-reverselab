@@ -360,7 +360,9 @@ def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
         sys.path.insert(0, str(MCP_PKG))
 
     from scripts.windows.detect_evasion_indicators import scan_bytes
+    from reverselab_mcp.errors import ToolError
     from reverselab_mcp.tools import (
+        case_ledger,
         dotnet,
         ghidra_summary,
         ioc_extract,
@@ -498,6 +500,75 @@ def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
         "replay_script_path": str(replay_file),
     }
 
+    # ── Chain E: Case Investigation Ledger -> attach evidence -> anti-hallucination guard -> report ──
+    demo_case = "demo-investigation"
+    state_res = case_ledger.case_state(demo_case, board="general", target="samples/demo_app.asar", create=True)
+    attach_res = case_ledger.case_attach_evidence(
+        demo_case,
+        evidence_id=ev_id,
+        summary="Electron ASAR exposes privileged IPC channels with contextIsolation disabled",
+        unknowns=["Confirm whether renderer preload validates license:verify callers"],
+    )
+    unbacked_blocked = False
+    try:
+        case_ledger.case_record_claim(
+            demo_case,
+            kind="hypothesis",
+            action="add",
+            text="Unsupported claim without evidence",
+            status="confirmed",
+        )
+    except ToolError:
+        unbacked_blocked = True
+
+    hyp_res = case_ledger.case_record_claim(
+        demo_case,
+        kind="hypothesis",
+        action="add",
+        text="Electron renderer can invoke license:verify over exposed IPC without contextIsolation",
+        status="confirmed",
+        evidence_ids=[ev_id],
+        confidence="high",
+    )
+    added_unks = attach_res.get("added_unknowns") or []
+    unk_id = str(added_unks[0]["id"]) if added_unks else ""
+    unk_res = (
+        case_ledger.case_record_claim(
+            demo_case,
+            kind="unknown",
+            action="update",
+            claim_id=unk_id,
+            status="resolved",
+            evidence_ids=[ev_id],
+            resolution="Static ASAR inspection confirmed nodeIntegration=true and contextIsolation=false",
+        )
+        if unk_id
+        else {}
+    )
+    report_res = case_ledger.case_export_report(demo_case)
+    report_file = Path(str(report_res.get("report_path", "")))
+    report_text = report_file.read_text(encoding="utf-8") if report_file.is_file() else ""
+    chain_e_ok = bool(
+        state_res.get("ok")
+        and state_res.get("created") is True
+        and attach_res.get("evidence_id") == ev_id
+        and unbacked_blocked
+        and hyp_res.get("status") == "confirmed"
+        and unk_res.get("status") == "resolved"
+        and report_file.is_file()
+        and ev_id in report_text
+        and "## 2. Confirmed Findings (Evidence-Backed)" in report_text
+    )
+    chains["case_investigation_ledger"] = {
+        "status": "PASS" if chain_e_ok else "FAIL",
+        "case": demo_case,
+        "evidence_id": ev_id,
+        "unbacked_confirm_blocked": unbacked_blocked,
+        "confirmed_claim_id": hyp_res.get("claim_id"),
+        "resolved_unknown_id": unk_res.get("claim_id"),
+        "report_path": str(report_file),
+    }
+
     return {"sandbox": str(sandbox), "chains": chains}
 
 
@@ -616,6 +687,11 @@ def _print_human(result: dict[str, Any]) -> None:
             )
         elif name == "frida_crypto_solve":
             extra = f"solved={detail['exact_matches']} replay_script=OK"
+        elif name == "case_investigation_ledger":
+            extra = (
+                f"case={detail['case']} guard={detail['unbacked_confirm_blocked']} "
+                f"claim={detail['confirmed_claim_id']} report=OK"
+            )
         else:
             extra = ""
         print(f"[{status}] {name}: {extra}")

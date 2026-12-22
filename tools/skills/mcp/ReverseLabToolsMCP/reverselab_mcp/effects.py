@@ -147,6 +147,12 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "inspect_analysis_view": READ_ONLY,
     "list_evidence_records": READ_ONLY,
 
+    # ── Case Investigation Ledger（跨会话证据/假设/未知项账本） ──
+    "case_state": WRITES_ARTIFACT,
+    "case_attach_evidence": WRITES_ARTIFACT,
+    "case_record_claim": WRITES_ARTIFACT,
+    "case_export_report": WRITES_ARTIFACT,
+
     # ── Ghidra ──
     "ghidra_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,
     "ghidra_summary_list": READ_ONLY,  # 同上：mkdir 自己即将扫描的目录，幂等

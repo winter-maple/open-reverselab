@@ -226,3 +226,57 @@ class ToolGraphResult(_ToolResultEnvelope):
     edges: NotRequired[list[Any] | None]
     counts: NotRequired[dict[str, Any] | None]
     query: NotRequired[str | None]
+
+
+class _EnvelopeV1Result(_ToolResultEnvelope):
+    """`reverselab.envelope.v1` 共享结构字段（避开 Pydantic BaseModel.schema 保留名告警）。"""
+
+    envelope_schema: NotRequired[str | None]
+    ok: NotRequired[bool | None]
+    operation: NotRequired[str | None]
+    engine: NotRequired[str | None]
+    target: NotRequired[dict[str, Any] | None]
+    findings: NotRequired[Any | None]
+    evidence_ref: NotRequired[str | None]
+    coverage: NotRequired[dict[str, Any] | None]
+    unknowns: NotRequired[list[Any] | None]
+    metadata: NotRequired[dict[str, Any] | None]
+
+
+class CaseStateResult(_EnvelopeV1Result):
+    """`case_state` —— Case 调查账本状态摘要。"""
+
+    case: NotRequired[str | None]
+    manifest_path: NotRequired[str | None]
+    created: NotRequired[bool | None]
+    counts: NotRequired[dict[str, Any] | None]
+
+
+class CaseAttachEvidenceResult(_EnvelopeV1Result):
+    """`case_attach_evidence` —— 挂载证据至 Case 账本。"""
+
+    case: NotRequired[str | None]
+    manifest_path: NotRequired[str | None]
+    evidence_id: NotRequired[str | None]
+    created: NotRequired[bool | None]
+    added_unknowns: NotRequired[list[Any] | None]
+
+
+class CaseRecordClaimResult(_EnvelopeV1Result):
+    """`case_record_claim` —— 新增或更新假设与未知项。"""
+
+    case: NotRequired[str | None]
+    manifest_path: NotRequired[str | None]
+    claim_id: NotRequired[str | None]
+    kind: NotRequired[str | None]
+    status: NotRequired[str | None]
+    claim: NotRequired[dict[str, Any] | None]
+
+
+class CaseExportReportResult(_EnvelopeV1Result):
+    """`case_export_report` —— 导出带证据溯源的 Markdown 调查报告。"""
+
+    case: NotRequired[str | None]
+    manifest_path: NotRequired[str | None]
+    report_path: NotRequired[str | None]
+    counts: NotRequired[dict[str, Any] | None]

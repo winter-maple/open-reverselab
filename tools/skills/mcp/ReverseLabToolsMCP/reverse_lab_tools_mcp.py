@@ -21,6 +21,7 @@ from reverselab_mcp.registry import build_mcp, profile_summary
 from reverselab_mcp.tools import (  # noqa: F401 - import 即注册
     analysis_notes,
     android_mumu,
+    case_ledger,
     crypto_unpack,
     debug_scripts,
     dotnet,

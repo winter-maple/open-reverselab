@@ -39,6 +39,7 @@ PROFILE_DESCRIPTIONS: dict[str, str] = {
 # ── profile 组合预设 ────────────────────────────────────────────────
 COMMON: frozenset[str] = VALID_PROFILES
 OPS_ONLY: frozenset[str] = frozenset({"ops"})
+INVESTIGATION_PROFILES: frozenset[str] = frozenset({"ctf", "general", "pe", "android", "android-full"})
 SHARED_BINARY_ANALYSIS: frozenset[str] = frozenset({"pe", "general", "android", "android-full"})
 SHARED_PATCHING: frozenset[str] = frozenset({"pe", "general", "android-full"})
 PE_AND_GENERAL: frozenset[str] = frozenset({"pe", "general"})
@@ -254,6 +255,12 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     "pcap_summary": CTF_AND_GENERAL,
     "pcap_extract_http": CTF_AND_GENERAL,
     "wasm_info": CTF_AND_GENERAL,
+
+    # ── INVESTIGATION_PROFILES (4): Case 证据与假设账本（全分析板块共享，保持 core 精简） ──
+    "case_state": INVESTIGATION_PROFILES,
+    "case_attach_evidence": INVESTIGATION_PROFILES,
+    "case_record_claim": INVESTIGATION_PROFILES,
+    "case_export_report": INVESTIGATION_PROFILES,
 }
 
 

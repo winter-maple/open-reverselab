@@ -119,7 +119,7 @@ def test_board_categories_count_top_level_only():
 
 def test_build_mcp_server_tools_exports_all_registered_tools():
     tools = sidebar_gen.build_mcp_server_tools()
-    assert len(tools) == 124
+    assert len(tools) == 128
     names = {t["name"] for t in tools}
     assert {"kb_router", "triage_pe", "android_app_baseline", "mcp_tool_graph"} <= names
     for t in tools:

@@ -61,7 +61,7 @@ def test_demo_walkthrough_cli_passes_all_chains_and_persists_keep_dir(tmp_path):
     assert proc.returncode == 0, proc.stderr or proc.stdout
     payload = json.loads(proc.stdout)
     assert payload["overall"] == "PASS"
-    assert payload["summary"] == {"total": 5, "pass": 5, "fail": 0}
+    assert payload["summary"] == {"total": 6, "pass": 6, "fail": 0}
     assert Path(payload["kept_sandbox"]).resolve() == keep_dir.resolve()
     assert report_path.is_file()
     assert json.loads(report_path.read_text(encoding="utf-8"))["overall"] == "PASS"
@@ -92,3 +92,8 @@ def test_demo_walkthrough_cli_passes_all_chains_and_persists_keep_dir(tmp_path):
     assert crypto_chain["status"] == "PASS"
     assert "hmac-sha256" in crypto_chain["exact_matches"]
     assert Path(crypto_chain["replay_script_path"]).is_file()
+
+    ledger_chain = chains["case_investigation_ledger"]
+    assert ledger_chain["status"] == "PASS"
+    assert ledger_chain["unbacked_confirm_blocked"] is True
+    assert Path(ledger_chain["report_path"]).is_file()
