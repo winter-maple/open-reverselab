@@ -24,7 +24,12 @@ def test_root_pyproject_toml_valid_and_requires_311() -> None:
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert data["project"]["name"] == "open-reverselab"
     assert data["project"]["requires-python"] == ">=3.11"
-    assert "reverselab_core" in data["tool"]["setuptools"]["packages"]
+    packages_cfg = data["tool"]["setuptools"]["packages"]
+    if isinstance(packages_cfg, list):
+        assert "reverselab_core" in packages_cfg
+    else:
+        assert "reverselab_core*" in packages_cfg["find"]["include"]
+    assert data["project"]["scripts"]["open-reverselab"] == "reverselab_core.cli:main"
 
 
 def test_http_safety_validates_scheme_and_blocks_file_redirect() -> None:
