@@ -143,12 +143,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build wheel and sdist artifacts
-        run: |
-          python -m pip install "uv>=0.6,<1"
-          uv build --out-dir "$RUNNER_TEMP/dist"
-          ls -la "$RUNNER_TEMP/dist"
-
       - name: Extract changelog notes
         run: |
           python - <<'PY'
@@ -194,4 +188,4 @@ jobs:
             args+=(--generate-notes)
           fi
 
-          gh "${args[@]}" "$RUNNER_TEMP"/dist/*.whl "$RUNNER_TEMP"/dist/*.tar.gz
+          gh "${args[@]}"

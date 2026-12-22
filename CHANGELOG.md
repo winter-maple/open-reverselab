@@ -12,7 +12,7 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 - `feat(core,packaging)`：新增标准 Python `importlib.metadata.entry_points` 插件机制（[reverselab_core/plugins.py](reverselab_core/plugins.py)：`reverselab.adapters` 故障隔离格式适配器发现 + 显式 opt-in 的 `reverselab.mcp_tools` 扩展点）、零克隆统一 CLI 入口（[reverselab_core/cli.py](reverselab_core/cli.py)：`open-reverselab` / `reverselab`，支持 `inspect` / `diff` / `bench` / `plugins` / `case` / `mcp`）及 [pyproject.toml](pyproject.toml) `uvx`/PyPI 打包元数据与 `mcp` optional extra；同步更新 [ReverseLabToolsMCP/uv.lock](tools/skills/mcp/ReverseLabToolsMCP/uv.lock) 与 [docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)
 - `feat(site)`：`gen_vitepress_sidebar.py` 新增 `site/.vitepress/mcp-tool-graph.json` 导出（40 个接线节点、82 条产物传递边），并在 VitePress 站点 [McpToolsPage.vue](site/.vitepress/theme/McpToolsPage.vue) / [McpToolGraph.vue](site/.vitepress/theme/McpToolGraph.vue) 中落地支持按 Profile 实时裁剪、上下游 1-hop 溯源高亮、键盘节点索引与语义化明细表的交互式 MCP 工具接线图
-- `ci(release)`：[release.yml](.github/workflows/release.yml) 在发版门禁中纳入 `ReverseLab-Bench --ablation` 回归与 `uv build` 打包校验，并在创建 GitHub Release 时自动附带 `.whl` 与 `.tar.gz` 发行资产
+- `ci(release)`：[release.yml](.github/workflows/release.yml) 在只读 `verify` 发版门禁中纳入 `ReverseLab-Bench --ablation` 回归与 `uv build` Wheel/SDist 打包校验，同时保持写权限 `publish-release` 最小权限边界
 
 ### Added — ReverseLab-Bench v1 Offline Benchmark & Ablation Harness
 
