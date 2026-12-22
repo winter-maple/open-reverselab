@@ -283,21 +283,15 @@ Python 脚本应具备：
 
 判断规则：对象是 Windows 系统状态 → pwsh7；文本/代码/仓库 → bash；Linux 内核/工具 → WSL2；只有老模块 → 5.1。
 
-### MCP 服务器分工（硬要求）
+### MCP 服务器分工
 
-本机同时挂载 `rea`（通用分析引擎）与 `reverse_lab_tools`（仓库自建实验台）。两者在
-Android ADB、Frida、PE 初筛、IDA/Ghidra/rizin、Electron 上能力重叠，按以下规则选型；
-完整对照表见 `tools/skills/mcp/README.md`：
+项目默认以自研 **`reverse_lab_tools`**（135 个工具，支持按 Profile 裁剪）作为唯一主 MCP 服务器，独立覆盖全链路分析；完整说明见 `tools/skills/mcp/README.md`：
 
-- 深挖二进制、xref/调用图追踪、跨版本/跨构建对比、单函数伪代码 → `rea`。
-- 样本入库/哈希/隔离、副本 patch、Procmon、IOC/YARA/Sigma、CTF 工作流、KB 查询、
-  Android recipe、MuMu 操作 → `reverse_lab_tools`。
-- 静态分析后端（IDA / Ghidra）：交互式逐函数分析用 `rea`；可重复批处理与同构 JSON 摘要用
-  `static_headless_analyze`（默认 IDA-first + Ghidra fallback，也可直调 `ida_headless_analyze` / `ghidra_headless_analyze`）+ `ghidra_summary_*`；`.NET` / `PCAP` / `WASM` 走对应格式适配器（`dotnet_*` / `pcap_*` / `wasm_info`）。
-- 同名工具（如 `inspect_go_binary`）默认用 `reverse_lab_tools`。
-- **同一设备/目标同一时间只允许一边驱动**：不要同时执行 ADB 命令或建立 Frida 会话。
-- `rea` 是宿主机级依赖，不在仓库 `.mcp.json` 中；缺失时用 `reverse_lab_tools`
-  独立完成，不阻塞流程。
+- **零依赖原生格式分析与差分**：直接调用 `triage_apk` / `triage_elf` / `triage_macho` / `inspect_python_bundle` / `inspect_rust_binary` / `inspect_firmware_image` / `inspect_go_binary` / `analyze_electron_app` / `diff_static_summaries`，结果自动写入 `evidence_ledger`，用 `inspect_analysis_view` 分页切片查看。
+- **跨会话调查账本（反幻觉）**：使用 `case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report` 维护证据、假设与未知项，确保所有 `confirmed`/`resolved` 结论绑定已登记 `evidence_id`。
+- **重型静态分析后端（IDA / Ghidra）**：批处理与同构 JSON 摘要统一走 `static_headless_analyze`（IDA 优先、缺失或失败自动回落 Ghidra）+ `ghidra_summary_*`；`.NET` / `PCAP` / `WASM` 走 `dotnet_*` / `pcap_*` / `wasm_info`。
+- **动态与工作流**：样本入库/哈希/隔离、副本 patch、Procmon、IOC/YARA/Sigma、CTF 工作流、KB 路由、Android recipe 与 MuMu 操作均由 `reverse_lab_tools` 统一驱动。
+- **可选额外 MCP**：仅在需要时按需启用 `GhidraMCP`（交互式 Ghidra GUI 桥接）、`JSHookLocal`（浏览器 JS Hook）或 `ExaPoolMCP`（联网检索）；若同时接入多个设备控制服务，同一设备同一时间只允许一边操作 ADB/Frida。
 
 ### IDA Pro / Ghidra
 

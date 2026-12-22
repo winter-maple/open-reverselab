@@ -248,6 +248,36 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "case_attach_evidence", "evidence_id",
         "将跨版本补丁差分证据挂载至 Case 调查账本",
     ),
+    ArtifactEdge(
+        "triage_macho", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 按分面切片查看 Mach-O/IPA 的 slices、segments 与 dylibs",
+    ),
+    ArtifactEdge(
+        "triage_macho", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 Mach-O/IPA 加固、FairPlay 与 Entitlements 证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "inspect_rust_binary", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览 Rust 二进制恢复的 crates 与本地源码 panic 路径",
+    ),
+    ArtifactEdge(
+        "inspect_rust_binary", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 Rust crate 依赖与工具链恢复证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "inspect_firmware_image", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页查看固件魔数命中列表（signatures）与分块熵图（entropy_blocks）",
+    ),
+    ArtifactEdge(
+        "inspect_firmware_image", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将固件镜像文件系统头与高熵加密分区证据挂载至 Case 调查账本",
+    ),
 
     # ── 静态分析摘要主线（IDA-first / Ghidra 同构摘要 → 全套下游消费者）──
     *_summary_edges("static_headless_analyze", fmt=""),

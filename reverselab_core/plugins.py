@@ -21,8 +21,11 @@ from typing import Any
 from .apk_inspect import inspect_apk
 from .electron_inspect import inspect_electron_app
 from .elf_inspect import inspect_elf
+from .firmware_inspect import inspect_firmware_image
 from .go_inspect import inspect_go_binary
+from .macho_inspect import inspect_macho
 from .python_bundle_inspect import inspect_python_bundle
+from .rust_inspect import inspect_rust_binary
 
 PLUGIN_API_VERSION = "1"
 ADAPTER_ENTRYPOINT_GROUP = "reverselab.adapters"
@@ -31,6 +34,22 @@ MCP_TOOL_ENTRYPOINT_GROUP = "reverselab.mcp_tools"
 _PLUGIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _PYINSTALLER_COOKIE_MAGIC = b"MEI\x0c\x0b\x0a\x0b\x0e"
 _GO_BUILDINFO_MAGIC = b"\xff Go buildinf:"
+_MACHO_MAGICS = (
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbf",
+)
+_FIRMWARE_HEAD_MAGICS = (
+    b"\x27\x05\x19\x56",  # U-Boot uImage
+    b"hsqs",              # SquashFS LE
+    b"sqsh",              # SquashFS BE
+    b"\xd0\x0d\xfe\xed",  # Flattened Device Tree
+    b"ANDROID!",          # Android Boot Image
+    b"-rom1fs-",          # RomFS
+    b"UBI#",              # UBI EC header
+)
 
 
 @dataclass(frozen=True)
@@ -111,6 +130,33 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             version="builtin",
             source="builtin",
             priority=58,
+        ),
+        AdapterPlugin(
+            name="macho",
+            formats=(".macho", ".dylib", ".ipa"),
+            inspect_fn=inspect_macho,
+            description="Zero-dependency Mach-O 32/64, Universal Fat, and iOS IPA entitlements/FairPlay analyzer",
+            version="builtin",
+            source="builtin",
+            priority=60,
+        ),
+        AdapterPlugin(
+            name="rust",
+            formats=(".rust-bin",),
+            inspect_fn=inspect_rust_binary,
+            description="Zero-dependency Rust binary rustc version, Cargo crate dependency & panic site analyzer",
+            version="builtin",
+            source="builtin",
+            priority=56,
+        ),
+        AdapterPlugin(
+            name="firmware",
+            formats=(".fw", ".rom", ".squashfs", ".dtb", ".uimage"),
+            inspect_fn=inspect_firmware_image,
+            description="Zero-dependency firmware magic carver (U-Boot/SquashFS/DTB/Android Boot) & entropy map scanner",
+            version="builtin",
+            source="builtin",
+            priority=54,
         ),
     )
 
@@ -273,8 +319,11 @@ def detect_adapter_for_file(
         if head.startswith(b"PK\x03\x04"):
             try:
                 with zipfile.ZipFile(path, "r") as zf:
-                    if "AndroidManifest.xml" in zf.namelist() and "apk" in registry:
+                    znames = zf.namelist()
+                    if "AndroidManifest.xml" in znames and "apk" in registry:
                         return registry["apk"]
+                    if any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in znames) and "macho" in registry:
+                        return registry["macho"]
             except (zipfile.BadZipFile, OSError):
                 pass
 
@@ -290,8 +339,17 @@ def detect_adapter_for_file(
         if _GO_BUILDINFO_MAGIC in head and "go" in registry:
             return registry["go"]
 
+        if "macho" in registry and (
+            head[:4] in _MACHO_MAGICS
+            or (head[:4] == b"\xca\xfe\xba\xbe" and len(head) >= 8 and 1 <= int.from_bytes(head[4:8], "big") <= 32)
+        ):
+            return registry["macho"]
+
         if head.startswith(b"\x7fELF") and "elf" in registry:
             return registry["elf"]
+
+        if "firmware" in registry and any(head.startswith(m) for m in _FIRMWARE_HEAD_MAGICS):
+            return registry["firmware"]
 
     # 3. Fallback to any registered plugin matching file extension by (-priority, name)
     ext_matches = sorted(

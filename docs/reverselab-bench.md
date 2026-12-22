@@ -4,12 +4,12 @@
 
 ## Design Goals
 
-1. **Zero real malware & zero private data**: All 11 synthetic binary/archive/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` test IPs only).
+1. **Zero real malware & zero private data**: All 14 synthetic binary/archive/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` test IPs only).
 2. **Zero heavy external dependencies**: Runs in < 1 second offline on Windows/Linux/macOS without IDA, Ghidra, Frida, MuMu, or third-party packages.
 3. **Quantitative ablation**: Measures the exact contribution of each architectural pillar (zero-dep native adapters, KB attack-network router, Case Investigation Ledger anti-hallucination guard, and slim MCP profiles).
 4. **External Agent / LLM pluggability**: Exports clean agent-facing workspaces (`tasks.json` + `submission_template.json` with zero ground-truth leakage) and grades any external agent's structured output objectively.
 
-## 12-Task Suite Coverage
+## 15-Task Suite Coverage
 
 | # | Task ID | Domain | Tier | Profile | Evaluated Capabilities |
 |---:|---|---|---|---|---|
@@ -25,6 +25,9 @@
 | 10 | `frida_hmac_crypto_solve` | `crypto` | L3 | `android` | Noise-filtered Frida crypto trace parsing & deterministic HMAC-SHA256 reproduction |
 | 11 | `kb_attack_network_routing` | `kb` | L1 | `core` | Multi-board KB signal routing (`ctf-website`, `general`, `pe-reverse`, `apk-reverse`) |
 | 12 | `case_ledger_anti_hallucination` | `governance` | L3 | `core` | Anti-hallucination guard blocking unbacked `confirmed`/`resolved` claims + Markdown provenance export |
+| 13 | `macho_entitlements_fairplay` | `macho` | L2 | `general` | Mach-O arm64 PIE/ObjC/Swift inspection, FairPlay `cryptid` encryption & XML entitlements extraction |
+| 14 | `rust_crate_panic_recovery` | `rust` | L2 | `pe` | Rust `rustc` version, Cargo crate dependency table, crypto/async crates & `.rs` panic site recovery |
+| 15 | `firmware_uimage_squashfs_entropy` | `firmware` | L2 | `general` | Firmware binwalk-lite scan: U-Boot uImage, SquashFS, DTB, PEM & unexplained high-entropy partition |
 
 ## 5 Built-in Ablation Presets
 

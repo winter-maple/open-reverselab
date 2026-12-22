@@ -20,6 +20,8 @@ from reverselab_core import cli  # noqa: E402
 from reverselab_core.bench.fixtures import (  # noqa: E402
     build_apk_fixture,
     build_elf64_fixture,
+    build_firmware_image_fixture,
+    build_macho_arm64_fixture,
     build_patch_diff_summaries,
 )
 from reverselab_core.plugins import (  # noqa: E402
@@ -48,13 +50,21 @@ class _FakeEntryPoint:
         return self._obj
 
 
-def test_builtin_adapters_auto_detect_apk_and_elf(tmp_path):
+def test_builtin_adapters_auto_detect_apk_elf_macho_and_firmware(tmp_path):
     builtins = {p.name: p for p in get_builtin_adapters()}
-    assert {"apk", "elf", "python_bundle", "electron", "go"} <= set(builtins)
+    assert {"apk", "elf", "python_bundle", "electron", "go", "macho", "rust", "firmware"} <= set(builtins)
 
     apk_path = tmp_path / "sample.bin"
     apk_path.write_bytes(build_apk_fixture())
     assert detect_adapter_for_file(apk_path, builtins) == builtins["apk"]
+
+    macho_path = tmp_path / "ios_no_ext"
+    macho_path.write_bytes(build_macho_arm64_fixture())
+    assert detect_adapter_for_file(macho_path, builtins) == builtins["macho"]
+
+    fw_path = tmp_path / "router_no_ext"
+    fw_path.write_bytes(build_firmware_image_fixture())
+    assert detect_adapter_for_file(fw_path, builtins) == builtins["firmware"]
 
     elf_path = tmp_path / "target_no_ext"
     elf_path.write_bytes(build_elf64_fixture())
@@ -170,7 +180,7 @@ def test_cli_inspect_diff_plugins_case_and_bench(tmp_path, capsys):
     # 5. bench --list-tasks --json
     assert cli.main(["bench", "--list-tasks", "--json"]) == 0
     tasks_out = json.loads(capsys.readouterr().out)
-    assert len(tasks_out) == 12
+    assert len(tasks_out) == 15
 
 
 def test_unknown_adapter_and_missing_file_errors(tmp_path):

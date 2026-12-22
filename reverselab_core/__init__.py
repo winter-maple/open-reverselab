@@ -27,6 +27,7 @@ from .case_ledger import (
 )
 from .electron_inspect import AsarArchive, ElectronScanner, inspect_electron_app
 from .elf_inspect import inspect_elf, render_gdb_breakpoint_script
+from .firmware_inspect import inspect_firmware_image
 from .go_inspect import inspect_go_binary
 from .http_safety import (
     ALLOWED_HTTP_SCHEMES,
@@ -34,6 +35,7 @@ from .http_safety import (
     SafeRedirectHandler,
     validate_http_url,
 )
+from .macho_inspect import inspect_macho
 from .manifest import (
     allowed_manifest_roots,
     load_manifest,
@@ -52,6 +54,7 @@ from .plugins import (
     inspect_with_adapter,
 )
 from .python_bundle_inspect import inspect_python_bundle
+from .rust_inspect import inspect_rust_binary
 from .shell_safety import CMD_METACHARS, is_windows_batch, reject_cmd_metachars
 from .summary_diff import diff_static_summaries
 from .winlinks import (
@@ -95,8 +98,11 @@ __all__ = [
     "inspect_apk",
     "inspect_electron_app",
     "inspect_elf",
+    "inspect_firmware_image",
     "inspect_go_binary",
+    "inspect_macho",
     "inspect_python_bundle",
+    "inspect_rust_binary",
     "inspect_with_adapter",
     "is_junction",
     "is_link_or_junction",

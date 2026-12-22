@@ -514,3 +514,80 @@ def test_native_adapters_reject_invalid_inputs_cleanly(tmp_path, monkeypatch):
     py_res = native_formats.inspect_python_bundle("samples/plain.txt")
     assert py_res["is_python_bundle"] is False
     assert py_res["bundle_type"] == "unknown"
+
+
+def test_triage_macho_fat_and_ipa_and_rejects_java_class(tmp_path, monkeypatch):
+    import plistlib
+    from reverselab_core.bench.fixtures import build_macho_arm64_fixture
+
+    _isolate_workspace(tmp_path, monkeypatch)
+    (tmp_path / "samples").mkdir()
+
+    # 1) Single arm64 Mach-O with FairPlay + entitlements
+    macho_bytes = build_macho_arm64_fixture()
+    (tmp_path / "samples" / "vault_arm64.macho").write_bytes(macho_bytes)
+    res = native_formats.triage_macho("samples/vault_arm64.macho")
+    assert res["ok"] is True
+    assert res["format"] == "macho"
+    assert res["archs"] == ["arm64"]
+    assert res["hardening"]["pie"] is True
+    assert "com.apple.security.get-task-allow" in res["dangerous_entitlements"]
+    assert any(u["scope"] == "macho_fairplay" for u in res["unknowns"])
+
+    # 2) Universal Fat binary wrapping the slice
+    fat_header = struct.pack(">II", 0xCAFEBABE, 1) + struct.pack(">IIIII", 0x0100000C, 0, 28, len(macho_bytes), 14)
+    (tmp_path / "samples" / "vault_fat.macho").write_bytes(fat_header + macho_bytes)
+    fat_res = native_formats.triage_macho("samples/vault_fat.macho")
+    assert fat_res["format"] == "macho_fat"
+    assert fat_res["findings"]["slice_count"] == 1
+
+    # 3) iOS .ipa archive wrapping Info.plist + main binary
+    ipa_path = tmp_path / "samples" / "vault.ipa"
+    plist_raw = plistlib.dumps(
+        {
+            "CFBundleIdentifier": "com.example.vault",
+            "CFBundleExecutable": "VaultApp",
+            "CFBundleShortVersionString": "1.2.0",
+            "MinimumOSVersion": "15.0",
+        }
+    )
+    with zipfile.ZipFile(ipa_path, "w") as zf:
+        zf.writestr("Payload/VaultApp.app/Info.plist", plist_raw)
+        zf.writestr("Payload/VaultApp.app/VaultApp", macho_bytes)
+    ipa_res = native_formats.triage_macho("samples/vault.ipa")
+    assert ipa_res["format"] == "ipa"
+    assert ipa_res["findings"]["ipa"]["bundle_id"] == "com.example.vault"
+
+    # 4) Java .class magic (0xCAFEBABE + major version 61) must NOT be misparsed as Mach-O Fat
+    (tmp_path / "samples" / "Hello.class").write_bytes(struct.pack(">IHH", 0xCAFEBABE, 0, 61) + b"\x00" * 32)
+    with pytest.raises(ToolError, match="Java class"):
+        native_formats.triage_macho("samples/Hello.class")
+
+
+def test_inspect_rust_and_firmware_adapters_and_evidence_slicing(tmp_path, monkeypatch):
+    from reverselab_core.bench.fixtures import build_firmware_image_fixture, build_rust_binary_fixture
+
+    _isolate_workspace(tmp_path, monkeypatch)
+    (tmp_path / "samples").mkdir()
+
+    # Rust binary recovery
+    (tmp_path / "samples" / "agent_rust.elf").write_bytes(build_rust_binary_fixture())
+    rust_res = native_formats.inspect_rust_binary("samples/agent_rust.elf")
+    assert rust_res["ok"] is True
+    assert rust_res["is_rust"] is True
+    assert rust_res["rustc_version"] == "1.84.0"
+    assert rust_res["crate_count"] >= 3
+    assert "ring" in rust_res["crypto_crates"]
+    crate_view = rea_bridge.inspect_analysis_view(rust_res["evidence_id"], facet="crates")
+    assert crate_view["total_available"] >= 3
+
+    # Firmware binwalk-lite + high-entropy unknown
+    (tmp_path / "samples" / "router.fw").write_bytes(build_firmware_image_fixture())
+    fw_res = native_formats.inspect_firmware_image("samples/router.fw")
+    assert fw_res["ok"] is True
+    assert "u-boot_uimage" in fw_res["bootloaders"]
+    assert "squashfs_le" in fw_res["filesystems"]
+    assert fw_res["signature_count"] >= 3
+    assert any(u["scope"] == "firmware_high_entropy" for u in fw_res["unknowns"])
+    sig_view = rea_bridge.inspect_analysis_view(fw_res["evidence_id"], facet="signatures")
+    assert sig_view["total_available"] >= 3

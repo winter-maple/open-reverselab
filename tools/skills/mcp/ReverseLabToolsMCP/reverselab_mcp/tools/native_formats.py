@@ -18,9 +18,12 @@ from reverselab_core.elf_inspect import (
     inspect_elf as inspect_elf_core,
     render_gdb_breakpoint_script,
 )
+from reverselab_core.firmware_inspect import inspect_firmware_image as inspect_firmware_image_core
+from reverselab_core.macho_inspect import inspect_macho as inspect_macho_core
 from reverselab_core.python_bundle_inspect import (
     inspect_python_bundle as inspect_python_bundle_core,
 )
+from reverselab_core.rust_inspect import inspect_rust_binary as inspect_rust_binary_core
 from reverselab_core.summary_diff import diff_static_summaries as diff_static_summaries_core
 
 from .. import config as mcp_config
@@ -31,9 +34,12 @@ from ..paths import ensure_under, resolve_file, resolve_summary
 from ..registry import _tool
 from ..schemas import (
     DiffStaticSummariesResult,
+    InspectFirmwareImageResult,
     InspectPythonBundleResult,
+    InspectRustBinaryResult,
     TriageApkResult,
     TriageElfResult,
+    TriageMachoResult,
 )
 from ..utils import slug
 
@@ -283,5 +289,169 @@ def diff_static_summaries(
         "counts": diff.get("counts") or {},
         "before_summary_path": str(before_path),
         "after_summary_path": str(after_path),
+    }
+    return result
+
+
+@_tool(audit=True)
+def triage_macho(path: str) -> TriageMachoResult:
+    """零依赖纯静态 Mach-O 32/64、Universal Fat 与 iOS IPA 初筛，提取架构、加固标志、FairPlay 加密、ObjC/Swift 节与签名 Entitlements。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_macho_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    primary = data.get("primary") or {}
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="triage_macho",
+        data=data,
+        metadata={
+            "format": data.get("format", "macho"),
+            "archs": data.get("archs", []),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "triage_macho",
+        engine="reverselab_core.macho_inspect",
+        target={"path": str(resolved), "format": str(data.get("format") or "macho"), "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="macho/ipa headers/load_commands/entitlements",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='slices') to inspect Mach-O slices."},
+    )
+    result: TriageMachoResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "triage_macho",
+        "engine": "reverselab_core.macho_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "format": str(data.get("format") or "macho"),
+        "archs": data.get("archs") or [],
+        "hardening": primary.get("hardening") or {},
+        "dangerous_entitlements": primary.get("dangerous_entitlements") or [],
+    }
+    return result
+
+
+@_tool(audit=True)
+def inspect_rust_binary(path: str) -> InspectRustBinaryResult:
+    """零依赖纯静态 Rust 二进制元数据分析，恢复 rustc 版本、Cargo crate 依赖表、密码/异步库与源码 panic 路径并记入证据账本。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_rust_binary_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_rust_binary",
+        data=data,
+        metadata={
+            "is_rust": data.get("is_rust", False),
+            "rustc_version": data.get("rustc_version", ""),
+            "crate_count": data.get("crate_count", 0),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "inspect_rust_binary",
+        engine="reverselab_core.rust_inspect",
+        target={"path": str(resolved), "format": str(data.get("container") or "unknown"), "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="rust toolchain/crates/panic paths",
+            complete=bool(data.get("is_rust")) and len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='crates') to paginate recovered crates."},
+    )
+    result: InspectRustBinaryResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_rust_binary",
+        "engine": "reverselab_core.rust_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "is_rust": bool(data.get("is_rust")),
+        "rustc_version": str(data.get("rustc_version") or ""),
+        "crate_count": int(data.get("crate_count") or 0),
+        "crypto_crates": data.get("crypto_crates") or [],
+    }
+    return result
+
+
+@_tool(audit=True)
+def inspect_firmware_image(path: str) -> InspectFirmwareImageResult:
+    """零依赖纯静态固件镜像扫描（binwalk-lite），识别 U-Boot/Android Boot/DTB/SquashFS 等头结构、PEM 证书与分块香农熵图。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_firmware_image_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_firmware_image",
+        data=data,
+        metadata={
+            "signature_count": data.get("signature_count", 0),
+            "overall_entropy": data.get("overall_entropy", 0.0),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "inspect_firmware_image",
+        engine="reverselab_core.firmware_inspect",
+        target={"path": str(resolved), "format": "firmware", "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="firmware magic signatures & chunked entropy map",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} high-entropy or opaque regions recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='signatures') to paginate firmware hits."},
+    )
+    result: InspectFirmwareImageResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_firmware_image",
+        "engine": "reverselab_core.firmware_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "overall_entropy": float(data.get("overall_entropy") or 0.0),
+        "signature_count": int(data.get("signature_count") or 0),
+        "filesystems": data.get("filesystems") or [],
+        "bootloaders": data.get("bootloaders") or [],
     }
     return result

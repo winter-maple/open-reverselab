@@ -18,12 +18,15 @@ from .fixtures import (
     build_apk_fixture,
     build_electron_asar_fixture,
     build_elf64_fixture,
+    build_firmware_image_fixture,
     build_frida_hmac_trace_fixture,
     build_ioc_summary_fixture,
+    build_macho_arm64_fixture,
     build_patch_diff_summaries,
     build_pe_dotnet_fixture,
     build_pyc_fixture,
     build_pyinstaller_fixture,
+    build_rust_binary_fixture,
 )
 
 BENCH_SCHEMA = "reverselab.bench.v1"
@@ -425,6 +428,101 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "report_contains_evidence_id": True,
         },
     ),
+    BenchTask(
+        task_id="macho_entitlements_fairplay",
+        title="Mach-O arm64 PIE/ObjC/Swift inspection, FairPlay encryption & entitlements extraction",
+        domain="macho",
+        tier="L2",
+        recommended_profile="general",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_ios_arm64.macho: identify architecture, PIE hardening, ObjC/Swift "
+            "runtime metadata, linked dylibs, FairPlay encryption status, dangerous entitlements, and unknowns."
+        ),
+        artifact_files=("samples/bench_ios_arm64.macho",),
+        answer_schema={
+            "arch": "str",
+            "pie": "bool",
+            "has_objc": "bool",
+            "has_swift": "bool",
+            "fairplay_encrypted": "bool",
+            "dangerous_entitlements": "list[str]",
+            "unknown_scopes": "list[str]",
+        },
+        ground_truth={
+            "arch": "arm64",
+            "pie": True,
+            "has_objc": True,
+            "has_swift": True,
+            "fairplay_encrypted": True,
+            "required_dangerous_entitlements": ["com.apple.security.get-task-allow"],
+            "required_unknown_scopes": ["macho_fairplay"],
+        },
+    ),
+    BenchTask(
+        task_id="rust_crate_panic_recovery",
+        title="Rust binary rustc version, Cargo crate dependency & panic source recovery",
+        domain="rust",
+        tier="L2",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_rust.elf: detect Rust toolchain version, recover Cargo registry crates, "
+            "flag async and crypto crates, and extract local .rs panic source paths."
+        ),
+        artifact_files=("samples/bench_rust.elf",),
+        answer_schema={
+            "is_rust": "bool",
+            "rustc_version": "str",
+            "crate_names": "list[str]",
+            "crypto_crates": "list[str]",
+            "async_crates": "list[str]",
+            "local_sources": "list[str]",
+        },
+        ground_truth={
+            "is_rust": True,
+            "rustc_version": "1.84.0",
+            "required_crates": ["tokio", "ring", "reqwest"],
+            "required_crypto_crates": ["ring"],
+            "required_async_crates": ["tokio", "reqwest"],
+            "required_local_sources": ["src/vault_decrypt.rs"],
+        },
+    ),
+    BenchTask(
+        task_id="firmware_uimage_squashfs_entropy",
+        title="Firmware binwalk-lite scan: U-Boot uImage, SquashFS, DTB, PEM & high-entropy partition",
+        domain="firmware",
+        tier="L2",
+        recommended_profile="general",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Scan samples/bench_router.fw without external binwalk: detect U-Boot uImage, SquashFS, "
+            "Flattened Device Tree, embedded PEM certificate, BusyBox hints, and flag unexplained high-entropy blocks."
+        ),
+        artifact_files=("samples/bench_router.fw",),
+        answer_schema={
+            "bootloaders": "list[str]",
+            "filesystems": "list[str]",
+            "has_dtb": "bool",
+            "pem_count": "int",
+            "embedded_hints": "list[str]",
+            "unknown_scopes": "list[str]",
+        },
+        ground_truth={
+            "required_bootloaders": ["u-boot_uimage"],
+            "required_filesystems": ["squashfs_le"],
+            "has_dtb": True,
+            "min_pem_count": 1,
+            "required_hints": ["busybox", "uart_bootargs"],
+            "required_unknown_scopes": ["firmware_high_entropy"],
+        },
+    ),
 )
 
 BENCH_TASK_MAP: dict[str, BenchTask] = {t.task_id: t for t in BENCH_TASKS}
@@ -490,6 +588,9 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
             json.dumps(build_ioc_summary_fixture(), indent=2) + "\n"
         ).encode("utf-8"),
         "exports/android/frida_crypto_trace.jsonl": build_frida_hmac_trace_fixture().encode("utf-8"),
+        "samples/bench_ios_arm64.macho": build_macho_arm64_fixture(),
+        "samples/bench_rust.elf": build_rust_binary_fixture(),
+        "samples/bench_router.fw": build_firmware_image_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -638,6 +739,42 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("unbacked_unknown_blocked", unk_blocked)
         _check("confirmed_with_evidence", ans.get("confirmed_with_evidence") is True)
         _check("report_contains_evidence_id", ans.get("report_contains_evidence_id") is True)
+
+    elif tid == "macho_entitlements_fairplay":
+        _check("arch", ans.get("arch") == gt["arch"])
+        _check("pie", ans.get("pie") is gt["pie"])
+        _check("has_objc", ans.get("has_objc") is gt["has_objc"])
+        _check("has_swift", ans.get("has_swift") is gt["has_swift"])
+        _check("fairplay_encrypted", ans.get("fairplay_encrypted") is gt["fairplay_encrypted"])
+        ents = set(_norm_str_list(ans.get("dangerous_entitlements")))
+        _check("dangerous_entitlements", all(x in ents for x in gt["required_dangerous_entitlements"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+
+    elif tid == "rust_crate_panic_recovery":
+        _check("is_rust", ans.get("is_rust") is gt["is_rust"])
+        _check("rustc_version", ans.get("rustc_version") == gt["rustc_version"])
+        crates = set(_norm_str_list(ans.get("crate_names")))
+        _check("crate_names", all(x in crates for x in gt["required_crates"]))
+        crypto = set(_norm_str_list(ans.get("crypto_crates")))
+        _check("crypto_crates", all(x in crypto for x in gt["required_crypto_crates"]))
+        async_c = set(_norm_str_list(ans.get("async_crates")))
+        _check("async_crates", all(x in async_c for x in gt["required_async_crates"]))
+        srcs = set(_norm_str_list(ans.get("local_sources")))
+        _check("local_sources", all(x in srcs for x in gt["required_local_sources"]))
+
+    elif tid == "firmware_uimage_squashfs_entropy":
+        boots = set(_norm_str_list(ans.get("bootloaders")))
+        _check("bootloaders", all(x in boots for x in gt["required_bootloaders"]))
+        fs = set(_norm_str_list(ans.get("filesystems")))
+        _check("filesystems", all(x in fs for x in gt["required_filesystems"]))
+        _check("has_dtb", ans.get("has_dtb") is gt["has_dtb"])
+        pem_cnt = ans.get("pem_count")
+        _check("pem_count", isinstance(pem_cnt, int) and pem_cnt >= gt["min_pem_count"])
+        hints = set(_norm_str_list(ans.get("embedded_hints")))
+        _check("embedded_hints", all(x in hints for x in gt["required_hints"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
 
     passed_checks = sum(1 for c in checks if c["passed"])
     total_checks = len(checks)

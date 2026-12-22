@@ -158,6 +158,9 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "triage_elf": WRITES_ARTIFACT,
     "inspect_python_bundle": WRITES_ARTIFACT,
     "diff_static_summaries": WRITES_ARTIFACT,
+    "triage_macho": WRITES_ARTIFACT,
+    "inspect_rust_binary": WRITES_ARTIFACT,
+    "inspect_firmware_image": WRITES_ARTIFACT,
 
     # ── Ghidra ──
     "ghidra_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,

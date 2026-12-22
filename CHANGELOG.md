@@ -4,6 +4,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added — Cross-Platform Zero-Dependency Mach-O/IPA, Rust & Firmware Adapters (v3.1)
+
+- `feat(core,mcp)`：新增 3 个零重依赖原生格式引擎与对应 MCP 工具（[reverselab_core/macho_inspect.py](reverselab_core/macho_inspect.py) → `triage_macho`、[reverselab_core/rust_inspect.py](reverselab_core/rust_inspect.py) → `inspect_rust_binary`、[reverselab_core/firmware_inspect.py](reverselab_core/firmware_inspect.py) → `inspect_firmware_image`），并同步接入 `reverselab_core/plugins.py` 内置适配器自动探测（内置零依赖适配器 `5 → 8` 个）、`evidence_ledger` 证据账本与 VitePress 交互式工具接线图（MCP 工具 `132 → 135`，接线节点 `40 → 43`、边 `82 → 88`）
+- `feat(bench)`：将 `ReverseLab-Bench` v1 从 12 题扩充至 **15 题**，新增 `macho_entitlements_fairplay`、`rust_crate_panic_recovery`、`firmware_uimage_squashfs_entropy` 三道合成基准任务与消融覆盖
+
 ## [3.0.0] - 2026-12-22
 
 里程碑版本 `v3.0.0`：整合跨会话反幻觉调查账本、零重依赖原生格式适配器与补丁差分、`ReverseLab-Bench` v1 离线评测消融框架、`entry_points` 插件体系、`uvx`/PyPI 零克隆 CLI 分发与 VitePress 交互式 MCP 工具接线图。

@@ -22,9 +22,12 @@ from ..boards import kb_board_dirs
 from ..case_ledger import attach_evidence, render_case_report, upsert_claim
 from ..electron_inspect import inspect_electron_app
 from ..elf_inspect import inspect_elf, render_gdb_breakpoint_script
+from ..firmware_inspect import inspect_firmware_image
 from ..kb_search import search_board_dir
+from ..macho_inspect import inspect_macho
 from ..manifest import build_base_manifest
 from ..python_bundle_inspect import inspect_python_bundle
+from ..rust_inspect import inspect_rust_binary
 from ..summary_diff import diff_static_summaries
 from .fixtures import PE_BRANCH_PATCH_OFFSET, PE_BRANCH_RVA, PE_PATCH_NOP_JZ
 from .tasks import (
@@ -37,13 +40,13 @@ from .tasks import (
 
 DEFAULT_PROFILE_COUNTS: dict[str, int] = {
     "core": 10,
-    "ctf": 28,
+    "ctf": 29,
     "ops": 30,
-    "general": 54,
-    "android": 56,
-    "pe": 66,
-    "android-full": 77,
-    "all": 132,
+    "general": 57,
+    "android": 58,
+    "pe": 67,
+    "android-full": 79,
+    "all": 135,
 }
 TOKENS_PER_TOOL_SCHEMA = 260
 
@@ -491,6 +494,44 @@ def _solve_reference_task(
     if tid == "case_ledger_anti_hallucination":
         ans, ev_ids = _solve_case_ledger_governance(workspace, enforce_guard=preset.enable_ledger_guard)
         return {"answers": ans, "evidence_ids": ev_ids}
+
+    if tid == "macho_entitlements_fairplay":
+        m_data = inspect_macho(workspace / "samples/bench_ios_arm64.macho")
+        prim = m_data["primary"]
+        ans = {
+            "arch": prim["arch"],
+            "pie": prim["hardening"]["pie"],
+            "has_objc": prim["has_objc"],
+            "has_swift": prim["has_swift"],
+            "fairplay_encrypted": prim["encryption"]["encrypted"],
+            "dangerous_entitlements": prim["dangerous_entitlements"],
+            "unknown_scopes": [u.get("scope", "") for u in m_data.get("unknowns") or []],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, m_data)]}
+
+    if tid == "rust_crate_panic_recovery":
+        r_data = inspect_rust_binary(workspace / "samples/bench_rust.elf")
+        ans = {
+            "is_rust": r_data["is_rust"],
+            "rustc_version": r_data["rustc_version"],
+            "crate_names": [c["name"] for c in r_data.get("crates") or []],
+            "crypto_crates": r_data.get("crypto_crates") or [],
+            "async_crates": r_data.get("async_crates") or [],
+            "local_sources": r_data.get("local_sources") or [],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, r_data)]}
+
+    if tid == "firmware_uimage_squashfs_entropy":
+        fw_data = inspect_firmware_image(workspace / "samples/bench_router.fw")
+        ans = {
+            "bootloaders": fw_data.get("bootloaders") or [],
+            "filesystems": fw_data.get("filesystems") or [],
+            "has_dtb": any(s.get("signature") == "flattened_device_tree" for s in fw_data.get("signatures") or []),
+            "pem_count": len(fw_data.get("pem_blocks") or []),
+            "embedded_hints": fw_data.get("embedded_hints") or [],
+            "unknown_scopes": [u.get("scope", "") for u in fw_data.get("unknowns") or []],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, fw_data)]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

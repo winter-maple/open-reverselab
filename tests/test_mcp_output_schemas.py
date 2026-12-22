@@ -190,6 +190,9 @@ SCHEMA_TO_TOOL = {
     "TriageElfResult": ("native_formats", "triage_elf"),
     "InspectPythonBundleResult": ("native_formats", "inspect_python_bundle"),
     "DiffStaticSummariesResult": ("native_formats", "diff_static_summaries"),
+    "TriageMachoResult": ("native_formats", "triage_macho"),
+    "InspectRustBinaryResult": ("native_formats", "inspect_rust_binary"),
+    "InspectFirmwareImageResult": ("native_formats", "inspect_firmware_image"),
 }
 
 # 信封/包装层产生的键，任何工具都可能带，不参与逐工具校验。

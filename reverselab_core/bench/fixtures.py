@@ -594,3 +594,141 @@ def build_frida_hmac_trace_fixture() -> str:
         },
     ]
     return "\n".join(json.dumps(ev, separators=(",", ":")) for ev in events) + "\n"
+
+
+def build_macho_arm64_fixture() -> bytes:
+    """Build a valid 64-bit arm64 Mach-O with PIE, ObjC/Swift sections, FairPlay cryptid=1 & XML entitlements."""
+    # Load command 1: LC_SEGMENT_64 (__TEXT with __objc_classname and __swift5_types)
+    def _sect64(sectname: bytes, segname: bytes) -> bytes:
+        return struct.pack(
+            "<16s16sQQIIIIIIII",
+            sectname.ljust(16, b"\x00")[:16],
+            segname.ljust(16, b"\x00")[:16],
+            0x100000000,
+            0x100,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+
+    lc_seg = (
+        struct.pack(
+            "<II16sQQQQIIII",
+            0x19,  # LC_SEGMENT_64
+            72 + 2 * 80,
+            b"__TEXT".ljust(16, b"\x00"),
+            0x100000000,
+            0x4000,
+            0,
+            0x1000,
+            5,
+            5,
+            2,
+            0,
+        )
+        + _sect64(b"__objc_classname", b"__TEXT")
+        + _sect64(b"__swift5_types", b"__TEXT")
+    )
+
+    def _lc_dylib(path: bytes) -> bytes:
+        raw = path + b"\x00"
+        pad = (8 - ((24 + len(raw)) % 8)) % 8
+        cmdsize = 24 + len(raw) + pad
+        return struct.pack("<IIIIII", 0xC, cmdsize, 24, 0, 0x00010000, 0x00010000) + raw + (b"\x00" * pad)
+
+    lc_sys = _lc_dylib(b"/usr/lib/libSystem.B.dylib")
+    lc_crypto = _lc_dylib(b"@rpath/libbench_crypto.dylib")
+    lc_enc = struct.pack("<IIIIII", 0x2C, 24, 0x1000, 0x2000, 1, 0)  # LC_ENCRYPTION_INFO_64 cryptid=1
+
+    ent_xml = (
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b'<plist version="1.0"><dict>'
+        b"<key>com.apple.security.get-task-allow</key><true/>"
+        b"<key>application-identifier</key><string>BENCH.com.example.vault</string>"
+        b"</dict></plist>\n"
+    )
+    ent_blob = struct.pack(">II", 0xFADE7171, 8 + len(ent_xml)) + ent_xml
+    super_len = 12 + 8 + len(ent_blob)
+    codesig_blob = struct.pack(">IIIII", 0xFADE0CC0, super_len, 1, 5, 20) + ent_blob
+
+    lc_codesig_placeholder_len = 16
+    cmds_size = len(lc_seg) + len(lc_sys) + len(lc_crypto) + len(lc_enc) + lc_codesig_placeholder_len
+    cs_offset = 32 + cmds_size
+    lc_codesig = struct.pack("<IIII", 0x1D, 16, cs_offset, len(codesig_blob))
+
+    header = struct.pack(
+        "<IIIIIIII",
+        0xFEEDFACF,  # MH_MAGIC_64
+        0x0100000C,  # CPU_TYPE_ARM64
+        0,
+        2,  # MH_EXECUTE
+        5,  # ncmds
+        cmds_size,
+        0x00200000 | 0x01000000,  # MH_PIE | MH_NO_HEAP_EXECUTION
+        0,
+    )
+    return header + lc_seg + lc_sys + lc_crypto + lc_enc + lc_codesig + codesig_blob
+
+
+def build_rust_binary_fixture() -> bytes:
+    """Build a synthetic ELF64 binary embedding deterministic rustc, Cargo crate & panic metadata."""
+    base = build_elf64_fixture(pie=True, full_relro=True, relro=True, nx=True, canary=True, fortify=True, stripped=False)
+    rust_blob = (
+        b"\x00rustc 1.84.0 (9fc6b4312 2025-01-07)\x00"
+        b"RUST_BACKTRACE\x00core::panicking::\x00rust_begin_unwind\x00"
+        b"/rustc/9fc6b4312a871b235d9f48e5f9c6b4312a871b23/library/core/src/panicking.rs\x00"
+        b"/cargo/registry/src/index.crates.io-6f17d22bba15001f/tokio-1.41.0/src/runtime/mod.rs\x00"
+        b"/cargo/registry/src/index.crates.io-6f17d22bba15001f/ring-0.17.8/src/aead/aes_gcm.rs\x00"
+        b"/cargo/registry/src/index.crates.io-6f17d22bba15001f/reqwest-0.12.9/src/client.rs\x00"
+        b"src/vault_decrypt.rs\x00"
+    )
+    return base + rust_blob
+
+
+def build_firmware_image_fixture() -> bytes:
+    """Build a synthetic firmware image with U-Boot uImage, SquashFS, DTB, PEM, and encrypted partition."""
+    buf = bytearray(0x5000)
+
+    # 0x0000: U-Boot Legacy uImage (64-byte header)
+    name = b"BenchRouterOS".ljust(32, b"\x00")
+    struct.pack_into(
+        ">IIIIIIIBBBB",
+        buf,
+        0x0000,
+        0x27051956,  # magic
+        0x11223344,  # hcrc
+        1766400000,  # timestamp
+        256,  # data size
+        0x80008000,  # load addr
+        0x80008000,  # entry addr
+        0x55667788,  # dcrc
+        5,  # Linux
+        5,  # MIPS
+        2,  # kernel
+        0,  # none
+    )
+    buf[0x0020:0x0040] = name
+    hint = b"BusyBox v1.36.1\x00console=ttyS0,115200\x00"
+    buf[0x0040 : 0x0040 + len(hint)] = hint
+
+    # 0x0200: SquashFS 4.0 LE superblock (compression=4 -> xz, block_size=131072)
+    buf[0x0200:0x0204] = b"hsqs"
+    struct.pack_into("<IIIHHHHHHH", buf, 0x0204, 42, 1766400000, 131072, 0, 4, 17, 0, 1, 4, 0)
+    struct.pack_into("<Q", buf, 0x0228, 512)
+
+    # 0x0400: Flattened Device Tree (DTB)
+    struct.pack_into(">IIII", buf, 0x0400, 0xD00DFEED, 64, 40, 56)
+
+    # 0x0500: PEM certificate header marker
+    pem = b"-----BEGIN CERTIFICATE-----\nREVERSELAPBENCHCERT\n-----END CERTIFICATE-----\n"
+    buf[0x0500 : 0x0500 + len(pem)] = pem
+
+    # 0x3000: 8192 bytes of unexplained deterministic high-entropy encrypted partition (>4 KiB after SquashFS)
+    enc_blob = b"".join(hashlib.sha256(f"fw-enc-block-{i}".encode("ascii")).digest() for i in range(256))
+    buf[0x3000 : 0x3000 + len(enc_blob)] = enc_blob
+    return bytes(buf)

@@ -315,3 +315,33 @@ class DiffStaticSummariesResult(_EnvelopeV1Result):
     counts: NotRequired[dict[str, Any] | None]
     before_summary_path: NotRequired[str | None]
     after_summary_path: NotRequired[str | None]
+
+
+class TriageMachoResult(_EnvelopeV1Result):
+    """`triage_macho` —— 零依赖纯静态 Mach-O / Universal Fat / iOS IPA 初筛结果。"""
+
+    evidence_id: NotRequired[str | None]
+    format: NotRequired[str | None]
+    archs: NotRequired[list[str] | None]
+    hardening: NotRequired[dict[str, Any] | None]
+    dangerous_entitlements: NotRequired[list[str] | None]
+
+
+class InspectRustBinaryResult(_EnvelopeV1Result):
+    """`inspect_rust_binary` —— 零依赖纯静态 Rust 工具链、crate 依赖与 panic 路径恢复结果。"""
+
+    evidence_id: NotRequired[str | None]
+    is_rust: NotRequired[bool | None]
+    rustc_version: NotRequired[str | None]
+    crate_count: NotRequired[int | None]
+    crypto_crates: NotRequired[list[str] | None]
+
+
+class InspectFirmwareImageResult(_EnvelopeV1Result):
+    """`inspect_firmware_image` —— 零依赖纯静态固件魔数扫描、文件系统头与分块熵图结果。"""
+
+    evidence_id: NotRequired[str | None]
+    overall_entropy: NotRequired[float | None]
+    signature_count: NotRequired[int | None]
+    filesystems: NotRequired[list[str] | None]
+    bootloaders: NotRequired[list[str] | None]

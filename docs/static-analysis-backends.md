@@ -39,5 +39,8 @@ ReverseLab 支持 **IDA Pro (`idat`/`ida`)** 与 **Ghidra (`analyzeHeadless`)** 
 - **`ELF`（纯静态零依赖）**：`triage_elf`（ELF32/64 头与 `checksec`：RELRO / Canary / NX / PIE / FORTIFY / 高熵节 / 符号 + GDB 断点脚本生成）
 - **`Python 打包样本`（纯静态零依赖）**：`inspect_python_bundle`（PyInstaller CArchive/PYZ TOC、非执行安全 `.pyc` 字节码常量/导入解析、Nuitka/Cython 识别）
 - **跨版本/补丁差分（纯静态零依赖）**：`diff_static_summaries`（对比任意两份同构 IDA/Ghidra JSON 摘要，输出函数增删改、导入/字符串变更与安全补丁相关度评分）
+- **`Mach-O / Universal Fat / iOS IPA`（纯静态零依赖）**：`triage_macho`（Mach-O 32/64、Fat 切片与 `.ipa` 包解析、PIE/ASLR/Restrict 加固、ObjC/Swift 节、FairPlay 加密检测与代码签名 Entitlements 提取）
+- **`Rust` 二进制（纯静态零依赖）**：`inspect_rust_binary`（跨 PE/ELF/Mach-O 恢复 `rustc` 版本、Cargo crate 依赖与版本、密码/异步 crate 与本地 `.rs` panic 源码路径）
+- **固件镜像（纯静态零依赖 binwalk-lite）**：`inspect_firmware_image`（扫描 U-Boot uImage、Android Boot、DTB/FIT、SquashFS/CramFS/UBIFS/RomFS、压缩流与 PEM 证书，并输出分块香农熵图与疑似加密区告警）
 
 可用 `python scripts/misc/verify_engines.py` 一键查看全部后端与可选引擎可用状态。
