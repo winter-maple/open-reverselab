@@ -4,11 +4,16 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-23
+
+跨平台零重依赖原生适配器扩展与通用二进制自治逆向闭环版本：新增 Mach-O/IPA、Rust 与固件零依赖引擎、通用二进制自治逆向闭环（`re_autopilot_run` / `open-reverselab auto`）、15 题 `ReverseLab-Bench` 基准与可选 PyPI OIDC Trusted Publishing 工作流。
+
 ### Added — Universal Binary Autonomous RE Loop & Cross-Platform Adapters (v3.1)
 
 - `feat(core,mcp,cli)`：新增零重依赖通用二进制自治逆向闭环（[reverselab_core/re_loop.py](reverselab_core/re_loop.py) `reverselab.re_loop.v1`、CLI `open-reverselab auto <sample>` 与 MCP 工具 `re_autopilot_run`），自动串联容器与多层工具链识别（如 ELF + Rust、APK、Mach-O/IPA、Firmware、Electron、Python、Go、PE/.NET）、信号挖掘、4 板块 KB 攻击网路由、Evidence Ledger 与 Case 证据账本落盘、断点续跑与 Markdown 溯源报告导出（MCP 工具 `135 → 136`，接线节点 `43 → 44`、边 `88 → 93`）
 - `feat(core,mcp)`：新增 3 个零重依赖原生格式引擎与对应 MCP 工具（[reverselab_core/macho_inspect.py](reverselab_core/macho_inspect.py) → `triage_macho`、[reverselab_core/rust_inspect.py](reverselab_core/rust_inspect.py) → `inspect_rust_binary`、[reverselab_core/firmware_inspect.py](reverselab_core/firmware_inspect.py) → `inspect_firmware_image`），并同步接入 `reverselab_core/plugins.py` 内置适配器自动探测（内置零依赖适配器 `5 → 8` 个）、`evidence_ledger` 证据账本与 VitePress 交互式工具接线图
 - `feat(bench)`：将 `ReverseLab-Bench` v1 从 12 题扩充至 **15 题**，新增 `macho_entitlements_fairplay`、`rust_crate_panic_recovery`、`firmware_uimage_squashfs_entropy` 三道合成基准任务与消融覆盖
+- `ci(packaging)`：新增 opt-in PyPI OIDC Trusted Publishing 工作流（[.github/workflows/publish-pypi.yml](.github/workflows/publish-pypi.yml)，默认由 `ENABLE_PYPI_PUBLISH=true` 门控并支持 `workflow_dispatch` 手动发布至 PyPI / TestPyPI）并清理 `AGENTS.md` / `tools/skills/mcp/README.md` 中的历史外部 `rea` 挂载说明
 
 ## [3.0.0] - 2026-12-22
 

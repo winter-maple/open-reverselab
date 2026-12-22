@@ -37,12 +37,12 @@
 | `no_native_adapters` | Disables zero-dep binary/format adapters to measure offline coverage drop without heavy engines |
 | `no_kb` | Disables KB attack-network router to measure technique routing recall drop |
 | `no_ledger_guard` | Bypasses Case Ledger anti-hallucination guard to measure ungrounded claim leakage |
-| `unprofiled_all_tools` | Replaces slim board profiles with `all` (132 tools) to quantify schema token overhead |
+| `unprofiled_all_tools` | Replaces slim board profiles with `all` (136 tools) to quantify schema token overhead |
 
 ## Quick Commands
 
 ```bash
-# 1. Run full reference baseline (12/12 tasks)
+# 1. Run full reference baseline (15/15 tasks)
 python scripts/misc/run_bench.py
 
 # 2. Run 5-preset ablation study and emit Markdown comparison table
@@ -58,7 +58,7 @@ python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.js
 ## Module Layout
 
 - [reverselab_core/bench/fixtures.py](../reverselab_core/bench/fixtures.py): Deterministic synthetic binary/archive/trace builders
-- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 12-task catalog, workspace materializer, and objective grader
+- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 15-task catalog, workspace materializer, and objective grader
 - [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
 - [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
 - [tests/test_reverselab_bench.py](../tests/test_reverselab_bench.py): Regression and ablation invariant tests

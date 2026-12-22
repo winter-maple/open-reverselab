@@ -1,6 +1,6 @@
 # Zero-Clone Distribution (`uvx` / PyPI) & Plugin Architecture
 
-Open-ReverseLab v3.0 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
+Open-ReverseLab v3.1 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
 
 ## 1. Zero-Clone CLI Usage (`open-reverselab` / `uvx`)
 
@@ -55,7 +55,7 @@ def get_adapter() -> AdapterPlugin:
     )
 ```
 
-Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `python_bundle`, `electron`, `go`).
+Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`).
 
 ## 3. Writing an Opt-In MCP Tool Plugin (`reverselab.mcp_tools`)
 
@@ -76,3 +76,10 @@ def register_mcp_tools(server, safe_call) -> None:
 ## 4. Interactive MCP Tool Graph (VitePress Site)
 
 Run `python scripts/misc/gen_vitepress_sidebar.py` (or `python scripts/misc/sync_generated_docs.py --fix`) to generate `site/.vitepress/mcp-tool-graph.json` alongside `mcp-server-tools.json`. The VitePress MCP Directory page ([McpToolsPage.vue](../site/.vitepress/theme/McpToolsPage.vue) + [McpToolGraph.vue](../site/.vitepress/theme/McpToolGraph.vue)) renders a live, profile-pruned 4-stage artifact-edge DAG with node inspector, keyboard directory, and accessible edge contract table.
+
+## 5. Automated PyPI Trusted Publishing (OIDC)
+
+[.github/workflows/publish-pypi.yml](../.github/workflows/publish-pypi.yml) publishes signed wheels and sdists directly via `uv publish --trusted-publishing always` with zero long-lived PyPI API tokens:
+
+1. Register a PyPI Trusted Publisher for `winter-maple/open-reverselab`, workflow `publish-pypi.yml`, environment `pypi` (and optionally `testpypi` on TestPyPI).
+2. Enable automatic publishing on GitHub Releases by setting repository variable `ENABLE_PYPI_PUBLISH=true`, or trigger the workflow manually via `workflow_dispatch`.

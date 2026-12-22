@@ -1,0 +1,88 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Target package index (pypi or testpypi)
+        required: true
+        default: pypi
+        type: choice
+        options:
+          - pypi
+          - testpypi
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-pypi:
+    # Opt-in on GitHub Releases via repository variable ENABLE_PYPI_PUBLISH=true,
+    # or triggered explicitly via workflow_dispatch once PyPI Trusted Publisher is registered.
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: ${{ inputs.repository == 'testpypi' && 'testpypi' || 'pypi' }}
+      url: ${{ inputs.repository == 'testpypi' && 'https://test.pypi.org/p/open-reverselab' || 'https://pypi.org/p/open-reverselab' }}
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      TARGET_REPOSITORY: ${{ inputs.repository || 'pypi' }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        run: python -m pip install "uv>=0.6,<1"
+
+      - name: Verify release tag matches pyproject.toml version
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          if os.environ.get("EVENT_NAME") != "release":
+              print("Manual dispatch — skipping release tag match check.")
+              raise SystemExit(0)
+
+          tag = os.environ.get("RELEASE_TAG", "")
+          ver = str(tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])
+          expected = f"v{ver}"
+          if tag != expected:
+              raise SystemExit(f"Release tag {tag!r} does not match pyproject.toml version {expected!r}")
+          print(f"Verified release tag {tag} matches pyproject.toml ({ver})")
+          PY
+
+      - name: Build and smoke-test wheel in isolated environment
+        run: |
+          uv build --out-dir dist
+          ls -la dist
+          uv venv "$RUNNER_TEMP/smoke-venv"
+          uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" dist/*.whl
+          "$RUNNER_TEMP/smoke-venv/bin/open-reverselab" plugins
+          "$RUNNER_TEMP/smoke-venv/bin/open-reverselab" bench --list-tasks
+
+      - name: Publish distributions via OIDC Trusted Publishing
+        run: |
+          args=(publish --trusted-publishing always)
+          if [[ "$TARGET_REPOSITORY" == "testpypi" ]]; then
+            args+=(--publish-url "https://test.pypi.org/legacy/")
+          fi
+          uv "${args[@]}" dist/*
