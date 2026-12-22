@@ -1,0 +1,202 @@
+"""Tests for v3.1 Route B: Universal Binary Autonomous RE Loop (`re_loop`, CLI `auto`, MCP `re_autopilot_run`)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from reverselab_core.bench.fixtures import (
+    build_apk_fixture,
+    build_electron_asar_fixture,
+    build_firmware_image_fixture,
+    build_macho_arm64_fixture,
+    build_pe_dotnet_fixture,
+    build_rust_binary_fixture,
+)
+from reverselab_core.cli import main as cli_main
+from reverselab_core.re_loop import RE_LOOP_SCHEMA, run_autonomous_re_loop
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+if str(MCP_ROOT) not in sys.path:
+    sys.path.insert(0, str(MCP_ROOT))
+
+
+def test_re_loop_apk_packs_signals_kb_and_case_report(tmp_path: Path):
+    apk = tmp_path / "bench_app.apk"
+    apk.write_bytes(build_apk_fixture())
+
+    res = run_autonomous_re_loop(apk, workspace_root=tmp_path, repo_root=ROOT)
+    assert res["schema"] == RE_LOOP_SCHEMA
+    assert res["board"] == "android"
+    assert res["planned_adapters"] == ["apk"]
+    assert res["status"] == "CONTINUE"
+    assert len(res["evidence_ids"]) == 1
+    assert any(sig["category"] == "packer" for sig in res["signals"])
+    assert len(res["kb_hits"]) >= 1
+    assert any(h["board"] == "apk-reverse" for h in res["kb_hits"])
+    assert res["ledger_counts"]["hypotheses"]["confirmed"] >= 2
+    assert Path(res["manifest_path"]).is_file()
+    report_path = Path(res["report_path"])
+    assert report_path.is_file()
+    report_text = report_path.read_text(encoding="utf-8")
+    assert "com.example.bench" in report_text
+    assert "Recommended KB Attack-Network Guides" in report_text
+
+
+def test_re_loop_layered_elf_rust_plans_both_adapters_and_is_idempotent(tmp_path: Path):
+    sample = tmp_path / "vault_daemon"
+    sample.write_bytes(build_rust_binary_fixture())
+
+    r1 = run_autonomous_re_loop(sample, workspace_root=tmp_path, repo_root=ROOT, case_slug="rust-layered")
+    assert r1["planned_adapters"] == ["elf", "rust"]
+    assert len(r1["evidence_ids"]) == 2
+    assert r1["board"] == "general"
+    assert any(sig["category"] == "crypto" for sig in r1["signals"])
+    confirmed_r1 = r1["ledger_counts"]["hypotheses"]["confirmed"]
+    assert confirmed_r1 >= 2
+
+    # Second round on the same case must not duplicate confirmed hypotheses
+    r2 = run_autonomous_re_loop(sample, workspace_root=tmp_path, repo_root=ROOT, case_slug="rust-layered")
+    assert r2["ledger_counts"]["hypotheses"]["confirmed"] == confirmed_r1
+    assert r2["round_id"] != r1["round_id"]
+
+
+def test_re_loop_macho_firmware_electron_and_pe_fallback(tmp_path: Path):
+    macho = tmp_path / "vault_ios.macho"
+    macho.write_bytes(build_macho_arm64_fixture())
+    res_m = run_autonomous_re_loop(macho, workspace_root=tmp_path, repo_root=ROOT, write_report=False)
+    assert res_m["planned_adapters"] == ["macho"]
+    assert res_m["report_path"] == ""
+    assert any(sig["category"] == "encryption" for sig in res_m["signals"])
+    assert res_m["ledger_counts"]["unknowns"]["open"] >= 1
+
+    fw = tmp_path / "router_fw.bin"
+    fw.write_bytes(build_firmware_image_fixture())
+    res_f = run_autonomous_re_loop(fw, workspace_root=tmp_path, repo_root=ROOT, write_report=False)
+    assert res_f["planned_adapters"] == ["firmware"]
+    assert any(sig["category"] == "firmware" for sig in res_f["signals"])
+    assert res_f["ledger_counts"]["unknowns"]["open"] >= 1
+
+    asar = tmp_path / "app.asar"
+    asar.write_bytes(build_electron_asar_fixture())
+    res_e = run_autonomous_re_loop(asar, workspace_root=tmp_path, repo_root=ROOT, write_report=False)
+    assert res_e["planned_adapters"] == ["electron"]
+    assert any(sig["category"] == "electron_security" for sig in res_e["signals"])
+
+    pe = tmp_path / "managed_agent.exe"
+    pe.write_bytes(build_pe_dotnet_fixture())
+    res_p = run_autonomous_re_loop(pe, workspace_root=tmp_path, repo_root=ROOT, write_report=False)
+    assert res_p["planned_adapters"] == ["pe_dotnet_lite"]
+    assert res_p["board"] == "windows"
+    assert any(sig["category"] == "dotnet" for sig in res_p["signals"])
+    assert any(sig["category"] == "evasion" for sig in res_p["signals"])
+
+
+def test_re_loop_rejects_unknown_adapter(tmp_path: Path):
+    fw = tmp_path / "sample.bin"
+    fw.write_bytes(b"hello")
+    with pytest.raises(ValueError, match="unknown adapter"):
+        run_autonomous_re_loop(fw, workspace_root=tmp_path, repo_root=ROOT, adapters=["nonexistent_adapter"])
+
+
+def test_cli_auto_subcommand_json_and_text(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    apk = tmp_path / "cli_demo.apk"
+    apk.write_bytes(build_apk_fixture())
+
+    rc = cli_main(["auto", str(apk), "--root", str(tmp_path), "--case", "cli-auto-demo", "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["schema"] == RE_LOOP_SCHEMA
+    assert payload["case"] == "cli-auto-demo"
+    assert payload["planned_adapters"] == ["apk"]
+    assert Path(payload["report_path"]).is_file()
+
+    rc2 = cli_main(["auto", str(apk), "--root", str(tmp_path), "--case", "cli-auto-demo", "--no-report"])
+    assert rc2 == 0
+    out_text = capsys.readouterr().out
+    assert "Autonomous RE Loop" in out_text
+    assert "cli-auto-demo" in out_text
+
+
+def test_mcp_re_autopilot_run_end_to_end_with_evidence_slicing_and_case_handoff(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from reverselab_mcp import config as mcp_config
+    from reverselab_mcp import evidence_ledger
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import case_ledger, rea_bridge
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", tmp_path / "exports" / "evidence")
+
+    samples_dir = tmp_path / "samples"
+    samples_dir.mkdir(parents=True, exist_ok=True)
+    sample = samples_dir / "mcp_rust_elf"
+    sample.write_bytes(build_rust_binary_fixture())
+
+    res = case_ledger.re_autopilot_run(path=str(sample), case="mcp-auto-rust")
+    assert res["ok"] is True
+    assert res["operation"] == "re_autopilot_run"
+    assert res["case"] == "mcp-auto-rust"
+    assert res["planned_adapters"] == ["elf", "rust"]
+    assert len(res["evidence_ids"] or []) == 2
+    assert res["evidence_ref"] == (res["evidence_ids"] or [""])[0]
+    assert Path(str(res["manifest_path"])).is_file()
+    assert Path(str(res["report_path"])).is_file()
+    assert len(res["kb_hits"] or []) >= 1
+
+    # Downstream handoff 1: inspect_analysis_view paginates real evidence_ledger record
+    rust_ev_id = (res["evidence_ids"] or [])[1]
+    view = rea_bridge.inspect_analysis_view(source_ref=rust_ev_id, facet="crates", limit=10)
+    assert view["total_available"] >= 3
+    assert any(item.get("name") == "ring" for item in view["items"])
+
+    # Downstream handoff 2: case_state & case_record_claim read/update the exact same ledger
+    state = case_ledger.case_state(case="mcp-auto-rust")
+    assert state["counts"]["evidence"] == 2
+    claim = case_ledger.case_record_claim(
+        case="mcp-auto-rust",
+        kind="hypothesis",
+        action="add",
+        text="Rust binary uses ring 0.17.8 AES-GCM for vault decryption.",
+        status="confirmed",
+        evidence_ids=[rust_ev_id],
+        confidence="high",
+    )
+    assert claim["status"] == "confirmed"
+
+
+def test_mcp_re_autopilot_run_fastmcp_output_schema(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fastmcp_mod = pytest.importorskip(
+        "mcp.server.fastmcp.utilities.func_metadata",
+        reason="mcp SDK not installed in this interpreter",
+    )
+    from reverselab_mcp import config as mcp_config
+    from reverselab_mcp import evidence_ledger
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import case_ledger
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", tmp_path / "exports" / "evidence")
+
+    samples_dir = tmp_path / "samples"
+    samples_dir.mkdir(parents=True, exist_ok=True)
+    sample = samples_dir / "mcp_fastmcp_apk.apk"
+    sample.write_bytes(build_apk_fixture())
+
+    res = case_ledger.re_autopilot_run(path=str(sample), case="mcp-fastmcp-apk")
+    meta = fastmcp_mod.func_metadata(case_ledger.re_autopilot_run, structured_output=True)
+    _content, structured = meta.convert_result(res)
+    assert isinstance(structured, dict)
+    assert structured["case"] == "mcp-fastmcp-apk"
+    assert structured["planned_adapters"] == ["apk"]

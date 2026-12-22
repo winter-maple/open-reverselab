@@ -3,12 +3,12 @@
 ## 0. 环境快照与 MCP Profile（每次会话开始先执行）
 
 1. **本机环境快照**：运行 `python scripts/misc/env_snapshot.py`，随后直接 Read 输出的 `~/.open-reverselab/env/env.md`（若距今 ≤ 7 天且 `protocol_version: 1` 匹配会自动秒级跳过重探；禁止将 `env.md` 提交进仓库）。
-2. **按需裁剪 MCP 工具集（推荐）**：默认 `all` 加载全部 135 个工具；日常单领域任务可裁剪掉 50%~92% 无关工具面：
+2. **按需裁剪 MCP 工具集（推荐）**：默认 `all` 加载全部 136 个工具；日常单领域任务可裁剪掉 50%~92% 无关工具面：
    ```bash
    python scripts/misc/switch_mcp_profile.py --list
    python scripts/misc/switch_mcp_profile.py --profile <core|ctf|ops|general|android|pe|android-full|all>
    ```
-   - `core`（10）/ `ctf`（29）/ `ops`（30）/ `general`（57）/ `android`（58）/ `pe`（67）/ `android-full`（79）/ `all`（135）。
+   - `core`（10）/ `ctf`（29）/ `ops`（30）/ `general`（58）/ `android`（59）/ `pe`（68）/ `android-full`（80）/ `all`（136）。
    - 配置写入本地 gitignore 的 `.reverselab-local/mcp-profile`，不污染 `.mcp.json`，重启 MCP 会话即生效。
 
 这是给 AI/Agent 的全局操作入口。任何任务先判断所属板块，再沿 board、case、tools、kb、reports 的链路推进；不要只在当前目录里孤立工作。

@@ -202,6 +202,31 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "workspace_read_text", "path",
         "读取导出的 Case 调查报告全文",
     ),
+    ArtifactEdge(
+        "re_autopilot_run", "evidence_ref",
+        "inspect_analysis_view", "source_ref",
+        "通过自治逆向闭环主适配器的 evidence_ref 分页切片查看原始静态负载",
+    ),
+    ArtifactEdge(
+        "re_autopilot_run", "case",
+        "case_state", "case",
+        "查看自治逆向闭环写入的 Case 证据账本状态与待解未知项",
+    ),
+    ArtifactEdge(
+        "re_autopilot_run", "case",
+        "case_record_claim", "case",
+        "基于自治逆向闭环登记的 evidence_ids 补充或收敛假设与未知项",
+    ),
+    ArtifactEdge(
+        "re_autopilot_run", "case",
+        "case_export_report", "case",
+        "在后续分析完成后重新导出带完整证据溯源表的 Case Markdown 报告",
+    ),
+    ArtifactEdge(
+        "re_autopilot_run", "report_path",
+        "workspace_read_text", "path",
+        "读取自治逆向闭环生成的 Markdown 溯源报告与 KB 攻击网推荐",
+    ),
     # ── 零依赖格式适配器 & 跨版本差分接线 ──
     ArtifactEdge(
         "triage_apk", "evidence_id",

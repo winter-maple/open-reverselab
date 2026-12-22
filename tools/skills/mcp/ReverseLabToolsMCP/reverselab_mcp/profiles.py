@@ -264,7 +264,7 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     "case_record_claim": INVESTIGATION_PROFILES,
     "case_export_report": INVESTIGATION_PROFILES,
 
-    # ── 零依赖原生格式适配器与跨版本差分 (7) ──
+    # ── 零依赖原生格式适配器、自治闭环与跨版本差分 (8) ──
     "triage_apk": ANDROID_CORE,
     "triage_elf": CTF_AND_GENERAL,
     "inspect_python_bundle": PE_GENERAL_CTF,
@@ -272,6 +272,7 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     "triage_macho": CTF_AND_GENERAL,
     "inspect_rust_binary": SHARED_BINARY_ANALYSIS,
     "inspect_firmware_image": GENERAL_AND_ANDROID,
+    "re_autopilot_run": SHARED_BINARY_ANALYSIS,
 }
 
 

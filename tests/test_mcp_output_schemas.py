@@ -193,6 +193,7 @@ SCHEMA_TO_TOOL = {
     "TriageMachoResult": ("native_formats", "triage_macho"),
     "InspectRustBinaryResult": ("native_formats", "inspect_rust_binary"),
     "InspectFirmwareImageResult": ("native_formats", "inspect_firmware_image"),
+    "ReAutopilotRunResult": ("case_ledger", "re_autopilot_run"),
 }
 
 # 信封/包装层产生的键，任何工具都可能带，不参与逐工具校验。

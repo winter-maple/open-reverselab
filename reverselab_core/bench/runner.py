@@ -42,11 +42,11 @@ DEFAULT_PROFILE_COUNTS: dict[str, int] = {
     "core": 10,
     "ctf": 29,
     "ops": 30,
-    "general": 57,
-    "android": 58,
-    "pe": 67,
-    "android-full": 79,
-    "all": 135,
+    "general": 58,
+    "android": 59,
+    "pe": 68,
+    "android-full": 80,
+    "all": 136,
 }
 TOKENS_PER_TOOL_SCHEMA = 260
 

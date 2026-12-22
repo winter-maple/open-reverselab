@@ -54,6 +54,7 @@ from .plugins import (
     inspect_with_adapter,
 )
 from .python_bundle_inspect import inspect_python_bundle
+from .re_loop import RE_LOOP_SCHEMA, run_autonomous_re_loop
 from .rust_inspect import inspect_rust_binary
 from .shell_safety import CMD_METACHARS, is_windows_batch, reject_cmd_metachars
 from .summary_diff import diff_static_summaries
@@ -83,6 +84,7 @@ __all__ = [
     "MCP_TOOL_ENTRYPOINT_GROUP",
     "NoRedirectHandler",
     "PLUGIN_API_VERSION",
+    "RE_LOOP_SCHEMA",
     "SafeRedirectHandler",
     "UNKNOWN_STATUSES",
     "WORKSPACE_BOARDS",
@@ -116,6 +118,7 @@ __all__ = [
     "render_gdb_breakpoint_script",
     "resolve_kb_board",
     "resolve_manifest_path",
+    "run_autonomous_re_loop",
     "safe_exists",
     "safe_is_dir",
     "safe_is_file",

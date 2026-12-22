@@ -4,9 +4,10 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
-### Added — Cross-Platform Zero-Dependency Mach-O/IPA, Rust & Firmware Adapters (v3.1)
+### Added — Universal Binary Autonomous RE Loop & Cross-Platform Adapters (v3.1)
 
-- `feat(core,mcp)`：新增 3 个零重依赖原生格式引擎与对应 MCP 工具（[reverselab_core/macho_inspect.py](reverselab_core/macho_inspect.py) → `triage_macho`、[reverselab_core/rust_inspect.py](reverselab_core/rust_inspect.py) → `inspect_rust_binary`、[reverselab_core/firmware_inspect.py](reverselab_core/firmware_inspect.py) → `inspect_firmware_image`），并同步接入 `reverselab_core/plugins.py` 内置适配器自动探测（内置零依赖适配器 `5 → 8` 个）、`evidence_ledger` 证据账本与 VitePress 交互式工具接线图（MCP 工具 `132 → 135`，接线节点 `40 → 43`、边 `82 → 88`）
+- `feat(core,mcp,cli)`：新增零重依赖通用二进制自治逆向闭环（[reverselab_core/re_loop.py](reverselab_core/re_loop.py) `reverselab.re_loop.v1`、CLI `open-reverselab auto <sample>` 与 MCP 工具 `re_autopilot_run`），自动串联容器与多层工具链识别（如 ELF + Rust、APK、Mach-O/IPA、Firmware、Electron、Python、Go、PE/.NET）、信号挖掘、4 板块 KB 攻击网路由、Evidence Ledger 与 Case 证据账本落盘、断点续跑与 Markdown 溯源报告导出（MCP 工具 `135 → 136`，接线节点 `43 → 44`、边 `88 → 93`）
+- `feat(core,mcp)`：新增 3 个零重依赖原生格式引擎与对应 MCP 工具（[reverselab_core/macho_inspect.py](reverselab_core/macho_inspect.py) → `triage_macho`、[reverselab_core/rust_inspect.py](reverselab_core/rust_inspect.py) → `inspect_rust_binary`、[reverselab_core/firmware_inspect.py](reverselab_core/firmware_inspect.py) → `inspect_firmware_image`），并同步接入 `reverselab_core/plugins.py` 内置适配器自动探测（内置零依赖适配器 `5 → 8` 个）、`evidence_ledger` 证据账本与 VitePress 交互式工具接线图
 - `feat(bench)`：将 `ReverseLab-Bench` v1 从 12 题扩充至 **15 题**，新增 `macho_entitlements_fairplay`、`rust_crate_panic_recovery`、`firmware_uimage_squashfs_entropy` 三道合成基准任务与消融覆盖
 
 ## [3.0.0] - 2026-12-22

@@ -254,12 +254,15 @@ _GRAPH_STAGES: tuple[dict[str, str], ...] = (
     {"id": "outputs", "label_zh": "规则、视图与账本", "label_en": "Rules, Views & Case Ledger"},
 )
 
+_INTAKE_TOOLS = frozenset({"re_autopilot_run"})
 _OUTPUT_MODULES = frozenset({"case_ledger", "yara_stub", "sigma_stub", "patch_reports", "analysis_notes", "workspace_crud"})
 _OUTPUT_TOOLS = frozenset({"inspect_analysis_view", "case_attach_evidence", "make_yara_stub", "make_sigma_stub", "generate_patch_report", "workspace_read_text"})
 _TRANSFORM_MODULES = frozenset({"ioc_extract", "crypto_unpack", "mutations", "rizin_write", "debug_scripts", "procmon_filters"})
 
 
 def _classify_graph_stage(tool_name: str, module: str, edges_in: int, edges_out: int) -> str:
+    if tool_name in _INTAKE_TOOLS:
+        return "intake"
     if tool_name in _OUTPUT_TOOLS or module in _OUTPUT_MODULES or (edges_out == 0 and edges_in > 0):
         return "outputs"
     if edges_in == 0 and edges_out > 0:

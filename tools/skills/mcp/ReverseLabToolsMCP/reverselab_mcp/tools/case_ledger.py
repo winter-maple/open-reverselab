@@ -23,18 +23,20 @@ from reverselab_core.case_ledger import (
     upsert_claim,
 )
 from reverselab_core.manifest import build_base_manifest, load_manifest, save_manifest
+from reverselab_core.re_loop import run_autonomous_re_loop
 
 from .. import config as mcp_config
 from .. import evidence_ledger
 from ..contracts.envelope import Coverage, ok
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_child_path, ensure_under, is_junction_path, is_root_itself
+from ..paths import anchor_path, ensure_child_path, ensure_under, is_junction_path, is_root_itself, resolve_file
 from ..registry import _tool
 from ..schemas import (
     CaseAttachEvidenceResult,
     CaseExportReportResult,
     CaseRecordClaimResult,
     CaseStateResult,
+    ReAutopilotRunResult,
 )
 from ..utils import slug
 
@@ -433,5 +435,112 @@ def case_export_report(
         "manifest_path": str(manifest_path),
         "report_path": str(dest),
         "counts": counts,
+    }
+    return result
+
+
+@_tool(audit=True)
+def re_autopilot_run(
+    path: str,
+    case: str = "",
+    adapters: str = "",
+    write_report: bool = True,
+) -> ReAutopilotRunResult:
+    """通用二进制自治逆向闭环编排：自动识别格式并调度零依赖适配器、路由 KB 攻击网、写入 Case 证据账本与未知项，并输出下一步分析计划与溯源报告。"""
+    resolved = resolve_file(path)
+    clean_case = (case or "").strip()
+    if clean_case:
+        clean_case, _ = _case_manifest_path(clean_case)
+
+    adapter_list = [item.strip() for item in (adapters or "").split(",") if item.strip()] or None
+    kb_repo_root = mcp_config.REVERSE_ROOT if (mcp_config.REVERSE_ROOT / "kb").is_dir() else None
+
+    def _record_loop_evidence(
+        *,
+        target: str,
+        operation: str,
+        data: Any,
+        metadata: dict[str, Any] | None = None,
+    ) -> str:
+        return evidence_ledger.record_evidence(
+            target=target,
+            operation=operation,
+            data=data,
+            metadata=metadata,
+        )
+
+    try:
+        loop_data = run_autonomous_re_loop(
+            resolved,
+            workspace_root=mcp_config.REVERSE_ROOT,
+            repo_root=kb_repo_root,
+            case_slug=clean_case,
+            adapters=adapter_list,
+            write_report=write_report,
+            evidence_recorder=_record_loop_evidence,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    evidence_ids = list(loop_data.get("evidence_ids") or [])
+    primary_ev_id = str(evidence_ids[0]) if evidence_ids else ""
+    ledger_counts = loop_data.get("ledger_counts") or {}
+    open_unknowns = int((ledger_counts.get("unknowns") or {}).get("open", 0))
+    status = str(loop_data.get("status") or "CONTINUE")
+
+    envelope = ok(
+        "re_autopilot_run",
+        engine="reverselab_core.re_loop",
+        target={
+            "path": str(resolved),
+            "case": loop_data["case"],
+            "board": loop_data["board"],
+            "adapters": loop_data["planned_adapters"],
+        },
+        findings=loop_data,
+        evidence_ref=primary_ev_id,
+        coverage=Coverage(
+            scope="universal zero-dep autonomous re loop",
+            complete=status == "DONE",
+            reason="" if status == "DONE" else f"status={status}, open_unknowns={open_unknowns}",
+        ),
+        unknowns=[
+            {
+                "scope": "next_action",
+                "detail": act,
+            }
+            for act in (loop_data.get("next_actions") or [])
+        ],
+        metadata={
+            "round_id": loop_data["round_id"],
+            "view_hint": (
+                f"Use inspect_analysis_view(source_ref='{primary_ev_id}') to paginate primary adapter payload."
+                if primary_ev_id
+                else ""
+            ),
+        },
+    )
+    result: ReAutopilotRunResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "re_autopilot_run",
+        "engine": "reverselab_core.re_loop",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": primary_ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "case": str(loop_data["case"]),
+        "board": str(loop_data["board"]),
+        "status": status,
+        "round_id": str(loop_data["round_id"]),
+        "manifest_path": str(loop_data["manifest_path"]),
+        "report_path": str(loop_data.get("report_path") or ""),
+        "planned_adapters": list(loop_data.get("planned_adapters") or []),
+        "evidence_ids": evidence_ids,
+        "kb_hits": list(loop_data.get("kb_hits") or []),
+        "next_actions": list(loop_data.get("next_actions") or []),
+        "ledger_counts": ledger_counts,
     }
     return result

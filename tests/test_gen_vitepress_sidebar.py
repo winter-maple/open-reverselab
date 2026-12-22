@@ -119,9 +119,9 @@ def test_board_categories_count_top_level_only():
 
 def test_build_mcp_server_tools_exports_all_registered_tools():
     tools = sidebar_gen.build_mcp_server_tools()
-    assert len(tools) == 135
+    assert len(tools) == 136
     names = {t["name"] for t in tools}
-    assert {"kb_router", "triage_pe", "android_app_baseline", "mcp_tool_graph", "triage_macho", "inspect_rust_binary", "inspect_firmware_image"} <= names
+    assert {"kb_router", "triage_pe", "android_app_baseline", "mcp_tool_graph", "triage_macho", "inspect_rust_binary", "inspect_firmware_image", "re_autopilot_run"} <= names
     for t in tools:
         assert t["profiles"], f"{t['name']} missing profiles"
         assert isinstance(t["read_only"], bool)
@@ -133,9 +133,9 @@ def test_build_mcp_tool_graph_exports_valid_dag_payload():
     graph = sidebar_gen.build_mcp_tool_graph()
     assert len(graph["stages"]) == 4
     node_ids = {n["id"] for n in graph["nodes"]}
-    assert len(node_ids) >= 40
-    assert len(graph["edges"]) >= 85
-    assert {"triage_apk", "triage_elf", "triage_macho", "inspect_rust_binary", "inspect_firmware_image", "inspect_analysis_view", "case_attach_evidence"} <= node_ids
+    assert len(node_ids) >= 44
+    assert len(graph["edges"]) >= 90
+    assert {"re_autopilot_run", "triage_apk", "triage_elf", "triage_macho", "inspect_rust_binary", "inspect_firmware_image", "inspect_analysis_view", "case_attach_evidence"} <= node_ids
     for edge in graph["edges"]:
         assert edge["from"] in node_ids
         assert edge["to"] in node_ids

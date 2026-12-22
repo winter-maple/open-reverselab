@@ -152,6 +152,7 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "case_attach_evidence": WRITES_ARTIFACT,
     "case_record_claim": WRITES_ARTIFACT,
     "case_export_report": WRITES_ARTIFACT,
+    "re_autopilot_run": WRITES_ARTIFACT,
 
     # ── 零依赖原生格式适配器与跨版本差分 ──
     "triage_apk": WRITES_ARTIFACT,

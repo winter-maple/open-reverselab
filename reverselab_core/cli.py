@@ -35,6 +35,7 @@ from .plugins import (
     discover_mcp_tool_plugins,
     inspect_with_adapter,
 )
+from .re_loop import run_autonomous_re_loop
 from .summary_diff import diff_static_summaries
 
 
@@ -215,6 +216,39 @@ def _cmd_case(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_auto(args: argparse.Namespace) -> int:
+    adapters = [a.strip() for a in args.adapters.split(",") if a.strip()] or None
+    try:
+        result = run_autonomous_re_loop(
+            args.path,
+            workspace_root=Path(args.root).expanduser().resolve(),
+            case_slug=args.case,
+            adapters=adapters,
+            write_report=not args.no_report,
+            include_entry_points=not args.no_plugins,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        _print_json(result)
+        return 0
+
+    print(f"Autonomous RE Loop [{result['status']}] case={result['case']} board={result['board']}")
+    print(f"  Target:   {result['target']}")
+    print(f"  Adapters: {', '.join(r['adapter'] + ':' + r['status'] for r in result['adapter_runs'])}")
+    print(f"  Evidence: {len(result['evidence_ids'])} attached | KB hits: {len(result['kb_hits'])}")
+    print(f"  Manifest: {result['manifest_path']}")
+    if result["report_path"]:
+        print(f"  Report:   {result['report_path']}")
+    if result["next_actions"]:
+        print("  Next Actions:")
+        for act in result["next_actions"][:6]:
+            print(f"    - {act}")
+    return 0
+
+
 def _cmd_mcp(args: argparse.Namespace) -> int:
     """Delegate to `reverse_lab_tools_mcp` when available in the current environment."""
     repo_mcp_dir = Path(__file__).resolve().parents[1] / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
@@ -292,6 +326,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_case.add_argument("--report", action="store_true", help="render Markdown provenance report")
     p_case.add_argument("--json", action="store_true", help="emit JSON output")
     p_case.set_defaults(func=_cmd_case)
+
+    p_auto = sub.add_parser("auto", help="run zero-dependency Autonomous RE Loop on any binary/archive/firmware")
+    p_auto.add_argument("path", help="path to sample binary/APK/IPA/Mach-O/ELF/PE/ASAR/firmware")
+    p_auto.add_argument("--case", default="", help="explicit case slug (auto-derived from filename if omitted)")
+    p_auto.add_argument("--root", default=".", help="workspace root for cases/ and reports/")
+    p_auto.add_argument("--adapters", default="", help="optional comma-separated adapter override")
+    p_auto.add_argument("--no-report", action="store_true", help="skip writing Markdown provenance report")
+    p_auto.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
+    p_auto.add_argument("--json", action="store_true", help="emit JSON output")
+    p_auto.set_defaults(func=_cmd_auto)
 
     p_mcp = sub.add_parser("mcp", help="start reverse_lab_tools MCP server (requires mcp extra)")
     p_mcp.add_argument("--profile", default=None, help="MCP tool profile (core, pe, android, ctf, general, all)")

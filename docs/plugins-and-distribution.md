@@ -9,6 +9,7 @@ Once published to PyPI (or installed directly from Git), users can run core work
 ```bash
 # Run directly via uvx from Git (or PyPI once published)
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab plugins
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab auto sample.apk --case demo-auto
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab inspect sample.apk --json
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab diff v1_summary.json v2_summary.json
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab bench --ablation

@@ -345,3 +345,19 @@ class InspectFirmwareImageResult(_EnvelopeV1Result):
     signature_count: NotRequired[int | None]
     filesystems: NotRequired[list[str] | None]
     bootloaders: NotRequired[list[str] | None]
+
+
+class ReAutopilotRunResult(_EnvelopeV1Result):
+    """`re_autopilot_run` —— 零依赖通用二进制自治逆向闭环结果。"""
+
+    case: NotRequired[str | None]
+    board: NotRequired[str | None]
+    status: NotRequired[str | None]
+    round_id: NotRequired[str | None]
+    manifest_path: NotRequired[str | None]
+    report_path: NotRequired[str | None]
+    planned_adapters: NotRequired[list[str] | None]
+    evidence_ids: NotRequired[list[str] | None]
+    kb_hits: NotRequired[list[Any] | None]
+    next_actions: NotRequired[list[str] | None]
+    ledger_counts: NotRequired[dict[str, Any] | None]
