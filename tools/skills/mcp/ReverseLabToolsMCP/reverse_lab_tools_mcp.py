@@ -31,6 +31,7 @@ from reverselab_mcp.tools import (  # noqa: F401 - import 即注册
     ioc_extract,
     mcp_update,
     mutations,
+    native_formats,
     patch_reports,
     pcap,
     procmon_filters,

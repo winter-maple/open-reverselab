@@ -1,0 +1,287 @@
+"""Zero-dependency native format adapters and cross-version static summary diff.
+
+All 4 tools emit `reverselab.envelope.v1` structures, record full payloads into
+`evidence_ledger` for paginated view slicing (`inspect_analysis_view`), and can be
+attached directly to any Case Investigation Ledger (`case_attach_evidence`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+from pathlib import Path
+from typing import Any
+
+from reverselab_core.apk_inspect import inspect_apk as inspect_apk_core
+from reverselab_core.elf_inspect import (
+    inspect_elf as inspect_elf_core,
+    render_gdb_breakpoint_script,
+)
+from reverselab_core.python_bundle_inspect import (
+    inspect_python_bundle as inspect_python_bundle_core,
+)
+from reverselab_core.summary_diff import diff_static_summaries as diff_static_summaries_core
+
+from .. import config as mcp_config
+from .. import evidence_ledger
+from ..contracts.envelope import Coverage, ok
+from ..errors import ToolError
+from ..paths import ensure_under, resolve_file, resolve_summary
+from ..registry import _tool
+from ..schemas import (
+    DiffStaticSummariesResult,
+    InspectPythonBundleResult,
+    TriageApkResult,
+    TriageElfResult,
+)
+from ..utils import slug
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _load_summary_json(summary_path: str) -> tuple[Path, dict[str, Any]]:
+    resolved = resolve_summary(summary_path)
+    if not resolved.is_file():
+        raise ToolError(f"summary file does not exist: {resolved}")
+    try:
+        data = json.loads(resolved.read_text(encoding="utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"summary is not valid JSON: {resolved}") from exc
+    if not isinstance(data, dict):
+        raise ToolError(f"summary root must be a JSON object: {resolved}")
+    return resolved, data
+
+
+@_tool(audit=True)
+def triage_apk(path: str) -> TriageApkResult:
+    """零依赖纯静态 APK/AXML/DEX/Native 初筛，提取 Manifest、权限、导出组件、加固壳特征与 JNI 提示并记入证据账本。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_apk_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="triage_apk",
+        data=data,
+        metadata={
+            "package": (data.get("manifest") or {}).get("package", ""),
+            "sha256": data.get("sha256", ""),
+            "abis": data.get("abis", []),
+        },
+    )
+    envelope = ok(
+        "triage_apk",
+        engine="reverselab_core.apk_inspect",
+        target={"path": str(resolved), "format": "apk", "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="apk static archive/axml/dex/so",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='dex_files') to inspect DEX samples."},
+    )
+    result: TriageApkResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "triage_apk",
+        "engine": "reverselab_core.apk_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "package": str((data.get("manifest") or {}).get("package") or ""),
+        "packers": data.get("packers") or [],
+        "abis": data.get("abis") or [],
+    }
+    return result
+
+
+@_tool(audit=True)
+def triage_elf(path: str, write_gdb_script: bool = False) -> TriageElfResult:
+    """零依赖纯静态 ELF32/ELF64 初筛与 checksec（RELRO/Canary/NX/PIE/FORTIFY/符号/高熵节），可选落盘 GDB 断点脚本。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_elf_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    gdb_script_path = ""
+    if write_gdb_script:
+        exports_root = mcp_config.REVERSE_ROOT.resolve() / "exports"
+        dest = ensure_under(
+            exports_root / "general" / f"{slug(resolved.stem)}_gdb_breakpoints.gdb",
+            [exports_root],
+            "gdb_script_path",
+        )
+        _atomic_write_text(dest, render_gdb_breakpoint_script(data))
+        gdb_script_path = str(dest)
+        data["gdb_script_path"] = gdb_script_path
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="triage_elf",
+        data=data,
+        metadata={
+            "arch": data.get("arch", ""),
+            "bits": data.get("bits"),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "triage_elf",
+        engine="reverselab_core.elf_inspect",
+        target={"path": str(resolved), "format": "elf", "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="elf headers/checksec/symbols",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='imports') to paginate imports."},
+    )
+    result: TriageElfResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "triage_elf",
+        "engine": "reverselab_core.elf_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "arch": str(data.get("arch") or ""),
+        "checksec": data.get("checksec") or {},
+        "gdb_script_path": gdb_script_path,
+    }
+    return result
+
+
+@_tool(audit=True)
+def inspect_python_bundle(path: str) -> InspectPythonBundleResult:
+    """零依赖安全静态分析 PyInstaller（CArchive/PYZ TOC）、.pyc 字节码常量/导入与 Nuitka/Cython 特征，全程不加载目标代码。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_python_bundle_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_python_bundle",
+        data=data,
+        metadata={
+            "bundle_type": data.get("bundle_type", "unknown"),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "inspect_python_bundle",
+        engine="reverselab_core.python_bundle_inspect",
+        target={"path": str(resolved), "format": str(data.get("bundle_type") or "unknown"), "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="python bundle static inspection",
+            complete=bool(data.get("is_python_bundle")) and len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='pyinstaller') to inspect TOC."},
+    )
+    result: InspectPythonBundleResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_python_bundle",
+        "engine": "reverselab_core.python_bundle_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "is_python_bundle": bool(data.get("is_python_bundle")),
+        "bundle_type": str(data.get("bundle_type") or "unknown"),
+    }
+    return result
+
+
+@_tool(audit=True)
+def diff_static_summaries(
+    before_summary_path: str,
+    after_summary_path: str,
+    max_items: int = 100,
+) -> DiffStaticSummariesResult:
+    """对两份同构静态分析摘要（IDA/Ghidra JSON）进行跨版本/补丁差分，定位新增/删除/变更函数、导入与安全补丁信号。"""
+    before_path, before_data = _load_summary_json(before_summary_path)
+    after_path, after_data = _load_summary_json(after_summary_path)
+
+    diff = diff_static_summaries_core(before_data, after_data, max_items=max_items)
+    unknowns = diff.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=f"{before_path.stem}_vs_{after_path.stem}",
+        operation="diff_static_summaries",
+        data=diff,
+        metadata={
+            "before_path": str(before_path),
+            "after_path": str(after_path),
+            "counts": diff.get("counts", {}),
+        },
+    )
+    envelope = ok(
+        "diff_static_summaries",
+        engine="reverselab_core.summary_diff",
+        target={"before_summary_path": str(before_path), "after_summary_path": str(after_path)},
+        findings=diff,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="static summary cross-version diff",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} matching caveats recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='modified_functions') to paginate diffs."},
+    )
+    result: DiffStaticSummariesResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "diff_static_summaries",
+        "engine": "reverselab_core.summary_diff",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "counts": diff.get("counts") or {},
+        "before_summary_path": str(before_path),
+        "after_summary_path": str(after_path),
+    }
+    return result

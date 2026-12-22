@@ -153,6 +153,12 @@ EFFECTS: dict[str, dict[str, bool]] = {
     "case_record_claim": WRITES_ARTIFACT,
     "case_export_report": WRITES_ARTIFACT,
 
+    # ── 零依赖原生格式适配器与跨版本差分 ──
+    "triage_apk": WRITES_ARTIFACT,
+    "triage_elf": WRITES_ARTIFACT,
+    "inspect_python_bundle": WRITES_ARTIFACT,
+    "diff_static_summaries": WRITES_ARTIFACT,
+
     # ── Ghidra ──
     "ghidra_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,
     "ghidra_summary_list": READ_ONLY,  # 同上：mkdir 自己即将扫描的目录，幂等

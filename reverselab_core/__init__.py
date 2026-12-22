@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .apk_inspect import inspect_apk
 from .boards import (
     BOARD_ALIASES,
     KB_BOARD_META,
@@ -25,6 +26,7 @@ from .case_ledger import (
     upsert_claim,
 )
 from .electron_inspect import AsarArchive, ElectronScanner, inspect_electron_app
+from .elf_inspect import inspect_elf, render_gdb_breakpoint_script
 from .go_inspect import inspect_go_binary
 from .http_safety import (
     ALLOWED_HTTP_SCHEMES,
@@ -38,7 +40,9 @@ from .manifest import (
     resolve_manifest_path,
     save_manifest,
 )
+from .python_bundle_inspect import inspect_python_bundle
 from .shell_safety import CMD_METACHARS, is_windows_batch, reject_cmd_metachars
+from .summary_diff import diff_static_summaries
 from .winlinks import (
     is_junction,
     is_link_or_junction,
@@ -67,9 +71,13 @@ __all__ = [
     "allowed_manifest_roots",
     "attach_evidence",
     "collect_evidence_ids",
+    "diff_static_summaries",
     "ensure_case_ledger",
+    "inspect_apk",
     "inspect_electron_app",
+    "inspect_elf",
     "inspect_go_binary",
+    "inspect_python_bundle",
     "is_junction",
     "is_link_or_junction",
     "is_reparse_point",
@@ -79,6 +87,7 @@ __all__ = [
     "normalize_case_slug",
     "reject_cmd_metachars",
     "render_case_report",
+    "render_gdb_breakpoint_script",
     "resolve_kb_board",
     "resolve_manifest_path",
     "safe_exists",

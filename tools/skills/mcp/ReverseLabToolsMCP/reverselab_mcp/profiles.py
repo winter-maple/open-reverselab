@@ -43,6 +43,7 @@ INVESTIGATION_PROFILES: frozenset[str] = frozenset({"ctf", "general", "pe", "and
 SHARED_BINARY_ANALYSIS: frozenset[str] = frozenset({"pe", "general", "android", "android-full"})
 SHARED_PATCHING: frozenset[str] = frozenset({"pe", "general", "android-full"})
 PE_AND_GENERAL: frozenset[str] = frozenset({"pe", "general"})
+PE_GENERAL_CTF: frozenset[str] = frozenset({"pe", "general", "ctf"})
 CTF_AND_GENERAL: frozenset[str] = frozenset({"ctf", "general"})
 PE_ONLY: frozenset[str] = frozenset({"pe"})
 ANDROID_CORE: frozenset[str] = frozenset({"android", "android-full"})
@@ -261,6 +262,12 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     "case_attach_evidence": INVESTIGATION_PROFILES,
     "case_record_claim": INVESTIGATION_PROFILES,
     "case_export_report": INVESTIGATION_PROFILES,
+
+    # ── 零依赖原生格式适配器与跨版本差分 (4) ──
+    "triage_apk": ANDROID_CORE,
+    "triage_elf": CTF_AND_GENERAL,
+    "inspect_python_bundle": PE_GENERAL_CTF,
+    "diff_static_summaries": SHARED_BINARY_ANALYSIS,
 }
 
 

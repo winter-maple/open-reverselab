@@ -280,3 +280,38 @@ class CaseExportReportResult(_EnvelopeV1Result):
     manifest_path: NotRequired[str | None]
     report_path: NotRequired[str | None]
     counts: NotRequired[dict[str, Any] | None]
+
+
+class TriageApkResult(_EnvelopeV1Result):
+    """`triage_apk` —— 零依赖纯静态 APK 初筛结果。"""
+
+    evidence_id: NotRequired[str | None]
+    package: NotRequired[str | None]
+    packers: NotRequired[list[Any] | None]
+    abis: NotRequired[list[str] | None]
+
+
+class TriageElfResult(_EnvelopeV1Result):
+    """`triage_elf` —— 零依赖纯静态 ELF 与 checksec 结果。"""
+
+    evidence_id: NotRequired[str | None]
+    arch: NotRequired[str | None]
+    checksec: NotRequired[dict[str, Any] | None]
+    gdb_script_path: NotRequired[str | None]
+
+
+class InspectPythonBundleResult(_EnvelopeV1Result):
+    """`inspect_python_bundle` —— PyInstaller / .pyc / Nuitka / Cython 静态分析结果。"""
+
+    evidence_id: NotRequired[str | None]
+    is_python_bundle: NotRequired[bool | None]
+    bundle_type: NotRequired[str | None]
+
+
+class DiffStaticSummariesResult(_EnvelopeV1Result):
+    """`diff_static_summaries` —— 跨版本 / 补丁静态摘要差分结果。"""
+
+    evidence_id: NotRequired[str | None]
+    counts: NotRequired[dict[str, Any] | None]
+    before_summary_path: NotRequired[str | None]
+    after_summary_path: NotRequired[str | None]

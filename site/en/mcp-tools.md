@@ -1,7 +1,7 @@
 ---
 layout: page
 title: MCP Tools Directory
-description: "ReverseLab toolchain directory: 38 managed external tools, grouped by board. The MCP server registers a separate set of 128 reverse_lab_tools."
+description: "ReverseLab toolchain directory: 38 managed external tools, grouped by board. The MCP server registers a separate set of 132 reverse_lab_tools."
 head:
   - - meta
     - property: og:locale

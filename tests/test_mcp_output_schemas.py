@@ -186,6 +186,10 @@ SCHEMA_TO_TOOL = {
     "CaseAttachEvidenceResult": ("case_ledger", "case_attach_evidence"),
     "CaseRecordClaimResult": ("case_ledger", "case_record_claim"),
     "CaseExportReportResult": ("case_ledger", "case_export_report"),
+    "TriageApkResult": ("native_formats", "triage_apk"),
+    "TriageElfResult": ("native_formats", "triage_elf"),
+    "InspectPythonBundleResult": ("native_formats", "inspect_python_bundle"),
+    "DiffStaticSummariesResult": ("native_formats", "diff_static_summaries"),
 }
 
 # 信封/包装层产生的键，任何工具都可能带，不参与逐工具校验。

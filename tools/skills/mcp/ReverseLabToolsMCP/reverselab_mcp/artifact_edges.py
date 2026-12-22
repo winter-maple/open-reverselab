@@ -124,6 +124,16 @@ SUMMARY_CONSUMERS: tuple[tuple[str, str, str], ...] = (
         "summary_path",
         "结合静态函数与导入交叉引用生成加解密/脱壳计划",
     ),
+    (
+        "diff_static_summaries",
+        "before_summary_path",
+        "静态分析摘要（旧版本）→ 跨版本/补丁差分基准输入",
+    ),
+    (
+        "diff_static_summaries",
+        "after_summary_path",
+        "静态分析摘要（新版本）→ 跨版本/补丁差分目标输入",
+    ),
 )
 
 
@@ -191,6 +201,52 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "case_export_report", "report_path",
         "workspace_read_text", "path",
         "读取导出的 Case 调查报告全文",
+    ),
+    # ── 零依赖格式适配器 & 跨版本差分接线 ──
+    ArtifactEdge(
+        "triage_apk", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 按分面切片查看 APK 的 dex_files / native_libs / manifest",
+    ),
+    ArtifactEdge(
+        "triage_apk", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将纯静态 APK 初筛结果挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "triage_elf", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 按分面切片查看 ELF 导入表、节表与定义符号",
+    ),
+    ArtifactEdge(
+        "triage_elf", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 ELF 初筛与 checksec 证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "triage_elf", "gdb_script_path",
+        "workspace_read_text", "path",
+        "write_gdb_script=True 时读取生成的 GDB/pwndbg 断点脚本",
+    ),
+    ArtifactEdge(
+        "inspect_python_bundle", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 按分面切片查看 PyInstaller TOC 或 .pyc 常量与名称",
+    ),
+    ArtifactEdge(
+        "inspect_python_bundle", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 Python 打包/字节码分析证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "diff_static_summaries", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览跨版本差分变更函数列表（modified_functions）",
+    ),
+    ArtifactEdge(
+        "diff_static_summaries", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将跨版本补丁差分证据挂载至 Case 调查账本",
     ),
 
     # ── 静态分析摘要主线（IDA-first / Ghidra 同构摘要 → 全套下游消费者）──

@@ -35,5 +35,9 @@ ReverseLab 支持 **IDA Pro (`idat`/`ida`)** 与 **Ghidra (`analyzeHeadless`)** 
 - **`.NET`**：`dotnet_metadata`（零依赖 PE/CLI `BSJB` 解析）、`dotnet_list_types`、`dotnet_decompile_type`（`ilspycmd` / `ILSPYCMD_COMMAND`）
 - **`PCAP`**：`pcap_summary`、`pcap_extract_http`（`tshark` / `capinfos` / `TSHARK_COMMAND` / `CAPINFOS_COMMAND`）
 - **`WASM`**：`wasm_info`（`wasm-objdump` / `wasm2wat` / `WASM_OBJDUMP` / `WASM2WAT`）
+- **`APK`（纯静态零依赖）**：`triage_apk`（Binary AXML Manifest、权限与导出组件、加固壳/框架指纹、DEX 样本类与字符串、Native `.so` ABI 与 JNI 提示）
+- **`ELF`（纯静态零依赖）**：`triage_elf`（ELF32/64 头与 `checksec`：RELRO / Canary / NX / PIE / FORTIFY / 高熵节 / 符号 + GDB 断点脚本生成）
+- **`Python 打包样本`（纯静态零依赖）**：`inspect_python_bundle`（PyInstaller CArchive/PYZ TOC、非执行安全 `.pyc` 字节码常量/导入解析、Nuitka/Cython 识别）
+- **跨版本/补丁差分（纯静态零依赖）**：`diff_static_summaries`（对比任意两份同构 IDA/Ghidra JSON 摘要，输出函数增删改、导入/字符串变更与安全补丁相关度评分）
 
 可用 `python scripts/misc/verify_engines.py` 一键查看全部后端与可选引擎可用状态。

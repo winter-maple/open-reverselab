@@ -4,6 +4,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added — Case Investigation Ledger & Zero-Dependency Native Format Adapters (v2.1)
+
+- `feat(core,mcp)`：新增跨会话 **Case Investigation Ledger**（[reverselab_core/case_ledger.py](reverselab_core/case_ledger.py) 与 `reverselab_mcp/tools/case_ledger.py`：`case_state`、`case_attach_evidence`、`case_record_claim`、`case_export_report`），在 `ai_manifest.json` 基础上扩展 `unknowns[]` 与反幻觉硬约束（`confirmed` 假设和 `resolved` 未知项必须绑定已登记 `evidence_id`），支持直接输出带证据溯源表的 Markdown 调查报告并纳入 `demo_walkthrough.py` 6 条端到端链路
+- `feat(core,mcp)`：新增 4 个零重依赖原生格式适配器与跨版本静态差分引擎（[reverselab_core/apk_inspect.py](reverselab_core/apk_inspect.py)、[reverselab_core/elf_inspect.py](reverselab_core/elf_inspect.py)、[reverselab_core/python_bundle_inspect.py](reverselab_core/python_bundle_inspect.py)、[reverselab_core/summary_diff.py](reverselab_core/summary_diff.py) 及 `reverselab_mcp/tools/native_formats.py`：`triage_apk`、`triage_elf`、`inspect_python_bundle`、`diff_static_summaries`），全部返回 `reverselab.envelope.v1` 并落盘至 `evidence_ledger` 以支持 `inspect_analysis_view` 分页与 `case_attach_evidence` 直连（MCP 工具 `124 → 132`）
+
 ## [2.0.1] - 2026-12-18
 
 独立仓库品牌收口与上游完全脱钩补丁版本（基于 `v2.0.0`）。

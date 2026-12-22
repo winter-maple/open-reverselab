@@ -1,0 +1,516 @@
+"""Tests for zero-dependency APK/ELF/Python-bundle adapters and cross-version summary diff."""
+
+from __future__ import annotations
+
+import json
+import marshal
+import struct
+import sys
+import zipfile
+import zlib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(MCP_ROOT) not in sys.path:
+    sys.path.insert(0, str(MCP_ROOT))
+
+from reverselab_mcp import config as mcp_config, paths as mcp_paths, static_config  # noqa: E402
+from reverselab_mcp.errors import ToolError  # noqa: E402
+from reverselab_mcp.tools import case_ledger, native_formats, rea_bridge  # noqa: E402
+
+
+def _isolate_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "GHIDRA_EXPORTS_DIR", tmp_path / "exports" / "windows" / "ghidra")
+    monkeypatch.setattr(static_config, "IDA_EXPORTS_DIR", tmp_path / "exports" / "windows" / "ida")
+
+
+# ── Synthetic Binary Builders (benign, deterministic, zero external deps) ──────
+
+
+def _build_minimal_axml(package: str, permission: str, exported_activity: str) -> bytes:
+    """Build a valid Android binary XML (AXML) manifest with UTF-8 string pool."""
+    strings = [
+        "manifest",
+        "package",
+        package,
+        "uses-permission",
+        "name",
+        permission,
+        "application",
+        "debuggable",
+        "activity",
+        exported_activity,
+        "exported",
+    ]
+    idx = {s: i for i, s in enumerate(strings)}
+
+    encoded_entries: list[bytes] = []
+    offsets: list[int] = []
+    cursor = 0
+    for s in strings:
+        raw = s.encode("utf-8")
+        entry = bytes([len(s), len(raw)]) + raw + b"\x00"
+        offsets.append(cursor)
+        encoded_entries.append(entry)
+        cursor += len(entry)
+    blob = b"".join(encoded_entries)
+    if len(blob) % 4:
+        blob += b"\x00" * (4 - (len(blob) % 4))
+
+    header_size = 28
+    strings_start = header_size + 4 * len(strings)
+    sp_size = strings_start + len(blob)
+    string_pool = (
+        struct.pack(
+            "<HHIIIIII",
+            0x0001,  # RES_STRING_POOL_TYPE
+            header_size,
+            sp_size,
+            len(strings),
+            0,  # style_count
+            1 << 8,  # UTF8_FLAG
+            strings_start,
+            0,  # styles_start
+        )
+        + b"".join(struct.pack("<I", o) for o in offsets)
+        + blob
+    )
+
+    def _start_elem(tag: str, attrs: list[tuple[str, int, int, int]]) -> bytes:
+        # attrs: (attr_name, raw_val_idx, val_type, val_data)
+        attr_bytes = b"".join(
+            struct.pack("<iiiHBBi", -1, idx[aname], ridx, 8, 0, vtype, vdata)
+            for aname, ridx, vtype, vdata in attrs
+        )
+        csize = 36 + len(attr_bytes)
+        return (
+            struct.pack(
+                "<HHIIiiiHHHHHH",
+                0x0102,  # START_ELEMENT
+                16,
+                csize,
+                1,  # line
+                -1,  # comment
+                -1,  # ns
+                idx[tag],
+                20,  # attr_start (from body start = pos + 16, so 16 + 20 = 36)
+                20,  # attr_size
+                len(attrs),
+                0,
+                0,
+                0,
+            )
+            + attr_bytes
+        )
+
+    def _end_elem(tag: str) -> bytes:
+        return struct.pack("<HHIIiii", 0x0103, 16, 24, 1, -1, -1, idx[tag])
+
+    body = b"".join(
+        [
+            string_pool,
+            _start_elem("manifest", [("package", idx[package], 0x03, idx[package])]),
+            _start_elem("uses-permission", [("name", idx[permission], 0x03, idx[permission])]),
+            _end_elem("uses-permission"),
+            _start_elem("application", [("debuggable", -1, 0x12, 1)]),
+            _start_elem(
+                "activity",
+                [
+                    ("name", idx[exported_activity], 0x03, idx[exported_activity]),
+                    ("exported", -1, 0x12, 1),
+                ],
+            ),
+            _end_elem("activity"),
+            _end_elem("application"),
+            _end_elem("manifest"),
+        ]
+    )
+    return struct.pack("<HHI", 0x0003, 8, 8 + len(body)) + body
+
+
+def _build_minimal_dex() -> bytes:
+    """Build a minimal valid DEX 035 header with 2 strings, 1 type, and 1 class_def."""
+    s0 = b"Lcom/example/demo/AuthManager;"
+    s1 = b"https://api.example.invalid/v1/login"
+    data_off = 112 + 8 + 4 + 32  # header + 2*str_id + 1*type_id + 1*class_def
+    str0_off = data_off
+    str0_raw = bytes([len(s0)]) + s0 + b"\x00"
+    str1_off = str0_off + len(str0_raw)
+    str1_raw = bytes([len(s1)]) + s1 + b"\x00"
+
+    buf = bytearray(str1_off + len(str1_raw))
+    buf[0:8] = b"dex\n035\x00"
+    struct.pack_into("<I", buf, 32, len(buf))
+    struct.pack_into("<I", buf, 36, 112)
+    struct.pack_into("<I", buf, 40, 0x12345678)
+    struct.pack_into("<II", buf, 56, 2, 112)  # string_ids
+    struct.pack_into("<II", buf, 64, 1, 120)  # type_ids
+    struct.pack_into("<II", buf, 88, 0, 0)  # method_ids
+    struct.pack_into("<II", buf, 96, 1, 124)  # class_defs
+    struct.pack_into("<II", buf, 112, str0_off, str1_off)
+    struct.pack_into("<I", buf, 120, 0)  # type 0 -> string 0
+    struct.pack_into("<I", buf, 124, 0)  # class_def 0 -> type 0
+    buf[str0_off : str0_off + len(str0_raw)] = str0_raw
+    buf[str1_off : str1_off + len(str1_raw)] = str1_raw
+    return bytes(buf)
+
+
+def _build_synthetic_elf64(*, full_relro: bool = True, nx: bool = True, canary: bool = True, stripped: bool = False) -> bytes:
+    """Build a minimal valid x86_64 PIE ELF64 with phdrs, sections, .dynamic, and .dynsym."""
+    phoff = 64
+    phnum = 5  # LOAD, DYNAMIC, INTERP, GNU_STACK, GNU_RELRO
+    phentsize = 56
+    interp_off = phoff + phnum * phentsize
+    interp_bytes = b"/lib64/ld-linux-x86-64.so.2\x00"
+
+    dynstr_off = interp_off + 64
+    dynstr = b"\x00libc.so.6\x00__stack_chk_fail\x00system\x00__memcpy_chk\x00main\x00/opt/custom\x00"
+    off_libc = dynstr.index(b"libc.so.6")
+    off_canary = dynstr.index(b"__stack_chk_fail")
+    off_system = dynstr.index(b"system")
+    off_fortify = dynstr.index(b"__memcpy_chk")
+    off_main = dynstr.index(b"main")
+
+    # .dynamic entries
+    dyn_entries = [
+        (1, off_libc),  # DT_NEEDED
+        (0x6FFFFFFB, (0x1 if full_relro else 0) | 0x08000000),  # DT_FLAGS_1: DF_1_NOW | DF_1_PIE
+        (0, 0),
+    ]
+    dyn_bytes = b"".join(struct.pack("<qQ", tag, val) for tag, val in dyn_entries)
+    dyn_off = dynstr_off + 128
+
+    # .dynsym entries (24 bytes each): null, canary, system, fortify, main(defined)
+    syms = [
+        (0, 0, 0, 0, 0, 0),
+        (off_system, 0x12, 0, 0, 0, 0),
+        (off_fortify, 0x12, 0, 0, 0, 0),
+        (off_main, 0x12, 0, 1, 0x1000, 32),
+    ]
+    if canary:
+        syms.insert(1, (off_canary, 0x12, 0, 0, 0, 0))
+    dynsym_bytes = b"".join(struct.pack("<IBBHQQ", *row) for row in syms)
+    dynsym_off = dyn_off + 128
+
+    # .shstrtab
+    shstr = b"\x00.text\x00.dynstr\x00.dynamic\x00.dynsym\x00.symtab\x00.shstrtab\x00"
+    shstr_off = dynsym_off + 256
+    text_off = shstr_off + 128
+    text_bytes = b"\x90" * 64
+    shoff = text_off + 128
+
+    sec_specs = [
+        # (name_off, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, sh_info, sh_addralign, sh_entsize)
+        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        (shstr.index(b".text"), 1, 6, 0x1000, text_off, len(text_bytes), 0, 0, 16, 0),
+        (shstr.index(b".dynstr"), 3, 2, 0x2000, dynstr_off, len(dynstr), 0, 0, 1, 0),
+        (shstr.index(b".dynamic"), 6, 3, 0x3000, dyn_off, len(dyn_bytes), 2, 0, 8, 16),
+        (shstr.index(b".dynsym"), 11, 2, 0x4000, dynsym_off, len(dynsym_bytes), 2, 1, 8, 24),
+    ]
+    if not stripped:
+        sec_specs.append((shstr.index(b".symtab"), 2, 0, 0, dynsym_off, len(dynsym_bytes), 2, 1, 8, 24))
+    shstr_idx = len(sec_specs)
+    sec_specs.append((shstr.index(b".shstrtab"), 3, 0, 0, shstr_off, len(shstr), 0, 0, 1, 0))
+
+    total_len = shoff + len(sec_specs) * 64
+    buf = bytearray(total_len)
+    # ELF64 ident + header
+    buf[0:16] = b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+    struct.pack_into(
+        "<HHIQQQIHHHHHH",
+        buf,
+        16,
+        3,  # ET_DYN (PIE)
+        62,  # EM_X86_64
+        1,
+        0x1000,
+        phoff,
+        shoff,
+        0,
+        64,
+        phentsize,
+        phnum,
+        64,
+        len(sec_specs),
+        shstr_idx,
+    )
+    phdrs = [
+        (1, 5, 0, 0, 0, total_len, total_len, 0x1000),  # PT_LOAD
+        (2, 6, dyn_off, 0x3000, 0x3000, len(dyn_bytes), len(dyn_bytes), 8),  # PT_DYNAMIC
+        (3, 4, interp_off, 0x200, 0x200, len(interp_bytes), len(interp_bytes), 1),  # PT_INTERP
+        (0x6474E551, 6 if nx else 7, 0, 0, 0, 0, 0, 16),  # PT_GNU_STACK
+        (0x6474E552, 4, dyn_off, 0x3000, 0x3000, len(dyn_bytes), len(dyn_bytes), 1),  # PT_GNU_RELRO
+    ]
+    for i, ph in enumerate(phdrs):
+        struct.pack_into("<IIQQQQQQ", buf, phoff + i * phentsize, *ph)
+
+    buf[interp_off : interp_off + len(interp_bytes)] = interp_bytes
+    buf[dynstr_off : dynstr_off + len(dynstr)] = dynstr
+    buf[dyn_off : dyn_off + len(dyn_bytes)] = dyn_bytes
+    buf[dynsym_off : dynsym_off + len(dynsym_bytes)] = dynsym_bytes
+    buf[shstr_off : shstr_off + len(shstr)] = shstr
+    buf[text_off : text_off + len(text_bytes)] = text_bytes
+    for i, sec in enumerate(sec_specs):
+        struct.pack_into("<IIQQQQIIQQ", buf, shoff + i * 64, *sec)
+    return bytes(buf)
+
+
+def _build_synthetic_pyinstaller_exe() -> bytes:
+    """Build a minimal benign executable blob carrying a valid PyInstaller CArchive + PYZ TOC."""
+    prefix = b"MZ" + b"\x00" * 126
+    pyz_toc = marshal.dumps({"secret_crypto": (0, 0, 16), "app_config": (0, 16, 16)}, 4)
+    pyz_blob = b"PYZ\x00" + struct.pack("<H", 3531) + b"\r\n" + struct.pack("!I", 16) + b"\x00\x00\x00\x00" + pyz_toc
+    pyz_comp = zlib.compress(pyz_blob)
+    entry_script = zlib.compress(b"print('hello')")
+
+    # Overlay payload = entry_script + pyz_comp + TOC + 88-byte cookie
+    pos_script = 0
+    pos_pyz = len(entry_script)
+    toc_off = pos_pyz + len(pyz_comp)
+
+    def _toc_entry(dpos: int, dlen: int, ulen: int, cflag: int, tcode: str, name: str) -> bytes:
+        nbytes = name.encode("utf-8") + b"\x00"
+        pad = (4 - ((18 + len(nbytes)) % 4)) % 4
+        entry_len = 18 + len(nbytes) + pad
+        return struct.pack("!IIIIBB", entry_len, dpos, dlen, ulen, cflag, ord(tcode)) + nbytes + (b"\x00" * pad)
+
+    toc = (
+        _toc_entry(pos_script, len(entry_script), 14, 1, "s", "main_app")
+        + _toc_entry(pos_pyz, len(pyz_comp), len(pyz_blob), 1, "z", "PYZ-00.pyz")
+        + _toc_entry(0, 0, 0, 0, "m", "pyimod00_crypto_key")
+    )
+    pkg_len = len(entry_script) + len(pyz_comp) + len(toc) + 88
+    cookie = (
+        b"MEI\x0c\x0b\x0a\x0b\x0e"
+        + struct.pack("!IIII", pkg_len, toc_off, len(toc), 312)
+        + b"python312.dll".ljust(64, b"\x00")
+    )
+    return prefix + entry_script + pyz_comp + toc + cookie
+
+
+# ── Tests ──────────────────────────────────────────────────────────────────────
+
+
+def test_triage_apk_parses_axml_dex_native_packers_and_records_evidence(tmp_path, monkeypatch):
+    _isolate_workspace(tmp_path, monkeypatch)
+    (tmp_path / "samples").mkdir()
+
+    apk_path = tmp_path / "samples" / "demo_app.apk"
+    so_stub = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 183) + b"\x00" * 44 + b"JNI_OnLoad\x00Java_com_example_demo_AuthManager_sign\x00"
+    with zipfile.ZipFile(apk_path, "w") as zf:
+        zf.writestr(
+            "AndroidManifest.xml",
+            _build_minimal_axml("com.example.demo", "android.permission.READ_SMS", ".ExportedLoginActivity"),
+        )
+        zf.writestr("classes.dex", _build_minimal_dex())
+        zf.writestr("lib/arm64-v8a/libnative_auth.so", so_stub)
+        zf.writestr("lib/arm64-v8a/libjiagu.so", b"\x7fELF\x02\x01\x01" + b"\x00" * 57)
+        zf.writestr("META-INF/CERT.RSA", b"dummy-cert")
+
+    res = native_formats.triage_apk("samples/demo_app.apk")
+    assert res["ok"] is True
+    assert res["package"] == "com.example.demo"
+    assert "arm64-v8a" in res["abis"]
+    assert any(p["name"] == "Qihoo 360 Jiagu" for p in res["packers"])
+
+    findings = res["findings"]
+    assert findings["manifest"]["debuggable"] is True
+    assert "android.permission.READ_SMS" in findings["manifest"]["high_risk_permissions"]
+    assert any(c["name"] == ".ExportedLoginActivity" for c in findings["manifest"]["exported_components"])
+    assert findings["dex_files"][0]["valid_dex"] is True
+    assert "Lcom/example/demo/AuthManager;" in findings["dex_files"][0]["sample_classes"]
+    assert any(
+        "Java_com_example_demo_AuthManager_sign" in lib["java_jni_exports"]
+        for lib in findings["native_libs"]
+    )
+    assert res["unknowns"]  # Packer indicator recorded as explicit unknown
+
+    # Verify Evidence Ledger view slicing works via returned evidence_id
+    view = rea_bridge.inspect_analysis_view(res["evidence_id"], facet="dex_files")
+    assert view["total_available"] == 1
+
+
+def test_triage_elf_checksec_and_gdb_script_generation(tmp_path, monkeypatch):
+    _isolate_workspace(tmp_path, monkeypatch)
+    (tmp_path / "samples").mkdir()
+    (tmp_path / "exports").mkdir()
+
+    elf_path = tmp_path / "samples" / "crackme_x64.elf"
+    elf_path.write_bytes(_build_synthetic_elf64(full_relro=True, nx=True, canary=True, stripped=False))
+
+    res = native_formats.triage_elf("samples/crackme_x64.elf", write_gdb_script=True)
+    assert res["ok"] is True
+    assert res["arch"] == "x86_64"
+    checksec = res["checksec"]
+    assert checksec["relro"] == "full"
+    assert checksec["canary"] is True
+    assert checksec["nx"] is True
+    assert checksec["pie"] is True
+    assert checksec["fortify"] is True
+    assert checksec["stripped"] is False
+    assert "system" in res["findings"]["dangerous_imports"]
+
+    gdb_path = Path(res["gdb_script_path"])
+    assert gdb_path.is_file()
+    gdb_text = gdb_path.read_text(encoding="utf-8")
+    assert "starti" in gdb_text
+    assert "break main" in gdb_text
+    assert "break system" in gdb_text
+
+
+def test_inspect_python_bundle_handles_pyc_and_pyinstaller_safely(tmp_path, monkeypatch):
+    _isolate_workspace(tmp_path, monkeypatch)
+    (tmp_path / "samples").mkdir()
+
+    # 1) Standalone .pyc compiled with current Python runtime
+    code_obj = compile(
+        "import hashlib\ndef verify_license(key):\n    return key == 'RLAB-DEMO-KEY-2026'\n",
+        "license_check.py",
+        "exec",
+    )
+    pyc_bytes = struct.pack("<H", 3571) + b"\r\n" + struct.pack("<III", 0, 0, 0) + marshal.dumps(code_obj, 4)
+    pyc_path = tmp_path / "samples" / "license_check.pyc"
+    pyc_path.write_bytes(pyc_bytes)
+
+    pyc_res = native_formats.inspect_python_bundle("samples/license_check.pyc")
+    assert pyc_res["ok"] is True
+    assert pyc_res["is_python_bundle"] is True
+    assert pyc_res["bundle_type"] == "pyc"
+    assert "RLAB-DEMO-KEY-2026" in pyc_res["findings"]["pyc"]["const_strings"]
+    assert "hashlib" in pyc_res["findings"]["pyc"]["names"]
+
+    # 2) PyInstaller CArchive + compressed PYZ + crypto marker
+    pyi_path = tmp_path / "samples" / "packed_tool.exe"
+    pyi_path.write_bytes(_build_synthetic_pyinstaller_exe())
+
+    pyi_res = native_formats.inspect_python_bundle("samples/packed_tool.exe")
+    assert pyi_res["ok"] is True
+    assert pyi_res["bundle_type"] == "pyinstaller"
+    pyi = pyi_res["findings"]["pyinstaller"]
+    assert pyi["python_version"] == "3.12"
+    assert "main_app" in pyi["entry_scripts"]
+    assert pyi["has_crypto_key"] is True
+    assert "secret_crypto" in pyi["pyz_archives"][0]["module_names"]
+    assert any(u["scope"] == "pyinstaller_crypto" for u in pyi_res["unknowns"])
+
+
+def test_diff_static_summaries_scores_security_patch_and_integrates_with_case_ledger(tmp_path, monkeypatch):
+    _isolate_workspace(tmp_path, monkeypatch)
+    (tmp_path / "exports" / "windows" / "ida").mkdir(parents=True)
+    (tmp_path / "cases").mkdir()
+    (tmp_path / "reports").mkdir()
+
+    before = {
+        "export_schema": "reverselab-ida-summary-v1",
+        "program_name": "app_v1.exe",
+        "imports": [{"library": "msvcrt.dll", "name": "strcpy"}],
+        "strings": [{"value": "v1.0"}],
+        "functions": [
+            {
+                "name": "parse_auth_header",
+                "entry": "0x140001000",
+                "size": 80,
+                "callees": ["strcpy"],
+                "strings": ["Authorization:"],
+                "decompile_preview": "strcpy(buf, header); return 1;",
+            },
+            {
+                "name": "helper_noop",
+                "entry": "0x140002000",
+                "size": 16,
+                "callees": [],
+                "strings": [],
+            },
+        ],
+    }
+    after = {
+        "export_schema": "reverselab-ghidra-summary-v2",
+        "program_name": "app_v2.exe",
+        "imports": [{"library": "msvcrt.dll", "name": "strncpy"}],
+        "strings": [{"value": "v2.0"}, {"value": "invalid token length"}],
+        "functions": [
+            {
+                "name": "parse_auth_header",
+                "entry": "0x140001040",
+                "size": 128,
+                "callees": ["strncpy", "verify_token_bounds"],
+                "strings": ["Authorization:", "invalid token length"],
+                "decompile_preview": "if (!verify_token_bounds(header)) return 0; strncpy(buf, header, 64); return 1;",
+            },
+            {
+                "name": "verify_token_bounds",
+                "entry": "0x140001500",
+                "size": 48,
+                "callees": ["strlen"],
+                "strings": [],
+            },
+            {
+                "name": "helper_noop",
+                "entry": "0x140002000",
+                "size": 16,
+                "callees": [],
+                "strings": [],
+            },
+        ],
+    }
+
+    p_before = tmp_path / "exports" / "windows" / "ida" / "app_v1_summary.json"
+    p_after = tmp_path / "exports" / "windows" / "ida" / "app_v2_summary.json"
+    p_before.write_text(json.dumps(before), encoding="utf-8")
+    p_after.write_text(json.dumps(after), encoding="utf-8")
+
+    diff_res = native_formats.diff_static_summaries(str(p_before), str(p_after))
+    assert diff_res["ok"] is True
+    assert diff_res["counts"]["added_functions"] == 1
+    assert diff_res["counts"]["modified_functions"] == 1
+    assert diff_res["counts"]["unchanged_functions"] == 1
+    top_mod = diff_res["findings"]["modified_functions"][0]
+    assert top_mod["name"] == "parse_auth_header"
+    assert top_mod["decompile_changed"] is True
+    assert "verify_token_bounds" in top_mod["added_calls"]
+    assert "security_relevant_signal" in top_mod["reasons"]
+
+    # End-to-end handoff into Case Investigation Ledger
+    case_ledger.case_state("patch-diff-case", board="pe", target="app_v1_vs_v2", create=True)
+    attach = case_ledger.case_attach_evidence(
+        "patch-diff-case",
+        evidence_id=diff_res["evidence_id"],
+        summary="v2 patches buffer overflow in parse_auth_header by adding verify_token_bounds + strncpy",
+    )
+    assert attach["evidence_id"] == diff_res["evidence_id"]
+    claim = case_ledger.case_record_claim(
+        "patch-diff-case",
+        kind="hypothesis",
+        action="add",
+        text="v1 parse_auth_header suffers from unbounded strcpy fixed in v2",
+        status="confirmed",
+        evidence_ids=[diff_res["evidence_id"]],
+        confidence="high",
+    )
+    assert claim["status"] == "confirmed"
+    report = case_ledger.case_export_report("patch-diff-case")
+    assert diff_res["evidence_id"] in Path(report["report_path"]).read_text(encoding="utf-8")
+
+
+def test_native_adapters_reject_invalid_inputs_cleanly(tmp_path, monkeypatch):
+    _isolate_workspace(tmp_path, monkeypatch)
+    (tmp_path / "samples").mkdir()
+    junk = tmp_path / "samples" / "plain.txt"
+    junk.write_text("not an elf or apk", encoding="utf-8")
+
+    with pytest.raises(ToolError, match="not a valid ZIP/APK"):
+        native_formats.triage_apk("samples/plain.txt")
+    with pytest.raises(ToolError, match="not a valid ELF"):
+        native_formats.triage_elf("samples/plain.txt")
+    py_res = native_formats.inspect_python_bundle("samples/plain.txt")
+    assert py_res["is_python_bundle"] is False
+    assert py_res["bundle_type"] == "unknown"
