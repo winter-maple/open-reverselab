@@ -12,8 +12,10 @@ from reverselab_core.http_safety import (
 )
 
 from ...registry import _tool
+from ...effects import READS_WITH_NETWORK
+from ...profiles import CTF_ONLY
 
-@_tool()
+@_tool(effects=READS_WITH_NETWORK, profiles=CTF_ONLY)
 def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
     """对目标 URL 发起 GET 探测，收集 header/body/cookie/指纹。"""
     url_err = _validate_http_url(url)

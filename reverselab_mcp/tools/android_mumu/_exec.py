@@ -13,6 +13,8 @@ from ... import config as _config
 from ...errors import ToolError
 from ...paths import check_tool
 from ...registry import _tool
+from ...effects import READS_WITH_PROCESS
+from ...profiles import ANDROID_CORE
 from ...runner import run
 from ._mumu_cli import _mumu_cli, _mumu_vmindex
 from ._serial import _candidate_serials, _is_default_mumu_serial, _mumu_info, _serial, _tcp_open
@@ -204,7 +206,7 @@ def _shell_stdout(
     return _shell(command, serial=serial, as_root=as_root, timeout=timeout, check=check).get("stdout", "")
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_CORE)
 def android_mumu_instance_info(serial: str = "") -> dict[str, Any]:
     """读取 MuMu 当前实例状态、候选 serial 和 adb 可达性。"""
     adb_devices = android_adb_devices()
@@ -225,7 +227,7 @@ def android_mumu_instance_info(serial: str = "") -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_CORE)
 def android_adb_connect(serial: str = "") -> dict[str, Any]:
     """连接 MuMu/Android ADB 端点；默认使用 MuMu 当前实例 serial。"""
     attempts = []
@@ -289,7 +291,7 @@ def android_adb_connect(serial: str = "") -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_CORE)
 def android_adb_devices() -> dict[str, Any]:
     """列出当前 adb devices -l。"""
     code, stdout, stderr = _adb(["devices", "-l"], timeout=20, check=True)

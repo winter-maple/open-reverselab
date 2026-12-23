@@ -24,6 +24,8 @@ from ..paths import ensure_under, is_relative_to, resolve_existing_under
 from ..utils import slug
 from .triage import hashes
 from ..registry import _tool
+from ..effects import DISCARDS, READ_ONLY
+from ..profiles import COMMON, OPS_ONLY
 from ..schemas import ListSamplesResult
 
 
@@ -179,7 +181,7 @@ def _check_move_source_allowed(source: Path) -> None:
         )
 
 
-@_tool()
+@_tool(effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False}, profiles=COMMON)
 def import_sample(
     source_path: str,
     destination_name: str = "",
@@ -236,7 +238,7 @@ def _relative_to_samples(target: Path) -> Path:
     raise ToolError(f"sample path is outside samples directory: {target}")
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     """列出 samples 下样本，可按子目录过滤。"""
     base = SAMPLES_DIR
@@ -291,7 +293,7 @@ def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     }
 
 
-@_tool()
+@_tool(effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False}, profiles=OPS_ONLY)
 def rename_sample(path: str, new_name: str, overwrite: bool = False) -> dict[str, Any]:
     """重命名 samples 下的样本文件。"""
     source = _resolve_sample_path(path)
@@ -318,7 +320,7 @@ def rename_sample(path: str, new_name: str, overwrite: bool = False) -> dict[str
     }
 
 
-@_tool()
+@_tool(effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False}, profiles=OPS_ONLY)
 def copy_sample(path: str, destination_name: str = "", destination_subdir: str = "", overwrite: bool = False) -> dict[str, Any]:
     """复制 samples 下的样本到另一个 samples 位置。"""
     source = _resolve_sample_path(path)
@@ -346,7 +348,7 @@ def copy_sample(path: str, destination_name: str = "", destination_subdir: str =
     }
 
 
-@_tool()
+@_tool(effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False}, profiles=OPS_ONLY)
 def move_sample(path: str, destination_name: str = "", destination_subdir: str = "", overwrite: bool = False) -> dict[str, Any]:
     """移动或整理 samples 下的样本。"""
     source = _resolve_sample_path(path)
@@ -372,7 +374,7 @@ def move_sample(path: str, destination_name: str = "", destination_subdir: str =
     }
 
 
-@_tool()
+@_tool(effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False}, profiles=OPS_ONLY)
 def quarantine_sample(path: str, overwrite: bool = False) -> dict[str, Any]:
     """把 samples 下样本移入 samples\\_quarantine。"""
     source = _resolve_sample_path(path)
@@ -403,7 +405,7 @@ def quarantine_sample(path: str, overwrite: bool = False) -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(effects=DISCARDS, profiles=OPS_ONLY)
 def delete_sample(path: str, dry_run: bool = True) -> dict[str, Any]:
     """删除 samples 下样本；默认 dry_run=True。
 

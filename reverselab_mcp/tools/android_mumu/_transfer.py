@@ -15,6 +15,8 @@ from ...config import ANDROID_EXPORTS_DIR
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ...registry import _tool
+from ...effects import MUTATES_DEVICE, READS_DEVICE_TO_ARTIFACT
+from ...profiles import ANDROID_FULL_ONLY
 from ...utils import slug
 from ._exec import _adb, _sh_quote, _shell, _shell_stdout, _su_cmd
 from ._mumu_cli import _mumu_cli, _mumu_vmindex
@@ -253,7 +255,7 @@ def _build_runtime_diff(before_snapshot: dict[str, Any], after_snapshot: dict[st
     return diffs
 
 
-@_tool()
+@_tool(effects=MUTATES_DEVICE, profiles=ANDROID_FULL_ONLY)
 def android_push_file(local_path: str, remote_path: str, serial: str = "") -> dict[str, Any]:
     """把本地文件推送到 Android 设备。"""
     source = resolve_file(local_path)
@@ -288,7 +290,7 @@ def android_push_file(local_path: str, remote_path: str, serial: str = "") -> di
     }
 
 
-@_tool()
+@_tool(effects=READS_DEVICE_TO_ARTIFACT, profiles=ANDROID_FULL_ONLY)
 def android_pull_file(remote_path: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
     """从 Android 设备拉取文件到 exports\\android。"""
     if not remote_path.strip():

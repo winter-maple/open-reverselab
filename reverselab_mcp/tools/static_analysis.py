@@ -15,6 +15,8 @@ from ..contracts.envelope import Coverage, fail
 from ..errors import ToolError
 from ..paths import resolve_file
 from ..registry import _tool
+from ..effects import READ_ONLY, WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import SHARED_BINARY_ANALYSIS
 from ..static_config import find_ida_executable
 from . import ghidra_headless, ida_headless
 
@@ -30,7 +32,7 @@ def _resolve_requested_backend(backend: str = "") -> str:
     return raw.lower() if raw else "auto"
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def static_backend_status() -> dict[str, Any]:
     """只读检查本地静态分析后端（IDA Pro / Ghidra）路径可用性与默认路由策略。"""
     ida = find_ida_executable()
@@ -72,7 +74,7 @@ def _valid_summary(summary: Any, *, run_id: str, target_sha256: str) -> bool:
     return all(isinstance(summary.get(key), list) for key in ("functions", "imports", "strings"))
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def static_headless_analyze(
     path: str,
     backend: str = "",

@@ -139,8 +139,8 @@ def test_destructive_tools_declare_a_destructive_effect():
 def test_annotations_are_derived_not_handwritten():
     """广告出的注解必须等于从效应表算出的值（防止有人在别处手改）。
 
-    @_tool() 只开两个口子：显式工具名（位置参数，str）与 audit（关键字，
-    bool）——注解永远从效应表派生，装饰器上不存在第三个参数位。
+    @_tool() 只开显式工具名（位置参数，str）与 audit/effects/profiles（关键字）
+    —— 注解永远从效应派生，装饰器上不允许手写 annotations / *Hint。
     """
     for _tool_name, module, _func, node in TOOL_DEFS:
         for d in node.decorator_list:
@@ -149,9 +149,9 @@ def test_annotations_are_derived_not_handwritten():
             assert len(d.args) <= 1 and all(
                 isinstance(a, ast.Constant) and isinstance(a.value, str) for a in d.args
             ), f"{module}.{node.name} 的 @_tool() 位置参数只允许显式工具名"
-            assert {kw.arg for kw in d.keywords} <= {"audit"}, (
+            assert {kw.arg for kw in d.keywords} <= {"audit", "effects", "profiles"}, (
                 f"{module}.{node.name} 的 @_tool() 带了越权关键字；"
-                f"注解必须从效应表派生"
+                f"注解必须从效应派生"
             )
 
 
@@ -333,3 +333,33 @@ def test_old_mutates_device_flag_is_gone():
         assert "mutates_device" not in flags, (
             f"{name} 仍在用已废弃的 mutates_device 标志"
         )
+
+
+def test_all_registered_tools_declare_inline_effects_and_profiles_in_ast():
+    """全部 @_tool() 装饰器必须内联声明 effects= 与 profiles=（单一事实来源）。"""
+    from reverselab_mcp.effects import inline_decorator_kwarg, load_inline_effects
+    from reverselab_mcp.profiles import TOOL_PROFILES, load_inline_profiles
+
+    missing_effects: list[str] = []
+    missing_profiles: list[str] = []
+    for tool_name, _module, _func, node in TOOL_DEFS:
+        if inline_decorator_kwarg(node, "effects") is None:
+            missing_effects.append(tool_name)
+        if inline_decorator_kwarg(node, "profiles") is None:
+            missing_profiles.append(tool_name)
+
+    assert not missing_effects, f"缺少内联 effects= 的工具: {missing_effects}"
+    assert not missing_profiles, f"缺少内联 profiles= 的工具: {missing_profiles}"
+    assert load_inline_effects(TOOLS_DIR) == EFFECTS
+    assert load_inline_profiles(TOOLS_DIR) == TOOL_PROFILES
+
+
+def test_runtime_inline_registrations_match_ast_tables():
+    """运行期 load_all_tools() 注册的 _INLINE_EFFECTS / _INLINE_PROFILES 必须与 AST 汇总一致。"""
+    from reverselab_mcp.effects import _INLINE_EFFECTS
+    from reverselab_mcp.profiles import _INLINE_PROFILES, TOOL_PROFILES
+    from reverselab_mcp.tools import load_all_tools
+
+    load_all_tools()
+    assert _INLINE_EFFECTS == EFFECTS
+    assert _INLINE_PROFILES == TOOL_PROFILES

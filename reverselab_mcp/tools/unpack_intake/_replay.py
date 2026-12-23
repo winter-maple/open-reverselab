@@ -8,6 +8,8 @@ from typing import Any
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_under, is_root_itself
 from ...registry import _tool
+from ...effects import WRITES_ARTIFACT
+from ...profiles import SHARED_BINARY_ANALYSIS
 from ...utils import slug
 from ._common import (
     _clean_comment,
@@ -154,7 +156,7 @@ if __name__ == "__main__":
 '''
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
 def make_crypto_replay_scaffold(
     result_json_path: str,
     output_path: str = "",

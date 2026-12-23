@@ -47,7 +47,7 @@ PKG_ROOT = ROOT / "reverselab_mcp"
 # 强制复查而不是让例外表默默漂移。
 ALLOWED_EXCEPTIONS: dict[str, str] = {
     # 逐处复查重锚（行号变化会触发 stale 告警，强制人工复核）。
-    "tools/crypto_unpack.py:150": "mode 已在函数入口白名单校验为 crypto/unpack/both",
+    "tools/crypto_unpack.py:152": "mode 已在函数入口白名单校验为 crypto/unpack/both",
 }
 
 

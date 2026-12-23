@@ -91,12 +91,21 @@ def _isolate_mcp_state(tmp_path, monkeypatch):
             and getattr(reg.func, "__module__", "").startswith("reverselab_mcp.tools.")
         ]
         real_new_names = [reg.tool_name for reg in real_new_regs if not reg.tool_name.startswith("_")]
+        real_new_name_set = {reg.tool_name for reg in real_new_regs}
+        real_new_effects = {
+            k: v for k, v in effects._INLINE_EFFECTS.items() if k in real_new_name_set
+        }
+        real_new_profiles = {
+            k: v for k, v in profiles._INLINE_PROFILES.items() if k in real_new_name_set
+        }
         registry._REGISTRATIONS[:] = saved_regs + real_new_regs
         registry._ALL_TOOL_NAMES[:] = list(dict.fromkeys([*saved_names, *real_new_names]))
         effects._INLINE_EFFECTS.clear()
         effects._INLINE_EFFECTS.update(saved_inline_effects)
+        effects._INLINE_EFFECTS.update(real_new_effects)
         profiles._INLINE_PROFILES.clear()
         profiles._INLINE_PROFILES.update(saved_inline_profiles)
+        profiles._INLINE_PROFILES.update(real_new_profiles)
         registry._mcp_instance = saved_mcp
         registry._mcp_profile = saved_mcp_profile
         registry._ACTIVE_PROFILE = saved_profile

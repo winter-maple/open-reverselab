@@ -10,6 +10,8 @@ from typing import Any
 
 from ...errors import ToolError
 from ...registry import _tool
+from ...effects import READ_ONLY
+from ...profiles import ANDROID_CORE
 
 
 from ._frida_template_catalog import FRIDA_TEMPLATE_LIBRARY
@@ -86,7 +88,7 @@ def _frida_bridge_prelude() -> str:
 
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=ANDROID_CORE)
 def android_frida_template_library() -> dict[str, Any]:
     """列出可直接复用的 Frida JS 模板。"""
     templates = []
@@ -105,7 +107,7 @@ def android_frida_template_library() -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=ANDROID_CORE)
 def android_frida_render_template(template_id: str, substitutions_json: str = "") -> dict[str, Any]:
     """渲染 Frida 模板为可直接运行的 JS 源码。"""
     normalized = template_id.strip()

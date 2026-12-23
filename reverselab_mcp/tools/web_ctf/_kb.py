@@ -17,6 +17,8 @@ from ...kb_index import (
     search_kb_board,
 )
 from ...registry import _tool
+from ...effects import READ_ONLY
+from ...profiles import COMMON
 from ...schemas import KbRouterResult
 from ._ctf import _display_path
 
@@ -36,7 +38,7 @@ def _search_kb(query: str, board: str) -> tuple[list[dict], str]:
     return search_kb_board(query, board, _pkg().KB_ROOTS[board])
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def kb_router(query: str, board: str = "") -> KbRouterResult:
     """按攻击信号搜索知识库（支持单板块、逗号分隔多板块或全板块），返回匹配的技术文件和路径。board 可选: ctf-website|apk-reverse|pe-reverse|general|windows（支持逗号多选与别名），不传则全部搜索。"""
     boards = resolve_boards(board, _pkg().KB_ROOTS)
@@ -82,7 +84,7 @@ def kb_router(query: str, board: str = "") -> KbRouterResult:
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def kb_read_file(
     technique_path: str,
     board: str = "",
@@ -170,7 +172,7 @@ def kb_read_file(
     return out
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def kb_catalog(board: str = "") -> dict[str, Any]:
     """列出知识库所有板块、分类、条目数和文件数。board 可选: ctf-website|apk-reverse|pe-reverse|general|windows（支持逗号多选与别名），不传则列出全部板块。"""
     boards = resolve_boards(board, _pkg().KB_ROOTS)

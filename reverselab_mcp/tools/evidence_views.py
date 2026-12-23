@@ -9,9 +9,11 @@ from ..evidence_ledger import (
     list_evidence,
 )
 from ..registry import _tool
+from ..effects import READ_ONLY
+from ..profiles import COMMON
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def inspect_analysis_view(
     source_ref: str,
     facet: str = "summary",
@@ -29,7 +31,7 @@ def inspect_analysis_view(
     )
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def list_evidence_records(limit: int = 30) -> dict[str, Any]:
     """列出当前工作区会话保留的分析证据记录清单。"""
     items = list_evidence(limit=limit)

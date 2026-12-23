@@ -31,6 +31,8 @@ from ..contracts.envelope import Coverage, ok
 from ..errors import ToolError
 from ..paths import anchor_path, ensure_child_path, ensure_under, is_junction_path, is_root_itself, resolve_file
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT
+from ..profiles import INVESTIGATION_PROFILES, SHARED_BINARY_ANALYSIS
 from ..schemas import (
     CaseAttachEvidenceResult,
     CaseExportReportResult,
@@ -122,7 +124,7 @@ def _atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=INVESTIGATION_PROFILES)
 def case_state(
     case: str,
     board: str = "general",
@@ -196,7 +198,7 @@ def case_state(
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=INVESTIGATION_PROFILES)
 def case_attach_evidence(
     case: str,
     evidence_id: str = "",
@@ -301,7 +303,7 @@ def case_attach_evidence(
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=INVESTIGATION_PROFILES)
 def case_record_claim(
     case: str,
     kind: str,
@@ -371,7 +373,7 @@ def case_record_claim(
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=INVESTIGATION_PROFILES)
 def case_export_report(
     case: str,
     output_path: str = "",
@@ -439,7 +441,7 @@ def case_export_report(
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
 def re_autopilot_run(
     path: str,
     case: str = "",

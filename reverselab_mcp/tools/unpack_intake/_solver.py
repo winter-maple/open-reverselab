@@ -10,6 +10,7 @@ from typing import Any
 
 from ...paths import ensure_child_path
 from ...registry import _tool
+from ...profiles import SHARED_BINARY_ANALYSIS
 from ...utils import slug
 from .. import triage
 from ._buffers import extract_frida_buffers
@@ -240,7 +241,11 @@ def _candidate_output_path(source: Path, index: int, label: str, direction: str,
     return out_dir / f"{slug(source.stem)}-{index:03d}-{slug(label)}-{slug(direction)}-{_stamp()}.bin"
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'launches_process': True, 'idempotent': False},
+    profiles=SHARED_BINARY_ANALYSIS,
+)
 def solve_crypto_from_evidence(
     result_json_path: str,
     output_subdir: str = "",
@@ -346,7 +351,11 @@ def solve_crypto_from_evidence(
     return manifest
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'launches_process': True, 'idempotent': False},
+    profiles=SHARED_BINARY_ANALYSIS,
+)
 def postprocess_frida_crypto_result(
     result_json_path: str,
     output_subdir: str = "",

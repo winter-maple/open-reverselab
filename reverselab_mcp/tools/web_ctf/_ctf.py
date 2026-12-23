@@ -18,6 +18,8 @@ from reverselab_core.shell_safety import windows_cmd_unsafe_reason as _windows_c
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_child_path, resolve_existing_under
 from ...registry import _tool
+from ...effects import READ_ONLY
+from ...profiles import CTF_ONLY
 from ...runner import CMD_METACHARS, reject_cmd_metachars as _runner_reject_cmd_metachars
 from ...utils import slug
 
@@ -26,7 +28,7 @@ def _pkg() -> Any:
     return sys.modules[__package__ or ""]
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects={'writes_filesystem': True, 'idempotent': False}, profiles=CTF_ONLY)
 def ctf_new_challenge(name: str, url: str = "") -> dict[str, Any]:
     """创建新的 CTF 题目 case 目录，从模板初始化。"""
     safe_name = _safe_case_name(name)
@@ -104,7 +106,11 @@ def _resolve_manifest_file(manifest_path: str) -> Path:
     return resolved
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'launches_process': True, 'accesses_network': True, 'idempotent': False},
+    profiles=CTF_ONLY,
+)
 def ctf_autopilot_round(
     manifest_path: str,
     max_actions: int = 4,
@@ -300,7 +306,10 @@ def _run_ctf_tool_argv(tool: str, arg_list: list[str], args_display: str, timeou
         return {"tool": tool, "args": args_display, "error": str(e)}
 
 
-@_tool()
+@_tool(
+    effects={'launches_process': True, 'executes_foreign_code': True, 'accesses_network': True, 'idempotent': False},
+    profiles=CTF_ONLY,
+)
 def run_ctf_tool(tool: str, args: str, timeout: int = 120) -> dict[str, Any]:
     """运行 CTF 工具。tool: sqlmap/dirsearch/jwt_tool/tplmap。args: 命令行参数。
 
@@ -321,7 +330,7 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
     return _pkg()._run_ctf_tool_argv(tool, arg_list, args, timeout=timeout)
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=CTF_ONLY)
 def ctf_tool_status() -> dict[str, Any]:
     """检查 CTF 工具安装状态。"""
     status = {}
@@ -345,7 +354,11 @@ def _safe_case_name(case_name: str) -> str:
     return safe.strip("._") or "default"
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False},
+    profiles=CTF_ONLY,
+)
 def ctf_save_request(raw_request: str, case_name: str = "default", filename: str = "request.txt") -> dict[str, Any]:
     """保存 raw HTTP request 到 exports/ctf-website/<case>/requests，供 Burp Repeater/Intruder 或 sqlmap -r 使用。"""
     if not raw_request.strip():
@@ -369,7 +382,11 @@ def ctf_save_request(raw_request: str, case_name: str = "default", filename: str
     }
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'launches_process': True, 'executes_foreign_code': True, 'accesses_network': True, 'writes_filesystem': True, 'idempotent': False},
+    profiles=CTF_ONLY,
+)
 def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: int = 300) -> dict[str, Any]:
     """用 sqlmap -r 运行已保存的 raw HTTP request。"""
     try:

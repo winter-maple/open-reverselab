@@ -10,6 +10,7 @@ from typing import Any
 
 from ...paths import ensure_child_path
 from ...registry import _tool
+from ...profiles import SHARED_BINARY_ANALYSIS
 from ...utils import slug
 from .. import triage
 from ._common import (
@@ -123,7 +124,11 @@ def _sample_path(source: Path, kind: str, offset: int, suffix: str, output_subdi
     return out_dir / f"{slug(source.stem)}-{kind}-off{offset:x}{suffix}"
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'launches_process': True, 'idempotent': False},
+    profiles=SHARED_BINARY_ANALYSIS,
+)
 def carve_payloads_from_dump(
     source_path: str,
     output_subdir: str = "",

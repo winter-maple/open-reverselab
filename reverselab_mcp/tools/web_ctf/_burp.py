@@ -9,6 +9,8 @@ from typing import Any
 from ...errors import ToolError
 from ...paths import anchor_path, is_root_itself
 from ...registry import _tool
+from ...effects import READ_ONLY
+from ...profiles import CTF_ONLY
 from ._ctf import _display_path, _split_args
 
 
@@ -23,7 +25,7 @@ def _find_burp_jars() -> list[Path]:
     return sorted(set(jars), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=CTF_ONLY)
 def burp_status() -> dict[str, Any]:
     """检查 Burp Suite JAR、wrapper 和默认代理状态；不启动 GUI。"""
     jars = _find_burp_jars()
@@ -114,7 +116,10 @@ def _validate_burp_extra_args(arg_list: list[str]) -> list[str]:
     return validated
 
 
-@_tool()
+@_tool(
+    effects={'launches_process': True, 'executes_foreign_code': True, 'idempotent': False},
+    profiles=CTF_ONLY,
+)
 def burp_launch(extra_args: str = "", launch: bool = False) -> dict[str, Any]:
     """生成或可选启动 Burp Suite。默认 launch=False，只返回命令，不弹 GUI。"""
     jars = _find_burp_jars()

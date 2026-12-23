@@ -17,8 +17,9 @@
 | 模块 | 职责 |
 |---|---|
 | `reverselab_mcp/registry.py` | 注册落账唯一入口：FastMCP 实例化、profile 过滤、`_safe_call` 包装 |
-| `reverselab_mcp/profiles.py` | 声明式 `TOOL_PROFILES` 归属表、精简分层（`core`/`ops`/`ctf`/`general`/`android`/`pe`/`android-full`）与别名归一化 |
-| `reverselab_mcp/effects.py` | 效应表 + MCP 注解派生 + AST 工具名解析与注册清单扫描 |
+| `reverselab_mcp/profiles.py` | profile 预设常量 + `load_inline_profiles()`（从各工具 `@_tool(profiles=...)` AST 汇总 `TOOL_PROFILES`）+ 精简分层与别名归一化 |
+| `reverselab_mcp/effects.py` | 效应预设常量 + `load_inline_effects()`（从各工具 `@_tool(effects=...)` AST 汇总 `EFFECTS`）+ MCP 注解派生 + AST 扫描器 |
+| `reverselab_mcp/contracts/metadata.py` | 统一只读元数据门面（聚合 `effects`、`annotations`、`profiles`、`consumes`/`produces` 接线边） |
 | `reverselab_mcp/schemas.py` | 高频工具的返回结构（TypedDict） |
 | `reverselab_mcp/artifact_edges.py` | 工具接线图 + `mcp_tool_graph()` |
 | `reverselab_mcp/error_projection.py` | 错误分类 + 修复建议 |
@@ -73,14 +74,16 @@ destroys_device_state   可能破坏调用方无法恢复的状态（隐含 writ
 就是广告契约，单源维护。入口脚本不再有手写转发 wrapper，双源漂移从结构上
 消除。
 
+**2026-12 单一事实来源收口**：全部 136 个工具的 `effects=` 与 `profiles=` 直接内联声明在各自 `@_tool(...)` 装饰器上；`effects.EFFECTS` 与 `profiles.TOOL_PROFILES` 改为由 `load_inline_effects()` / `load_inline_profiles()` 从 AST 机械汇总导出，新增或修改工具只需改 1 个文件：
+
 ```python
-@_tool()                    # 函数名即工具名
+@_tool(effects=READ_ONLY, profiles=COMMON)                  # 函数名即工具名
 def hash_file(path: str) -> HashFileResult: ...
 
-@_tool(audit=True)          # 会落盘产物的工具声明审计
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=PE_ONLY)
 def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult: ...
 
-@_tool("public_name")       # 显式工具名
+@_tool("public_name", effects=READ_ONLY, profiles=COMMON)   # 显式工具名
 def internal_helper() -> dict: ...
 ```
 

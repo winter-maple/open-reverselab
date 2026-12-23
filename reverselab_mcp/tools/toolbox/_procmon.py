@@ -14,6 +14,7 @@ from ...config import IS_WINDOWS
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_under, resolve_existing_under, resolve_file
 from ...registry import _tool
+from ...profiles import PE_ONLY
 from ...runner import _decode_pipe, launch, run
 from ._specs import _check_supported
 
@@ -94,7 +95,11 @@ def _procmon_processes() -> list[dict[str, str]]:
     return rows
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'launches_process': True, 'writes_filesystem': True, 'idempotent': False},
+    profiles=PE_ONLY,
+)
 def procmon_start_capture(pml_path: str = "", quiet: bool = True) -> dict[str, Any]:
     """启动 Procmon64 capture，backing file 默认写入 exports\\procmon。"""
     spec = _pkg()._spec("procmon64")
@@ -116,7 +121,7 @@ def procmon_start_capture(pml_path: str = "", quiet: bool = True) -> dict[str, A
     }
 
 
-@_tool()
+@_tool(effects={'launches_process': True, 'idempotent': False}, profiles=PE_ONLY)
 def procmon_stop_capture(timeout: int = 30) -> dict[str, Any]:
     """停止 Procmon capture。"""
     spec = _pkg()._spec("procmon64")
@@ -161,7 +166,11 @@ def _terminate_export_proc(proc: subprocess.Popen[Any]) -> None:
         pass
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'launches_process': True, 'may_discard_data': True, 'idempotent': False},
+    profiles=PE_ONLY,
+)
 def procmon_export_csv(
     pml_path: str,
     output_path: str = "",

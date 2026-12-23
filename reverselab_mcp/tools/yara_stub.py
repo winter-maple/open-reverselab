@@ -13,6 +13,8 @@ from ..utils import slug
 from . import ghidra_summary, triage
 from .debug_scripts import PRESET_APIS
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import PE_ONLY
 
 
 DEFAULT_NOISY_STRINGS = {
@@ -420,7 +422,7 @@ def _write_manifest(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=PE_ONLY)
 def make_yara_stub(
     sample_path: str = "",
     summary_path: str = "",

@@ -9,6 +9,8 @@ from ..errors import ToolError
 from ..paths import anchor_path, ensure_under, is_root_itself
 from ..utils import slug
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT
+from ..profiles import SHARED_PATCHING
 
 
 PATCH_ACTIONS = {"patch_bytes", "patch_pe_bytes", "patch_pattern", "rizin_write_bytes", "rizin_assemble_patch"}
@@ -47,7 +49,7 @@ def _record_line(record: dict[str, Any]) -> str:
     )
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_PATCHING)
 def generate_patch_report(
     output_path: str = "",
     source_contains: str = "",

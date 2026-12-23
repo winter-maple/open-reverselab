@@ -14,6 +14,8 @@ from ..utils import slug
 from . import ghidra_summary, triage
 from .procmon_filters import PRESET_FILTERS
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT, WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import PE_ONLY
 
 
 URL_RE = re.compile(r"https?://[^\s\"'<>`]+", re.IGNORECASE)
@@ -344,7 +346,7 @@ def _write_refined_markdown(path: Path, payload: dict[str, Any]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=PE_ONLY)
 def extract_iocs_from_summary(
     summary_path: str = "",
     sample_path: str = "",
@@ -414,7 +416,7 @@ def extract_iocs_from_summary(
     }
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=PE_ONLY)
 def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, Any]:
     """将 IOC 条目按 static_confirmed / mixed / note_only 分层，便于后续 YARA / Sigma 精修。"""
     source_path = _resolve_ioc_json_path(ioc_json_path)

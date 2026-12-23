@@ -11,6 +11,8 @@ from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ..utils import slug
 from . import ghidra_summary, triage
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import PE_ONLY
 
 CRYPTO_APIS = [
     "CryptAcquireContextA",
@@ -389,7 +391,7 @@ def _plan_path(sample_name: str, mode: str, output_path: str) -> Path:
     )
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=PE_ONLY)
 def make_pe_crypto_unpack_plan(
     sample_path: str,
     summary_path: str = "",

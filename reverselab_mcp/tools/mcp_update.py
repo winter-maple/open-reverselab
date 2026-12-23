@@ -15,6 +15,8 @@ from reverselab_core.http_safety import SafeRedirectHandler
 from ..artifact_edges import ARTIFACT_EDGES
 from ..config import IS_WINDOWS, REVERSE_ROOT
 from ..registry import _tool
+from ..effects import READ_ONLY
+from ..profiles import COMMON, OPS_ONLY
 from ..runner import run
 from ..schemas import ToolGraphResult
 
@@ -315,7 +317,7 @@ def _entry_audit(name: str, source: str, entry: dict[str, Any]) -> dict[str, Any
     return result
 
 
-@_tool()
+@_tool(effects={'launches_process': True, 'accesses_network': True, 'idempotent': False}, profiles=OPS_ONLY)
 def mcp_update_audit(include_global: bool = True, include_workspace: bool = True) -> dict[str, Any]:
     """审计工作区/全局 MCP 配置中的本地 Git、npm、PyPI/uvx 工具是否有上游更新或弃用风险。"""
     entries: list[dict[str, Any]] = []
@@ -350,7 +352,7 @@ def mcp_update_audit(include_global: bool = True, include_workspace: bool = True
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
     """返回工具之间的产物接线图：哪个工具产出的键可以喂给哪个工具的哪个参数。
 
@@ -412,7 +414,7 @@ def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=OPS_ONLY)
 def project_skills_status() -> dict[str, Any]:
     """查看项目级 skills/MCP 安装状态和推荐安装命令。"""
     skills_dir = REVERSE_ROOT / "tools" / "skills" / "mcp"

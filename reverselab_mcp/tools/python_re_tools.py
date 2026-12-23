@@ -10,6 +10,8 @@ from ..audit import append_audit, audit_log_path
 from ..errors import ToolError
 from ..runner import run
 from ..registry import _tool
+from ..effects import READS_WITH_IDEMPOTENT_PROCESS
+from ..profiles import OPS_ONLY
 
 HOST_PYTHON_EXE: Path | None = None
 
@@ -52,7 +54,7 @@ def _run_host_python_json(source: str) -> dict[str, Any]:
     return value
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=OPS_ONLY)
 def python_re_tool_status() -> dict[str, Any]:
     """检查 LIEF/Frida/angr/capstone/keystone 等 Python 逆向库是否已安装。"""
     payload = {
@@ -69,7 +71,10 @@ print(json.dumps({{"python_executable": sys.executable, "tools": tools, "install
     return _run_host_python_json(script)
 
 
-@_tool()
+@_tool(
+    effects={'writes_filesystem': True, 'launches_process': True, 'accesses_network': True, 'idempotent': False},
+    profiles=OPS_ONLY,
+)
 def python_re_tool_install(tool_id: str, version: str = "", user_scope: bool = True, timeout: int = 600) -> dict[str, Any]:
     """按 allowlist 安装 Python 逆向库，例如 lief、frida、angr。"""
     normalized = _normalize_tool_id(tool_id)
@@ -108,7 +113,7 @@ def python_re_tool_install(tool_id: str, version: str = "", user_scope: bool = T
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=OPS_ONLY)
 def python_re_tool_version(tool_id: str) -> dict[str, Any]:
     """查询指定 Python 逆向库的版本和模块路径。"""
     normalized = _normalize_tool_id(tool_id)

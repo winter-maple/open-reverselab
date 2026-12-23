@@ -126,314 +126,70 @@ EXECUTES_FOREIGN: dict[str, bool] = {
 }
 
 
-# ── 逐工具审计 ──────────────────────────────────────────────────────
-# 键集合必须与 tools 包上 @_tool() 注册的函数完全一致（registered_tool_defs
-# 扫描），由 tests/test_mcp_tool_effects.py 强制。
-EFFECTS: dict[str, dict[str, bool]] = {
-    # ── triage / 初筛 ──
-    "hash_file": READ_ONLY,
-    "die_scan": READS_WITH_IDEMPOTENT_PROCESS,   # 起 diec.exe
-    "rizin_bin_info": READS_WITH_IDEMPOTENT_PROCESS,   # 起 rz-bin.exe
-    "rizin_sections": READS_WITH_IDEMPOTENT_PROCESS,
-    "rizin_imports": READS_WITH_IDEMPOTENT_PROCESS,
-    "rizin_strings": READS_WITH_IDEMPOTENT_PROCESS,
-    "triage_pe": WRITES_ARTIFACT_WITH_PROCESS,  # 可选 write_markdown，起 DiE/rz-bin
-    "inspect_go_binary": WRITES_ARTIFACT,
-    "analyze_electron_app": {
-        "writes_filesystem": True,
-        "may_discard_data": True,   # extract_to 非空时向既有目标目录解包并覆盖同名文件
-        "idempotent": False,
-    },
-    "inspect_analysis_view": READ_ONLY,
-    "list_evidence_records": READ_ONLY,
+# ── 逐工具审计（单一事实来源已收敛至各工具 @_tool(effects=...) 内联声明）──
+# `EFFECTS` 在文件末尾由 `load_inline_effects()` 从 AST 机械汇总导出。
 
-    # ── Case Investigation Ledger（跨会话证据/假设/未知项账本） ──
-    "case_state": WRITES_ARTIFACT,
-    "case_attach_evidence": WRITES_ARTIFACT,
-    "case_record_claim": WRITES_ARTIFACT,
-    "case_export_report": WRITES_ARTIFACT,
-    "re_autopilot_run": WRITES_ARTIFACT,
 
-    # ── 零依赖原生格式适配器与跨版本差分 ──
-    "triage_apk": WRITES_ARTIFACT,
-    "triage_elf": WRITES_ARTIFACT,
-    "inspect_python_bundle": WRITES_ARTIFACT,
-    "diff_static_summaries": WRITES_ARTIFACT,
-    "triage_macho": WRITES_ARTIFACT,
-    "inspect_rust_binary": WRITES_ARTIFACT,
-    "inspect_firmware_image": WRITES_ARTIFACT,
-
-    # ── Ghidra ──
-    "ghidra_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,
-    "ghidra_summary_list": READ_ONLY,  # 同上：mkdir 自己即将扫描的目录，幂等
-    "ghidra_summary_overview": READ_ONLY,
-    "ghidra_summary_functions": READ_ONLY,
-    "ghidra_summary_function_detail": READ_ONLY,
-    "ghidra_summary_imports": READ_ONLY,
-    "ghidra_summary_strings": READ_ONLY,
-    "ghidra_summary_call_focus": READ_ONLY,
-
-    # ── patch / 变异（全部只动 patches/ 副本）──
-    "copy_sample_to_patches": MUTATES_ARTIFACT_COPY,
-    "patch_bytes": MUTATES_ARTIFACT_COPY,
-    "pe_address_to_offset": READ_ONLY,
-    "patch_pe_bytes": MUTATES_ARTIFACT_COPY,
-    "search_pattern": READ_ONLY,
-    "patch_pattern": MUTATES_ARTIFACT_COPY,
-    "generate_patch_report": WRITES_ARTIFACT,
-    "list_generated_artifacts": READ_ONLY,
-    "delete_generated_artifact": DISCARDS,
-    "mutation_audit_tail": READ_ONLY,
-
-    # ── Android / MuMu ──
-    "android_mumu_instance_info": READS_WITH_PROCESS,
-    "android_adb_connect": READS_WITH_PROCESS,   # 起 adb server，不改设备
-    "android_adb_devices": READS_WITH_PROCESS,
-    "android_device_info": READS_WITH_PROCESS,
-    "android_list_packages": READS_WITH_PROCESS,
-    "android_install_apk": MUTATES_DEVICE,
-    "android_uninstall_package": MUTATES_DEVICE,
-    # 拉起 app 是纯状态变更，不清数据不破坏 —— 与 runtime_file_watch_recipe 一致
-    "android_start_package": {
-        "writes_to_device": True,
-        "launches_process": True,
-        "idempotent": False,
-    },
-    "android_force_stop": MUTATES_DEVICE,
-    "android_logcat_dump": {
-        **WRITES_ARTIFACT_WITH_PROCESS,
-        "writes_to_device": True,          # clear_before=True 会执行 logcat -c
-        "destroys_device_state": True,
-    },
-    "android_clear_logcat": MUTATES_DEVICE,
-    "android_push_file": MUTATES_DEVICE,
-    "android_pull_file": READS_DEVICE_TO_ARTIFACT,   # adb pull 设备侧只读
-    "android_current_activity": READS_WITH_PROCESS,
-    "android_package_paths": READS_WITH_PROCESS,
-    "android_pull_package_apk": READS_DEVICE_TO_ARTIFACT,
-    "android_capture_screenshot": WRITES_DEVICE_ADDITIVELY,   # screencap 落 png
-    "android_package_info": WRITES_ARTIFACT_WITH_PROCESS,  # dumpsys 落盘
-    "android_frida_ensure_server": {
-        "writes_to_device": True,          # 推 frida-server 到 /data/local/tmp
-        "destroys_device_state": True,     # 覆盖同名既有文件
-        "launches_process": True,
-        "writes_filesystem": True,   # 本地缓存二进制
-        "accesses_network": True,    # 首次可能下载
-        "idempotent": False,
-    },
-    "android_frida_install_status": READS_WITH_PROCESS,
-    "android_frida_status": READS_WITH_PROCESS,
-    "android_frida_processes": READS_WITH_PROCESS,
-    "android_frida_run_script": {
-        **EXECUTES_FOREIGN,
-        "writes_to_device": True,          # spawn 模式会启动目标进程
-        "writes_filesystem": True,         # 结果 JSON 落盘
-    },
-    "android_frida_template_library": READ_ONLY,
-    "android_frida_render_template": READ_ONLY,  # 纯文本渲染，不落盘
-    "android_app_baseline": {
-        # 内部调 android_install_apk + android_start_package：装包、起进程。
-        # 不是只读的 baseline 快照 —— 会覆盖同包名既有安装。
-        "writes_to_device": True,
-        "destroys_device_state": True,   # install -r 覆盖既有安装，丢应用数据
-        "launches_process": True,
-        "writes_filesystem": True,
-        "idempotent": False,
-    },
-    # 内部调 android_capture_screenshot —— 会在设备上落 png（新增，不破坏）
-    "android_pull_artifact_recipe": {
-        **READS_DEVICE_TO_ARTIFACT,
-        "writes_to_device": True,
-    },
-    # 内部走 _archive_remote_dir：在设备 /sdcard/Download/ 建 tgz 再 pull，
-    # 正常路径 finally 会删掉，但超时/异常中断时归档会留在设备上
-    "android_package_fs_recipe": {
-        **READS_DEVICE_TO_ARTIFACT,
-        "writes_to_device": True,
-    },
-    "android_runtime_file_watch_recipe": {
-        # launch 默认 True：会启动目标 app 再快照文件变化
-        "writes_to_device": True,
-        "launches_process": True,
-        "writes_filesystem": True,
-        "idempotent": False,
-    },
-    "android_http_observation_recipe": {
-        **EXECUTES_FOREIGN,
-        "writes_to_device": True,          # launch=True / ensure_server / clear_logcat
-        "destroys_device_state": True,     # 会清 logcat 缓冲并部署 frida-server
-        "accesses_network": True,          # 首次 ensure_server 可能联网下载
-        "writes_filesystem": True,
-    },
-    "android_crypto_unpack_recipe": {
-        **EXECUTES_FOREIGN,
-        "writes_to_device": True,
-        "destroys_device_state": True,     # 会清 logcat 缓冲并部署 frida-server
-        "accesses_network": True,          # 首次 ensure_server 可能联网下载
-        "writes_filesystem": True,
-    },
-
-    # ── 样本管理 ──
-    "import_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},  # move_source=True 时移动原件
-    # list_samples / ghidra_summary_list 会 mkdir 自己即将扫描的目录（空目录时
-    # 也要能返回空清单）。这是幂等的目录创建，不构成 readOnlyHint=False 的理由 ——
-    # 否则宿主 agent 会把「列个样本」当成需要确认的写操作。
-    "list_samples": READ_ONLY,
-    "rename_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},  # overwrite=True 会覆盖既有目标样本
-    "copy_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},    # overwrite=True 会覆盖既有目标样本
-    "move_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
-    # move=True：源文件从 samples/ 移走；overwrite=True 时会 unlink 既有隔离副本
-    "quarantine_sample": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
-    "delete_sample": DISCARDS,
-
-    # ── workspace ──
-    "workspace_read_text": READ_ONLY,
-    "workspace_write_text": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
-    "workspace_copy_artifact": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
-    "workspace_move_artifact": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
-    "workspace_delete_artifact": DISCARDS,
-
-    # ── toolbox / procmon ──
-    "toolbox_list": READ_ONLY,
-    "toolbox_version": {"launches_process": True, "idempotent": True},  # 起 <tool> --version
-    "toolbox_launch": {
-        "launches_process": True,
-        "executes_foreign_code": True,   # 启动外部 GUI 工具
-        "idempotent": False,
-    },
-    "procmon_start_capture": {
-        "launches_process": True,
-        "writes_filesystem": True,
-        "idempotent": False,
-    },
-    "procmon_stop_capture": {"launches_process": True, "idempotent": False},
-    "procmon_export_csv": {
-        "writes_filesystem": True,
-        "launches_process": True,
-        "may_discard_data": True,   # terminate_when_done 默认 True，会关掉既有 Procmon 实例
-        "idempotent": False,
-    },
-
-    # ── rizin 写入 ──
-    "rizin_write_bytes": MUTATES_ARTIFACT_COPY_WITH_PROCESS,
-    "rizin_assemble_bytes": READS_WITH_IDEMPOTENT_PROCESS,  # 起 rz-asm，纯转换不落盘且幂等
-    "rizin_assemble_patch": MUTATES_ARTIFACT_COPY_WITH_PROCESS,
-
-    # ── 产物生成器（全部落盘）──
-    "make_x64dbg_breakpoint_script": WRITES_ARTIFACT_WITH_PROCESS,
-    "make_pe_crypto_unpack_plan": WRITES_ARTIFACT_WITH_PROCESS,
-    "carve_payloads_from_dump": {
-        "writes_filesystem": True,
-        "launches_process": True,   # 可选 run_triage
-        "idempotent": False,
-    },
-    "parse_android_crypto_unpack_result": WRITES_ARTIFACT,
-    "extract_frida_buffers": {
-        "writes_filesystem": True,
-        "launches_process": True,   # 可选 carve + triage
-        "idempotent": False,
-    },
-    "make_crypto_replay_scaffold": WRITES_ARTIFACT,
-    "solve_crypto_from_evidence": {
-        "writes_filesystem": True,
-        "launches_process": True,
-        "idempotent": False,
-    },
-    "postprocess_frida_crypto_result": {
-        "writes_filesystem": True,
-        "launches_process": True,
-        "idempotent": False,
-    },
-    "make_procmon_filters": WRITES_ARTIFACT_WITH_PROCESS,
-    "triage_to_notes": {
-        **WRITES_ARTIFACT_WITH_PROCESS,
-        "may_discard_data": True,   # overwrite=True 会覆盖既有分析笔记
-    },
-    "extract_iocs_from_summary": WRITES_ARTIFACT_WITH_PROCESS,
-    "refine_ioc_sources": WRITES_ARTIFACT,
-    "make_yara_stub": WRITES_ARTIFACT_WITH_PROCESS,
-    "make_sigma_stub": WRITES_ARTIFACT_WITH_PROCESS,
-
-    # ── Python 逆向库 ──
-    "python_re_tool_status": READS_WITH_IDEMPOTENT_PROCESS,   # 起 python -c 探版本
-    "python_re_tool_install": {
-        "writes_filesystem": True,
-        "launches_process": True,
-        "accesses_network": True,   # pip/uv 从索引拉包
-        "idempotent": False,
-    },
-    "python_re_tool_version": READS_WITH_IDEMPOTENT_PROCESS,
-
-    # ── MCP 自省 ──
-    "mcp_update_audit": {
-        "launches_process": True,
-        "accesses_network": True,   # 查上游更新，只读不落盘
-        "idempotent": False,
-    },
-
-    # ── 工作流编排 ──
-    "sample_full_workup": {
-        "writes_filesystem": True,
-        "launches_process": True,
-        "may_discard_data": True,   # overwrite_note 默认 True
-        "idempotent": False,
-    },
-    "sample_autopilot_round": {
-        "writes_filesystem": True,
-        "launches_process": True,
-        "may_discard_data": True,   # execute=True 时会调度 sample_full_workup（overwrite_note）
-        "idempotent": False,
-    },
-
-    # ── Web CTF ──
-    "http_probe": READS_WITH_NETWORK,
-    "kb_router": READ_ONLY,
-    "kb_read_file": READ_ONLY,
-    "kb_catalog": READ_ONLY,
-    "ctf_new_challenge": {"writes_filesystem": True, "idempotent": False},
-    "ctf_autopilot_round": {
-        "writes_filesystem": True,
-        "launches_process": True,
-        "accesses_network": True,
-        "idempotent": False,
-    },
-    "run_ctf_tool": {
-        "launches_process": True,
-        "executes_foreign_code": True,   # 跑 sqlmap/dirsearch 等第三方工具
-        "accesses_network": True,
-        "idempotent": False,
-    },
-    "ctf_tool_status": READ_ONLY,
-    "ctf_save_request": {"writes_filesystem": True, "may_discard_data": True, "idempotent": False},
-    "run_sqlmap_request": {
-        "launches_process": True,
-        "executes_foreign_code": True,
-        "accesses_network": True,
-        "writes_filesystem": True,
-        "idempotent": False,
-    },
-    "burp_status": READ_ONLY,
-    "burp_launch": {
-        "launches_process": True,
-        "executes_foreign_code": True,
-        "idempotent": False,
-    },
-
-    # ── 静态后端（IDA-first / Ghidra fallback）与原生格式适配器（.NET / PCAP / WASM）──
-    "static_backend_status": READ_ONLY,
-    "ida_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,
-    "static_headless_analyze": WRITES_ARTIFACT_WITH_PROCESS,
-    "dotnet_metadata": READ_ONLY,
-    "dotnet_list_types": READS_WITH_IDEMPOTENT_PROCESS,
-    "dotnet_decompile_type": READS_WITH_IDEMPOTENT_PROCESS,
-    "pcap_summary": READS_WITH_IDEMPOTENT_PROCESS,
-    "pcap_extract_http": READS_WITH_IDEMPOTENT_PROCESS,
-    "wasm_info": READS_WITH_IDEMPOTENT_PROCESS,
-
-    # ── skills / 自省 ──
-    "project_skills_status": READ_ONLY,
-    "mcp_tool_graph": READ_ONLY,  # 只读接线图常量，不执行任何工具
+_EFFECT_PRESETS: dict[str, dict[str, bool]] = {
+    "READ_ONLY": READ_ONLY,
+    "WRITES_ARTIFACT": WRITES_ARTIFACT,
+    "WRITES_ARTIFACT_WITH_PROCESS": WRITES_ARTIFACT_WITH_PROCESS,
+    "READS_WITH_PROCESS": READS_WITH_PROCESS,
+    "READS_WITH_IDEMPOTENT_PROCESS": READS_WITH_IDEMPOTENT_PROCESS,
+    "READS_WITH_NETWORK": READS_WITH_NETWORK,
+    "MUTATES_DEVICE": MUTATES_DEVICE,
+    "WRITES_DEVICE_ADDITIVELY": WRITES_DEVICE_ADDITIVELY,
+    "READS_DEVICE_TO_ARTIFACT": READS_DEVICE_TO_ARTIFACT,
+    "MUTATES_ARTIFACT_COPY": MUTATES_ARTIFACT_COPY,
+    "MUTATES_ARTIFACT_COPY_WITH_PROCESS": MUTATES_ARTIFACT_COPY_WITH_PROCESS,
+    "DISCARDS": DISCARDS,
+    "EXECUTES_FOREIGN": EXECUTES_FOREIGN,
 }
+
+
+def inline_decorator_kwarg(node: ast.FunctionDef, kwarg_name: str) -> ast.expr | None:
+    """Return the AST expression for `kwarg_name=` on a function's `@_tool(...)` decorator."""
+    for dec in node.decorator_list:
+        if not isinstance(dec, ast.Call):
+            continue
+        if getattr(dec.func, "id", "") != "_tool":
+            continue
+        for kw in dec.keywords:
+            if kw.arg == kwarg_name:
+                return kw.value
+    return None
+
+
+def _eval_effect_expr(expr: ast.expr) -> dict[str, bool]:
+    """Evaluate a restricted AST expression for `@_tool(effects=...)` without executing tool code."""
+    if isinstance(expr, ast.Name):
+        if expr.id not in _EFFECT_PRESETS:
+            raise ValueError(f"unknown effect preset {expr.id!r}")
+        return dict(_EFFECT_PRESETS[expr.id])
+    if isinstance(expr, ast.Dict):
+        out: dict[str, bool] = {}
+        for key_node, val_node in zip(expr.keys, expr.values, strict=True):
+            if key_node is None:
+                out.update(_eval_effect_expr(val_node))
+                continue
+            if not isinstance(key_node, ast.Constant) or not isinstance(key_node.value, str):
+                raise ValueError(f"effect key must be a string literal, got {ast.dump(key_node)}")
+            if not isinstance(val_node, ast.Constant) or not isinstance(val_node.value, bool):
+                raise ValueError(f"effect value for {key_node.value!r} must be a bool literal")
+            out[key_node.value] = val_node.value
+        return out
+    raise ValueError(f"unsupported effect expression: {ast.dump(expr)}")
+
+
+def load_inline_effects(tools_root: Path | None = None) -> dict[str, dict[str, bool]]:
+    """Collect `@_tool(effects=...)` declarations from AST across `reverselab_mcp/tools/`."""
+    target_dir = tools_root or (Path(__file__).resolve().parent / "tools")
+    collected: dict[str, dict[str, bool]] = {}
+    for tool_name, _mod, _fn, node in registered_tool_defs(target_dir):
+        expr = inline_decorator_kwarg(node, "effects")
+        if expr is not None:
+            collected[tool_name] = _eval_effect_expr(expr)
+    return collected
 
 
 _INLINE_EFFECTS: dict[str, dict[str, bool]] = {}
@@ -576,3 +332,6 @@ def registered_tool_defs(tools_root: Path) -> list[tuple[str, str, str, ast.Func
             results.append((tool_name_from_ast(node), module_name, node.name, node))
     results.sort(key=lambda item: (item[1], item[3].lineno))
     return results
+
+
+EFFECTS: dict[str, dict[str, bool]] = load_inline_effects()

@@ -14,6 +14,8 @@ from typing import Any
 from ...audit import append_audit, audit_log_path
 from ...errors import ToolError
 from ...registry import _tool
+from ...effects import EXECUTES_FOREIGN, READS_DEVICE_TO_ARTIFACT
+from ...profiles import ANDROID_CORE
 from ...utils import slug
 from ._apps import (
     _focused_logcat_lines,
@@ -60,7 +62,10 @@ def _list_third_party_packages(serial: str) -> list[str]:
     ]
 
 
-@_tool()
+@_tool(
+    effects={'writes_to_device': True, 'destroys_device_state': True, 'launches_process': True, 'writes_filesystem': True, 'idempotent': False},
+    profiles=ANDROID_CORE,
+)
 def android_app_baseline(
     package_name: str = "",
     apk_path: str = "",
@@ -181,7 +186,7 @@ def android_app_baseline(
     }
 
 
-@_tool()
+@_tool(effects={**READS_DEVICE_TO_ARTIFACT, 'writes_to_device': True}, profiles=ANDROID_CORE)
 def android_pull_artifact_recipe(
     package_name: str,
     serial: str = "",
@@ -250,7 +255,7 @@ def android_pull_artifact_recipe(
     }
 
 
-@_tool()
+@_tool(effects={**READS_DEVICE_TO_ARTIFACT, 'writes_to_device': True}, profiles=ANDROID_CORE)
 def android_package_fs_recipe(
     package_name: str,
     serial: str = "",
@@ -332,7 +337,10 @@ def android_package_fs_recipe(
     }
 
 
-@_tool()
+@_tool(
+    effects={'writes_to_device': True, 'launches_process': True, 'writes_filesystem': True, 'idempotent': False},
+    profiles=ANDROID_CORE,
+)
 def android_runtime_file_watch_recipe(
     package_name: str,
     serial: str = "",
@@ -391,7 +399,10 @@ def android_runtime_file_watch_recipe(
     }
 
 
-@_tool()
+@_tool(
+    effects={**EXECUTES_FOREIGN, 'writes_to_device': True, 'destroys_device_state': True, 'accesses_network': True, 'writes_filesystem': True},
+    profiles=ANDROID_CORE,
+)
 def android_http_observation_recipe(
     package_name: str,
     serial: str = "",
@@ -563,7 +574,11 @@ ANDROID_CRYPTO_UNPACK_TEMPLATES = (
 )
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={**EXECUTES_FOREIGN, 'writes_to_device': True, 'destroys_device_state': True, 'accesses_network': True, 'writes_filesystem': True},
+    profiles=ANDROID_CORE,
+)
 def android_crypto_unpack_recipe(
     package_name: str,
     serial: str = "",

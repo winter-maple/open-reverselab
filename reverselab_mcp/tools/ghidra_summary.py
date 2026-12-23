@@ -13,6 +13,8 @@ from ..paths import resolve_summary
 from ..utils import contains, match_any
 from .procmon_filters import PRESET_FILTERS
 from ..registry import _tool
+from ..effects import READ_ONLY
+from ..profiles import SHARED_BINARY_ANALYSIS
 from ..schemas import GhidraSummaryListResult
 
 
@@ -96,7 +98,7 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
     return path, data
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
     """列出 exports\\windows\\ghidra 与 exports\\windows\\ida 下已导出的静态分析 summary JSON（按 mtime 降序）。"""
     from ..static_config import IDA_EXPORTS_DIR
@@ -147,7 +149,7 @@ def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_summary_overview(summary_path: str = "") -> dict[str, Any]:
     """读取 Ghidra summary 的总体信息，不返回完整 functions/imports/strings。"""
     path, data = load_summary(summary_path)
@@ -165,7 +167,7 @@ def ghidra_summary_overview(summary_path: str = "") -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_summary_function_detail(
     summary_path: str = "",
     address: str = "",
@@ -221,7 +223,7 @@ def ghidra_summary_function_detail(
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_summary_functions(summary_path: str = "", query: str = "", address: str = "", limit: int = 50) -> dict[str, Any]:
     """从已导出的 Ghidra summary 中按函数名、signature 或地址过滤 functions。"""
     path, data = load_summary(summary_path)
@@ -252,7 +254,7 @@ def ghidra_summary_functions(summary_path: str = "", query: str = "", address: s
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_summary_imports(
     summary_path: str = "",
     query: str = "",
@@ -290,7 +292,7 @@ def ghidra_summary_imports(
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_summary_strings(
     summary_path: str = "",
     query: str = "",
@@ -519,7 +521,7 @@ def _score_function(item: dict[str, Any], terms: list[str]) -> tuple[int, list[s
     return score, reasons
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_summary_call_focus(
     summary_path: str = "",
     query: str = "",

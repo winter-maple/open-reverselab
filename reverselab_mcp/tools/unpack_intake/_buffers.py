@@ -8,6 +8,7 @@ from typing import Any
 
 from ...paths import ensure_child_path, ensure_under
 from ...registry import _tool
+from ...profiles import SHARED_BINARY_ANALYSIS
 from ...utils import slug
 from .. import triage
 from ._carve import carve_payloads_from_dump
@@ -60,7 +61,11 @@ def _buffer_bytes(message: dict[str, Any], source: Path, data: dict[str, Any] | 
     return None
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'launches_process': True, 'idempotent': False},
+    profiles=SHARED_BINARY_ANALYSIS,
+)
 def extract_frida_buffers(
     result_json_path: str,
     output_subdir: str = "",

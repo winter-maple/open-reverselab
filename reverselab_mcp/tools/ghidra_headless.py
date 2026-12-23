@@ -15,6 +15,8 @@ from ..paths import check_tool, ensure_child_path, resolve_file
 from ..runner import reject_cmd_metachars, run
 from ..utils import read_text, slug
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import SHARED_BINARY_ANALYSIS
 
 # Optional module-level override (monkeypatch target); resolved lazily from config when None.
 GHIDRA_HEADLESS_BAT: Path | None = None
@@ -40,7 +42,7 @@ def _cleanup_temp_files(*paths: Path) -> None:
             pass
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_headless_analyze(
     path: str,
     project_name: str = "",

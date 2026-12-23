@@ -18,6 +18,8 @@ from ..contracts.envelope import Coverage, component_failure, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
 from ..paths import resolve_executable, resolve_file
 from ..registry import _tool
+from ..effects import READS_WITH_IDEMPOTENT_PROCESS
+from ..profiles import CTF_AND_GENERAL
 from ..runner import run, run_component
 
 
@@ -40,7 +42,7 @@ def _capinfos() -> str | None:
     return _find_tool("CAPINFOS_COMMAND", ["capinfos", "capinfos.exe"])
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=CTF_AND_GENERAL)
 def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> dict[str, Any]:
     """调用 tshark 与 capinfos 汇总 PCAP/PCAPNG 流量包的协议层次、过滤统计与元数据；缺 tshark 时自动回落至零依赖流量解析器。"""
     try:
@@ -192,7 +194,7 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
     )
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=CTF_AND_GENERAL)
 def pcap_extract_http(
     path: str,
     kind: str = "request",

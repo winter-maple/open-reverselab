@@ -32,6 +32,14 @@ from ..contracts.envelope import Coverage, ok
 from ..errors import ToolError
 from ..paths import ensure_under, resolve_file, resolve_summary
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT
+from ..profiles import (
+    ANDROID_CORE,
+    CTF_AND_GENERAL,
+    GENERAL_AND_ANDROID,
+    PE_GENERAL_CTF,
+    SHARED_BINARY_ANALYSIS,
+)
 from ..schemas import (
     DiffStaticSummariesResult,
     InspectFirmwareImageResult,
@@ -69,7 +77,7 @@ def _load_summary_json(summary_path: str) -> tuple[Path, dict[str, Any]]:
     return resolved, data
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=ANDROID_CORE)
 def triage_apk(path: str) -> TriageApkResult:
     """零依赖纯静态 APK/AXML/DEX/Native 初筛，提取 Manifest、权限、导出组件、加固壳特征与 JNI 提示并记入证据账本。"""
     resolved = resolve_file(path)
@@ -122,7 +130,7 @@ def triage_apk(path: str) -> TriageApkResult:
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=CTF_AND_GENERAL)
 def triage_elf(path: str, write_gdb_script: bool = False) -> TriageElfResult:
     """零依赖纯静态 ELF32/ELF64 初筛与 checksec（RELRO/Canary/NX/PIE/FORTIFY/符号/高熵节），可选落盘 GDB 断点脚本。"""
     resolved = resolve_file(path)
@@ -187,7 +195,7 @@ def triage_elf(path: str, write_gdb_script: bool = False) -> TriageElfResult:
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=PE_GENERAL_CTF)
 def inspect_python_bundle(path: str) -> InspectPythonBundleResult:
     """零依赖安全静态分析 PyInstaller（CArchive/PYZ TOC）、.pyc 字节码常量/导入与 Nuitka/Cython 特征，全程不加载目标代码。"""
     resolved = resolve_file(path)
@@ -238,7 +246,7 @@ def inspect_python_bundle(path: str) -> InspectPythonBundleResult:
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
 def diff_static_summaries(
     before_summary_path: str,
     after_summary_path: str,
@@ -293,7 +301,7 @@ def diff_static_summaries(
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=CTF_AND_GENERAL)
 def triage_macho(path: str) -> TriageMachoResult:
     """零依赖纯静态 Mach-O 32/64、Universal Fat 与 iOS IPA 初筛，提取架构、加固标志、FairPlay 加密、ObjC/Swift 节与签名 Entitlements。"""
     resolved = resolve_file(path)
@@ -348,7 +356,7 @@ def triage_macho(path: str) -> TriageMachoResult:
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
 def inspect_rust_binary(path: str) -> InspectRustBinaryResult:
     """零依赖纯静态 Rust 二进制元数据分析，恢复 rustc 版本、Cargo crate 依赖表、密码/异步库与源码 panic 路径并记入证据账本。"""
     resolved = resolve_file(path)
@@ -403,7 +411,7 @@ def inspect_rust_binary(path: str) -> InspectRustBinaryResult:
     return result
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=GENERAL_AND_ANDROID)
 def inspect_firmware_image(path: str) -> InspectFirmwareImageResult:
     """零依赖纯静态固件镜像扫描（binwalk-lite），识别 U-Boot/Android Boot/DTB/SquashFS 等头结构、PEM 证书与分块香农熵图。"""
     resolved = resolve_file(path)

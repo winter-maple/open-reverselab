@@ -18,6 +18,8 @@ from ...audit import append_audit, audit_log_path
 from ...errors import ToolError
 from ...paths import ensure_child_path
 from ...registry import _tool
+from ...effects import READS_WITH_PROCESS
+from ...profiles import ANDROID_CORE
 from ._exec import _sh_quote
 from ._paths import _clip_output
 
@@ -249,7 +251,11 @@ def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
     return snapshot
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_to_device': True, 'destroys_device_state': True, 'launches_process': True, 'writes_filesystem': True, 'accesses_network': True, 'idempotent': False},
+    profiles=ANDROID_CORE,
+)
 def android_frida_ensure_server(
     serial: str = "",
     version: str = "",
@@ -313,7 +319,7 @@ def android_frida_ensure_server(
         return _job_snapshot(job)
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_CORE)
 def android_frida_install_status(job_id: str = "") -> dict[str, Any]:
     """查询 frida-server 部署作业状态；不传 job_id 时列出最近的作业。"""
     with _INSTALL_JOBS_LOCK:

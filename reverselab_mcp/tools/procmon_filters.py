@@ -11,6 +11,8 @@ from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file, res
 from ..utils import slug
 from . import ghidra_summary, triage
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import PE_ONLY
 
 
 PRESET_FILTERS: dict[str, dict[str, Any]] = {
@@ -485,7 +487,7 @@ def _write_markdown(
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=PE_ONLY)
 def make_procmon_filters(
     sample_path: str = "",
     summary_path: str = "",

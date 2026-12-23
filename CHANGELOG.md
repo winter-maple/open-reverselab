@@ -15,6 +15,10 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `feat(ci,dev)`：为 [scripts/misc/prepush_check.py](scripts/misc/prepush_check.py) 新增 `--fast` 快速开发模式（运行 `pytest -m "not slow"`，保留全部静态审计 / ruff / pyrefly / `mcp metadata` 检查并跳过 live MCP 套与 VitePress 构建）
 - `docs(arch)`：新增 [docs/architecture.md](docs/architecture.md) 架构导览，并同步更新 [docs/reverselab-bench.md](docs/reverselab-bench.md)、`README.md`、`README.zh.md` 与 `scripts/misc/README.md`
 
+### Refactored — MCP 136-Tool Single Source of Truth (`@_tool(effects=, profiles=)`)
+
+- `refactor(mcp)`：将全部 136 个 MCP 工具的 `effects=` 与 `profiles=` 内联迁移至各自 46 个工具文件中的 `@_tool(...)` 装饰器处（单一事实来源）；[reverselab_mcp/effects.py](reverselab_mcp/effects.py) 与 [reverselab_mcp/profiles.py](reverselab_mcp/profiles.py) 移除约 500 行手工集中字典，改为经 `load_inline_effects()` / `load_inline_profiles()` 从 AST 机械汇总导出，并在 [tests/mcp_server/test_mcp_tool_effects.py](tests/mcp_server/test_mcp_tool_effects.py) 新增 AST 全覆盖与运行期一致回归门禁
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

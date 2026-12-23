@@ -8,6 +8,8 @@ from typing import Any
 from ...errors import ToolError
 from ...paths import resolve_file
 from ...registry import _tool
+from ...effects import READ_ONLY
+from ...profiles import OPS_ONLY
 from ...runner import launch, run
 from ._specs import _check_supported, _get_toolbox, _split_extra_args, _supported_on_current_platform, _validate_launch_extra_args
 
@@ -16,7 +18,7 @@ def _pkg() -> Any:
     return sys.modules[__package__ or ""]
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=OPS_ONLY)
 def toolbox_list() -> dict[str, Any]:
     """列出 ReverseLab allowlist 工具箱：DiE、Rizin/Cutter、Ghidra、PE-bear、Procmon、x64dbg。"""
     tools: list[dict[str, Any]] = []
@@ -43,7 +45,7 @@ def toolbox_list() -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(effects={'launches_process': True, 'idempotent': True}, profiles=OPS_ONLY)
 def toolbox_version(tool_id: str, timeout: int = 30) -> dict[str, Any]:
     """对 allowlist 中支持安全版本探测的 CLI 工具执行版本查询。"""
     spec = _pkg()._spec(tool_id)
@@ -62,7 +64,10 @@ def toolbox_version(tool_id: str, timeout: int = 30) -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(
+    effects={'launches_process': True, 'executes_foreign_code': True, 'idempotent': False},
+    profiles=OPS_ONLY,
+)
 def toolbox_launch(tool_id: str, target_path: str = "", extra_args: str = "", visible: bool = True) -> dict[str, Any]:
     """启动 allowlist 中的 GUI/交互工具，可选打开目标文件；不提供任意 shell。
 

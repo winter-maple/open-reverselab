@@ -25,8 +25,9 @@ This document summarizes the modular layout, design invariants, and developer wo
    - All 11 built-in adapters work offline using Python stdlib only.
    - Heavy external tools (IDA Pro, Ghidra, `diec`, `rz-bin`, `ilspycmd`, `tshark`/`capinfos`, WABT) enhance output when present.
    - When absent from `PATH`, `triage_pe`, `wasm_info`, `pcap_summary`, and `pcap_extract_http` automatically fall back to the pure-Python adapters (`fallback_used=True`, `missing_external_tools=[...]`). Explicit invalid environment overrides (`TSHARK_COMMAND`, `CAPINFOS_COMMAND`, `WASM_OBJDUMP`, `WASM2WAT`, `ILSPYCMD_COMMAND`) always **fail closed** with `error.kind = "missing_engine"`.
-2. **Unified MCP contract metadata**:
-   - Every tool registered via `@_tool()` must exist 1:1 in `EFFECTS` and `TOOL_PROFILES`; annotations derive mechanically from effects.
+2. **Unified MCP contract metadata (Single Source of Truth)**:
+   - All 136 tools declare `effects=` and `profiles=` inline on their `@_tool(...)` decorator in `reverselab_mcp/tools/`.
+   - `effects.EFFECTS` and `profiles.TOOL_PROFILES` are derived mechanically via `load_inline_effects()` / `load_inline_profiles()` (AST evaluation, zero execution), and runtime imports populate `_INLINE_EFFECTS` / `_INLINE_PROFILES` identically. Annotations derive mechanically from effects.
    - [reverselab_mcp/contracts/metadata.py](../reverselab_mcp/contracts/metadata.py) aggregates `ToolMetadata` (`effects`, `annotations`, `profiles`, `consumes`, `produces`) and exposes `validate_metadata_consistency()`.
 3. **Anti-hallucination evidence ledger**:
    - [reverselab_core/case_ledger.py](../reverselab_core/case_ledger.py) enforces that `confirmed` hypotheses and `resolved` unknowns must cite a registered `evidence_id`.

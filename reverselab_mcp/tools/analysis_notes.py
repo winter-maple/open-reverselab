@@ -11,6 +11,8 @@ from ..utils import slug
 from . import ghidra_summary, triage
 from .procmon_filters import PRESET_FILTERS
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import PE_ONLY
 
 
 def _default_output_path(sample_name: str) -> Path:
@@ -123,7 +125,7 @@ def _function_evidence_cue(function: dict[str, Any]) -> str:
     return ", ".join(cues) if cues else "review xrefs/decompile"
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects={**WRITES_ARTIFACT_WITH_PROCESS, 'may_discard_data': True}, profiles=PE_ONLY)
 def triage_to_notes(
     sample_path: str,
     summary_path: str = "",

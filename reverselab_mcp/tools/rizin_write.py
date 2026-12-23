@@ -13,6 +13,8 @@ from ..runner import run
 from ..utils import slug
 from .triage import hashes
 from ..registry import _tool
+from ..effects import MUTATES_ARTIFACT_COPY_WITH_PROCESS, READS_WITH_IDEMPOTENT_PROCESS
+from ..profiles import SHARED_PATCHING
 
 RIZIN_EXE: Path | None = None
 RZ_ASM_EXE: Path | None = None
@@ -77,7 +79,7 @@ def _run_rizin_write(path: Path, offset: int, command: str, timeout: int) -> dic
     }
 
 
-@_tool()
+@_tool(effects=MUTATES_ARTIFACT_COPY_WITH_PROCESS, profiles=SHARED_PATCHING)
 def rizin_write_bytes(
     path: str,
     offset: int,
@@ -127,7 +129,7 @@ def rizin_write_bytes(
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=SHARED_PATCHING)
 def rizin_assemble_bytes(
     assembly: str,
     arch: str = "x86",
@@ -169,7 +171,7 @@ def rizin_assemble_bytes(
     }
 
 
-@_tool()
+@_tool(effects=MUTATES_ARTIFACT_COPY_WITH_PROCESS, profiles=SHARED_PATCHING)
 def rizin_assemble_patch(
     path: str,
     offset: int,

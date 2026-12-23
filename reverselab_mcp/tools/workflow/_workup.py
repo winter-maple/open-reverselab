@@ -9,6 +9,7 @@ from typing import Any
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ...registry import _tool
+from ...profiles import PE_ONLY
 from ...utils import slug
 from .. import (
     analysis_notes,
@@ -142,7 +143,11 @@ def _write_battleplan_report(
     return path
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'launches_process': True, 'may_discard_data': True, 'idempotent': False},
+    profiles=PE_ONLY,
+)
 def sample_full_workup(
     sample_path: str,
     summary_path: str = "",

@@ -20,6 +20,8 @@ from ..contracts.envelope import Coverage, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
 from ..paths import resolve_executable, resolve_file
 from ..registry import _tool
+from ..effects import READS_WITH_IDEMPOTENT_PROCESS, READ_ONLY
+from ..profiles import PE_AND_GENERAL
 from ..runner import run
 
 _MAX_READ = 64 * 1024 * 1024
@@ -38,7 +40,7 @@ def _ilspycmd() -> str | None:
     return shutil.which("ilspycmd") or shutil.which("ilspycmd.exe")
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=PE_AND_GENERAL)
 def dotnet_metadata(path: str) -> dict[str, Any]:
     """零依赖静态识别 PE 是否为 .NET 托管程序集，并解析 CLI 头与 BSJB 元数据 CLR 版本。"""
     try:
@@ -102,7 +104,7 @@ def _run_ilspy(arguments: list[str], operation: str, target: Path) -> dict[str, 
     )
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=PE_AND_GENERAL)
 def dotnet_list_types(path: str, kind: str = "classes") -> dict[str, Any]:
     """调用 ilspycmd 列举 .NET 托管程序集声明的类型（classes/interfaces/structs/enums/delegates）。"""
     try:
@@ -126,7 +128,7 @@ def dotnet_list_types(path: str, kind: str = "classes") -> dict[str, Any]:
     return _run_ilspy(["-l", mapping[key], str(target)], "dotnet_list_types", target)
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=PE_AND_GENERAL)
 def dotnet_decompile_type(path: str, type_name: str) -> dict[str, Any]:
     """调用 ilspycmd 反编译 .NET 程序集中的指定类型为 C# 源码。"""
     if not type_name.strip():

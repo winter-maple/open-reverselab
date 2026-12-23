@@ -18,6 +18,8 @@ from ...config import IS_WINDOWS, REVERSE_ROOT  # noqa: F401
 from ...errors import ToolError
 from ...paths import check_tool, ensure_child_path  # noqa: F401
 from ...registry import _tool
+from ...effects import EXECUTES_FOREIGN, READS_WITH_PROCESS
+from ...profiles import ANDROID_CORE
 from ...runner import run  # noqa: F401
 from ...utils import slug
 from ._exec import _adb, _sh_quote, _shell  # noqa: F401
@@ -180,7 +182,7 @@ def _host_frida_json(source: str) -> dict[str, Any]:
     return value
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_CORE)
 def android_frida_status(serial: str = "") -> dict[str, Any]:
     """检查 frida-server 进程和桌面端 Frida 是否能枚举该设备。"""
     target = _serial(serial)
@@ -205,7 +207,7 @@ print(json.dumps({{"devices": devices, "matched_device": matched}}, ensure_ascii
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_CORE)
 def android_frida_processes(serial: str = "", query: str = "", limit: int = 50) -> dict[str, Any]:
     """通过桌面端 Frida 枚举 Android 设备进程。"""
     target = _serial(serial)
@@ -236,7 +238,10 @@ print(json.dumps({{"device": {{"id": dev.id, "name": dev.name, "type": dev.type}
     return result
 
 
-@_tool()
+@_tool(
+    effects={**EXECUTES_FOREIGN, 'writes_to_device': True, 'writes_filesystem': True},
+    profiles=ANDROID_CORE,
+)
 def android_frida_run_script(
     target: str,
     script_source: str,

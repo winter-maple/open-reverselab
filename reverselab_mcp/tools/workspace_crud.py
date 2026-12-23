@@ -13,6 +13,8 @@ from ..config import DATA_ROOT, EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_D
 from ..errors import ToolError
 from ..paths import anchor_path, ensure_under, is_junction_path, is_relative_to, is_root_itself
 from ..registry import _tool
+from ..effects import DISCARDS, READ_ONLY
+from ..profiles import COMMON, OPS_ONLY
 
 
 TEXT_ROOTS = [
@@ -176,7 +178,7 @@ def _restore_stash(backup: Path | None, destination: Path) -> None:
         pass
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def workspace_read_text(path: str, max_chars: int = 12000, offset: int = 0) -> dict[str, Any]:
     """读取 notes/reports/scripts/exports 下的文本文件内容，适合 AI 后续处理。
 
@@ -211,7 +213,7 @@ def workspace_read_text(path: str, max_chars: int = 12000, offset: int = 0) -> d
     }
 
 
-@_tool()
+@_tool(effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False}, profiles=OPS_ONLY)
 def workspace_write_text(
     path: str,
     content: str,
@@ -311,7 +313,7 @@ def _check_not_junction_mount(raw_path: str, action: str) -> None:
         raise ToolError(f"refusing to {action} junction/symlink mount point directly: {raw_candidate}")
 
 
-@_tool()
+@_tool(effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False}, profiles=OPS_ONLY)
 def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
     """复制 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
     source = _resolve_artifact_target(path, must_exist=True)
@@ -360,7 +362,7 @@ def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = 
     }
 
 
-@_tool()
+@_tool(effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False}, profiles=OPS_ONLY)
 def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = False) -> dict[str, Any]:
     """移动或重命名 notes/reports/scripts/exports/patches/projects 下的文件或目录。"""
     _check_not_junction_mount(path, "move")
@@ -406,7 +408,7 @@ def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = 
     }
 
 
-@_tool()
+@_tool(effects=DISCARDS, profiles=OPS_ONLY)
 def workspace_delete_artifact(path: str, dry_run: bool = True) -> dict[str, Any]:
     """删除 notes/reports/scripts/exports/patches/projects 下的文件或目录；默认 dry_run=True。
 

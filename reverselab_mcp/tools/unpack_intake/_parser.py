@@ -10,6 +10,8 @@ from typing import Any
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_under, is_root_itself
 from ...registry import _tool
+from ...effects import WRITES_ARTIFACT
+from ...profiles import ANDROID_CORE
 from ...utils import slug
 from ._buffers import _buffer_bytes
 from ._common import (
@@ -108,7 +110,7 @@ def _crypto_evidence_from_messages(
     }
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=ANDROID_CORE)
 def parse_android_crypto_unpack_result(result_json_path: str, output_path: str = "") -> dict[str, Any]:
     """解析 android_crypto_unpack_recipe/Frida JSON，提取 key/iv、crypto op、动态 dex、native loader、mmap/mprotect、RegisterNatives 证据。"""
     source, data = _load_json(result_json_path)

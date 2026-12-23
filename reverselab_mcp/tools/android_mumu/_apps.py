@@ -14,6 +14,14 @@ from ...config import ANDROID_EXPORTS_DIR
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ...registry import _tool
+from ...effects import (
+    MUTATES_DEVICE,
+    READS_DEVICE_TO_ARTIFACT,
+    READS_WITH_PROCESS,
+    WRITES_ARTIFACT_WITH_PROCESS,
+    WRITES_DEVICE_ADDITIVELY,
+)
+from ...profiles import ANDROID_CORE, ANDROID_FULL_ONLY
 from ...schemas import AndroidDeviceInfoResult, AndroidListPackagesResult
 from ...utils import contains, slug
 from ._exec import _adb, _sh_quote, _shell
@@ -55,7 +63,7 @@ def _focused_logcat_lines(log_path: Path, package_name: str, limit: int = 200) -
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_FULL_ONLY)
 def android_device_info(serial: str = "") -> AndroidDeviceInfoResult:
     """读取 Android 设备的 model/sdk/abi/fingerprint/root 状态。"""
     target = _serial(serial)
@@ -98,7 +106,7 @@ def android_device_info(serial: str = "") -> AndroidDeviceInfoResult:
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_FULL_ONLY)
 def android_list_packages(serial: str = "", query: str = "", limit: int = 200) -> AndroidListPackagesResult:
     """列出 Android 包名，可按 query 过滤。"""
     target = _serial(serial)
@@ -121,7 +129,7 @@ def android_list_packages(serial: str = "", query: str = "", limit: int = 200) -
     }
 
 
-@_tool()
+@_tool(effects=MUTATES_DEVICE, profiles=ANDROID_FULL_ONLY)
 def android_install_apk(apk_path: str, serial: str = "", reinstall: bool = True, grant_permissions: bool = False) -> dict[str, Any]:
     """通过 adb install 把 APK 装进 MuMu/Android 设备。
 
@@ -165,7 +173,7 @@ def android_install_apk(apk_path: str, serial: str = "", reinstall: bool = True,
     }
 
 
-@_tool()
+@_tool(effects=MUTATES_DEVICE, profiles=ANDROID_FULL_ONLY)
 def android_uninstall_package(package_name: str, serial: str = "", keep_data: bool = False) -> dict[str, Any]:
     """卸载 Android 包。
 
@@ -205,7 +213,10 @@ keep_data=True 保留 /data/data/<pkg> 下的数据。包不存在时 adb 报错
     }
 
 
-@_tool()
+@_tool(
+    effects={'writes_to_device': True, 'launches_process': True, 'idempotent': False},
+    profiles=ANDROID_FULL_ONLY,
+)
 def android_start_package(package_name: str, activity: str = "", serial: str = "") -> dict[str, Any]:
     """启动 Android app；未指定 activity 时走 monkey 启动默认入口。"""
     if not package_name.strip():
@@ -244,7 +255,7 @@ def android_start_package(package_name: str, activity: str = "", serial: str = "
     }
 
 
-@_tool()
+@_tool(effects=MUTATES_DEVICE, profiles=ANDROID_FULL_ONLY)
 def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
     """强制停止 Android app。
 
@@ -278,7 +289,11 @@ def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
     }
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={**WRITES_ARTIFACT_WITH_PROCESS, 'writes_to_device': True, 'destroys_device_state': True},
+    profiles=ANDROID_CORE,
+)
 def android_logcat_dump(serial: str = "", output_path: str = "", clear_before: bool = False, max_lines: int = 2000) -> dict[str, Any]:
     """导出当前设备 logcat 到 exports\\android。"""
     target = _serial(serial)
@@ -313,7 +328,7 @@ def android_logcat_dump(serial: str = "", output_path: str = "", clear_before: b
     }
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=MUTATES_DEVICE, profiles=ANDROID_FULL_ONLY)
 def android_clear_logcat(serial: str = "") -> dict[str, Any]:
     """清空当前设备 logcat 缓冲区。
 
@@ -339,7 +354,7 @@ def android_clear_logcat(serial: str = "") -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_FULL_ONLY)
 def android_current_activity(serial: str = "") -> dict[str, Any]:
     """读取当前前台 Activity。"""
     target = _serial(serial)
@@ -363,7 +378,7 @@ def android_current_activity(serial: str = "") -> dict[str, Any]:
     }
 
 
-@_tool()
+@_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_FULL_ONLY)
 def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]:
     """读取包对应的 base.apk / split APK 路径。"""
     if not package_name.strip():
@@ -383,7 +398,7 @@ def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]
     }
 
 
-@_tool()
+@_tool(effects=READS_DEVICE_TO_ARTIFACT, profiles=ANDROID_CORE)
 def android_pull_package_apk(package_name: str, serial: str = "") -> dict[str, Any]:
     """把设备上的包 APK 拉回 exports\\android\\packages。"""
     paths_result = android_package_paths(package_name, serial)
@@ -429,7 +444,7 @@ def android_pull_package_apk(package_name: str, serial: str = "") -> dict[str, A
     }
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_DEVICE_ADDITIVELY, profiles=ANDROID_FULL_ONLY)
 def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[str, Any]:
     """抓取当前设备屏幕截图。"""
     target = _serial(serial)
@@ -465,7 +480,7 @@ def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[
     }
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=ANDROID_FULL_ONLY)
 def android_package_info(package_name: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
     """导出 dumpsys package 结果，便于分析权限、组件和安装状态。"""
     if not package_name.strip():

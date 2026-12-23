@@ -16,6 +16,8 @@ from ..pe import address_to_offset
 from ..utils import slug
 from .triage import hashes
 from ..registry import _tool
+from ..effects import DISCARDS, MUTATES_ARTIFACT_COPY, READ_ONLY
+from ..profiles import OPS_ONLY, PE_ONLY, SHARED_PATCHING
 from ..schemas import PeAddressToOffsetResult, SearchPatternResult
 
 
@@ -38,7 +40,7 @@ def _copy_file(source: Path, destination: Path, overwrite: bool) -> None:
     shutil.copy2(source, destination)
 
 
-@_tool()
+@_tool(effects=MUTATES_ARTIFACT_COPY, profiles=SHARED_PATCHING)
 def copy_sample_to_patches(path: str, case_name: str = "", output_name: str = "", overwrite: bool = False) -> dict[str, Any]:
     """复制样本到 patches 目录，原始样本不变，并写入 audit log。"""
     source = resolve_file(path)
@@ -71,7 +73,7 @@ def copy_sample_to_patches(path: str, case_name: str = "", output_name: str = ""
     }
 
 
-@_tool()
+@_tool(effects=MUTATES_ARTIFACT_COPY, profiles=SHARED_PATCHING)
 def patch_bytes(
     path: str,
     offset: int,
@@ -186,7 +188,7 @@ def _compile_pattern_regex(values: list[int], masks: list[bool]) -> re.Pattern[b
     return re.compile(b"".join(parts), re.DOTALL)
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=SHARED_PATCHING)
 def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: int = 50) -> SearchPatternResult:
     """按十六进制 pattern 搜索文件，支持 ?? 通配。"""
     import mmap
@@ -230,7 +232,7 @@ def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: 
     }
 
 
-@_tool()
+@_tool(effects=MUTATES_ARTIFACT_COPY, profiles=SHARED_PATCHING)
 def patch_pattern(
     path: str,
     pattern: str,
@@ -305,7 +307,7 @@ def patch_pattern(
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=PE_ONLY)
 def pe_address_to_offset(path: str, address: str, address_type: str = "auto") -> PeAddressToOffsetResult:
     """将 PE 的 file offset/RVA/VA 映射为文件偏移。"""
     source = resolve_file(path)
@@ -319,7 +321,7 @@ def pe_address_to_offset(path: str, address: str, address_type: str = "auto") ->
     }
 
 
-@_tool()
+@_tool(effects=MUTATES_ARTIFACT_COPY, profiles=PE_ONLY)
 def patch_pe_bytes(
     path: str,
     address: str,
@@ -382,7 +384,7 @@ def patch_pe_bytes(
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=OPS_ONLY)
 def list_generated_artifacts(root: str = "patches", limit: int = 100) -> dict[str, Any]:
     """列出 exports/patches/projects/reports 中的工具生成物。"""
     root_map = {
@@ -454,7 +456,7 @@ def _stop_at_for_generated(raw_candidate: Path) -> Path | None:
     return None
 
 
-@_tool()
+@_tool(effects=DISCARDS, profiles=OPS_ONLY)
 def delete_generated_artifact(path: str, dry_run: bool = True) -> dict[str, Any]:
     """删除工具生成目录内的文件/目录；默认 dry_run=True。
 
@@ -500,7 +502,7 @@ dry_run=True（默认）只报告将要删除什么。传 dry_run=False 才真�
     }
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=OPS_ONLY)
 def mutation_audit_tail(limit: int = 50) -> dict[str, Any]:
     """读取 mutation audit log 尾部记录。"""
     return read_audit_tail(limit)

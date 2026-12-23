@@ -18,6 +18,8 @@ from ..errors import ToolError
 from ..evidence_ledger import record_evidence
 from ..paths import ensure_under, is_root_itself, resolve_file, resolve_target
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT
+from ..profiles import PE_AND_GENERAL
 from .evidence_views import inspect_analysis_view, list_evidence_records
 
 __all__ = [
@@ -28,7 +30,7 @@ __all__ = [
 ]
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=PE_AND_GENERAL)
 def inspect_go_binary(path: str, max_user_funcs: int = 100) -> dict[str, Any]:
     """纯静态分析 Go 二进制，提取版本、module 依赖与 pclntab 函数符号。"""
     resolved = resolve_file(path)
@@ -51,7 +53,11 @@ def inspect_go_binary(path: str, max_user_funcs: int = 100) -> dict[str, Any]:
     return res_full
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'may_discard_data': True, 'idempotent': False},
+    profiles=PE_AND_GENERAL,
+)
 def analyze_electron_app(path: str, extract_to: str = "") -> dict[str, Any]:
     """静态分析 Electron ASAR 包或解包应用目录，提取配置、安全项与 IPC 映射。"""
     resolved = resolve_target(path)

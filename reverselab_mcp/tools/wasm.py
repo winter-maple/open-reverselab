@@ -17,6 +17,8 @@ from ..contracts.envelope import Coverage, component_failure, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
 from ..paths import resolve_executable, resolve_file
 from ..registry import _tool
+from ..effects import READS_WITH_IDEMPOTENT_PROCESS
+from ..profiles import CTF_AND_GENERAL
 from ..runner import run_component
 
 
@@ -31,7 +33,7 @@ def _find(env_name: str, names: list[str]) -> str | None:
     return None
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=CTF_AND_GENERAL)
 def wasm_info(path: str, wat_bytes: int = 8192) -> dict[str, Any]:
     """调用 WABT（wasm-objdump / wasm2wat）解析 WebAssembly 模块节区、导入导出与 WAT 文本预览；缺 WABT 时自动回落至零依赖 WASM 解析器。"""
     try:

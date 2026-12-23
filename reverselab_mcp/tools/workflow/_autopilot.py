@@ -10,6 +10,7 @@ from typing import Any
 
 from ...paths import anchor_path, ensure_under
 from ...registry import _tool
+from ...profiles import PE_ONLY
 from ...utils import slug
 from .. import (
     crypto_unpack,
@@ -361,7 +362,11 @@ def _execute_action(action: dict[str, Any]) -> dict[str, Any]:
     return {"status": "skipped", "reason": f"unsupported action kind: {kind}"}
 
 
-@_tool(audit=True)
+@_tool(
+    audit=True,
+    effects={'writes_filesystem': True, 'launches_process': True, 'may_discard_data': True, 'idempotent': False},
+    profiles=PE_ONLY,
+)
 def sample_autopilot_round(
     manifest_path: str = "",
     max_actions: int = 4,

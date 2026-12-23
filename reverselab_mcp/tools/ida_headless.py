@@ -13,12 +13,14 @@ from typing import Any
 from ..errors import ToolError
 from ..paths import ensure_child_path, resolve_file
 from ..registry import _tool
+from ..effects import WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import SHARED_BINARY_ANALYSIS
 from ..runner import run
 from ..static_config import IDA_EXPORTS_DIR, IDA_PROJECTS_DIR, IDA_SCRIPT, find_ida_executable
 from ..utils import read_text, slug
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def ida_headless_analyze(
     path: str,
     project_name: str = "",

@@ -16,6 +16,8 @@ from ..paths import check_tool, resolve_file
 from ..runner import run
 from ..utils import json_or_text, limited_list, sanitize_line, slug
 from ..registry import _tool
+from ..effects import READS_WITH_IDEMPOTENT_PROCESS, READ_ONLY, WRITES_ARTIFACT_WITH_PROCESS
+from ..profiles import COMMON, PE_ONLY, SHARED_BINARY_ANALYSIS
 from ..schemas import ExternalToolResult, HashFileResult, RizinBinInfoResult, RizinImportsResult, RizinSectionsResult, RizinStringsResult, TriagePeResult
 
 DIEC_EXE: Path | None = None
@@ -247,13 +249,13 @@ def markdown_triage(result: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-@_tool()
+@_tool(effects=READ_ONLY, profiles=COMMON)
 def hash_file(path: str) -> HashFileResult:
     """计算文件 MD5/SHA1/SHA256 和大小。"""
     return hashes(resolve_file(path))
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def die_scan(path: str, deep: bool = False, heuristic: bool = False, entropy: bool = False) -> ExternalToolResult:
     """使用 DiE/diec 扫描文件类型、编译器、packer/signature。默认 JSON 输出。"""
     target = resolve_file(path)
@@ -267,19 +269,19 @@ def die_scan(path: str, deep: bool = False, heuristic: bool = False, entropy: bo
     return die_json(target, args)
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def rizin_bin_info(path: str) -> RizinBinInfoResult:
     """使用 rz-bin -j -I 输出二进制基础信息。"""
     return rz_bin_json(resolve_file(path), "-I")
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def rizin_sections(path: str) -> RizinSectionsResult:
     """使用 rz-bin -j -S 输出节区信息。"""
     return rz_bin_json(resolve_file(path), "-S")
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def rizin_imports(path: str, limit: int = 300) -> RizinImportsResult:
     """使用 rz-bin -j -i 输出导入表，可限制返回数量。"""
     result = rz_bin_json(resolve_file(path), "-i")
@@ -287,7 +289,7 @@ def rizin_imports(path: str, limit: int = 300) -> RizinImportsResult:
     return result
 
 
-@_tool()
+@_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def rizin_strings(path: str, limit: int = 300) -> RizinStringsResult:
     """使用 rz-bin -zz 输出 raw strings 文本行，可限制返回数量。"""
     return rz_strings_text(resolve_file(path), limit)
@@ -420,7 +422,7 @@ def _probe_optional(fn, tool_label: str, missing: list[str], lock: threading.Loc
         return None
 
 
-@_tool(audit=True)
+@_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=PE_ONLY)
 def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult:
     """组合 hash、DiE、rz-bin info/sections/imports/strings 生成初筛结果；缺外部工具时自动回落至零依赖 PE 解析器。"""
     target = resolve_file(path)
