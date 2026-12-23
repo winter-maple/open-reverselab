@@ -12,6 +12,8 @@ import pytest
 from reverselab_core.adapters import (
     AsarArchive,
     inspect_apk,
+    inspect_dex,
+    inspect_dex_bytes,
     inspect_dotnet_metadata_bytes,
     inspect_electron_app,
     inspect_elf,
@@ -45,6 +47,7 @@ _HOSTILE_STUBS: list[tuple[str, bytes]] = [
     ("macho64_only", b"\xcf\xfa\xed\xfe"),
     ("fat_magic_1", b"\xca\xfe\xba\xbe\x00\x00\x00\x01"),
     ("zip_only", b"PK\x03\x04"),
+    ("dex_magic_only", b"dex\n035\x00"),
     ("wasm_magic", b"\x00asm"),
     ("wasm_header", b"\x00asm\x01\x00\x00\x00"),
     ("pcap_magic", b"\xd4\xc3\xb2\xa1"),
@@ -370,3 +373,17 @@ def test_elf_macho_apk_python_electron_adversarial_inputs(tmp_path: Path) -> Non
     go_p = tmp_path / "bad_go.bin"
     go_p.write_bytes(bytes(go_buf))
     assert isinstance(inspect_go_binary(str(go_p)), dict)
+
+    # 7. Malformed DEX header offsets and truncated standalone DEX
+    bad_dex_hdr = bytearray(b"dex\n035\x00" + b"\x00" * 104)
+    struct.pack_into("<II", bad_dex_hdr, 56, 100, 0xFFFFFFFF)
+    struct.pack_into("<II", bad_dex_hdr, 96, 50, 0xFFFFFFFF)
+    bad_dex_res = inspect_dex_bytes(bytes(bad_dex_hdr))
+    assert bad_dex_res["valid_dex"] is True
+    assert bad_dex_res["sample_classes"] == []
+    assert bad_dex_res["interesting_strings"] == []
+
+    trunc_dex = tmp_path / "trunc.dex"
+    trunc_dex.write_bytes(b"dex\n035\x00")
+    with pytest.raises(ValueError):
+        inspect_dex(trunc_dex)

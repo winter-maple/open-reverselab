@@ -84,7 +84,7 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
     return (
         AdapterPlugin(
             name="apk",
-            formats=(".apk", ".xapk"),
+            formats=(".apk", ".xapk", ".dex"),
             inspect_fn=inspect_apk,
             description="Zero-dependency Android APK/AXML/DEX/JNI/packer analyzer",
             version="builtin",
@@ -339,6 +339,9 @@ def detect_adapter_for_file(
                         return registry["macho"]
             except (zipfile.BadZipFile, OSError):
                 pass
+
+        if len(head) >= 8 and head[:4] == b"dex\n" and head[4:7].isdigit() and head[7:8] == b"\x00" and "apk" in registry:
+            return registry["apk"]
 
         if _PYINSTALLER_COOKIE_MAGIC in tail and "python_bundle" in registry:
             return registry["python_bundle"]

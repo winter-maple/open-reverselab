@@ -585,3 +585,88 @@ def test_inspect_rust_and_firmware_adapters_and_evidence_slicing(tmp_path, monke
     assert any(u["scope"] == "firmware_high_entropy" for u in fw_res["unknowns"])
     sig_view = rea_bridge.inspect_analysis_view(fw_res["evidence_id"], facet="signatures")
     assert sig_view["total_available"] >= 3
+
+
+def _build_synthetic_dex(strings: list[str]) -> bytes:
+    """Build a minimal valid DEX v035 binary with string_ids, 1 type_id, and 1 class_def."""
+    str_ids_off = 112
+    type_ids_off = str_ids_off + len(strings) * 4
+    class_defs_off = type_ids_off + 4
+    data_off = class_defs_off + 32
+
+    str_offsets: list[int] = []
+    data_buf = bytearray()
+    for text in strings:
+        raw = text.encode("utf-8")
+        str_offsets.append(data_off + len(data_buf))
+        data_buf.append(len(text))  # single-byte ULEB128 (< 128 chars)
+        data_buf.extend(raw)
+        data_buf.append(0)
+
+    total_size = data_off + len(data_buf)
+    header = bytearray(112)
+    header[0:8] = b"dex\n035\x00"
+    struct.pack_into("<I", header, 32, total_size)
+    struct.pack_into("<I", header, 36, 112)  # header_size
+    struct.pack_into("<I", header, 40, 0x12345678)  # endian_tag
+    struct.pack_into("<II", header, 56, len(strings), str_ids_off)
+    struct.pack_into("<II", header, 64, 1, type_ids_off)
+    struct.pack_into("<II", header, 96, 1, class_defs_off)
+
+    out = bytearray(header)
+    for off in str_offsets:
+        out.extend(struct.pack("<I", off))
+    out.extend(struct.pack("<I", 0))  # type_ids[0] -> string 0
+    class_def = bytearray(32)
+    struct.pack_into("<I", class_def, 0, 0)  # class_idx -> type 0
+    out.extend(class_def)
+    out.extend(data_buf)
+    return bytes(out)
+
+
+def test_standalone_dex_inspection_triage_and_re_loop(tmp_path, monkeypatch):
+    from reverselab_core.adapters import inspect_apk, inspect_dex
+    from reverselab_core.plugins import detect_adapter_for_file, get_builtin_adapters
+    from reverselab_core.re_loop import run_autonomous_re_loop
+
+    _isolate_workspace(tmp_path, monkeypatch)
+    (tmp_path / "samples").mkdir()
+    dex_bin = tmp_path / "samples" / "carved_001.bin"
+    dex_bin.write_bytes(
+        _build_synthetic_dex(
+            [
+                "Lcom/example/Vault;",
+                "AES/CBC/PKCS5Padding",
+                "https://api.example.invalid/check",
+            ]
+        )
+    )
+
+    builtins = {p.name: p for p in get_builtin_adapters()}
+    detected = detect_adapter_for_file(dex_bin, builtins)
+    assert detected is not None and detected.name == "apk"
+
+    for fn in (inspect_dex, inspect_apk):
+        res = fn(dex_bin)
+        assert res["is_dex"] is True
+        assert res["is_apk"] is False
+        assert res["format"] == "dex"
+        dex0 = res["dex_files"][0]
+        assert dex0["valid_dex"] is True
+        assert dex0["version"] == "035"
+        assert "Lcom/example/Vault;" in dex0["sample_classes"]
+        assert "AES/CBC/PKCS5Padding" in dex0["interesting_strings"]
+        assert "https://api.example.invalid/check" in dex0["interesting_strings"]
+
+    triage_res = native_formats.triage_apk("samples/carved_001.bin")
+    assert triage_res["ok"] is True
+    assert triage_res["target"]["format"] == "dex"
+    assert triage_res["evidence_id"]
+
+    loop_res = run_autonomous_re_loop(dex_bin, workspace_root=tmp_path, repo_root=ROOT, write_report=False)
+    assert loop_res["planned_adapters"] == ["apk"]
+    assert loop_res["board"] == "android"
+    sig_cats = {s["category"] for s in loop_res["signals"]}
+    assert {"dex_bytecode", "crypto"} <= sig_cats
+    hit_ids = {h["id"] for h in loop_res["kb_hits"]}
+    assert {"dex-java", "crypto"} <= hit_ids

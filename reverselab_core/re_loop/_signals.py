@@ -30,22 +30,51 @@ def _mine_signals_and_claims(
         )
 
     if adapter_name == "apk":
-        manifest = findings.get("manifest") or {}
-        pkg = str(manifest.get("package") or "")
-        if pkg:
-            claims.append({"text": f"APK package identified as {pkg} (ABIs: {findings.get('abis') or []})", "confidence": "high"})
-        packers = findings.get("packers") or []
-        if packers:
-            pnames = [str(p.get("name") or "") for p in packers]
-            _sig("apk-reverse", "脱壳 加固 Frida", "packer", "high", f"APK packer indicators detected: {', '.join(pnames)}")
-            claims.append({"text": f"APK exhibits packer signatures: {', '.join(pnames)}", "confidence": "high"})
-            actions.append("Run Frida memory DEX dump / android_crypto_unpack_recipe to bypass packer before static decompilation.")
-        if manifest.get("debuggable") is True or (manifest.get("exported_components") or []):
-            _sig("apk-reverse", "AndroidManifest 导出 组件", "attack_surface", "medium", "Debuggable or exported Android components detected")
-            actions.append("Audit exported Android components and intent filters for authentication bypass or IPC abuse.")
-        if any(lib.get("java_jni_exports") for lib in (findings.get("native_libs") or [])):
-            _sig("apk-reverse", "JNI Native so Frida", "native", "medium", "Native JNI exports detected in bundled .so libraries")
-            actions.append("Analyze native .so JNI exports with static_headless_analyze or Frida Interceptor hooks.")
+        if findings.get("is_dex"):
+            dex_list = findings.get("dex_files") or []
+            dex = dex_list[0] if dex_list and isinstance(dex_list[0], dict) else {}
+            dex_ver = dex.get("version", "?")
+            claims.append(
+                {
+                    "text": (
+                        f"Standalone DEX v{dex_ver} parsed "
+                        f"(classes={dex.get('class_count', 0)}, methods={dex.get('method_count', 0)}, "
+                        f"strings={dex.get('string_count', 0)})"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            _sig("apk-reverse", "DEX 反编译 smali jadx", "dex_bytecode", "medium", f"Standalone DEX v{dex_ver} bytecode detected")
+            interesting = [str(s) for s in (dex.get("interesting_strings") or [])]
+            if any(token in s for s in interesting for token in ("AES/", "RSA/", "Cipher", "SecretKeySpec")):
+                _sig(
+                    "apk-reverse",
+                    "加密 Cipher AES",
+                    "crypto",
+                    "medium",
+                    "Cryptographic API or cipher string markers found in standalone DEX",
+                )
+                actions.append(
+                    "Inspect DEX cryptographic strings/classes and hook javax.crypto.Cipher via android_crypto_unpack_recipe if dynamic validation is available."
+                )
+            actions.append("Decompile standalone DEX with jadx/baksmali and review sample classes and high-signal strings.")
+        else:
+            manifest = findings.get("manifest") or {}
+            pkg = str(manifest.get("package") or "")
+            if pkg:
+                claims.append({"text": f"APK package identified as {pkg} (ABIs: {findings.get('abis') or []})", "confidence": "high"})
+            packers = findings.get("packers") or []
+            if packers:
+                pnames = [str(p.get("name") or "") for p in packers]
+                _sig("apk-reverse", "脱壳 加固 Frida", "packer", "high", f"APK packer indicators detected: {', '.join(pnames)}")
+                claims.append({"text": f"APK exhibits packer signatures: {', '.join(pnames)}", "confidence": "high"})
+                actions.append("Run Frida memory DEX dump / android_crypto_unpack_recipe to bypass packer before static decompilation.")
+            if manifest.get("debuggable") is True or (manifest.get("exported_components") or []):
+                _sig("apk-reverse", "AndroidManifest 导出 组件", "attack_surface", "medium", "Debuggable or exported Android components detected")
+                actions.append("Audit exported Android components and intent filters for authentication bypass or IPC abuse.")
+            if any(lib.get("java_jni_exports") for lib in (findings.get("native_libs") or [])):
+                _sig("apk-reverse", "JNI Native so Frida", "native", "medium", "Native JNI exports detected in bundled .so libraries")
+                actions.append("Analyze native .so JNI exports with static_headless_analyze or Frida Interceptor hooks.")
 
     elif adapter_name == "elf":
         cs = findings.get("checksec") or {}

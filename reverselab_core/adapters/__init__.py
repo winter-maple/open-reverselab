@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .apk import inspect_apk
+from .apk import inspect_apk, inspect_dex, inspect_dex_bytes
 from .electron import AsarArchive, ElectronScanner, inspect_electron_app
 from .elf import inspect_elf, render_gdb_breakpoint_script
 from .firmware import inspect_firmware_image
@@ -29,6 +29,8 @@ __all__ = [
     "ElectronScanner",
     "address_to_offset",
     "inspect_apk",
+    "inspect_dex",
+    "inspect_dex_bytes",
     "inspect_dotnet_metadata_bytes",
     "inspect_electron_app",
     "inspect_elf",

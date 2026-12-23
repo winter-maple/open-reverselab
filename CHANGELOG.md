@@ -30,6 +30,12 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `feat(cli)`：为 `open-reverselab` 新增零克隆 `kb` 子命令（`--list-boards`、`--board`、`--limit`、`--root`、`--json`），支持跨 5 大板块检索并在无本地 `kb/` 目录时自动回落至内置 `_bundled_kb/` 索引
 - `feat(demo)`：清理 [scripts/misc/demo_walkthrough.py](scripts/misc/demo_walkthrough.py) 中的重复 `sys.path` 代码，并新增第 7 条端到端链路 `autonomous_re_loop_and_fallbacks`（演示 `re_autopilot_run` 处理 WASM/PCAPNG、Evidence Ledger `exports` 分面切片，以及缺外部引擎时的零依赖回退）
 
+### Added — Standalone Android DEX Triage & Modular Core/MCP Helpers
+
+- `feat(core,mcp)`：为 `apk` 适配器新增独立 `.dex` 静态分析支持（`inspect_dex()` / `inspect_dex_bytes()`、`dex\n` 魔数自动识别、`triage_apk` 动态 `format="dex"` 与 `re_loop` 的 `dex-java` / `crypto` 信号路由），并抽离 [reverselab_core/adapters/_axml.py](reverselab_core/adapters/_axml.py) 二进制 XML 解析器
+- `refactor(core,mcp)`：将 `reverselab_mcp/cli_smoke.py` 22 个顶层工具导入改为全按需延迟导入；拆分 `reverselab_core/_case_report.py`、`_procmon_presets.py`、`_ghidra_scoring.py`、`_sigma_rules.py`、`_yara_rules.py` 与 `_win_job.py`，解除工具模块间的静态配置交叉导入
+- `fix(mcp)`：修复 `sigma_stub` 的 `_rule_for_image()` 与 `_rule_for_process()` 未按 Windows basename 过滤通用 DLL / 自身完整路径及重复条目的缺陷，并补充回归测试
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

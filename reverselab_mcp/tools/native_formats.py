@@ -95,14 +95,15 @@ def triage_apk(path: str) -> TriageApkResult:
             "abis": data.get("abis", []),
         },
     )
+    is_dex = bool(data.get("is_dex"))
     envelope = ok(
         "triage_apk",
         engine="reverselab_core.apk_inspect",
-        target={"path": str(resolved), "format": "apk", "sha256": data.get("sha256", "")},
+        target={"path": str(resolved), "format": "dex" if is_dex else "apk", "sha256": data.get("sha256", "")},
         findings=data,
         evidence_ref=ev_id,
         coverage=Coverage(
-            scope="apk static archive/axml/dex/so",
+            scope="dex static header/classes/strings" if is_dex else "apk static archive/axml/dex/so",
             complete=len(unknowns) == 0,
             reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
         ),
