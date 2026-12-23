@@ -354,6 +354,29 @@ def test_elf_macho_apk_python_electron_adversarial_inputs(tmp_path: Path) -> Non
     pyi_p.write_bytes(b"MZ" + b"\x00" * 64 + b"MEI\x0c\x0b\x0a\x0b\x0e" + b"\xff" * 40)
     assert isinstance(inspect_python_bundle(pyi_p), dict)
 
+    # Hostile .pyc dict with unhashable list key (must not raise TypeError)
+    unhashable_pyc = tmp_path / "unhashable_dict.pyc"
+    unhashable_pyc.write_bytes(b"\xCB\x0D\x0D\x0A" + (b"\x00" * 12) + b"{[\x00\x00\x00\x00N0")
+    res_unhash = inspect_python_bundle(unhashable_pyc)
+    assert isinstance(res_unhash, dict)
+    assert any(u["scope"] == "pyc_marshal" for u in res_unhash["unknowns"])
+
+    # Hostile .pyc code object with non-sequence co_consts / co_names (must not raise TypeError)
+    bad_code_pyc = tmp_path / "bad_code_seq.pyc"
+    bad_code_pyc.write_bytes(
+        b"\xCB\x0D\x0D\x0A"
+        + (b"\x00" * 12)
+        + b"c"
+        + (b"\x00" * 20)
+        + b"s\x01\x00\x00\x00\x00"
+        + (b"i\x01\x00\x00\x00" * 4)
+        + (b"z\x01a" * 3)
+        + (b"\x00" * 4)
+        + b"NN"
+    )
+    res_bad_code = inspect_python_bundle(bad_code_pyc)
+    assert isinstance(res_bad_code, dict)
+
     # 5. Electron ASAR huge/zero pickle length, invalid JSON, & non-object JSON root
     for label, blob in (
         ("huge", struct.pack("<IIII", 4, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)),

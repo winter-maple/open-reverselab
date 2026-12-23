@@ -670,3 +670,93 @@ def test_standalone_dex_inspection_triage_and_re_loop(tmp_path, monkeypatch):
     assert {"dex_bytecode", "crypto"} <= sig_cats
     hit_ids = {h["id"] for h in loop_res["kb_hits"]}
     assert {"dex-java", "crypto"} <= hit_ids
+
+
+def test_diff_static_summaries_real_ida_v1_vs_ghidra_v2_schema_fields():
+    from reverselab_core.summary_diff import diff_static_summaries
+
+    before = {
+        "export_schema": "reverselab-ida-summary-v1",
+        "program": {"name": "svc_v1.exe"},
+        "imports": [{"namespace": "msvcrt.dll", "name": "strcpy"}],
+        "strings": [],
+        "functions": [
+            {
+                "name": "unchanged_helper",
+                "entry": "0x140001000",
+                "body_size": 40,
+                "callees": [],
+                "import_refs": [],
+                "decompile": {"status": "ok", "preview": "int f() { return 0x1000; }", "truncated": False},
+            },
+            {
+                "name": "skipped_thunk",
+                "entry": "0x140001040",
+                "body_size": 8,
+                "callees": [],
+                "import_refs": [],
+                "decompile": {"status": "skipped", "preview": "", "reason": "external_or_thunk"},
+            },
+            {
+                "name": "handle_packet",
+                "entry": "0x140001100",
+                "body_size": 96,
+                "callees": [],
+                "import_refs": [{"name": "strcpy", "namespace": "msvcrt.dll"}],
+                "decompile": {"status": "ok", "preview": "strcpy(a, b);"},
+            },
+        ],
+    }
+    after = {
+        "export_schema": "reverselab-ghidra-summary-v2",
+        "program": {"name": "svc_v2.exe"},
+        "imports": [{"namespace": "msvcrt.dll", "name": "strncpy"}],
+        "strings": [],
+        "functions": [
+            {
+                "name": "unchanged_helper",
+                "entry": "0x140002000",
+                "body_size": 40,
+                "callees": [],
+                "import_refs": [],
+                "decompile": {
+                    "completed": True,
+                    "status": "ok",
+                    "error": "",
+                    "chars_total": 26,
+                    "preview": "int f() { return 0x2000; }",
+                },
+            },
+            {
+                "name": "skipped_thunk",
+                "entry": "0x140002040",
+                "body_size": 8,
+                "callees": [],
+                "import_refs": [],
+                "decompile": {"status": "error", "preview": "", "error": "timeout"},
+            },
+            {
+                "name": "handle_packet",
+                "entry": "0x140002100",
+                "body_size": 144,
+                "callees": [],
+                "import_refs": [{"name": "strncpy", "namespace": "msvcrt.dll"}],
+                "decompile": {"completed": True, "status": "ok", "preview": "strncpy(a, b, 32);"},
+            },
+        ],
+    }
+
+    diff = diff_static_summaries(before, after)
+    assert diff["counts"]["unchanged_functions"] == 2
+    assert diff["counts"]["modified_functions"] == 1
+    mod = diff["modified_functions"][0]
+    assert mod["name"] == "handle_packet"
+    assert mod["size_before"] == 96
+    assert mod["size_after"] == 144
+    assert mod["size_delta"] == 48
+    assert mod["decompile_changed"] is True
+    assert "strncpy" in mod["added_calls"]
+    assert "strcpy" in mod["removed_calls"]
+    assert "security_relevant_signal" in mod["reasons"]
+    assert diff["added_imports"] == ["msvcrt.dll!strncpy"]
+    assert diff["removed_imports"] == ["msvcrt.dll!strcpy"]

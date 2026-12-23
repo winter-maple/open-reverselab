@@ -30,16 +30,26 @@ def _normalize_func_key(fn: dict[str, Any]) -> tuple[str, bool]:
     return f"name:{name or 'unknown'}", False
 
 
+def _extract_func_size(fn: dict[str, Any]) -> int:
+    raw = fn.get("size")
+    if raw is None:
+        raw = fn.get("body_size")
+    try:
+        return int(raw or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _extract_calls(fn: dict[str, Any]) -> set[str]:
-    raw = fn.get("callees") or fn.get("calls") or []
     out: set[str] = set()
-    for item in raw:
-        if isinstance(item, dict):
-            val = str(item.get("name") or item.get("target") or "").strip()
-        else:
-            val = str(item or "").strip()
-        if val:
-            out.add(val)
+    for field in (fn.get("callees") or fn.get("calls") or [], fn.get("import_refs") or []):
+        for item in field:
+            if isinstance(item, dict):
+                val = str(item.get("name") or item.get("target") or "").strip()
+            else:
+                val = str(item or "").strip()
+            if val:
+                out.add(val)
     return out
 
 
@@ -57,7 +67,16 @@ def _extract_strings_for_fn(fn: dict[str, Any]) -> set[str]:
 
 
 def _decompile_fingerprint(fn: dict[str, Any]) -> str:
-    text = str(fn.get("decompile_preview") or fn.get("decompile") or fn.get("pseudocode") or "").strip()
+    raw = fn.get("decompile_preview")
+    if not raw:
+        dec = fn.get("decompile")
+        if isinstance(dec, dict):
+            raw = dec.get("preview") or dec.get("code") or ""
+        elif dec:
+            raw = dec
+    if not raw:
+        raw = fn.get("pseudocode") or ""
+    text = str(raw).strip()
     if not text:
         return ""
     # Normalize hex address literals so minor relocations don't create false diffs
@@ -70,7 +89,13 @@ def _extract_import_set(summary: dict[str, Any]) -> set[str]:
     out: set[str] = set()
     for item in summary.get("imports") or []:
         if isinstance(item, dict):
-            lib = str(item.get("library") or item.get("module") or "").strip()
+            lib = str(
+                item.get("library")
+                or item.get("module")
+                or item.get("namespace")
+                or item.get("libname")
+                or ""
+            ).strip()
             name = str(item.get("name") or item.get("symbol") or "").strip()
             if name:
                 out.add(f"{lib}!{name}" if lib else name)
@@ -156,7 +181,7 @@ def diff_static_summaries(
         {
             "name": str(after_map[k].get("name") or k),
             "address": str(after_map[k].get("entry") or after_map[k].get("address") or ""),
-            "size": int(after_map[k].get("size") or 0),
+            "size": _extract_func_size(after_map[k]),
             "callees": sorted(_extract_calls(after_map[k]))[:20],
         }
         for k in sorted(after_keys - before_keys)[:limit]
@@ -166,7 +191,7 @@ def diff_static_summaries(
         {
             "name": str(before_map[k].get("name") or k),
             "address": str(before_map[k].get("entry") or before_map[k].get("address") or ""),
-            "size": int(before_map[k].get("size") or 0),
+            "size": _extract_func_size(before_map[k]),
         }
         for k in sorted(before_keys - after_keys)[:limit]
     ]
@@ -176,8 +201,8 @@ def diff_static_summaries(
     for k in sorted(before_keys & after_keys):
         bf = before_map[k]
         af = after_map[k]
-        b_size = int(bf.get("size") or 0)
-        a_size = int(af.get("size") or 0)
+        b_size = _extract_func_size(bf)
+        a_size = _extract_func_size(af)
         size_delta = a_size - b_size
 
         b_calls = _extract_calls(bf)
