@@ -1,0 +1,255 @@
+"""Canonical zero-dependency PE header/section parser and RVA/VA/offset resolver."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..._binary import u16_le, u32_le, u64_le
+
+
+def _parse_int(value: int | str) -> int:
+    if isinstance(value, bool):
+        raise ValueError("address must be an integer or hex string, not bool")
+    if isinstance(value, int):
+        return value
+    text = value.strip()
+    if not text:
+        raise ValueError("address is required")
+    return int(text, 16) if text.lower().startswith("0x") else int(text, 0)
+
+
+def _read_header(path: Path) -> bytes:
+    with path.open("rb") as f:
+        return f.read(0x10000)
+
+
+def pe_info(path: Path) -> dict[str, Any]:
+    """Parse DOS/NT headers and section table from the leading 64 KiB of a PE file."""
+    data = _read_header(path)
+    if len(data) < 0x40:
+        raise ValueError(f"file too small for PE header: {path}")
+    if data[:2] != b"MZ":
+        raise ValueError(f"not a PE/MZ file: {path}")
+
+    pe_offset = u32_le(data, 0x3C)
+    if pe_offset + 24 > len(data):
+        raise ValueError(f"PE header is outside readable header range: {path}")
+    if data[pe_offset : pe_offset + 4] != b"PE\x00\x00":
+        raise ValueError(f"invalid PE signature at 0x{pe_offset:X}: {path}")
+
+    file_header = pe_offset + 4
+    machine = u16_le(data, file_header)
+    number_of_sections = u16_le(data, file_header + 2)
+    size_of_optional_header = u16_le(data, pe_offset + 20)
+    optional_header = pe_offset + 24
+    section_table = optional_header + size_of_optional_header
+    if size_of_optional_header < 64 or section_table > len(data):
+        raise ValueError(f"PE optional header is truncated: {path}")
+    magic = u16_le(data, optional_header)
+    if magic == 0x10B:
+        bits = 32
+        image_base = u32_le(data, optional_header + 28)
+    elif magic == 0x20B:
+        bits = 64
+        image_base = u64_le(data, optional_header + 24)
+    else:
+        raise ValueError(f"unsupported PE optional header magic: 0x{magic:X}")
+    size_of_headers = u32_le(data, optional_header + 60)
+
+    sections = []
+    for index in range(number_of_sections):
+        entry = section_table + index * 40
+        if entry + 40 > len(data):
+            raise ValueError("section table exceeds readable header range")
+        name = data[entry : entry + 8].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+        virtual_size = u32_le(data, entry + 8)
+        virtual_address = u32_le(data, entry + 12)
+        size_of_raw_data = u32_le(data, entry + 16)
+        pointer_to_raw_data = u32_le(data, entry + 20)
+        characteristics = u32_le(data, entry + 36)
+        sections.append(
+            {
+                "index": index,
+                "name": name,
+                "virtual_size": virtual_size,
+                "virtual_address": virtual_address,
+                "size_of_raw_data": size_of_raw_data,
+                "pointer_to_raw_data": pointer_to_raw_data,
+                "characteristics": characteristics,
+            }
+        )
+
+    return {
+        "path": str(path),
+        "pe_offset": pe_offset,
+        "machine": machine,
+        "bits": bits,
+        "image_base": image_base,
+        "size_of_headers": size_of_headers,
+        "number_of_sections": number_of_sections,
+        "size_of_optional_header": size_of_optional_header,
+        "sections": sections,
+    }
+
+
+def _header_limit(sections: list[dict[str, Any]], size_of_headers: int, *, rva_key: str, rsize_key: str, rptr_key: str) -> int:
+    first_section_rva = min(
+        (int(s[rva_key]) for s in sections if int(s[rva_key]) > 0),
+        default=0,
+    )
+    first_raw_offset = min(
+        (int(s[rptr_key]) for s in sections if int(s[rsize_key]) > 0 and int(s[rptr_key]) > 0),
+        default=0,
+    )
+    limit = size_of_headers
+    if first_section_rva > 0:
+        limit = min(limit, first_section_rva) if limit > 0 else first_section_rva
+    if first_raw_offset > 0:
+        limit = min(limit, first_raw_offset) if limit > 0 else first_raw_offset
+    return limit
+
+
+def rva_to_file_offset(info: dict[str, Any], rva: int) -> dict[str, Any]:
+    """Map an RVA using a `pe_info()` dict, rejecting header gaps and virtual tails."""
+    if rva < 0:
+        raise ValueError("RVA must be >= 0")
+
+    # Header RVAs map 1:1 to file offsets only within SizeOfHeaders (bounded by
+    # the first section's RVA and first non-zero raw offset so unmapped header
+    # padding [SizeOfHeaders, first_section_rva) never aliases into .text bytes).
+    limit = _header_limit(
+        info["sections"],
+        int(info.get("size_of_headers") or 0),
+        rva_key="virtual_address",
+        rsize_key="size_of_raw_data",
+        rptr_key="pointer_to_raw_data",
+    )
+    if rva < limit:
+        return {
+            "file_offset": rva,
+            "rva": rva,
+            "section": "Headers",
+            "image_base": info["image_base"],
+        }
+
+    for section in info["sections"]:
+        start = section["virtual_address"]
+        span = max(section["virtual_size"], section["size_of_raw_data"])
+        end = start + span
+        if start <= rva < end:
+            delta = rva - start
+            if delta >= section["size_of_raw_data"]:
+                raise ValueError(
+                    f"RVA 0x{rva:X} is inside virtual tail of section {section['name']} but has no raw file bytes"
+                )
+            return {
+                "file_offset": section["pointer_to_raw_data"] + delta,
+                "rva": rva,
+                "section": section["name"],
+                "image_base": info["image_base"],
+            }
+
+    raise ValueError(f"RVA is not mapped to file bytes: 0x{rva:X}")
+
+
+def rva_to_offset(path: Path, rva: int) -> dict[str, Any]:
+    """Resolve an RVA to a file offset for the PE at `path`."""
+    return rva_to_file_offset(pe_info(path), rva)
+
+
+def address_to_offset(path: Path, address: int | str, address_type: str = "auto") -> dict[str, Any]:
+    """Resolve an auto/file_offset/rva/va address to a file offset for the PE at `path`."""
+    parsed = _parse_int(address)
+    if parsed < 0:
+        raise ValueError("address must be >= 0")
+    kind = address_type.lower().strip()
+    info = pe_info(path)
+
+    if kind in ("file", "file_offset", "offset", "fo"):
+        return {
+            "file_offset": parsed,
+            "address": parsed,
+            "address_type": "file_offset",
+            "image_base": info["image_base"],
+            "section": "",
+        }
+    if kind == "rva":
+        mapped = rva_to_file_offset(info, parsed)
+        mapped["address"] = parsed
+        mapped["address_type"] = "rva"
+        return mapped
+    if kind == "va":
+        if parsed < info["image_base"]:
+            raise ValueError(f"VA 0x{parsed:X} is below image base 0x{info['image_base']:X}")
+        rva = parsed - info["image_base"]
+        mapped = rva_to_file_offset(info, rva)
+        mapped["address"] = parsed
+        mapped["address_type"] = "va"
+        return mapped
+    if kind != "auto":
+        raise ValueError("address_type must be one of: auto, file_offset, rva, va")
+
+    if parsed >= info["image_base"]:
+        mapped = rva_to_file_offset(info, parsed - info["image_base"])
+        mapped["address"] = parsed
+        mapped["address_type"] = "va"
+        return mapped
+
+    try:
+        mapped = rva_to_file_offset(info, parsed)
+        mapped["address"] = parsed
+        mapped["address_type"] = "rva"
+        return mapped
+    except ValueError:
+        return {
+            "file_offset": parsed,
+            "address": parsed,
+            "address_type": "file_offset",
+            "image_base": info["image_base"],
+            "section": "",
+        }
+
+
+def _rva_to_offset(
+    rva: int,
+    sections: list[dict[str, Any]],
+    size_of_headers: int,
+) -> int | None:
+    """Resolve an RVA against inspector-style section dicts; returns None if unmapped."""
+    if rva < 0:
+        return None
+    limit = _header_limit(
+        sections,
+        size_of_headers,
+        rva_key="virtual_address",
+        rsize_key="raw_size",
+        rptr_key="raw_offset",
+    )
+    if rva < limit:
+        return rva
+
+    for sec in sections:
+        start = int(sec["virtual_address"])
+        vsize = int(sec["virtual_size"])
+        rsize = int(sec["raw_size"])
+        rptr = int(sec["raw_offset"])
+        span = max(vsize, rsize)
+        if start <= rva < start + span:
+            delta = rva - start
+            if delta >= rsize:
+                return None
+            return rptr + delta
+    return None
+
+
+def _section_for_rva(rva: int, sections: list[dict[str, Any]]) -> str:
+    """Return section name containing `rva`, or empty string."""
+    if rva <= 0:
+        return ""
+    for sec in sections:
+        start = int(sec["virtual_address"])
+        span = max(int(sec["virtual_size"]), int(sec["raw_size"]))
+        if start <= rva < start + span:
+            return str(sec["name"])
+    return ""

@@ -1,0 +1,102 @@
+"""Zero-clone CLI entrypoint for `open-reverselab` (`uvx open-reverselab ...`)."""
+
+from __future__ import annotations
+
+import argparse
+
+from ..bench import ABLATION_PRESETS
+from ._commands import (
+    _cmd_auto,
+    _cmd_bench,
+    _cmd_case,
+    _cmd_diff,
+    _cmd_inspect,
+    _cmd_mcp,
+    _cmd_plugins,
+    _print_json,
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="open-reverselab",
+        description="Open-ReverseLab zero-clone CLI: native binary adapters, static diff, bench, case ledger & MCP.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE/Mach-O/Rust/Firmware/Python/Electron/Go or plugin-supported binary")
+    p_ins.add_argument("path", help="path to binary/archive")
+    p_ins.add_argument("--adapter", default="", help="explicit adapter name (auto-detected if omitted)")
+    p_ins.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
+    p_ins.add_argument("--json", action="store_true", help="emit JSON output")
+    p_ins.set_defaults(func=_cmd_inspect)
+
+    p_diff = sub.add_parser("diff", help="diff two isomorphic IDA/Ghidra static summary JSON files")
+    p_diff.add_argument("before", help="baseline static summary JSON")
+    p_diff.add_argument("after", help="updated/patched static summary JSON")
+    p_diff.add_argument("--max-items", type=int, default=100, help="maximum entries per category")
+    p_diff.add_argument("--json", action="store_true", help="emit JSON output")
+    p_diff.set_defaults(func=_cmd_diff)
+
+    p_plg = sub.add_parser("plugins", help="list built-in and entry_points-discovered plugins")
+    p_plg.add_argument("--json", action="store_true", help="emit JSON output")
+    p_plg.set_defaults(func=_cmd_plugins)
+
+    p_bench = sub.add_parser("bench", help="run ReverseLab-Bench v1 offline synthetic RE benchmark")
+    p_bench.add_argument("--ablation", action="store_true", help="run all 5 ablation presets")
+    p_bench.add_argument("--preset", default="full_reverselab", choices=sorted(ABLATION_PRESETS.keys()))
+    p_bench.add_argument("--tasks", default="", help="comma-separated task IDs")
+    p_bench.add_argument("--list-tasks", action="store_true", help="list benchmark tasks")
+    p_bench.add_argument("--export-tasks", default=None, help="export clean agent-facing benchmark pack")
+    p_bench.add_argument("--grade", default=None, help="grade an external agent submissions JSON file")
+    p_bench.add_argument("--json", action="store_true", help="emit JSON output")
+    p_bench.set_defaults(func=_cmd_bench)
+
+    p_case = sub.add_parser("case", help="inspect, initialize, or render a Case Investigation Ledger")
+    p_case.add_argument("slug", help="case slug (e.g. demo-case)")
+    p_case.add_argument("--root", default=".", help="workspace root containing cases/")
+    p_case.add_argument("--board", default="general", help="board name when creating a new case")
+    p_case.add_argument("--target", default="", help="target sample label when creating a new case")
+    p_case.add_argument("--create", action="store_true", help="create case manifest if missing")
+    p_case.add_argument("--report", action="store_true", help="render Markdown provenance report")
+    p_case.add_argument("--json", action="store_true", help="emit JSON output")
+    p_case.set_defaults(func=_cmd_case)
+
+    p_auto = sub.add_parser("auto", help="run zero-dependency Autonomous RE Loop on any binary/archive/firmware")
+    p_auto.add_argument("path", help="path to sample binary/APK/IPA/Mach-O/ELF/PE/ASAR/firmware")
+    p_auto.add_argument("--case", default="", help="explicit case slug (auto-derived from filename if omitted)")
+    p_auto.add_argument("--root", default=".", help="workspace root for cases/ and reports/")
+    p_auto.add_argument("--adapters", default="", help="optional comma-separated adapter override")
+    p_auto.add_argument("--no-report", action="store_true", help="skip writing Markdown provenance report")
+    p_auto.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
+    p_auto.add_argument("--json", action="store_true", help="emit JSON output")
+    p_auto.set_defaults(func=_cmd_auto)
+
+    p_mcp = sub.add_parser("mcp", help="start reverse_lab_tools MCP server (requires mcp extra)")
+    p_mcp.add_argument("--root", default="", help="workspace root for REVERSELAB_ROOT allowlist")
+    p_mcp.add_argument("--profile", default=None, help="MCP tool profile (core, pe, android, ctf, general, all)")
+    p_mcp.add_argument("--list-profiles", action="store_true", help="list MCP profiles as JSON and exit")
+    p_mcp.add_argument("--enable-plugins", action="store_true", help="load opt-in reverselab.mcp_tools plugins")
+    p_mcp.set_defaults(func=_cmd_mcp)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+__all__ = [
+    "_cmd_auto",
+    "_cmd_bench",
+    "_cmd_case",
+    "_cmd_diff",
+    "_cmd_inspect",
+    "_cmd_mcp",
+    "_cmd_plugins",
+    "_print_json",
+    "build_parser",
+    "main",
+]

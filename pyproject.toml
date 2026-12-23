@@ -53,7 +53,12 @@ ctf = ["requests>=2.31"]
 include-package-data = false
 packages = [
   "reverselab_core",
+  "reverselab_core.adapters",
+  "reverselab_core.adapters.pe",
   "reverselab_core.bench",
+  "reverselab_core.cli",
+  "reverselab_core.re_loop",
+  "reverselab_core.toolchain",
   "reverselab_mcp",
   "reverselab_mcp.contracts",
   "reverselab_mcp.tools",

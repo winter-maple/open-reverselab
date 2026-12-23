@@ -2,7 +2,24 @@
 
 from __future__ import annotations
 
-from .apk_inspect import inspect_apk
+from .adapters import (
+    AsarArchive,
+    ElectronScanner,
+    address_to_offset,
+    inspect_apk,
+    inspect_electron_app,
+    inspect_elf,
+    inspect_firmware_image,
+    inspect_go_binary,
+    inspect_macho,
+    inspect_pe,
+    inspect_pe_bytes,
+    inspect_python_bundle,
+    inspect_rust_binary,
+    pe_info,
+    render_gdb_breakpoint_script,
+    rva_to_offset,
+)
 from .boards import (
     BOARD_ALIASES,
     KB_BOARD_META,
@@ -27,24 +44,18 @@ from .case_ledger import (
     summarize_case_ledger,
     upsert_claim,
 )
-from .electron_inspect import AsarArchive, ElectronScanner, inspect_electron_app
-from .elf_inspect import inspect_elf, render_gdb_breakpoint_script
-from .firmware_inspect import inspect_firmware_image
-from .go_inspect import inspect_go_binary
 from .http_safety import (
     ALLOWED_HTTP_SCHEMES,
     NoRedirectHandler,
     SafeRedirectHandler,
     validate_http_url,
 )
-from .macho_inspect import inspect_macho
 from .manifest import (
     allowed_manifest_roots,
     load_manifest,
     resolve_manifest_path,
     save_manifest,
 )
-from .pe_inspect import inspect_pe, inspect_pe_bytes
 from .plugins import (
     ADAPTER_ENTRYPOINT_GROUP,
     MCP_TOOL_ENTRYPOINT_GROUP,
@@ -56,9 +67,7 @@ from .plugins import (
     get_builtin_adapters,
     inspect_with_adapter,
 )
-from .python_bundle_inspect import inspect_python_bundle
 from .re_loop import RE_LOOP_SCHEMA, run_autonomous_re_loop
-from .rust_inspect import inspect_rust_binary
 from .shell_safety import CMD_METACHARS, is_windows_batch, reject_cmd_metachars
 from .summary_diff import diff_static_summaries
 from .winlinks import (
@@ -98,6 +107,7 @@ __all__ = [
     "UNKNOWN_STATUSES",
     "WORKSPACE_BOARDS",
     "WorkspacePaths",
+    "address_to_offset",
     "allowed_manifest_roots",
     "attach_evidence",
     "bundled_kb_board_dirs",
@@ -129,6 +139,7 @@ __all__ = [
     "kb_board_dirs",
     "load_manifest",
     "normalize_case_slug",
+    "pe_info",
     "reject_cmd_metachars",
     "render_case_report",
     "render_gdb_breakpoint_script",
@@ -136,6 +147,7 @@ __all__ = [
     "resolve_kb_board_dirs",
     "resolve_manifest_path",
     "run_autonomous_re_loop",
+    "rva_to_offset",
     "safe_exists",
     "safe_is_dir",
     "safe_is_file",

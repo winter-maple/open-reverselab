@@ -224,7 +224,7 @@ def _all_function_index() -> dict[str, tuple[str, ast.AST]]:
     校验仍然是「这一个工具的调用图」，只是调用图可以跨文件。
     """
     index: dict[str, tuple[str, ast.AST]] = {}
-    roots = [ROOT / "reverselab_mcp"]
+    roots = [ROOT / "reverselab_core" / "adapters" / "pe", ROOT / "reverselab_mcp"]
     for root in roots:
         for path in root.rglob("*.py"):
             try:

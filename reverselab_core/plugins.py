@@ -18,39 +18,30 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .apk_inspect import inspect_apk
-from .electron_inspect import inspect_electron_app
-from .elf_inspect import inspect_elf
-from .firmware_inspect import inspect_firmware_image
-from .go_inspect import inspect_go_binary
-from .macho_inspect import inspect_macho
-from .pe_inspect import inspect_pe
-from .python_bundle_inspect import inspect_python_bundle
-from .rust_inspect import inspect_rust_binary
+from ._binary import (
+    FIRMWARE_HEAD_MAGICS as _FIRMWARE_HEAD_MAGICS,
+    GO_BUILDINFO_MAGIC as _GO_BUILDINFO_MAGIC,
+    MACHO_MAGICS as _MACHO_MAGICS,
+    PYINSTALLER_COOKIE_MAGIC as _PYINSTALLER_COOKIE_MAGIC,
+    read_head_and_tail,
+)
+from .adapters import (
+    inspect_apk,
+    inspect_electron_app,
+    inspect_elf,
+    inspect_firmware_image,
+    inspect_go_binary,
+    inspect_macho,
+    inspect_pe,
+    inspect_python_bundle,
+    inspect_rust_binary,
+)
 
 PLUGIN_API_VERSION = "1"
 ADAPTER_ENTRYPOINT_GROUP = "reverselab.adapters"
 MCP_TOOL_ENTRYPOINT_GROUP = "reverselab.mcp_tools"
 
 _PLUGIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
-_PYINSTALLER_COOKIE_MAGIC = b"MEI\x0c\x0b\x0a\x0b\x0e"
-_GO_BUILDINFO_MAGIC = b"\xff Go buildinf:"
-_MACHO_MAGICS = (
-    b"\xfe\xed\xfa\xce",
-    b"\xfe\xed\xfa\xcf",
-    b"\xce\xfa\xed\xfe",
-    b"\xcf\xfa\xed\xfe",
-    b"\xca\xfe\xba\xbf",
-)
-_FIRMWARE_HEAD_MAGICS = (
-    b"\x27\x05\x19\x56",  # U-Boot uImage
-    b"hsqs",              # SquashFS LE
-    b"sqsh",              # SquashFS BE
-    b"\xd0\x0d\xfe\xed",  # Flattened Device Tree
-    b"ANDROID!",          # Android Boot Image
-    b"-rom1fs-",          # RomFS
-    b"UBI#",              # UBI EC header
-)
 
 
 @dataclass(frozen=True)
@@ -314,17 +305,7 @@ def detect_adapter_for_file(
 
     # 2. Magic/content sniffing for built-in binary/archive formats
     if path.is_file():
-        try:
-            with path.open("rb") as fh:
-                head = fh.read(4096)
-                fh.seek(0, 2)
-                size = fh.tell()
-                tail_size = min(size, 65536)
-                fh.seek(max(0, size - tail_size))
-                tail = fh.read(tail_size)
-        except OSError:
-            head = b""
-            tail = b""
+        head, tail, _size = read_head_and_tail(path, head_size=4096, tail_size=65536)
 
         if head.startswith(b"PK\x03\x04"):
             try:

@@ -79,6 +79,76 @@ def test_workspace_discovery_and_paths(tmp_path: Path, monkeypatch: pytest.Monke
     assert is_linked_worktree(ws)
 
 
+def test_binary_primitives_pe_address_parity_and_adapter_shims(tmp_path: Path) -> None:
+    from reverselab_core import (
+        _binary,
+        apk_inspect,
+        electron_inspect,
+        elf_inspect,
+        firmware_inspect,
+        go_inspect,
+        macho_inspect,
+        pe_inspect,
+        python_bundle_inspect,
+        rust_inspect,
+    )
+    from reverselab_core.adapters import (
+        apk,
+        electron,
+        elf,
+        firmware,
+        go,
+        macho,
+        pe,
+        python_bundle,
+        rust,
+    )
+    from reverselab_core.bench.fixtures import PE_BRANCH_FILE_OFFSET, PE_BRANCH_RVA, build_pe_dotnet_fixture
+    from reverselab_mcp import pe as mcp_pe
+    from reverselab_mcp.errors import ToolError
+
+    # _binary primitives
+    assert _binary.shannon_entropy(b"") == 0.0
+    assert _binary.shannon_entropy(b"AAAA", decimals=3) == 0.0
+    assert _binary.shannon_entropy(bytes(range(256)), decimals=3) == 8.0
+    assert _binary.shannon_entropy(bytes(range(256)), decimals=4) == 8.0
+    assert _binary.read_cstr(b"abc\x00def", 0, require_nul=True) == "abc"
+    assert _binary.read_cstr(b"abcdef", 0, max_len=4, require_nul=True) == ""
+    assert _binary.read_cstr(b" hi \x00x", 0, end_limit=6, strip=True) == "hi"
+    assert _binary.u16_le(b"\x34\x12", 0) == 0x1234
+    assert _binary.u32_le(b"\x78\x56\x34\x12", 0) == 0x12345678
+    assert _binary.u64_le(b"\x01\x00\x00\x00\x00\x00\x00\x80", 0) == 0x8000000000000001
+
+    sample = tmp_path / "demo.exe"
+    sample.write_bytes(build_pe_dotnet_fixture())
+    head, tail, size = _binary.read_head_and_tail(sample, head_size=16, tail_size=16)
+    assert head[:2] == b"MZ"
+    assert len(tail) == 16
+    assert size == sample.stat().st_size
+
+    # Unified PE address resolution parity (ValueError in core -> ToolError in MCP wrapper)
+    assert pe.pe_info(sample) == mcp_pe.pe_info(sample)
+    assert pe.rva_to_offset(sample, PE_BRANCH_RVA)["file_offset"] == PE_BRANCH_FILE_OFFSET
+    assert mcp_pe.rva_to_offset(sample, PE_BRANCH_RVA)["file_offset"] == PE_BRANCH_FILE_OFFSET
+    with pytest.raises(ValueError, match="not bool"):
+        pe.address_to_offset(sample, True)  # type: ignore[arg-type]
+    with pytest.raises(ToolError, match="not bool"):
+        mcp_pe.address_to_offset(sample, True)  # type: ignore[arg-type]
+
+    # Backward-compatibility shims forward exact callables
+    assert apk_inspect.inspect_apk is apk.inspect_apk
+    assert electron_inspect.inspect_electron_app is electron.inspect_electron_app
+    assert elf_inspect.inspect_elf is elf.inspect_elf
+    assert firmware_inspect.inspect_firmware_image is firmware.inspect_firmware_image
+    assert go_inspect.inspect_go_binary is go.inspect_go_binary
+    assert go_inspect.BUILDINFO_MAGIC == go.BUILDINFO_MAGIC
+    assert macho_inspect.inspect_macho is macho.inspect_macho
+    assert pe_inspect.inspect_pe is pe.inspect_pe
+    assert pe_inspect.address_to_offset is pe.address_to_offset
+    assert python_bundle_inspect.inspect_python_bundle is python_bundle.inspect_python_bundle
+    assert rust_inspect.inspect_rust_binary is rust.inspect_rust_binary
+
+
 def test_http_safety_validates_scheme_and_blocks_file_redirect() -> None:
     assert validate_http_url("https://example.com/a") is None
     assert validate_http_url("http://127.0.0.1:8080") is None
