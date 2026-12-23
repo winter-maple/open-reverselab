@@ -9,7 +9,7 @@ from ..errors import ToolError
 from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file, resolve_summary
 from ..utils import slug
 from . import ghidra_summary, triage
-from .procmon_filters import PRESET_FILTERS
+from ._procmon_presets import PRESET_FILTERS
 from ..registry import _tool
 from ..effects import WRITES_ARTIFACT_WITH_PROCESS
 from ..profiles import PE_ONLY

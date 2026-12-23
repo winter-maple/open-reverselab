@@ -161,6 +161,28 @@ def test_yara_and_sigma_rule_generation_validity():
     assert sigma_stub._yaml_scalar("a: b\nc") == '"a: b\\nc"'
 
 
+def test_sigma_image_and_process_rules_normalize_basenames_and_dedupe():
+    ioc_data = {
+        "categories": {
+            "file_artifacts": [
+                {"value": r"C:\Windows\System32\kernel32.dll", "sources": [{"source_type": "summary_string"}]},
+                {"value": r"C:\Temp\evil.dll", "sources": [{"source_type": "summary_string"}]},
+                {"value": "evil.dll", "sources": [{"source_type": "summary_string"}]},
+                {"value": r"C:\Temp\dropper.exe", "sources": [{"source_type": "summary_string"}]},
+                {"value": r"C:\Windows\System32\cmd.exe", "sources": [{"source_type": "summary_string"}]},
+                {"value": "CMD.EXE", "sources": [{"source_type": "summary_string"}]},
+            ]
+        }
+    }
+    img_rule, img_reason = sigma_stub._rule_for_image("dropper.exe", ioc_data)
+    assert img_rule is not None and img_reason == ""
+    assert img_rule["detection"]["selection_image_load"]["ImageLoaded|endswith"] == r"\evil.dll"
+
+    proc_rule, proc_reason = sigma_stub._rule_for_process("dropper.exe", ioc_data)
+    assert proc_rule is not None and proc_reason == ""
+    assert proc_rule["detection"]["selection_child"]["Image|endswith"] == r"\cmd.exe"
+
+
 def test_crypto_unpack_parses_int_image_base():
     assert crypto_unpack._parse_image_base(0x400000) == 0x400000
     assert crypto_unpack._parse_image_base("00400000") == 0x400000
