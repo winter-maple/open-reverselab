@@ -56,7 +56,7 @@ def get_adapter() -> AdapterPlugin:
     )
 ```
 
-Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `pe`, `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`). The wheel also bundles synchronized `kb-index.json` routing indices under `reverselab_core/_bundled_kb/` and packages `reverselab_mcp` so `open-reverselab auto`, `bench`, and `mcp --list-profiles` work without cloning the repository.
+Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `pe`, `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`, `wasm`, `pcap`). The wheel also bundles synchronized `kb-index.json` routing indices under `reverselab_core/_bundled_kb/` and packages `reverselab_mcp` so `open-reverselab auto`, `bench`, and `mcp --list-profiles` work without cloning the repository.
 
 ## 3. Writing an Opt-In MCP Tool Plugin (`reverselab.mcp_tools`)
 

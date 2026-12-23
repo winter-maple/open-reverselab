@@ -22,7 +22,9 @@ from ._binary import (
     FIRMWARE_HEAD_MAGICS as _FIRMWARE_HEAD_MAGICS,
     GO_BUILDINFO_MAGIC as _GO_BUILDINFO_MAGIC,
     MACHO_MAGICS as _MACHO_MAGICS,
+    PCAP_MAGICS as _PCAP_MAGICS,
     PYINSTALLER_COOKIE_MAGIC as _PYINSTALLER_COOKIE_MAGIC,
+    WASM_MAGIC as _WASM_MAGIC,
     read_head_and_tail,
 )
 from .adapters import (
@@ -32,9 +34,11 @@ from .adapters import (
     inspect_firmware_image,
     inspect_go_binary,
     inspect_macho,
+    inspect_pcap,
     inspect_pe,
     inspect_python_bundle,
     inspect_rust_binary,
+    inspect_wasm,
 )
 
 PLUGIN_API_VERSION = "1"
@@ -158,6 +162,24 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             version="builtin",
             source="builtin",
             priority=54,
+        ),
+        AdapterPlugin(
+            name="wasm",
+            formats=(".wasm",),
+            inspect_fn=inspect_wasm,
+            description="Zero-dependency WebAssembly binary section, type, import/export, and runtime-hint analyzer",
+            version="builtin",
+            source="builtin",
+            priority=60,
+        ),
+        AdapterPlugin(
+            name="pcap",
+            formats=(".pcap", ".pcapng", ".cap"),
+            inspect_fn=inspect_pcap,
+            description="Zero-dependency PCAP/PCAPNG capture, protocol hierarchy, HTTP/DNS/TLS SNI analyzer",
+            version="builtin",
+            source="builtin",
+            priority=60,
         ),
     )
 
@@ -353,6 +375,12 @@ def detect_adapter_for_file(
                     sig = b""
             if sig == b"PE\x00\x00":
                 return registry["pe"]
+
+        if len(head) >= 8 and head[:4] == _WASM_MAGIC and "wasm" in registry:
+            return registry["wasm"]
+
+        if len(head) >= 4 and head[:4] in _PCAP_MAGICS and "pcap" in registry:
+            return registry["pcap"]
 
         if "firmware" in registry and any(head.startswith(m) for m in _FIRMWARE_HEAD_MAGICS):
             return registry["firmware"]

@@ -24,19 +24,19 @@ def _read_header(path: Path) -> bytes:
         return f.read(0x10000)
 
 
-def pe_info(path: Path) -> dict[str, Any]:
-    """Parse DOS/NT headers and section table from the leading 64 KiB of a PE file."""
-    data = _read_header(path)
+def pe_info_bytes(data: bytes, *, label: str = "") -> dict[str, Any]:
+    """Parse DOS/NT headers, data-directory metadata, and section table from PE bytes."""
+    suffix = f": {label}" if label else ""
     if len(data) < 0x40:
-        raise ValueError(f"file too small for PE header: {path}")
+        raise ValueError(f"file too small for PE header{suffix}")
     if data[:2] != b"MZ":
-        raise ValueError(f"not a PE/MZ file: {path}")
+        raise ValueError(f"not a PE/MZ file{suffix}")
 
     pe_offset = u32_le(data, 0x3C)
     if pe_offset + 24 > len(data):
-        raise ValueError(f"PE header is outside readable header range: {path}")
+        raise ValueError(f"PE header is outside readable header range{suffix}")
     if data[pe_offset : pe_offset + 4] != b"PE\x00\x00":
-        raise ValueError(f"invalid PE signature at 0x{pe_offset:X}: {path}")
+        raise ValueError(f"invalid PE signature at 0x{pe_offset:X}{suffix}")
 
     file_header = pe_offset + 4
     machine = u16_le(data, file_header)
@@ -45,17 +45,26 @@ def pe_info(path: Path) -> dict[str, Any]:
     optional_header = pe_offset + 24
     section_table = optional_header + size_of_optional_header
     if size_of_optional_header < 64 or section_table > len(data):
-        raise ValueError(f"PE optional header is truncated: {path}")
+        raise ValueError(f"PE optional header is truncated{suffix}")
     magic = u16_le(data, optional_header)
     if magic == 0x10B:
         bits = 32
         image_base = u32_le(data, optional_header + 28)
+        number_of_directories_offset = 92
+        directories_rel_offset = 96
     elif magic == 0x20B:
         bits = 64
         image_base = u64_le(data, optional_header + 24)
+        number_of_directories_offset = 108
+        directories_rel_offset = 112
     else:
         raise ValueError(f"unsupported PE optional header magic: 0x{magic:X}")
     size_of_headers = u32_le(data, optional_header + 60)
+    directory_count = (
+        u32_le(data, optional_header + number_of_directories_offset)
+        if size_of_optional_header >= number_of_directories_offset + 4
+        else 0
+    )
 
     sections = []
     for index in range(number_of_sections):
@@ -81,7 +90,7 @@ def pe_info(path: Path) -> dict[str, Any]:
         )
 
     return {
-        "path": str(path),
+        "path": label,
         "pe_offset": pe_offset,
         "machine": machine,
         "bits": bits,
@@ -89,8 +98,19 @@ def pe_info(path: Path) -> dict[str, Any]:
         "size_of_headers": size_of_headers,
         "number_of_sections": number_of_sections,
         "size_of_optional_header": size_of_optional_header,
+        "optional_header_offset": optional_header,
+        "directories_rel_offset": directories_rel_offset,
+        "directories_offset": optional_header + directories_rel_offset,
+        "directory_count": directory_count,
         "sections": sections,
     }
+
+
+def pe_info(path: Path) -> dict[str, Any]:
+    """Parse DOS/NT headers and section table from the leading 64 KiB of a PE file."""
+    info = pe_info_bytes(_read_header(path), label=str(path))
+    info["path"] = str(path)
+    return info
 
 
 def _header_limit(sections: list[dict[str, Any]], size_of_headers: int, *, rva_key: str, rsize_key: str, rptr_key: str) -> int:

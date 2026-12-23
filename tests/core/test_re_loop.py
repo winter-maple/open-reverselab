@@ -273,7 +273,33 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
             "has_syscall_stub": True,
             "anti_debug_markers": ["IsDebuggerPresent"],
         },
+        "wasm": {
+            "is_wasm": True,
+            "version": 1,
+            "defined_function_count": 2,
+            "import_count": 1,
+            "export_count": 1,
+            "has_debug_info": False,
+            "runtime_hints": ["wasi"],
+            "high_entropy_sections": ["custom:enc"],
+            "interesting_exports": ["verify_key"],
+        },
+        "pcap": {
+            "is_pcap": True,
+            "format": "pcapng",
+            "packet_count": 4,
+            "protocols": {"ipv4": 4, "tcp": 3, "http": 2, "tls": 1},
+            "http_requests": [{"http.request.uri": "/api/v1"}],
+            "http_responses": [{"http.response.code": "200"}],
+            "dns_queries": ["example.invalid"],
+            "tls_sni": ["api.example.invalid"],
+            "suspicious_indicators": ["cleartext HTTP Authorization (Basic) on /api/v1"],
+        },
     }
+
+    from reverselab_core.plugins import get_builtin_adapters
+
+    assert set(synthetic_findings) == {p.name for p in get_builtin_adapters()}
 
     for source_label, dirs in (("repo", kb_board_dirs(ROOT)), ("bundled", bundled_kb_board_dirs())):
         for adapter_name, findings in synthetic_findings.items():

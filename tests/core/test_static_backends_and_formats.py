@@ -230,8 +230,11 @@ def test_pcap_and_wasm_adapters_and_partial_evidence(
     mod.write_bytes(b"\x00asm\x01\x00\x00\x00")
 
     monkeypatch.setattr(pcap, "_tshark", lambda: None)
-    assert pcap.pcap_summary(str(cap))["error"]["kind"] == "missing_engine"
-    assert pcap.pcap_extract_http(str(cap))["error"]["kind"] == "missing_engine"
+    monkeypatch.setattr(pcap, "_capinfos", lambda: None)
+    pcap_fb = pcap.pcap_summary(str(cap))
+    assert pcap_fb["ok"] is True and pcap_fb["findings"]["fallback_used"] is True
+    http_fb = pcap.pcap_extract_http(str(cap))
+    assert http_fb["ok"] is True and http_fb["findings"]["fallback_used"] is True
 
     # Partial evidence preserved when capinfos times out
     monkeypatch.setattr(pcap, "_tshark", lambda: "tshark")
@@ -260,9 +263,11 @@ def test_pcap_and_wasm_adapters_and_partial_evidence(
     assert http_res["findings"]["request"]["rows"][0]["http.request.uri"] == "/flag"
     assert seen_http_cmd and "-a" not in seen_http_cmd[0]
 
-    # WASM missing vs ok
+    # WASM zero-dep fallback vs ok
     monkeypatch.setattr(wasm, "_find", lambda _env, _names: None)
-    assert wasm.wasm_info(str(mod))["error"]["kind"] == "missing_engine"
+    wasm_fb = wasm.wasm_info(str(mod))
+    assert wasm_fb["ok"] is True and wasm_fb["findings"]["fallback_used"] is True
+    assert wasm_fb["findings"]["wasm_inspect"]["is_wasm"] is True
 
     monkeypatch.setattr(wasm, "_find", lambda env, _names: "wasm-objdump" if env == "WASM_OBJDUMP" else "wasm2wat")
     monkeypatch.setattr(wasm, "run_component", lambda args, timeout=120: ("(module)", {}))
@@ -317,17 +322,21 @@ def test_envelope_v1_errors_project_cleanly_through_safe_call(
     assert res_dotnet["error_detail"]["category"] == "missing_dependency"
     assert res_dotnet["error_detail"]["remediation"] == res_dotnet["error"]["remedy"]
 
+    monkeypatch.setenv("TSHARK_COMMAND", str(isolated_roots["root"] / "missing_tshark.exe"))
     monkeypatch.setattr(pcap, "_tshark", lambda: None)
     res_pcap = registry._safe_call(pcap.pcap_summary, str(sample_pcap))
     assert res_pcap["error"]["kind"] == "missing_engine"
     assert res_pcap["error_detail"]["category"] == "missing_dependency"
     assert "Wireshark" in res_pcap["error_detail"]["remediation"]
+    monkeypatch.delenv("TSHARK_COMMAND", raising=False)
 
+    monkeypatch.setenv("WASM_OBJDUMP", str(isolated_roots["root"] / "missing_wasm_objdump.exe"))
     monkeypatch.setattr(wasm, "_find", lambda _env, _names: None)
     res_wasm = registry._safe_call(wasm.wasm_info, str(sample_wasm))
     assert res_wasm["error"]["kind"] == "missing_engine"
     assert res_wasm["error_detail"]["category"] == "missing_dependency"
     assert "WABT" in res_wasm["error_detail"]["remediation"]
+    monkeypatch.delenv("WASM_OBJDUMP", raising=False)
 
     # 2. static_headless_analyze both backends missing -> missing_dependency + remedy
     monkeypatch.setattr(static_analysis, "find_ida_executable", lambda: None)

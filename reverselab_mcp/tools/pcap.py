@@ -1,6 +1,8 @@
 """Native packet-capture (PCAP/PCAPNG) inspection tools via tshark/capinfos.
 
-Returns a structured `missing_engine` envelope when Wireshark CLI tools are absent.
+Automatically falls back to zero-dependency `reverselab_core.adapters.pcap` when
+Wireshark CLI tools are absent on PATH (while still failing closed with
+`missing_engine` for invalid explicit `TSHARK_COMMAND` / `CAPINFOS_COMMAND` overrides).
 """
 
 from __future__ import annotations
@@ -9,6 +11,8 @@ import os
 import shutil
 import subprocess
 from typing import Any
+
+from reverselab_core.adapters.pcap import inspect_pcap
 
 from ..contracts.envelope import Coverage, component_failure, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
@@ -38,19 +42,20 @@ def _capinfos() -> str | None:
 
 @_tool()
 def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> dict[str, Any]:
-    """调用 tshark 与 capinfos 汇总 PCAP/PCAPNG 流量包的协议层次、过滤统计与元数据。"""
+    """调用 tshark 与 capinfos 汇总 PCAP/PCAPNG 流量包的协议层次、过滤统计与元数据；缺 tshark 时自动回落至零依赖流量解析器。"""
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
         return fail("pcap_summary", kind=envelope_kind_for_error(exc), message=str(exc))
     tshark = _tshark()
-    if not tshark:
+    if not tshark and os.environ.get("TSHARK_COMMAND", "").strip():
         return fail(
             "pcap_summary",
             kind="missing_engine",
-            message="tshark was not found.",
+            message=f"tshark configured via TSHARK_COMMAND was not found: {os.environ['TSHARK_COMMAND'].strip()}",
             remedy="Install Wireshark 4.x, or set TSHARK_COMMAND to an absolute tshark path.",
             retryable=False,
+            target={"path": str(target), "format": "pcap"},
         )
     capinfos = _capinfos()
     if not capinfos and os.environ.get("CAPINFOS_COMMAND", "").strip():
@@ -61,6 +66,49 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
             remedy="Set CAPINFOS_COMMAND to an existing capinfos executable, or unset it to use PATH.",
             retryable=False,
             target={"path": str(target), "format": "pcap"},
+        )
+    if not tshark:
+        try:
+            parsed = inspect_pcap(target, max_packets=max_packets)
+        except (OSError, ValueError) as exc:
+            return fail(
+                "pcap_summary",
+                kind="unsupported",
+                message=f"Zero-dependency PCAP fallback failed: {exc}",
+                target={"path": str(target), "format": "pcap"},
+            )
+        if not parsed.get("is_pcap"):
+            return fail(
+                "pcap_summary",
+                kind="unsupported",
+                message="Not a valid PCAP or PCAPNG capture.",
+                target={"path": str(target), "format": "pcap"},
+            )
+        reasons = ["tshark/capinfos not found; used zero-dependency PCAP parser"]
+        if display_filter:
+            reasons.append("display filter not evaluated in fallback mode")
+        if max_packets > 0:
+            reasons.append(f"limited to {max_packets} packets")
+        return ok(
+            "pcap_summary",
+            target={"path": str(target), "format": "pcap"},
+            findings={
+                "path": str(target),
+                "display_filter": display_filter,
+                "protocol_hierarchy": parsed["protocol_hierarchy_text"],
+                "fallback_used": True,
+                "missing_external_tools": ["tshark", "capinfos"],
+                "pcap_inspect": parsed,
+            },
+            coverage=Coverage(
+                scope="capture (zero-dep fallback)",
+                complete=False,
+                reason="; ".join(reasons),
+            ),
+            metadata={
+                "fallback": "reverselab_core.adapters.pcap",
+                "missing_external_tools": ["tshark", "capinfos"],
+            },
         )
 
     stats = "io,phs" if not display_filter else f"io,phs,{display_filter}"
@@ -129,7 +177,7 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
         findings["capture_error"] = "capinfos not found; packet count omitted"
 
     complete = not display_filter and max_packets <= 0 and "capture" in findings
-    reasons: list[str] = []
+    reasons = []
     if display_filter:
         reasons.append("display filter applied")
     if max_packets > 0:
@@ -150,20 +198,11 @@ def pcap_extract_http(
     kind: str = "request",
     max_rows: int = 500,
 ) -> dict[str, Any]:
-    """调用 tshark 从 PCAP 流量包中提取结构化 HTTP 请求/响应行（request/response/both）。"""
+    """调用 tshark 从 PCAP 流量包中提取结构化 HTTP 请求/响应行（request/response/both）；缺 tshark 时自动回落至零依赖解析器。"""
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
         return fail("pcap_extract_http", kind=envelope_kind_for_error(exc), message=str(exc))
-    tshark = _tshark()
-    if not tshark:
-        return fail(
-            "pcap_extract_http",
-            kind="missing_engine",
-            message="tshark was not found.",
-            remedy="Install Wireshark 4.x, or set TSHARK_COMMAND to an absolute tshark path.",
-            retryable=False,
-        )
 
     normalized = (kind or "request").strip().lower()
     if normalized not in {"request", "response", "both"}:
@@ -171,6 +210,63 @@ def pcap_extract_http(
             "pcap_extract_http",
             kind="invalid_argument",
             message="kind must be request, response, or both",
+        )
+
+    tshark = _tshark()
+    if not tshark and os.environ.get("TSHARK_COMMAND", "").strip():
+        return fail(
+            "pcap_extract_http",
+            kind="missing_engine",
+            message=f"tshark configured via TSHARK_COMMAND was not found: {os.environ['TSHARK_COMMAND'].strip()}",
+            remedy="Install Wireshark 4.x, or set TSHARK_COMMAND to an absolute tshark path.",
+            retryable=False,
+            target={"path": str(target), "format": "pcap"},
+        )
+    limit = max(1, max_rows)
+    if not tshark:
+        try:
+            parsed = inspect_pcap(target, max_http_rows=limit)
+        except (OSError, ValueError) as exc:
+            return fail(
+                "pcap_extract_http",
+                kind="unsupported",
+                message=f"Zero-dependency PCAP fallback failed: {exc}",
+                target={"path": str(target), "format": "pcap"},
+            )
+        if not parsed.get("is_pcap"):
+            return fail(
+                "pcap_extract_http",
+                kind="unsupported",
+                message="Not a valid PCAP or PCAPNG capture.",
+                target={"path": str(target), "format": "pcap"},
+            )
+        fallback_findings: dict[str, Any] = {
+            "path": str(target),
+            "kind": normalized,
+            "fallback_used": True,
+            "missing_external_tools": ["tshark"],
+            "dns_queries": parsed["dns_queries"],
+            "tls_sni": parsed["tls_sni"],
+        }
+        if normalized in {"request", "both"}:
+            req_rows = parsed["http_requests"][:limit]
+            fallback_findings["request"] = {"count": len(req_rows), "rows": req_rows}
+        if normalized in {"response", "both"}:
+            resp_rows = parsed["http_responses"][:limit]
+            fallback_findings["response"] = {"count": len(resp_rows), "rows": resp_rows}
+        return ok(
+            "pcap_extract_http",
+            target={"path": str(target), "format": "pcap"},
+            findings=fallback_findings,
+            coverage=Coverage(
+                scope="http rows (zero-dep fallback)",
+                complete=False,
+                reason="tshark not found; parsed single-segment cleartext HTTP via reverselab_core.adapters.pcap",
+            ),
+            metadata={
+                "fallback": "reverselab_core.adapters.pcap",
+                "missing_external_tools": ["tshark"],
+            },
         )
 
     findings: dict[str, Any] = {"path": str(target), "kind": normalized}
@@ -202,7 +298,6 @@ def pcap_extract_http(
         ),
     }
     selected = list(filters) if normalized == "both" else [normalized]
-    limit = max(1, max_rows)
     truncated = False
     for item in selected:
         display_filter, fields = filters[item]

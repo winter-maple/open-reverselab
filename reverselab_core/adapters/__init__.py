@@ -8,9 +8,20 @@ from .elf import inspect_elf, render_gdb_breakpoint_script
 from .firmware import inspect_firmware_image
 from .go import BUILDINFO_MAGIC, inspect_go_binary
 from .macho import inspect_macho
-from .pe import address_to_offset, inspect_pe, inspect_pe_bytes, pe_info, rva_to_file_offset, rva_to_offset
+from .pcap import inspect_pcap, inspect_pcap_bytes
+from .pe import (
+    address_to_offset,
+    inspect_dotnet_metadata_bytes,
+    inspect_pe,
+    inspect_pe_bytes,
+    pe_info,
+    pe_info_bytes,
+    rva_to_file_offset,
+    rva_to_offset,
+)
 from .python_bundle import inspect_python_bundle
 from .rust import inspect_rust_binary
+from .wasm import inspect_wasm, inspect_wasm_bytes
 
 __all__ = [
     "AsarArchive",
@@ -18,16 +29,22 @@ __all__ = [
     "ElectronScanner",
     "address_to_offset",
     "inspect_apk",
+    "inspect_dotnet_metadata_bytes",
     "inspect_electron_app",
     "inspect_elf",
     "inspect_firmware_image",
     "inspect_go_binary",
     "inspect_macho",
+    "inspect_pcap",
+    "inspect_pcap_bytes",
     "inspect_pe",
     "inspect_pe_bytes",
     "inspect_python_bundle",
     "inspect_rust_binary",
+    "inspect_wasm",
+    "inspect_wasm_bytes",
     "pe_info",
+    "pe_info_bytes",
     "render_gdb_breakpoint_script",
     "rva_to_file_offset",
     "rva_to_offset",

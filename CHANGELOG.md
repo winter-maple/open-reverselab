@@ -4,6 +4,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added & Refactored — Zero-Dep WASM & PCAP Adapters + `.NET` PE Parser Deduplication
+
+- `feat(core,mcp)`：新增零重依赖纯 Python WebAssembly 解析引擎 [reverselab_core/adapters/wasm.py](reverselab_core/adapters/wasm.py) 与 PCAP/PCAPNG 流量解析引擎 [reverselab_core/adapters/pcap.py](reverselab_core/adapters/pcap.py)（支持经典 PCAP LE/BE、PCAPNG SHB/IDB/EPB/SPB、Ethernet/VLAN/Loopback/Raw IP/SLL/SLL2、IPv4/IPv6、TCP/UDP HTTP 请求响应、DNS 查询与 TLS ClientHello SNI，默认脱敏 `Authorization` 凭据），内置零依赖适配器扩充为 **11 个**，接入 `reverselab_core/plugins.py` 自动识别、`reverselab_core/re_loop/` KB 信号路由，并为 MCP `wasm_info` / `pcap_summary` / `pcap_extract_http` 增加缺外部工具（WABT / Wireshark）时的零依赖自动回退（保留显式非法环境变量覆写的 fail-closed `missing_engine`）
+- `refactor(core,mcp)`：抽离 `reverselab_core.adapters.pe.pe_info_bytes()` 与 `inspect_dotnet_metadata_bytes()`（复用 `_parse_clr_streams()`），移除 `reverselab_mcp/tools/dotnet.py` 中遗留的第三份手写 PE/RVA/CLI 解析器，全面收敛至单一规范实现
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

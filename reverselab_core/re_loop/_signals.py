@@ -192,6 +192,60 @@ def _mine_signals_and_claims(
                 _sig("pe-reverse", "PE header import table", "pe_structure", "low", "Standard PE header and import table extracted")
                 actions.append("Run static_headless_analyze to build a function-level call graph and decompilation summary.")
 
+    elif adapter_name == "wasm":
+        if findings.get("is_wasm"):
+            hints = findings.get("runtime_hints") or []
+            hint_str = ", ".join(str(h) for h in hints) if hints else "none"
+            claims.append(
+                {
+                    "text": (
+                        f"WASM v{findings.get('version', 1)} module (defined_funcs={findings.get('defined_function_count', 0)}, "
+                        f"imports={findings.get('import_count', 0)}, exports={findings.get('export_count', 0)}, "
+                        f"debug={findings.get('has_debug_info')}, runtime_hints={hint_str})"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            _sig("ctf-website", "WASM WebAssembly", "wasm_module", "medium", f"WebAssembly module detected (hints={hint_str})")
+            if findings.get("high_entropy_sections"):
+                secs = ", ".join(str(s) for s in findings["high_entropy_sections"])
+                _sig("general", "加密 算法", "encryption", "high", f"High-entropy WASM section(s): {secs}")
+                actions.append(f"Inspect high-entropy WASM section(s) ({secs}) for embedded encrypted payloads or tables.")
+            if findings.get("interesting_exports"):
+                exps = ", ".join(str(e) for e in findings["interesting_exports"][:8])
+                actions.append(f"Disassemble interesting WASM export(s) ({exps}) via wasm_info / WABT wasm2wat.")
+            else:
+                actions.append("Run wasm_info (or WABT wasm2wat) to review exported entry points and imported host calls.")
+
+    elif adapter_name == "pcap":
+        if findings.get("is_pcap"):
+            protos = findings.get("protocols") or {}
+            http_reqs = findings.get("http_requests") or []
+            http_resps = findings.get("http_responses") or []
+            dns_qs = findings.get("dns_queries") or []
+            sni_list = findings.get("tls_sni") or []
+            claims.append(
+                {
+                    "text": (
+                        f"Capture ({findings.get('format')}) packets={findings.get('packet_count', 0)}, "
+                        f"protocols={protos}, http_req={len(http_reqs)}, http_resp={len(http_resps)}, "
+                        f"dns={len(dns_qs)}, tls_sni={len(sni_list)}"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            _sig("general", "PCAP Wireshark 流量", "network_capture", "medium", f"Network capture ({findings.get('format')}) with {findings.get('packet_count', 0)} packets")
+            if http_reqs or http_resps:
+                _sig("ctf-website", "HTTP API", "http_traffic", "medium", f"Cleartext HTTP traffic detected ({len(http_reqs)} req / {len(http_resps)} resp)")
+                actions.append("Run pcap_extract_http(kind='both') to audit cleartext HTTP requests, responses, and API endpoints.")
+            if sni_list or protos.get("tls"):
+                _sig("general", "TLS 流量 协议", "tls_traffic", "low", f"TLS traffic detected ({len(sni_list)} SNI hostnames)")
+                actions.append("Inspect TLS SNI hosts and capture SSLKEYLOGFILE or hook TLS APIs if payload inspection is needed.")
+            if findings.get("suspicious_indicators"):
+                actions.append("Review flagged capture indicators (e.g. cleartext Authorization headers) and correlate with endpoints.")
+            elif not actions:
+                actions.append("Inspect DNS queries, conversations, and top ports via pcap_summary / tshark.")
+
     return signals, claims, actions
 
 

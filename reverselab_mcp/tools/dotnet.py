@@ -1,7 +1,7 @@
 """Native .NET (PE/CLI) analysis tools.
 
-`dotnet_metadata` is zero-dependency: it walks PE headers, the COM descriptor directory,
-and the CLI `BSJB` metadata root. `dotnet_list_types` and `dotnet_decompile_type` shell out
+`dotnet_metadata` is zero-dependency and delegates PE/CLI `BSJB` parsing to
+`reverselab_core.adapters.pe`. `dotnet_list_types` and `dotnet_decompile_type` shell out
 to `ilspycmd` when installed, returning a structured `missing_engine` envelope otherwise.
 """
 
@@ -14,6 +14,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.adapters.pe import inspect_dotnet_metadata_bytes
+
 from ..contracts.envelope import Coverage, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
 from ..paths import resolve_executable, resolve_file
@@ -21,80 +23,6 @@ from ..registry import _tool
 from ..runner import run
 
 _MAX_READ = 64 * 1024 * 1024
-_BSJB = b"BSJB"
-
-
-def _u16(data: bytes, offset: int) -> int:
-    return struct.unpack_from("<H", data, offset)[0]
-
-
-def _u32(data: bytes, offset: int) -> int:
-    return struct.unpack_from("<I", data, offset)[0]
-
-
-def _layout(data: bytes) -> dict[str, Any]:
-    if len(data) < 0x40 or data[:2] != b"MZ":
-        raise ToolError("not a PE/MZ file")
-    pe_offset = _u32(data, 0x3C)
-    if pe_offset + 24 > len(data) or data[pe_offset : pe_offset + 4] != b"PE\x00\x00":
-        raise ToolError("invalid PE signature")
-    file_header = pe_offset + 4
-    section_count = _u16(data, file_header + 2)
-    optional_size = _u16(data, pe_offset + 20)
-    optional = pe_offset + 24
-    optional_end = optional + optional_size
-    if optional_size < 2 or optional_end > len(data):
-        raise ToolError("PE optional header is truncated")
-    magic = _u16(data, optional)
-    if magic == 0x10B:
-        bits = 32
-        number_of_directories_offset = 92
-        directories_offset = 96
-    elif magic == 0x20B:
-        bits = 64
-        number_of_directories_offset = 108
-        directories_offset = 112
-    else:
-        raise ToolError(f"unsupported PE optional header magic 0x{magic:X}")
-    if optional_size < number_of_directories_offset + 4:
-        raise ToolError("PE optional header does not declare the data-directory count")
-    directory_count = _u32(data, optional + number_of_directories_offset)
-    if directory_count > 14 and optional_size < directories_offset + 15 * 8:
-        raise ToolError("PE declares a COM descriptor outside the optional header")
-
-    sections: list[dict[str, Any]] = []
-    table = optional_end
-    for index in range(section_count):
-        entry = table + index * 40
-        if entry + 40 > len(data):
-            raise ToolError("section table exceeds readable range")
-        sections.append(
-            {
-                "name": data[entry : entry + 8].split(b"\x00", 1)[0].decode("latin-1"),
-                "virtual_size": _u32(data, entry + 8),
-                "virtual_address": _u32(data, entry + 12),
-                "raw_size": _u32(data, entry + 16),
-                "raw_pointer": _u32(data, entry + 20),
-            }
-        )
-    return {
-        "bits": bits,
-        "directories": optional + directories_offset,
-        "directory_count": directory_count,
-        "sections": sections,
-    }
-
-
-def _rva_to_offset(layout: dict[str, Any], rva: int) -> int | None:
-    for section in layout["sections"]:
-        start = section["virtual_address"]
-        span = max(section["virtual_size"], section["raw_size"])
-        if start <= rva < start + span:
-            delta = rva - start
-            if delta >= section["raw_size"]:
-                return None
-            return int(section["raw_pointer"]) + delta
-    return None
 
 
 def _read(path: Path) -> bytes:
@@ -116,72 +44,22 @@ def dotnet_metadata(path: str) -> dict[str, Any]:
     try:
         target = resolve_file(path)
         data = _read(target)
-        layout = _layout(data)
-    except (ToolError, OSError, struct.error) as exc:
+    except (ToolError, OSError) as exc:
         return fail("dotnet_metadata", kind=envelope_kind_for_error(exc), message=str(exc))
 
-    if layout["directory_count"] <= 14:
-        return ok(
-            "dotnet_metadata",
-            target={"path": str(target), "format": "pe"},
-            findings={"is_managed": False, "reason": "COM descriptor data directory is not declared"},
-            coverage=Coverage(scope="cli header", complete=True),
-        )
-    cli_rva = _u32(data, layout["directories"] + 14 * 8)
-    cli_size = _u32(data, layout["directories"] + 14 * 8 + 4)
-    if not cli_rva or not cli_size:
-        return ok(
-            "dotnet_metadata",
-            target={"path": str(target), "format": "pe"},
-            findings={"is_managed": False, "reason": "COM descriptor directory is empty"},
-            coverage=Coverage(scope="cli header", complete=True),
-        )
+    try:
+        parsed = inspect_dotnet_metadata_bytes(data)
+    except LookupError as exc:
+        return fail("dotnet_metadata", kind="unsupported", message=str(exc))
+    except (ValueError, struct.error) as exc:
+        return fail("dotnet_metadata", kind="invalid_argument", message=str(exc))
 
-    cli_offset = _rva_to_offset(layout, cli_rva)
-    if cli_offset is None or cli_offset + 0x48 > len(data):
-        return fail(
-            "dotnet_metadata",
-            kind="unsupported",
-            message="CLI header points outside the readable image",
-        )
-    cli_magic = _u32(data, cli_offset)
-    entry_value = _u32(data, cli_offset + 20)
-    metadata_rva = _u32(data, cli_offset + 8)
-    metadata_size = _u32(data, cli_offset + 12)
-    metadata_offset = _rva_to_offset(layout, metadata_rva)
-    if metadata_offset is None or metadata_offset + 16 > len(data):
-        return fail("dotnet_metadata", kind="unsupported", message="metadata root is outside the image")
-
-    signature = data[metadata_offset : metadata_offset + 4]
-    version = ""
-    if signature == _BSJB:
-        version_length = _u32(data, metadata_offset + 12)
-        if 0 < version_length <= 256 and metadata_offset + 16 + version_length <= len(data):
-            version = (
-                data[metadata_offset + 16 : metadata_offset + 16 + version_length]
-                .split(b"\x00", 1)[0]
-                .decode("latin-1", errors="replace")
-            )
-
+    scope = "cli metadata header" if "metadata_root" in parsed else "cli header"
     return ok(
         "dotnet_metadata",
         target={"path": str(target), "format": "pe"},
-        findings={
-            "is_managed": signature == _BSJB,
-            "cli_header": {
-                "magic": hex(cli_magic),
-                "metadata_rva": hex(metadata_rva),
-                "metadata_size": metadata_size,
-                "entry_point_token": hex(entry_value),
-            },
-            "metadata_root": {
-                "signature": signature.decode("latin-1"),
-                "runtime_version": version,
-            },
-            "bits": layout["bits"],
-            "sections": [section["name"] for section in layout["sections"]],
-        },
-        coverage=Coverage(scope="cli metadata header", complete=True),
+        findings=parsed,
+        coverage=Coverage(scope=scope, complete=True),
     )
 
 

@@ -1,6 +1,8 @@
 """Native WebAssembly (.wasm) inspection via WABT (`wasm-objdump` / `wasm2wat`).
 
-Returns a structured `missing_engine` envelope when WABT is not installed.
+Automatically falls back to zero-dependency `reverselab_core.adapters.wasm` when WABT
+is absent on PATH (while still failing closed with `missing_engine` for invalid explicit
+`WASM_OBJDUMP` / `WASM2WAT` overrides).
 """
 
 from __future__ import annotations
@@ -8,6 +10,8 @@ from __future__ import annotations
 import os
 import shutil
 from typing import Any
+
+from reverselab_core.adapters.wasm import inspect_wasm
 
 from ..contracts.envelope import Coverage, component_failure, fail, ok
 from ..errors import ToolError, envelope_kind_for_error
@@ -29,7 +33,7 @@ def _find(env_name: str, names: list[str]) -> str | None:
 
 @_tool()
 def wasm_info(path: str, wat_bytes: int = 8192) -> dict[str, Any]:
-    """调用 WABT（wasm-objdump / wasm2wat）解析 WebAssembly 模块节区、导入导出与 WAT 文本预览。"""
+    """调用 WABT（wasm-objdump / wasm2wat）解析 WebAssembly 模块节区、导入导出与 WAT 文本预览；缺 WABT 时自动回落至零依赖 WASM 解析器。"""
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
@@ -47,17 +51,45 @@ def wasm_info(path: str, wat_bytes: int = 8192) -> dict[str, Any]:
             "wasm_info",
             kind="missing_engine",
             message=f"Configured WABT executable override not found: {', '.join(missing_overrides)}",
-            remedy="Set WASM_OBJDUMP / WASM2WAT to existing executable paths, or unset them to use PATH.",
+            remedy="Install WABT or set WASM_OBJDUMP / WASM2WAT to existing executable paths, or unset them to use PATH.",
             retryable=False,
             target={"path": str(target), "format": "wasm"},
         )
     if not objdump and not wat:
-        return fail(
+        try:
+            parsed = inspect_wasm(target)
+        except (OSError, ValueError) as exc:
+            return fail(
+                "wasm_info",
+                kind="unsupported",
+                message=f"Zero-dependency WASM fallback failed: {exc}",
+                target={"path": str(target), "format": "wasm"},
+            )
+        if not parsed.get("is_wasm"):
+            return fail(
+                "wasm_info",
+                kind="unsupported",
+                message=r"Not a valid WebAssembly binary (missing \0asm magic).",
+                target={"path": str(target), "format": "wasm"},
+            )
+        return ok(
             "wasm_info",
-            kind="missing_engine",
-            message="No WABT tool was found (wasm-objdump / wasm2wat).",
-            remedy="Install WABT and put it on PATH, or set WASM_OBJDUMP / WASM2WAT to absolute paths.",
-            retryable=False,
+            target={"path": str(target), "format": "wasm"},
+            findings={
+                "path": str(target),
+                "fallback_used": True,
+                "missing_external_tools": ["wasm-objdump", "wasm2wat"],
+                "wasm_inspect": parsed,
+            },
+            coverage=Coverage(
+                scope="binary structure (zero-dep fallback)",
+                complete=False,
+                reason="WABT (wasm-objdump / wasm2wat) not found; WAT disassembly omitted",
+            ),
+            metadata={
+                "fallback": "reverselab_core.adapters.wasm",
+                "missing_external_tools": ["wasm-objdump", "wasm2wat"],
+            },
         )
 
     findings: dict[str, Any] = {"path": str(target)}

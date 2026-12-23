@@ -42,6 +42,16 @@ GO_QUICK_MARKERS: tuple[bytes, ...] = (
     b"runtime.main",
 )
 
+WASM_MAGIC: bytes = b"\x00asm"
+
+PCAP_MAGICS: tuple[bytes, ...] = (
+    b"\xd4\xc3\xb2\xa1",  # PCAP LE (microseconds)
+    b"\xa1\xb2\xc3\xd4",  # PCAP BE (microseconds)
+    b"\x4d\x3c\xb2\xa1",  # PCAP LE (nanoseconds)
+    b"\xa1\xb2\x3c\x4d",  # PCAP BE (nanoseconds)
+    b"\x0a\x0d\x0d\x0a",  # PCAPNG Section Header Block
+)
+
 
 def u16_le(data: bytes, offset: int) -> int:
     """Read an unsigned 16-bit little-endian integer."""
@@ -56,6 +66,16 @@ def u32_le(data: bytes, offset: int) -> int:
 def u64_le(data: bytes, offset: int) -> int:
     """Read an unsigned 64-bit little-endian integer."""
     return int(struct.unpack_from("<Q", data, offset)[0])
+
+
+def u16_be(data: bytes, offset: int) -> int:
+    """Read an unsigned 16-bit big-endian integer."""
+    return int(struct.unpack_from(">H", data, offset)[0])
+
+
+def u32_be(data: bytes, offset: int) -> int:
+    """Read an unsigned 32-bit big-endian integer."""
+    return int(struct.unpack_from(">I", data, offset)[0])
 
 
 def shannon_entropy(blob: bytes, *, decimals: int = 4) -> float:

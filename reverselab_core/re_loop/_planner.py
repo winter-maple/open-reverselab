@@ -22,6 +22,8 @@ _ADAPTER_TO_BOARD: dict[str, str] = {
     "rust": "general",
     "firmware": "general",
     "pe": "windows",
+    "wasm": "general",
+    "pcap": "general",
 }
 
 

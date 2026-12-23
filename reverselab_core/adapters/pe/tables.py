@@ -7,7 +7,7 @@ import struct
 from typing import Any
 
 from ..._binary import read_cstr, u16_le, u32_le, u64_le
-from .address import _rva_to_offset
+from .address import _rva_to_offset, pe_info_bytes, rva_to_file_offset
 
 _MAX_IMPORTS_FLAT = 1000
 _MAX_EXPORTS = 512
@@ -339,6 +339,28 @@ def _parse_pdb_path(
     return ""
 
 
+def _parse_clr_streams(data: bytes, meta_off: int, ver_len: int) -> list[str]:
+    streams: list[str] = []
+    pos = meta_off + 16 + ver_len
+    if pos + 4 <= len(data):
+        num_streams = min(u16_le(data, pos + 2), 32)
+        pos += 4
+        for _ in range(num_streams):
+            if pos + 8 > len(data):
+                break
+            pos += 8  # offset, size
+            name_end = data.find(b"\x00", pos, min(len(data), pos + 64))
+            if name_end < 0:
+                break
+            sname = data[pos:name_end].decode("ascii", errors="replace")
+            if sname:
+                streams.append(sname)
+            # Align to 4-byte boundary including null terminator
+            aligned = (name_end - pos + 1 + 3) & ~3
+            pos += aligned
+    return streams
+
+
 def _parse_clr_metadata(
     data: bytes,
     dd_rva: int,
@@ -362,23 +384,84 @@ def _parse_clr_metadata(
     ver_len = u32_le(data, meta_off + 12)
     ver_end = min(len(data), meta_off + 16 + min(ver_len, 256))
     clr_version = data[meta_off + 16 : ver_end].split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
-
-    streams: list[str] = []
-    pos = meta_off + 16 + ver_len
-    if pos + 4 <= len(data):
-        num_streams = min(u16_le(data, pos + 2), 32)
-        pos += 4
-        for _ in range(num_streams):
-            if pos + 8 > len(data):
-                break
-            pos += 8  # offset, size
-            name_end = data.find(b"\x00", pos, min(len(data), pos + 64))
-            if name_end < 0:
-                break
-            sname = data[pos:name_end].decode("ascii", errors="replace")
-            if sname:
-                streams.append(sname)
-            # Align to 4-byte boundary including null terminator
-            aligned = (name_end - pos + 1 + 3) & ~3
-            pos += aligned
+    streams = _parse_clr_streams(data, meta_off, ver_len)
     return True, clr_version, streams, entry_token_hex
+
+
+def inspect_dotnet_metadata_bytes(data: bytes) -> dict[str, Any]:
+    """Inspect .NET CLI header and BSJB metadata root using the canonical PE parser.
+
+    Raises:
+        ValueError: Invalid/truncated PE or COM descriptor headers.
+        LookupError: CLI header or metadata root RVA points outside the readable image.
+    """
+    info = pe_info_bytes(data)
+    section_names = [section["name"] for section in info["sections"]]
+    if info["directory_count"] <= 14:
+        return {
+            "is_managed": False,
+            "reason": "COM descriptor data directory is not declared",
+            "bits": info["bits"],
+            "sections": section_names,
+        }
+    if info["size_of_optional_header"] < info["directories_rel_offset"] + 15 * 8:
+        raise ValueError("PE declares a COM descriptor outside the optional header")
+
+    cli_dir = info["directories_offset"] + 14 * 8
+    cli_rva = u32_le(data, cli_dir)
+    cli_size = u32_le(data, cli_dir + 4)
+    if not cli_rva or not cli_size:
+        return {
+            "is_managed": False,
+            "reason": "COM descriptor directory is empty",
+            "bits": info["bits"],
+            "sections": section_names,
+        }
+
+    try:
+        cli_offset = int(rva_to_file_offset(info, cli_rva)["file_offset"])
+    except ValueError as exc:
+        raise LookupError("CLI header points outside the readable image") from exc
+    if cli_offset + 0x48 > len(data):
+        raise LookupError("CLI header points outside the readable image")
+
+    cli_magic = u32_le(data, cli_offset)
+    metadata_rva = u32_le(data, cli_offset + 8)
+    metadata_size = u32_le(data, cli_offset + 12)
+    entry_value = u32_le(data, cli_offset + 20)
+    try:
+        metadata_offset = int(rva_to_file_offset(info, metadata_rva)["file_offset"])
+    except ValueError as exc:
+        raise LookupError("metadata root is outside the image") from exc
+    if metadata_offset + 16 > len(data):
+        raise LookupError("metadata root is outside the image")
+
+    signature = data[metadata_offset : metadata_offset + 4]
+    version = ""
+    streams: list[str] = []
+    if signature == b"BSJB":
+        version_length = u32_le(data, metadata_offset + 12)
+        if 0 < version_length <= 256 and metadata_offset + 16 + version_length <= len(data):
+            version = (
+                data[metadata_offset + 16 : metadata_offset + 16 + version_length]
+                .split(b"\x00", 1)[0]
+                .decode("latin-1", errors="replace")
+            )
+            streams = _parse_clr_streams(data, metadata_offset, version_length)
+
+    return {
+        "is_managed": signature == b"BSJB",
+        "cli_header": {
+            "magic": hex(cli_magic),
+            "metadata_rva": hex(metadata_rva),
+            "metadata_size": metadata_size,
+            "entry_point_token": hex(entry_value),
+        },
+        "metadata_root": {
+            "signature": signature.decode("latin-1"),
+            "runtime_version": version,
+            "streams": streams,
+        },
+        "bits": info["bits"],
+        "sections": section_names,
+    }
