@@ -61,7 +61,7 @@ def test_demo_walkthrough_cli_passes_all_chains_and_persists_keep_dir(tmp_path):
     assert proc.returncode == 0, proc.stderr or proc.stdout
     payload = json.loads(proc.stdout)
     assert payload["overall"] == "PASS"
-    assert payload["summary"] == {"total": 6, "pass": 6, "fail": 0}
+    assert payload["summary"] == {"total": 7, "pass": 7, "fail": 0}
     assert Path(payload["kept_sandbox"]).resolve() == keep_dir.resolve()
     assert report_path.is_file()
     assert json.loads(report_path.read_text(encoding="utf-8"))["overall"] == "PASS"
@@ -97,3 +97,12 @@ def test_demo_walkthrough_cli_passes_all_chains_and_persists_keep_dir(tmp_path):
     assert ledger_chain["status"] == "PASS"
     assert ledger_chain["unbacked_confirm_blocked"] is True
     assert Path(ledger_chain["report_path"]).is_file()
+
+    auto_chain = chains["autonomous_re_loop_and_fallbacks"]
+    assert auto_chain["status"] == "PASS"
+    assert auto_chain["wasm_kb_hits"] >= 1
+    assert auto_chain["pcap_kb_hits"] >= 1
+    assert auto_chain["wasm_exports_sliced"] >= 2
+    assert auto_chain["wasm_info_ok"] is True
+    assert auto_chain["pcap_summary_ok"] is True
+    assert auto_chain["pcap_http_ok"] is True

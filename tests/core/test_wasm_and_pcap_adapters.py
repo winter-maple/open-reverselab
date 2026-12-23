@@ -44,8 +44,12 @@ def _build_wasm_fixture(*, with_high_entropy: bool = True, with_name_section: bo
     """Build a valid synthetic WebAssembly v1 module exercising all core sections."""
     out = bytearray(b"\x00asm\x01\x00\x00\x00")
 
-    # Section 1: Type — (i32, i32) -> (i32)
-    t_payload = _uleb128(1) + bytes([0x60]) + _uleb128(2) + b"\x7f\x7f" + _uleb128(1) + b"\x7f"
+    # Section 1: Type — (i32, i32) -> (i32) and () -> ()
+    t_payload = (
+        _uleb128(2)
+        + bytes([0x60]) + _uleb128(2) + b"\x7f\x7f" + _uleb128(1) + b"\x7f"
+        + bytes([0x60, 0x00, 0x00])
+    )
     out += _wasm_section(1, t_payload)
 
     # Section 2: Import — WASI fd_write + env.emscripten_notify
@@ -57,8 +61,8 @@ def _build_wasm_fixture(*, with_high_entropy: bool = True, with_name_section: bo
     )
     out += _wasm_section(2, _uleb128(4) + imp_items)
 
-    # Section 3: Function — 1 defined function using type 0
-    out += _wasm_section(3, _uleb128(1) + _uleb128(0))
+    # Section 3: Function — 2 defined functions (func 2: type 0 verify_license, func 3: type 1 _init)
+    out += _wasm_section(3, _uleb128(2) + _uleb128(0) + _uleb128(1))
 
     # Section 5: Memory — min 2, max 16 pages
     out += _wasm_section(5, _uleb128(1) + b"\x01" + _uleb128(2) + _uleb128(16))
@@ -70,21 +74,26 @@ def _build_wasm_fixture(*, with_high_entropy: bool = True, with_name_section: bo
     )
     out += _wasm_section(7, _uleb128(2) + exp_items)
 
-    # Section 8: Start — func 2
-    out += _wasm_section(8, _uleb128(2))
+    # Section 8: Start — func 3 (() -> ())
+    out += _wasm_section(8, _uleb128(3))
 
-    # Section 10: Code — 1 body (local.get 0; local.get 1; i32.add; end)
-    body = b"\x00\x20\x00\x20\x01\x6a\x0b"
-    out += _wasm_section(10, _uleb128(1) + _uleb128(len(body)) + body)
+    # Section 10: Code — 2 bodies (verify_license: add; _init: nop/end)
+    body_verify = b"\x00\x20\x00\x20\x01\x6a\x0b"
+    body_init = b"\x00\x0b"
+    out += _wasm_section(
+        10,
+        _uleb128(2) + _uleb128(len(body_verify)) + body_verify + _uleb128(len(body_init)) + body_init,
+    )
 
     # Section 11: Data — embedded printable string
     seg_bytes = b"rustc 1.80.0 license-check failed!"
     data_payload = _uleb128(1) + b"\x00\x41\x00\x0b" + _uleb128(len(seg_bytes)) + seg_bytes
     out += _wasm_section(11, data_payload)
 
-    # Section 0: Custom "name" (debug info)
+    # Section 0: Custom "name" (debug info) — valid module-name subsection (id=0)
     if with_name_section:
-        out += _wasm_section(0, _wasm_name("name") + b"\x01\x04demo")
+        mod_name = _wasm_name("demo")
+        out += _wasm_section(0, _wasm_name("name") + b"\x00" + _uleb128(len(mod_name)) + mod_name)
 
     # Section 0: Custom high-entropy blob
     if with_high_entropy:
@@ -199,14 +208,14 @@ def test_wasm_adapter_parses_sections_imports_exports_and_hints(tmp_path: Path) 
     res = inspect_wasm_bytes(raw, name="demo.wasm")
     assert res["is_wasm"] is True
     assert res["version"] == 1
-    assert res["type_count"] == 1
-    assert res["types"] == ["(i32, i32) -> (i32)"]
+    assert res["type_count"] == 2
+    assert res["types"] == ["(i32, i32) -> (i32)", "() -> ()"]
     assert res["import_count"] == 4
-    assert res["defined_function_count"] == 1
+    assert res["defined_function_count"] == 2
     assert res["export_count"] == 2
     assert "verify_license" in res["interesting_exports"]
-    assert res["start_function_index"] == 2
-    assert res["code_body_count"] == 1
+    assert res["start_function_index"] == 3
+    assert res["code_body_count"] == 2
     assert res["data_segment_count"] == 1
     assert res["has_debug_info"] is True
     assert "custom:enc_payload" in res["high_entropy_sections"]

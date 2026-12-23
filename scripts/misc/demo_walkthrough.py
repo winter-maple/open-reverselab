@@ -2,7 +2,7 @@
 """Zero-dependency 1-minute end-to-end walkthrough for Open-ReverseLab.
 
 Generates deterministic, benign synthetic fixtures in an isolated sandbox and runs
-5 real ReverseLab analysis chains using pure Python (no IDA, Ghidra, MuMu,
+7 real ReverseLab analysis chains using pure Python (no IDA, Ghidra, MuMu,
 Wireshark, WABT, ilspycmd, or third-party packages required):
 
   1. Repo & KB readiness: slimmed MCP profiles, static backend status, KB routing
@@ -14,6 +14,8 @@ Wireshark, WABT, ilspycmd, or third-party packages required):
      extract_iocs_from_summary -> refine_ioc_sources -> make_yara_stub & make_sigma_stub
   5. Crypto evidence chain: parse_android_crypto_unpack_result ->
      solve_crypto_from_evidence (HMAC-SHA256) -> make_crypto_replay_scaffold
+  6. Case Investigation Ledger chain: attach evidence -> anti-hallucination guard -> report
+  7. Autonomous RE Loop & zero-dep fallbacks: re_autopilot_run + wasm_info + pcap_summary/http
 
 By default runs in a temporary sandbox and leaves your repository clean.
 Pass `--keep-dir <dir>` to inspect every synthetic fixture and generated artifact.
@@ -307,12 +309,18 @@ def build_synthetic_frida_hmac_evidence() -> dict[str, Any]:
 
 
 def _init_sandbox(sandbox: Path) -> dict[str, Path]:
-    """Create minimal workspace skeleton and write all 4 deterministic synthetic fixtures."""
+    """Create minimal workspace skeleton and write all 6 deterministic synthetic fixtures."""
+    from reverselab_core.bench.fixtures import (
+        build_pcapng_capture_fixture,
+        build_wasm_module_fixture,
+    )
+
     (sandbox / "AGENTS.md").write_text("# Synthetic Demo Sandbox\n", encoding="utf-8")
     (sandbox / ".mcp.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
     for rel in (
         "samples",
         "patches",
+        "cases",
         "notes",
         "reports",
         "exports/windows/ghidra",
@@ -334,6 +342,12 @@ def _init_sandbox(sandbox: Path) -> dict[str, Path]:
     asar_path = sandbox / "samples" / "demo_app.asar"
     asar_path.write_bytes(build_synthetic_electron_asar())
 
+    wasm_path = sandbox / "samples" / "demo_module.wasm"
+    wasm_path.write_bytes(build_wasm_module_fixture())
+
+    pcap_path = sandbox / "samples" / "demo_capture.pcapng"
+    pcap_path.write_bytes(build_pcapng_capture_fixture())
+
     summary_path = sandbox / "exports" / "windows" / "ghidra" / "demo_beacon.summary.json"
     summary_path.write_text(
         json.dumps(build_synthetic_static_summary("demo_managed.exe", pe_sha256), ensure_ascii=False, indent=2) + "\n",
@@ -348,6 +362,8 @@ def _init_sandbox(sandbox: Path) -> dict[str, Path]:
     return {
         "pe": pe_path,
         "asar": asar_path,
+        "wasm": wasm_path,
+        "pcap": pcap_path,
         "summary": summary_path,
         "frida": frida_path,
     }
@@ -355,11 +371,6 @@ def _init_sandbox(sandbox: Path) -> dict[str, Path]:
 
 def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
     """Executed inside an isolated worker process where REVERSELAB_ROOT == sandbox."""
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-
     from scripts.windows.detect_evasion_indicators import scan_bytes
     from reverselab_mcp.errors import ToolError
     from reverselab_mcp.tools import (
@@ -368,10 +379,12 @@ def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
         ghidra_summary,
         ioc_extract,
         mutations,
+        pcap,
         rea_bridge,
         sigma_stub,
         triage,
         unpack_intake,
+        wasm,
         yara_stub,
     )
 
@@ -570,15 +583,56 @@ def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
         "report_path": str(report_file),
     }
 
+    # ── Chain F: Autonomous RE Loop + zero-dep WASM/PCAP fallbacks ──
+    wasm_auto = case_ledger.re_autopilot_run("samples/demo_module.wasm", case="demo-auto-wasm")
+    pcap_auto = case_ledger.re_autopilot_run("samples/demo_capture.pcapng", case="demo-auto-pcap")
+    wasm_ev_ref = str(wasm_auto.get("evidence_ref", ""))
+    wasm_exp_view = (
+        rea_bridge.inspect_analysis_view(wasm_ev_ref, facet="exports", limit=10)
+        if wasm_ev_ref
+        else {}
+    )
+    wasm_exports_sliced = int(wasm_exp_view.get("total_available", 0) or 0)
+    wasm_kb_hits = len(wasm_auto.get("kb_hits") or [])
+    pcap_kb_hits = len(pcap_auto.get("kb_hits") or [])
+
+    wasm_info_res = wasm.wasm_info("samples/demo_module.wasm")
+    pcap_sum_res = pcap.pcap_summary("samples/demo_capture.pcapng")
+    pcap_http_res = pcap.pcap_extract_http("samples/demo_capture.pcapng", kind="both", max_rows=10)
+
+    chain_f_ok = bool(
+        wasm_auto.get("ok") is True
+        and wasm_auto.get("planned_adapters") == ["wasm"]
+        and wasm_kb_hits >= 1
+        and Path(str(wasm_auto.get("report_path", ""))).is_file()
+        and pcap_auto.get("ok") is True
+        and pcap_auto.get("planned_adapters") == ["pcap"]
+        and pcap_kb_hits >= 1
+        and Path(str(pcap_auto.get("report_path", ""))).is_file()
+        and wasm_exports_sliced >= 2
+        and wasm_info_res.get("ok") is True
+        and pcap_sum_res.get("ok") is True
+        and pcap_http_res.get("ok") is True
+    )
+    chains["autonomous_re_loop_and_fallbacks"] = {
+        "status": "PASS" if chain_f_ok else "FAIL",
+        "wasm_case": wasm_auto.get("case"),
+        "pcap_case": pcap_auto.get("case"),
+        "wasm_kb_hits": wasm_kb_hits,
+        "pcap_kb_hits": pcap_kb_hits,
+        "wasm_exports_sliced": wasm_exports_sliced,
+        "wasm_info_ok": wasm_info_res.get("ok") is True,
+        "pcap_summary_ok": pcap_sum_res.get("ok") is True,
+        "pcap_http_ok": pcap_http_res.get("ok") is True,
+        "wasm_fallback_used": bool((wasm_info_res.get("findings") or {}).get("fallback_used")),
+        "pcap_fallback_used": bool((pcap_sum_res.get("findings") or {}).get("fallback_used")),
+    }
+
     return {"sandbox": str(sandbox), "chains": chains}
 
 
 def _run_repo_readiness() -> dict[str, Any]:
     """Read-only checks against the actual repository (profiles, backends, KB routing)."""
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
 
     from reverselab_mcp.registry import profile_summary
     from reverselab_mcp.tools import static_analysis, web_ctf
@@ -610,13 +664,15 @@ def _run_repo_readiness() -> dict[str, Any]:
 
 
 def run_walkthrough(*, keep_dir: Path | None = None) -> dict[str, Any]:
-    """Run all 5 walkthrough chains and return a structured result payload."""
+    """Run all 7 walkthrough chains (`repo_and_kb` + 6 sandbox chains) and return a structured result payload."""
     started = time.perf_counter()
     readiness = _run_repo_readiness()
 
     def _invoke_worker(sandbox_dir: Path) -> dict[str, Any]:
         env = {**os.environ, "REVERSELAB_ROOT": str(sandbox_dir.resolve())}
         env.pop("REVERSELAB_DATA_ROOT", None)
+        for override_key in ("TSHARK_COMMAND", "CAPINFOS_COMMAND", "WASM_OBJDUMP", "WASM2WAT"):
+            env.pop(override_key, None)
         proc = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), "--_worker-sandbox", str(sandbox_dir.resolve())],
             env=env,
@@ -692,6 +748,12 @@ def _print_human(result: dict[str, Any]) -> None:
             extra = (
                 f"case={detail['case']} guard={detail['unbacked_confirm_blocked']} "
                 f"claim={detail['confirmed_claim_id']} report=OK"
+            )
+        elif name == "autonomous_re_loop_and_fallbacks":
+            extra = (
+                f"wasm_kb={detail['wasm_kb_hits']} pcap_kb={detail['pcap_kb_hits']} "
+                f"exports={detail['wasm_exports_sliced']} wasm_fb={detail['wasm_fallback_used']} "
+                f"pcap_fb={detail['pcap_fallback_used']}"
             )
         else:
             extra = ""

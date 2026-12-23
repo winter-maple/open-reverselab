@@ -480,22 +480,32 @@ def build_wasm_module_fixture() -> bytes:
         return bytes([sec_id]) + _uleb128(len(payload)) + payload
 
     out = bytearray(b"\x00asm\x01\x00\x00\x00")
-    out += _wsec(1, _uleb128(1) + bytes([0x60]) + _uleb128(2) + b"\x7f\x7f" + _uleb128(1) + b"\x7f")
+    # Types: 0: (i32, i32) -> (i32), 1: () -> ()
+    out += _wsec(
+        1,
+        _uleb128(2)
+        + bytes([0x60]) + _uleb128(2) + b"\x7f\x7f" + _uleb128(1) + b"\x7f"
+        + bytes([0x60]) + _uleb128(0) + _uleb128(0),
+    )
     imp_items = (
         _wname("wasi_snapshot_preview1") + _wname("fd_write") + b"\x00" + _uleb128(0)
         + _wname("env") + _wname("_emscripten_memcpy_big") + b"\x00" + _uleb128(0)
     )
     out += _wsec(2, _uleb128(2) + imp_items)
-    out += _wsec(3, _uleb128(1) + _uleb128(0))
+    # Functions: func[2] verify_license (type 0), func[3] _init (type 1, valid start fn)
+    out += _wsec(3, _uleb128(2) + _uleb128(0) + _uleb128(1))
     out += _wsec(5, _uleb128(1) + b"\x01" + _uleb128(2) + _uleb128(16))
     exp_items = _wname("verify_license") + b"\x00" + _uleb128(2) + _wname("memory") + b"\x02" + _uleb128(0)
     out += _wsec(7, _uleb128(2) + exp_items)
-    out += _wsec(8, _uleb128(2))
-    body = b"\x00\x20\x00\x20\x01\x6a\x0b"
-    out += _wsec(10, _uleb128(1) + _uleb128(len(body)) + body)
+    out += _wsec(8, _uleb128(3))
+    body_verify = b"\x00\x20\x00\x20\x01\x6a\x0b"
+    body_init = b"\x00\x0b"
+    out += _wsec(10, _uleb128(2) + _uleb128(len(body_verify)) + body_verify + _uleb128(len(body_init)) + body_init)
     seg = b"rustc 1.84.0 bench-wasm-ok"
     out += _wsec(11, _uleb128(1) + b"\x00\x41\x00\x0b" + _uleb128(len(seg)) + seg)
-    out += _wsec(0, _wname("name") + b"\x01\x04demo")
+    # Valid custom "name" section: module-name subsection (id=0)
+    mod_name_sub = _wname("demo")
+    out += _wsec(0, _wname("name") + b"\x00" + _uleb128(len(mod_name_sub)) + mod_name_sub)
     enc = b"".join(hashlib.sha256(f"bench-wasm-enc-{i}".encode("ascii")).digest() for i in range(12))
     out += _wsec(0, _wname("enc_payload") + enc)
     return bytes(out)

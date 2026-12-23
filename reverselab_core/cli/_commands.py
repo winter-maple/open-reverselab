@@ -19,12 +19,14 @@ from ..bench import (
     run_ablation_suite,
     run_benchmark,
 )
+from ..boards import KB_BOARDS, resolve_kb_board, resolve_kb_board_dirs
 from ..case_ledger import (
     ensure_case_ledger,
     normalize_case_slug,
     render_case_report,
     summarize_case_ledger,
 )
+from ..kb_search import search_board_dir
 from ..manifest import build_base_manifest, load_manifest, save_manifest
 from ..plugins import (
     discover_adapter_plugins,
@@ -351,4 +353,85 @@ def _cmd_profile(args: argparse.Namespace) -> int:
     print(f"Active MCP Profile: {summary['active_profile']} ({summary['active_tool_count']}/{summary['total_tool_count']} tools)")
     for name, meta in summary["profiles"].items():
         print(f"  - {name:12s} {meta['tool_count']:3d} tools (-{meta['reduction_pct']:4.1f}%) — {meta['description']}")
+    return 0
+
+
+def _cmd_kb(args: argparse.Namespace) -> int:
+    """Search KB attack-network indices (repo or bundled fallback) or list available boards."""
+    root = Path(args.root).expanduser().resolve() if args.root else None
+    board_dirs = resolve_kb_board_dirs(root)
+
+    if args.list_boards:
+        boards_info = []
+        for board in KB_BOARDS:
+            tech_dir = board_dirs.get(board)
+            index_path = (tech_dir / "kb-index.json") if tech_dir is not None else None
+            boards_info.append(
+                {
+                    "board": board,
+                    "path": str(tech_dir) if tech_dir is not None else "",
+                    "source": "bundled" if (tech_dir is not None and "_bundled_kb" in tech_dir.parts) else "repo",
+                    "index_exists": bool(index_path and index_path.is_file()),
+                }
+            )
+        if args.json:
+            _print_json({"boards": boards_info})
+        else:
+            print(f"KB Boards ({len(boards_info)}):")
+            for item in boards_info:
+                status = "OK" if item["index_exists"] else "MISSING"
+                print(f"  - {item['board']:14s} [{item['source']:7s} | {status}] {item['path']}")
+        return 0
+
+    query = (args.query or "").strip()
+    if not query:
+        print("error: query is required (or pass --list-boards)", file=sys.stderr)
+        return 2
+
+    board_filter = ""
+    if args.board:
+        try:
+            resolved = resolve_kb_board(args.board)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if not resolved or resolved not in KB_BOARDS:
+            print(
+                f"error: unknown KB board {args.board!r}; valid: {', '.join(KB_BOARDS)}",
+                file=sys.stderr,
+            )
+            return 2
+        board_filter = resolved
+        target_boards = (resolved,)
+    else:
+        target_boards = KB_BOARDS
+
+    all_hits: list[dict[str, Any]] = []
+    for board in target_boards:
+        tech_dir = board_dirs.get(board)
+        if tech_dir is None or not tech_dir.is_dir():
+            continue
+        hits, _err = search_board_dir(query, board, tech_dir)
+        for hit in hits:
+            all_hits.append({**hit, "board": board})
+
+    all_hits.sort(key=lambda item: (-int(item.get("score") or 0), item["board"], str(item.get("id") or "")))
+    limit = max(1, int(args.limit))
+    selected = all_hits[:limit]
+
+    if args.json:
+        _print_json(
+            {
+                "query": query,
+                "board": board_filter or "all",
+                "hit_count": len(selected),
+                "hits": selected,
+            }
+        )
+        return 0
+
+    print(f"KB Search: {query!r} (board={board_filter or 'all'}, hits={len(selected)})")
+    for hit in selected:
+        files = ", ".join(str(f) for f in (hit.get("files") or [])[:2])
+        print(f"  - [{int(hit.get('score') or 0):3d}] {hit['board']}/{hit.get('id', '')} {files}".rstrip())
     return 0

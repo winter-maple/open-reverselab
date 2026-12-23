@@ -239,3 +239,45 @@ def test_cli_profile_command_metadata_facade_and_tool_autodiscovery(tmp_path, ca
     assert (tmp_path / ".reverselab-local" / "mcp-profile").read_text(encoding="utf-8").strip() == "pe"
 
     assert cli.main(["profile", "--set", "no_such_profile", "--root", str(tmp_path)]) == 2
+
+
+def test_cli_kb_subcommand_repo_and_bundled_fallback(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # 1. List boards
+    assert cli.main(["kb", "--list-boards", "--json"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert len(listed["boards"]) == 5
+    assert all(b["index_exists"] for b in listed["boards"])
+
+    # 2. Board-filtered WASM query
+    assert cli.main(["kb", "WASM WebAssembly", "--board", "ctf-website", "--json"]) == 0
+    wasm_out = json.loads(capsys.readouterr().out)
+    assert wasm_out["board"] == "ctf-website"
+    assert wasm_out["hit_count"] >= 1
+    assert wasm_out["hits"][0]["id"] == "js-runtime"
+
+    # 3. Cross-board PCAP query
+    assert cli.main(["kb", "PCAP Wireshark 流量", "--json"]) == 0
+    pcap_out = json.loads(capsys.readouterr().out)
+    assert pcap_out["board"] == "all"
+    assert any(h["board"] == "general" and h["id"] == "protocol" for h in pcap_out["hits"])
+
+    # 4. Bundled fallback when --root has no kb/ directory
+    empty_ws = tmp_path / "empty_ws"
+    empty_ws.mkdir()
+    assert cli.main(["kb", "JWT alg none", "--root", str(empty_ws), "--json"]) == 0
+    bundled_out = json.loads(capsys.readouterr().out)
+    assert bundled_out["hit_count"] >= 1
+
+    # 5. Human-readable output (non-JSON)
+    assert cli.main(["kb", "--list-boards"]) == 0
+    boards_text = capsys.readouterr().out
+    assert "ctf-website" in boards_text
+    assert "general" in boards_text
+
+    assert cli.main(["kb", "WASM WebAssembly", "--board", "ctf-website"]) == 0
+    wasm_text = capsys.readouterr().out
+    assert "js-runtime" in wasm_text
+
+    # 6. Reject missing query and unknown board
+    assert cli.main(["kb"]) == 2
+    assert cli.main(["kb", "JWT", "--board", "bogus_board"]) == 2

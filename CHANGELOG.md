@@ -25,6 +25,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `fix(core)`：修复 [reverselab_core/adapters/electron.py](reverselab_core/adapters/electron.py) `AsarArchive.load()` 在 ASAR 头部为合法非对象 JSON（如 `[]`）时抛出未捕获 `AttributeError` 的缺陷，收紧为 `ValueError`
 - `test(core)`：新增全 11 个零依赖适配器对抗性畸形输入回归套 [tests/core/test_adapters_adversarial.py](tests/core/test_adapters_adversarial.py)（覆盖空/截断/越界魔数、WASM LEB128 溢出、PCAP/PCAPNG 非法块长与 DNS 指针环、PE/CLR 越界与虚尾 RVA、ELF/Mach-O/APK 无限循环防卫、深嵌套 `.pyc` 防递归爆栈、ASAR 与 Go 异常载荷）
 
+### Added — Zero-Clone `kb` CLI Subcommand & Walkthrough Chain F
+
+- `feat(cli)`：为 `open-reverselab` 新增零克隆 `kb` 子命令（`--list-boards`、`--board`、`--limit`、`--root`、`--json`），支持跨 5 大板块检索并在无本地 `kb/` 目录时自动回落至内置 `_bundled_kb/` 索引
+- `feat(demo)`：清理 [scripts/misc/demo_walkthrough.py](scripts/misc/demo_walkthrough.py) 中的重复 `sys.path` 代码，并新增第 7 条端到端链路 `autonomous_re_loop_and_fallbacks`（演示 `re_autopilot_run` 处理 WASM/PCAPNG、Evidence Ledger `exports` 分面切片，以及缺外部引擎时的零依赖回退）
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

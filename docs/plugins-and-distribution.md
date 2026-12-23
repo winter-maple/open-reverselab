@@ -15,6 +15,7 @@ uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab d
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab bench --ablation
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab case demo-case --create --report
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab profile --list
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab kb "WASM WebAssembly" --board ctf-website
 
 # Launch the MCP server with slim profiles (with mcp extra)
 uvx --from "open-reverselab[mcp]" open-reverselab mcp --root /path/to/workspace --profile core

@@ -11,6 +11,7 @@ from ._commands import (
     _cmd_case,
     _cmd_diff,
     _cmd_inspect,
+    _cmd_kb,
     _cmd_mcp,
     _cmd_plugins,
     _cmd_profile,
@@ -25,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE/Mach-O/Rust/Firmware/Python/Electron/Go or plugin-supported binary")
+    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP or plugin-supported binary")
     p_ins.add_argument("path", help="path to binary/archive")
     p_ins.add_argument("--adapter", default="", help="explicit adapter name (auto-detected if omitted)")
     p_ins.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
@@ -63,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_case.add_argument("--json", action="store_true", help="emit JSON output")
     p_case.set_defaults(func=_cmd_case)
 
-    p_auto = sub.add_parser("auto", help="run zero-dependency Autonomous RE Loop on any binary/archive/firmware")
+    p_auto = sub.add_parser("auto", help="run zero-dependency Autonomous RE Loop on any binary/archive/firmware/WASM/PCAP")
     p_auto.add_argument("path", help="path to sample binary/APK/IPA/Mach-O/ELF/PE/ASAR/firmware")
     p_auto.add_argument("--case", default="", help="explicit case slug (auto-derived from filename if omitted)")
     p_auto.add_argument("--root", default=".", help="workspace root for cases/ and reports/")
@@ -87,6 +88,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_prof.add_argument("--json", action="store_true", help="emit JSON output")
     p_prof.set_defaults(func=_cmd_profile)
 
+    p_kb = sub.add_parser("kb", help="search executable KB attack-network indices (repo or bundled fallback)")
+    p_kb.add_argument("query", nargs="?", default="", help="signal or technique query (e.g. 'JWT alg none', 'WASM WebAssembly')")
+    p_kb.add_argument("--board", default="", help="optional board filter/alias (ctf-website, apk-reverse, pe-reverse, general, windows)")
+    p_kb.add_argument("--limit", type=int, default=5, help="maximum hits to return")
+    p_kb.add_argument("--list-boards", action="store_true", help="list available KB boards and index sources")
+    p_kb.add_argument("--root", default="", help="optional workspace root containing kb/ (falls back to bundled KB index)")
+    p_kb.add_argument("--json", action="store_true", help="emit JSON output")
+    p_kb.set_defaults(func=_cmd_kb)
+
     return parser
 
 
@@ -102,6 +112,7 @@ __all__ = [
     "_cmd_case",
     "_cmd_diff",
     "_cmd_inspect",
+    "_cmd_kb",
     "_cmd_mcp",
     "_cmd_plugins",
     "_cmd_profile",
