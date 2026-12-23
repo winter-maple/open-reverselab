@@ -27,6 +27,7 @@ from __future__ import annotations
 import functools
 import os
 import sys
+from pathlib import Path
 from typing import Any, NamedTuple
 from collections.abc import Callable
 
@@ -157,10 +158,9 @@ def _tool(
 
 def profile_summary(profile: str | None = None) -> dict[str, Any]:
     """汇总各 profile 包含的工具数与明细，供 --list-profiles 与配置脚本消费。"""
-    from .config import PACKAGE_ROOT
     from .effects import registered_tool_defs
 
-    ast_tools = [t for t, _m, _f, _n in registered_tool_defs(PACKAGE_ROOT / "reverselab_mcp" / "tools")]
+    ast_tools = [t for t, _m, _f, _n in registered_tool_defs(Path(__file__).resolve().parent / "tools")]
     all_tools = list(dict.fromkeys([*_ALL_TOOL_NAMES, *ast_tools]))
     ordered = tuple(p for p in _PROFILE_DISPLAY_ORDER if p == "all" or p in VALID_PROFILES)
     profiles = ordered + tuple(sorted(VALID_PROFILES - set(ordered)))

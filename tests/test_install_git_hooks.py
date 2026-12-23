@@ -61,6 +61,7 @@ def test_hook_body_triggers_on_core_mcp_json_and_handles_skip_catalog_and_uv():
     pattern = re.compile(regex_match.group(1))
 
     for staged in (
+        "reverselab_mcp/registry.py",
         "tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp/registry.py",
         "reverselab_core/winlinks.py",
         "scripts/misc/lab_metadata_check.py",

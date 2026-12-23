@@ -17,16 +17,13 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
-sys.path.insert(0, str(MCP_ROOT))
+TOOLS_DIR = ROOT / "reverselab_mcp" / "tools"
 
 from reverselab_mcp.effects import (  # noqa: E402
     EFFECTS,

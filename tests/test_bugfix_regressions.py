@@ -23,8 +23,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp import config, paths, registry, runner  # noqa: E402
 from reverselab_mcp.errors import ToolError  # noqa: E402

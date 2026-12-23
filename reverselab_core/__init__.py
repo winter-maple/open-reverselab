@@ -69,6 +69,12 @@ from .winlinks import (
     safe_is_dir,
     safe_is_file,
 )
+from .workspace import (
+    WorkspacePaths,
+    discover_workspace_root,
+    has_workspace_markers,
+    is_linked_worktree,
+)
 
 __all__ = [
     "ADAPTER_ENTRYPOINT_GROUP",
@@ -91,6 +97,7 @@ __all__ = [
     "SafeRedirectHandler",
     "UNKNOWN_STATUSES",
     "WORKSPACE_BOARDS",
+    "WorkspacePaths",
     "allowed_manifest_roots",
     "attach_evidence",
     "bundled_kb_board_dirs",
@@ -99,8 +106,10 @@ __all__ = [
     "diff_static_summaries",
     "discover_adapter_plugins",
     "discover_mcp_tool_plugins",
+    "discover_workspace_root",
     "ensure_case_ledger",
     "get_builtin_adapters",
+    "has_workspace_markers",
     "inspect_apk",
     "inspect_electron_app",
     "inspect_elf",
@@ -114,6 +123,7 @@ __all__ = [
     "inspect_with_adapter",
     "is_junction",
     "is_link_or_junction",
+    "is_linked_worktree",
     "is_reparse_point",
     "is_windows_batch",
     "kb_board_dirs",

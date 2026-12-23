@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -20,9 +19,6 @@ from reverselab_core.cli import main as cli_main
 from reverselab_core.re_loop import RE_LOOP_SCHEMA, run_autonomous_re_loop
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 
 def test_re_loop_apk_packs_signals_kb_and_case_report(tmp_path: Path):

@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import ast
-import sys
 
 import pytest
 from functools import lru_cache
@@ -25,10 +24,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
-PKG = MCP_ROOT / "reverselab_mcp"
-sys.path.insert(0, str(MCP_ROOT))
+TOOLS_DIR = ROOT / "reverselab_mcp" / "tools"
+PKG = ROOT / "reverselab_mcp"
 
 from reverselab_mcp.effects import registered_tool_defs  # noqa: E402
 from reverselab_mcp.artifact_edges import (  # noqa: E402
@@ -308,7 +305,6 @@ def test_format_gating_rejects_unknown_schemas(tmp_path, monkeypatch):
     import importlib
     import json
 
-    sys.path.insert(0, str(MCP_ROOT))
     ghidra = importlib.import_module("reverselab_mcp.tools.ghidra_summary")
     errors_mod = importlib.import_module("reverselab_mcp.errors")
 

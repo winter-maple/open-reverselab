@@ -3,18 +3,12 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_core import cli  # noqa: E402
 from reverselab_core.bench.fixtures import (  # noqa: E402

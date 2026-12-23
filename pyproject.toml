@@ -61,9 +61,5 @@ packages = [
   "reverselab_mcp.tools.unpack_intake",
 ]
 
-[tool.setuptools.package-dir]
-reverselab_core = "reverselab_core"
-reverselab_mcp = "tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp"
-
 [tool.setuptools.package-data]
 reverselab_core = ["_bundled_kb/*/techniques/kb-index.json"]

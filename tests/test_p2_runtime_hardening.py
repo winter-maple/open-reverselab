@@ -12,9 +12,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_core.toolchain import resolve_registry_path  # noqa: E402
 from reverselab_mcp import runner  # noqa: E402
@@ -54,7 +51,7 @@ def test_frida_decompress_xz_bounded_rejects_bomb(tmp_path: Path) -> None:
 
 
 def test_no_bare_subprocess_popen_in_mcp_tools() -> None:
-    tools_dir = MCP_ROOT / "reverselab_mcp" / "tools"
+    tools_dir = ROOT / "reverselab_mcp" / "tools"
     offenders: list[str] = []
     for path in sorted(tools_dir.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))

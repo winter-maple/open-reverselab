@@ -12,8 +12,6 @@ import pytest
 from conftest import load_script_module, patch_android_everywhere
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-sys.path.insert(0, str(MCP_ROOT))
 sys.path.insert(0, str(ROOT / "scripts" / "ctf-website"))
 
 from reverselab_mcp import config, paths  # noqa: E402

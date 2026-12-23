@@ -13,7 +13,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+MCP_PKG_ROOT = ROOT
 
 
 def _default_pytest_root_inaccessible() -> bool:
@@ -63,8 +63,6 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.fixture(autouse=True)
 def _isolate_mcp_state(tmp_path, monkeypatch):
     """Redirect MCP audit log, evidence ledger, spill dir & profile state to tmp_path."""
-    if str(MCP_PKG_ROOT) not in sys.path:
-        sys.path.insert(0, str(MCP_PKG_ROOT))
     from reverselab_mcp import audit, evidence_ledger, registry, utils
 
     monkeypatch.setattr(audit, "AUDIT_LOG", tmp_path / "mutation_audit.jsonl")

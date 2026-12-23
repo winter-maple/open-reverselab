@@ -17,7 +17,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MCP_PKG = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -37,8 +36,6 @@ from reverselab_core.bench import (  # noqa: E402
 def _discover_live_profile_counts() -> dict[str, int]:
     """Query live MCP profile counts if ReverseLabToolsMCP is importable; else fallback."""
     try:
-        if str(MCP_PKG) not in sys.path:
-            sys.path.insert(0, str(MCP_PKG))
         from reverselab_mcp.registry import profile_summary
 
         ps = profile_summary()

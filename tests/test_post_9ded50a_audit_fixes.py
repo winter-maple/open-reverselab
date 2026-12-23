@@ -16,11 +16,10 @@ from conftest import load_script_module
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 CTF_DIR = ROOT / "scripts" / "ctf-website"
 MISC_DIR = ROOT / "scripts" / "misc"
 
-for entry in (str(ROOT), str(MCP_ROOT), str(CTF_DIR), str(MISC_DIR)):
+for entry in (str(CTF_DIR), str(MISC_DIR)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 

@@ -21,47 +21,31 @@ from reverselab_core.toolchain import (
     find_x64dbg_root,
 )
 from reverselab_core.winlinks import safe_exists as _safe_exists
+from reverselab_core.workspace import (
+    WorkspacePaths,
+    discover_workspace_root as _discover_workspace_root,
+    has_workspace_markers as _has_repo_markers,  # noqa: F401 - compatibility re-export
+    is_linked_worktree as _is_linked_worktree,
+)
 
 
 SERVER_NAME = "reverse_lab_tools"
 IS_WINDOWS = os.name == "nt"
 
 # ── Project root discovery ──
+# In a source checkout: <root>/reverselab_mcp/config.py -> parents[1] is <root>.
+# In a wheel install: site-packages/reverselab_mcp/config.py -> parents[1] is site-packages.
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-
-# 结构位：<root>/tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp/config.py
-# 从 PACKAGE_ROOT (= ReverseLabToolsMCP) 上溯 3 层即仓库根；wheel 安装到
-# site-packages 时层级可能更短，做越界保护。
-_STRUCTURAL_ROOT = PACKAGE_ROOT.parents[3] if len(PACKAGE_ROOT.parents) > 3 else PACKAGE_ROOT
-
-
-def _has_repo_markers(candidate: Path) -> bool:
-    return (candidate / "AGENTS.md").exists() and (candidate / ".mcp.json").exists()
+_STRUCTURAL_ROOT = PACKAGE_ROOT
 
 
 def _discover_root() -> Path:
-    """定位仓库根：marker 探测优先（包路径 → cwd），结构位兜底，都不成立则拒绝启动。
-
-    安全边界依赖 REVERSE_ROOT —— samples/exports/patches 的白名单全部从它派生。
-    旧实现兜底到 PACKAGE_ROOT.parents[4]，实测等于当前用户主目录，
-    等于把路径白名单静默放大到整个 profile。宁可启动失败，也不放宽边界。
-    """
-    for parent in [PACKAGE_ROOT, *PACKAGE_ROOT.parents]:
-        if _has_repo_markers(parent):
-            return parent
-    cwd = Path.cwd().resolve()
-    for parent in [cwd, *cwd.parents]:
-        if _has_repo_markers(parent):
-            return parent
-    if _STRUCTURAL_ROOT != PACKAGE_ROOT and (_STRUCTURAL_ROOT / ".mcp.json").exists():
-        return _STRUCTURAL_ROOT
-    raise RuntimeError(
-        "cannot locate the ReverseLab workspace root: no ancestor of "
-        f"{PACKAGE_ROOT} or {cwd} contains both AGENTS.md and .mcp.json, and the "
-        f"structural fallback {_STRUCTURAL_ROOT} has no .mcp.json. "
-        "Refusing to start with an unbounded file whitelist — set the "
-        "REVERSELAB_ROOT environment variable (or pass --root) to the workspace root instead."
+    """定位仓库根：marker 探测优先（包路径 → cwd），结构位兜底，都不成立则拒绝启动。"""
+    root, _overridden = _discover_workspace_root(
+        search_starts=(PACKAGE_ROOT,),
+        structural_fallback=_STRUCTURAL_ROOT,
     )
+    return root
 
 
 _env_root = os.environ.get("REVERSELAB_ROOT")
@@ -73,10 +57,6 @@ REVERSE_ROOT = Path(_env_root).resolve() if _env_root else _discover_root()
 # worktree 只检出 tracked 文件，tools/ 下的 2 GB 二进制与 samples/、exports/、cases/、work/、.env
 # 全部缺失，而白名单全部从 REVERSE_ROOT 派生 —— 不提示，调用方只会看到 not found，
 # 并把「worktree 里没有样本」误读成「样本不存在」。
-def _is_linked_worktree(root: Path) -> bool:
-    return (root / ".git").is_file()
-
-
 IS_LINKED_WORKTREE = _is_linked_worktree(REVERSE_ROOT)
 REVERSE_ROOT_OVERRIDDEN = _env_root is not None
 
@@ -92,36 +72,44 @@ def linked_worktree_notice(root: Path = REVERSE_ROOT, overridden: bool = REVERSE
     )
 
 
-# ── Directory shortcuts (pure Path math, zero disk scans) ──
-TOOLS_DIR = REVERSE_ROOT / "tools"
-TOOLS_COMMON_DIR = TOOLS_DIR / "common"
-TOOLS_WINDOWS_DIR = TOOLS_DIR / "windows"
-TOOLS_ANDROID_DIR = TOOLS_DIR / "android"
-STANDALONE_RIZIN_ROOT = TOOLS_WINDOWS_DIR / "rizin"
-DIE_ROOT = TOOLS_WINDOWS_DIR / "die"
-PROCMON_ROOT = TOOLS_WINDOWS_DIR / "ProcessMonitor"
+# ── Workspace directory layout (single source in reverselab_core.workspace) ──
+WORKSPACE: WorkspacePaths = WorkspacePaths.from_root(REVERSE_ROOT)
 
-EXPORTS_DIR = REVERSE_ROOT / "exports" / "windows" / "triage"
-EXPORTS_ROOT = REVERSE_ROOT / "exports"
-AUDIT_DIR = REVERSE_ROOT / "exports" / "misc" / "audit"
-AUDIT_LOG = AUDIT_DIR / "reverse_lab_tools_audit.jsonl"
-GHIDRA_EXPORTS_DIR = REVERSE_ROOT / "exports" / "windows" / "ghidra"
-GHIDRA_PROJECTS_DIR = REVERSE_ROOT / "projects" / "windows" / "ghidra-headless"
-GHIDRA_SCRIPT_DIR = REVERSE_ROOT / "scripts" / "_shared" / "ghidra"
-PATCHES_DIR = REVERSE_ROOT / "patches"
-PROJECTS_DIR = REVERSE_ROOT / "projects"
-REPORTS_DIR = REVERSE_ROOT / "reports"
-SAMPLES_DIR = REVERSE_ROOT / "samples"
-SAMPLE_QUARANTINE_DIR = SAMPLES_DIR / "_quarantine"
-PROCMON_EXPORTS_DIR = REVERSE_ROOT / "exports" / "windows" / "procmon"
-IOC_EXPORTS_DIR = REVERSE_ROOT / "exports" / "windows" / "iocs"
-YARA_EXPORTS_DIR = REVERSE_ROOT / "exports" / "windows" / "yara"
-SIGMA_EXPORTS_DIR = REVERSE_ROOT / "exports" / "windows" / "sigma"
-ANDROID_EXPORTS_DIR = REVERSE_ROOT / "exports" / "android"
-DEBUG_SCRIPTS_DIR = REVERSE_ROOT / "scripts" / "windows" / "debug"
-PROCMON_FILTERS_DIR = REVERSE_ROOT / "scripts" / "windows" / "procmon"
-SCRIPTS_DIR = REVERSE_ROOT / "scripts"
-NOTES_DIR = REVERSE_ROOT / "notes"
+
+def get_workspace(root: Path | None = None) -> WorkspacePaths:
+    """Return the active WorkspacePaths or build one for an explicit `root`."""
+    return WORKSPACE if root is None else WorkspacePaths.from_root(root)
+
+
+TOOLS_DIR = WORKSPACE.tools_dir
+TOOLS_COMMON_DIR = WORKSPACE.tools_common_dir
+TOOLS_WINDOWS_DIR = WORKSPACE.tools_windows_dir
+TOOLS_ANDROID_DIR = WORKSPACE.tools_android_dir
+STANDALONE_RIZIN_ROOT = WORKSPACE.standalone_rizin_root
+DIE_ROOT = WORKSPACE.die_root
+PROCMON_ROOT = WORKSPACE.procmon_root
+
+EXPORTS_DIR = WORKSPACE.exports_triage_dir
+EXPORTS_ROOT = WORKSPACE.exports_root
+AUDIT_DIR = WORKSPACE.audit_dir
+AUDIT_LOG = WORKSPACE.audit_log
+GHIDRA_EXPORTS_DIR = WORKSPACE.ghidra_exports_dir
+GHIDRA_PROJECTS_DIR = WORKSPACE.ghidra_projects_dir
+GHIDRA_SCRIPT_DIR = WORKSPACE.ghidra_script_dir
+PATCHES_DIR = WORKSPACE.patches_dir
+PROJECTS_DIR = WORKSPACE.projects_dir
+REPORTS_DIR = WORKSPACE.reports_dir
+SAMPLES_DIR = WORKSPACE.samples_dir
+SAMPLE_QUARANTINE_DIR = WORKSPACE.sample_quarantine_dir
+PROCMON_EXPORTS_DIR = WORKSPACE.procmon_exports_dir
+IOC_EXPORTS_DIR = WORKSPACE.ioc_exports_dir
+YARA_EXPORTS_DIR = WORKSPACE.yara_exports_dir
+SIGMA_EXPORTS_DIR = WORKSPACE.sigma_exports_dir
+ANDROID_EXPORTS_DIR = WORKSPACE.android_exports_dir
+DEBUG_SCRIPTS_DIR = WORKSPACE.debug_scripts_dir
+PROCMON_FILTERS_DIR = WORKSPACE.procmon_filters_dir
+SCRIPTS_DIR = WORKSPACE.scripts_dir
+NOTES_DIR = WORKSPACE.notes_dir
 MUMU_DEFAULT_SERIAL = os.environ.get("MUMU_SERIAL", "127.0.0.1:16384")
 
 

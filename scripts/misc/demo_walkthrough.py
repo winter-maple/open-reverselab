@@ -37,7 +37,8 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MCP_PKG = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 DEFAULT_REPORT = ROOT / "reports" / "misc" / "demo-walkthrough-report.json"
 
 # License-check machine-code stub embedded inside the synthetic .NET PE .text section:
@@ -356,8 +357,8 @@ def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
     """Executed inside an isolated worker process where REVERSELAB_ROOT == sandbox."""
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    if str(MCP_PKG) not in sys.path:
-        sys.path.insert(0, str(MCP_PKG))
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
 
     from scripts.windows.detect_evasion_indicators import scan_bytes
     from reverselab_mcp.errors import ToolError
@@ -576,8 +577,8 @@ def _run_repo_readiness() -> dict[str, Any]:
     """Read-only checks against the actual repository (profiles, backends, KB routing)."""
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    if str(MCP_PKG) not in sys.path:
-        sys.path.insert(0, str(MCP_PKG))
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
 
     from reverselab_mcp.registry import profile_summary
     from reverselab_mcp.tools import static_analysis, web_ctf

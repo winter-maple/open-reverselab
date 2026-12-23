@@ -34,8 +34,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-sys.path.insert(0, str(MCP_ROOT))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from reverselab_mcp.effects import EFFECTS  # noqa: E402
 from reverselab_mcp.error_projection import CATEGORIES as ERROR_CATEGORIES  # noqa: E402

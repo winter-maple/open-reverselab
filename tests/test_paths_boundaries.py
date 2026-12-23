@@ -6,15 +6,12 @@ exercised indirectly through `kb_read_file` and `ctf_save_request`.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp import paths  # noqa: E402
 from reverselab_mcp.errors import ToolError  # noqa: E402

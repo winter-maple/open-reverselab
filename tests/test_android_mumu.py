@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import sys
 import threading
 import time
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp.errors import ToolError  # noqa: E402
 from reverselab_mcp.tools import android_mumu  # noqa: E402
@@ -54,7 +51,6 @@ def test_register_natives_template_emits_bounded_mapping_evidence():
     assert "Memory.readUtf8String(address, 256)" in script
     assert "function_in_module_range" in script
     assert "native_address" in script
-
 
 
 def test_shell_mumu_fallback_escapes_quotes_without_python_312_syntax(monkeypatch):

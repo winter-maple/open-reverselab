@@ -12,13 +12,10 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp.input_guard import (  # noqa: E402
     _describe_validation_error,

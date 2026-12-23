@@ -17,7 +17,7 @@ from reverselab_mcp.registry import profile_summary
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS_DIR = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP" / "reverselab_mcp" / "tools"
+TOOLS_DIR = ROOT / "reverselab_mcp" / "tools"
 
 
 def test_tool_profiles_keys_match_registered_tools_exactly():
@@ -145,7 +145,7 @@ def test_profile_aliases_descriptions_and_counts():
 def test_build_mcp_filters_dynamically_by_profile():
     """@_tool() 不在 import 期丢工具；build_mcp(profile=...) 可在同一进程内按 profile 构造实例。"""
     pytest.importorskip("mcp.server.fastmcp", reason="mcp SDK not installed in this interpreter")
-    import reverse_lab_tools_mcp  # noqa: F401 - 确保所有工具模块完成注册
+    from reverselab_mcp import server  # noqa: F401 - 确保所有工具模块完成注册
     from reverselab_mcp.registry import build_mcp
 
     core_srv = build_mcp(profile="core")

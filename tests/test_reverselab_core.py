@@ -32,6 +32,53 @@ def test_root_pyproject_toml_valid_and_requires_311() -> None:
     assert data["project"]["scripts"]["open-reverselab"] == "reverselab_core.cli:main"
 
 
+def test_workspace_discovery_and_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from reverselab_core.workspace import (
+        WorkspacePaths,
+        discover_workspace_root,
+        has_workspace_markers,
+        is_linked_worktree,
+    )
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    assert not has_workspace_markers(ws)
+    (ws / "AGENTS.md").write_text("# agents\n", encoding="utf-8")
+    (ws / ".mcp.json").write_text("{}\n", encoding="utf-8")
+    assert has_workspace_markers(ws)
+
+    sub = ws / "a" / "b"
+    sub.mkdir(parents=True)
+    monkeypatch.delenv("REVERSELAB_ROOT", raising=False)
+    root, overridden = discover_workspace_root(search_starts=(sub,))
+    assert root == ws.resolve()
+    assert overridden is False
+
+    override_dir = tmp_path / "override"
+    override_dir.mkdir()
+    monkeypatch.setenv("REVERSELAB_ROOT", str(override_dir))
+    root2, overridden2 = discover_workspace_root(search_starts=(sub,))
+    assert root2 == override_dir.resolve()
+    assert overridden2 is True
+
+    monkeypatch.delenv("REVERSELAB_ROOT", raising=False)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    with pytest.raises(RuntimeError, match="REVERSELAB_ROOT"):
+        discover_workspace_root(search_starts=(empty,), structural_fallback=empty)
+
+    paths = WorkspacePaths.from_root(ws)
+    assert paths.exports_root == ws.resolve() / "exports"
+    assert paths.exports_triage_dir == ws.resolve() / "exports" / "windows" / "triage"
+    assert paths.audit_log == ws.resolve() / "exports" / "misc" / "audit" / "reverse_lab_tools_audit.jsonl"
+    assert paths.generated_roots == [paths.exports_root, paths.patches_dir, paths.projects_dir, paths.reports_dir]
+
+    assert not is_linked_worktree(ws)
+    (ws / ".git").write_text("gitdir: /elsewhere\n", encoding="utf-8")
+    assert is_linked_worktree(ws)
+
+
 def test_http_safety_validates_scheme_and_blocks_file_redirect() -> None:
     assert validate_http_url("https://example.com/a") is None
     assert validate_http_url("http://127.0.0.1:8080") is None
@@ -71,10 +118,6 @@ def test_manifest_atomic_roundtrip_and_boundary(tmp_path: Path) -> None:
 def test_rea_bridge_imports_reverselab_core_directly_without_scripts_reverse_dep() -> None:
     src = (
         ROOT
-        / "tools"
-        / "skills"
-        / "mcp"
-        / "ReverseLabToolsMCP"
         / "reverselab_mcp"
         / "tools"
         / "rea_bridge.py"

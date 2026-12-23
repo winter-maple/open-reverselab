@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -12,11 +11,6 @@ from conftest import load_script_module
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 
 def test_mcp_effects_alignment_for_electron_rizin_and_audit():

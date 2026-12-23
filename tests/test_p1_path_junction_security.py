@@ -15,9 +15,6 @@ import pytest
 from conftest import load_script_module
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_core import electron_inspect, toolchain, winlinks  # noqa: E402
 from reverselab_mcp import config, paths  # noqa: E402

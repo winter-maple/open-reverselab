@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -66,7 +65,6 @@ def _all_valid_probe_responses(meta_mod: Any) -> dict[int, Any]:
 
 def test_lab_metadata_probe_cases_replace_dead_list_samples_subdir_probe() -> None:
     meta = _load_metadata_check()
-    sys.path.insert(0, str(MCP_ROOT))
     from reverselab_mcp.effects import EFFECTS
 
     probes = list(meta.PROBE_CASES)

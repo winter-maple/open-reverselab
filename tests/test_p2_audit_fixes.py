@@ -13,11 +13,10 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 CTF_SCRIPT_DIR = ROOT / "scripts" / "ctf-website"
 MISC_SCRIPT_DIR = ROOT / "scripts" / "misc"
 
-for entry in (str(MCP_ROOT), str(CTF_SCRIPT_DIR), str(MISC_SCRIPT_DIR)):
+for entry in (str(CTF_SCRIPT_DIR), str(MISC_SCRIPT_DIR)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
@@ -66,7 +65,7 @@ def test_mcp_profiles_include_general_and_shared_crypto_without_leaks():
     summary = registry.profile_summary()
     assert "general" in summary["profiles"]
 
-    all_tools = [t[0] for t in registered_tool_defs(MCP_ROOT / "reverselab_mcp" / "tools")]
+    all_tools = [t[0] for t in registered_tool_defs(ROOT / "reverselab_mcp" / "tools")]
     android_tools = {t for t in all_tools if registry._is_tool_in_profile(t, "android")}
     pe_tools = {t for t in all_tools if registry._is_tool_in_profile(t, "pe")}
     general_tools = {t for t in all_tools if registry._is_tool_in_profile(t, "general")}
@@ -90,7 +89,7 @@ def test_mcp_profiles_include_general_and_shared_crypto_without_leaks():
 def test_tool_meta_filters_artifact_edges_by_active_profile():
     from reverselab_mcp.effects import registered_tool_defs
 
-    all_tools = [t[0] for t in registered_tool_defs(MCP_ROOT / "reverselab_mcp" / "tools")]
+    all_tools = [t[0] for t in registered_tool_defs(ROOT / "reverselab_mcp" / "tools")]
     web_tools = {t for t in all_tools if registry._is_tool_in_profile(t, "web")}
 
     for tool_name in web_tools:

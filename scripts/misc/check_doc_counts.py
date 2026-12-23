@@ -39,16 +39,13 @@ BOARD_ALIASES = {board: [board, KB_BOARD_META[board]["name"]] for board in KB_BO
 # 受管外部工具（ai-tool-registry.json）与 MCP server 注册的工具数分开统计：
 # 站点 FAQ 说的是前者，MCP README 说的是后者，两者不是同一个数字。
 REGISTRY = ROOT / "tools" / "ai-tool-registry.json"
-MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+MCP_PKG_ROOT = ROOT
 MCP_TOOLS_DIR = MCP_PKG_ROOT / "reverselab_mcp" / "tools"
 
 
 def _count_mcp_tools(tools_dir: Path) -> int:
     """Prefer AST-based effects.registered_tool_defs(); fall back to regex."""
     try:
-        pkg_root = str(MCP_PKG_ROOT)
-        if pkg_root not in sys.path:
-            sys.path.insert(0, pkg_root)
         from reverselab_mcp.effects import registered_tool_defs
 
         return len(registered_tool_defs(tools_dir))
@@ -73,9 +70,6 @@ def _load_sidebar_module():
 def _count_mcp_profiles() -> dict[str, int]:
     """Derive per-profile MCP tool counts from reverselab_mcp.registry.profile_summary()."""
     try:
-        pkg_root = str(MCP_PKG_ROOT)
-        if pkg_root not in sys.path:
-            sys.path.insert(0, pkg_root)
         from reverselab_mcp.registry import profile_summary
 
         summary = profile_summary()

@@ -4,17 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import struct
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_core.bench.fixtures import build_pe_dotnet_fixture  # noqa: E402
 from reverselab_core.pe_inspect import inspect_pe, inspect_pe_bytes  # noqa: E402

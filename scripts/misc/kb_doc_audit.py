@@ -14,9 +14,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(MCP_PKG_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_PKG_ROOT))
+MCP_PKG_ROOT = ROOT
 
 from reverselab_core.boards import kb_board_dirs  # noqa: E402
 

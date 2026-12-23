@@ -39,6 +39,7 @@ from .plugins import (
 )
 from .re_loop import run_autonomous_re_loop
 from .summary_diff import diff_static_summaries
+from .workspace import has_workspace_markers
 
 
 def _print_json(data: Any) -> None:
@@ -251,23 +252,17 @@ def _cmd_auto(args: argparse.Namespace) -> int:
     return 0
 
 
-def _has_workspace_markers(start: Path) -> bool:
-    return any((p / "AGENTS.md").exists() and (p / ".mcp.json").exists() for p in (start, *start.parents))
-
-
 def _cmd_mcp(args: argparse.Namespace) -> int:
-    """Delegate to packaged `reverselab_mcp.server` (with source-checkout fallback)."""
-    repo_mcp_dir = Path(__file__).resolve().parents[1] / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-    if repo_mcp_dir.is_dir() and str(repo_mcp_dir) not in sys.path:
-        sys.path.insert(0, str(repo_mcp_dir))
-
+    """Delegate to packaged `reverselab_mcp.server`."""
     prior_env_root = os.environ.get("REVERSELAB_ROOT")
     temp_ctx: tempfile.TemporaryDirectory[str] | None = None
     try:
         if args.root:
             os.environ["REVERSELAB_ROOT"] = str(Path(args.root).expanduser().resolve())
         elif args.list_profiles and not prior_env_root:
-            if not _has_workspace_markers(Path.cwd().resolve()) and not _has_workspace_markers(Path(__file__).resolve().parent):
+            if not has_workspace_markers(Path.cwd().resolve()) and not any(
+                has_workspace_markers(p) for p in Path(__file__).resolve().parents
+            ):
                 temp_ctx = tempfile.TemporaryDirectory(prefix="reverselab-profiles-")
                 os.environ["REVERSELAB_ROOT"] = temp_ctx.name
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import zipfile
 from pathlib import Path
 
@@ -11,8 +10,6 @@ import pytest
 from conftest import load_script_module
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp.effects import registered_tool_defs  # noqa: E402
 from reverselab_mcp.tools import web_ctf  # noqa: E402
@@ -81,7 +78,7 @@ def test_kb_index_files_stay_synced_with_frontmatter_signals():
 
 def test_no_kb_article_maps_phantom_analysis_note_tool():
     registered = {
-        tool for tool, _m, _f, _n in registered_tool_defs(MCP_ROOT / "reverselab_mcp" / "tools")
+        tool for tool, _m, _f, _n in registered_tool_defs(ROOT / "reverselab_mcp" / "tools")
     }
     assert "analysis_note" not in registered
     for md in (ROOT / "kb").rglob("*.md"):

@@ -6,7 +6,7 @@ target-version = "py311"
 
 # 例外：第三方工具安装目录与 vendored MCP server 目录（其中部分跟踪了 README.md，
 # 目录本身因此不被 .gitignore 剪枝），显式排除以保证本地 `ruff check .` 与 CI 一致。
-# 仓库自研 Python 代码仅位于 reverselab_core/、scripts/、tests/、
+# 仓库自研 Python 代码仅位于 reverselab_core/、reverselab_mcp/、scripts/、tests/、
 # tools/skills/mcp/{ReverseLabToolsMCP,ExaPoolMCP}、tools/{mitmproxy_capture,proxy_pool,proxy-pipeline}。
 extend-exclude = [
   "tools/common",

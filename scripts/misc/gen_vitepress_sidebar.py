@@ -21,9 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-MCP_PKG_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(MCP_PKG_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_PKG_ROOT))
+MCP_PKG_ROOT = ROOT
 
 from reverselab_core.boards import KB_BOARD_META, KB_BOARDS  # noqa: E402
 from reverselab_core.toolchain import load_tool_registry  # noqa: E402

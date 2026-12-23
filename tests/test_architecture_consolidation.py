@@ -14,10 +14,6 @@ from conftest import load_script_module
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 
 def test_importing_mcp_config_and_tools_performs_zero_eager_tool_discovery():
@@ -136,8 +132,8 @@ def test_winlinks_shim_retired_and_mcp_sys_path_centralized():
         assert "from reverselab_core.winlinks import" in text
 
     for rel in (
-        "tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp/config.py",
-        "tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp/kb_index.py",
+        "reverselab_mcp/config.py",
+        "reverselab_mcp/kb_index.py",
     ):
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert "sys.path" not in text

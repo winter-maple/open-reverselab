@@ -14,17 +14,14 @@
 from __future__ import annotations
 
 import ast
-import sys
 from pathlib import Path
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
-SCHEMAS = MCP_ROOT / "reverselab_mcp" / "schemas.py"
-sys.path.insert(0, str(MCP_ROOT))
+TOOLS_DIR = ROOT / "reverselab_mcp" / "tools"
+SCHEMAS = ROOT / "reverselab_mcp" / "schemas.py"
 
 from reverselab_mcp.effects import registered_tool_defs  # noqa: E402
 
@@ -227,7 +224,7 @@ def _all_function_index() -> dict[str, tuple[str, ast.AST]]:
     校验仍然是「这一个工具的调用图」，只是调用图可以跨文件。
     """
     index: dict[str, tuple[str, ast.AST]] = {}
-    roots = [MCP_ROOT / "reverselab_mcp"]
+    roots = [ROOT / "reverselab_mcp"]
     for root in roots:
         for path in root.rglob("*.py"):
             try:
@@ -436,7 +433,6 @@ def test_error_projection_covers_common_failure_modes():
     """错误投影对常见失败模式给出正确的分类与可执行建议。"""
     import importlib
 
-    sys.path.insert(0, str(MCP_ROOT))
     projection = importlib.import_module("reverselab_mcp.error_projection")
     from reverselab_mcp.errors import ToolError
 
@@ -464,7 +460,6 @@ def test_error_response_keeps_string_error_for_compatibility():
     """error 必须保持字符串 —— 现有实现把它当字符串用。"""
     import importlib
 
-    sys.path.insert(0, str(MCP_ROOT))
     errors_mod = importlib.import_module("reverselab_mcp.errors")
     from reverselab_mcp.errors import ToolError
 

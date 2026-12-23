@@ -8,8 +8,15 @@
 
 from __future__ import annotations
 
-from reverselab_mcp import server as _server
-from reverselab_mcp.server import main
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+if (_REPO_ROOT / "reverselab_mcp").is_dir() and str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from reverselab_mcp import server as _server  # noqa: E402
+from reverselab_mcp.server import main  # noqa: E402
 
 # Keep module-level re-exports and registration side effects intact for existing
 # callers, tests, and stdio MCP configs pointing directly at this script.

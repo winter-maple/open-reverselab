@@ -24,16 +24,13 @@
 from __future__ import annotations
 
 import ast
-import sys
 from functools import lru_cache, cache
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
-PKG = MCP_ROOT / "reverselab_mcp"
-sys.path.insert(0, str(MCP_ROOT))
+TOOLS_DIR = ROOT / "reverselab_mcp" / "tools"
+PKG = ROOT / "reverselab_mcp"
 
 from reverselab_mcp.effects import EFFECTS, registered_tool_defs  # noqa: E402
 

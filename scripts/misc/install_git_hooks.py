@@ -107,7 +107,7 @@ run_metadata_check() {{
 # MCP metadata gate — 只在动了 MCP server / 共享核心 / .mcp.json / 检查脚本时跑。
 # 每次都跑会拖慢无关提交；改了 MCP 却不跑则会放过「声明了但没生效」——
 # 这类缺陷单元测试抓不到（schema 裁剪、序列化别名、快照漂移）。
-if git diff --cached --name-only | grep -qE '^(tools/skills/mcp/ReverseLabToolsMCP/|reverselab_core/|scripts/misc/lab_metadata_check[.]py$|[.]mcp[.]json$)'; then
+if git diff --cached --name-only | grep -qE '^(reverselab_mcp/|tools/skills/mcp/ReverseLabToolsMCP/|reverselab_core/|scripts/misc/lab_metadata_check[.]py$|[.]mcp[.]json$)'; then
     echo "[pre-commit] MCP files staged — running metadata gate..." >&2
     set -- scripts/misc/lab_metadata_check.py
     if [ ! -d "$REPO_ROOT/mcps/reverse_lab_tools/tools" ]; then

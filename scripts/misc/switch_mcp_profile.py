@@ -27,9 +27,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MCP_JSON = ROOT / ".mcp.json"
 LOCAL_PROFILE_FILE = ROOT / ".reverselab-local" / "mcp-profile"
-MCP_PKG = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(MCP_PKG) not in sys.path:
-    sys.path.insert(0, str(MCP_PKG))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from reverselab_mcp.profiles import PROFILE_ALIASES, normalize_profile  # noqa: E402
 

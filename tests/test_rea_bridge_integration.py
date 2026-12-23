@@ -1,13 +1,9 @@
 import json
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 import pytest
 
-MCP_ROOT = Path(__file__).resolve().parents[1] / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp import config as mcp_config, evidence_ledger, paths as mcp_paths  # noqa: E402
 from reverselab_mcp.tools import rea_bridge  # noqa: E402

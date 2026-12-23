@@ -35,14 +35,11 @@ config.py 只做静态目录定义，不接调用方输入，整体豁免。
 from __future__ import annotations
 
 import ast
-import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-PKG_ROOT = MCP_ROOT / "reverselab_mcp"
-sys.path.insert(0, str(MCP_ROOT))
+PKG_ROOT = ROOT / "reverselab_mcp"
 
 
 # 允许的例外：写明为什么这一处不需要净化或校验。

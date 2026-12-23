@@ -14,9 +14,6 @@ import pytest
 from conftest import patch_android_everywhere
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
-if str(MCP_ROOT) not in sys.path:
-    sys.path.insert(0, str(MCP_ROOT))
 
 from reverselab_mcp import audit as mcp_audit  # noqa: E402
 from reverselab_mcp import paths as mcp_paths  # noqa: E402

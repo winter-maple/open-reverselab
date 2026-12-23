@@ -545,8 +545,6 @@ MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
 
 
 def _mcp_web_ctf():
-    if str(MCP_ROOT) not in sys.path:
-        sys.path.insert(0, str(MCP_ROOT))
     from reverselab_mcp.tools import web_ctf
 
     return web_ctf
@@ -586,7 +584,7 @@ def test_cli_and_mcp_scoring_stay_in_parity():
 # ── MCP README 工具表与实现防漂移 ──
 
 MCP_README = MCP_ROOT / "README.md"
-MCP_TOOLS_DIR = MCP_ROOT / "reverselab_mcp" / "tools"
+MCP_TOOLS_DIR = ROOT / "reverselab_mcp" / "tools"
 
 
 def _registered_tool_names() -> set[str]:
