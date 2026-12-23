@@ -6,6 +6,7 @@
 # Local runtime config and build outputs.
 .reverselab-local/
 .venv/
+build/
 dist/
 tmp/*
 .tmp/

@@ -267,7 +267,7 @@ path
 
 ## 7. 验证门禁
 
-### 单元测试（`tests/test_mcp_*.py`）
+### 单元测试（`tests/mcp_server/test_mcp_*.py`）
 
 | 文件 | 守什么 |
 |---|---|
@@ -348,7 +348,7 @@ Full CI public_release_check / lab_healthcheck / kb_doc_audit / sync_kb_index_si
 2. **接线图不校验语义** —— 只校验键存在与参数存在，校验不了「这个 summary 是
    APK 分析产出的而下游期望 PE 的」。
 3. **路径扫描器是函数级不是数据流级** —— 局部变量穿透、函数级放行、
-   只拦 `BinOp(Div)`。详见 `tests/test_mcp_path_join_boundaries.py` 头部。
+   只拦 `BinOp(Div)`。详见 `tests/mcp_server/test_mcp_path_join_boundaries.py` 头部。
 4. **非 Ghidra 产物无格式版本** —— IOC json、battleplan manifest 等没有版本语义。
 5. **第三方 MCP server 无接线图** —— github/gmail/git 等是外部 server。
 6. **`spill` 淘汰是有损的** —— 见 §6。

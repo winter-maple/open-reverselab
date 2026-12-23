@@ -61,4 +61,4 @@ python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.js
 - [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 15-task catalog, workspace materializer, and objective grader
 - [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
 - [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
-- [tests/test_reverselab_bench.py](../tests/test_reverselab_bench.py): Regression and ablation invariant tests
+- [tests/core/test_reverselab_bench.py](../tests/core/test_reverselab_bench.py): Regression and ablation invariant tests

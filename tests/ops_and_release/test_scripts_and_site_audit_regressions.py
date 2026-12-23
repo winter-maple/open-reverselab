@@ -1,0 +1,118 @@
+"""Regression tests for post-9ded50a misc scripts, APK repack, and site audit fixes."""
+
+from __future__ import annotations
+
+import sys
+
+from conftest import ROOT, load_script_module
+
+MISC_DIR = str(ROOT / "scripts" / "misc")
+if MISC_DIR not in sys.path:
+    sys.path.insert(0, MISC_DIR)
+
+
+def test_env_snapshot_adb_and_nonzero_handling(monkeypatch):
+    import env_snapshot
+
+    class FakeProc:
+        def __init__(self, rc, stdout="", stderr=""):
+            self.returncode = rc
+            self.stdout = stdout
+            self.stderr = stderr
+
+    monkeypatch.setattr(
+        env_snapshot.subprocess,
+        "run",
+        lambda *a, **k: FakeProc(0, "List of devices attached\n127.0.0.1:16384\tdevice\n\n"),
+    )
+    out = env_snapshot._probe_adb_devices("adb")
+    assert "127.0.0.1:16384 (device)" in out
+    assert "List of devices" not in out
+
+    monkeypatch.setattr(env_snapshot.shutil, "which", lambda cmd: "/fake/tool")
+    monkeypatch.setattr(
+        env_snapshot.subprocess,
+        "run",
+        lambda *a, **k: FakeProc(1, "", "'bad.py' is not recognized"),
+    )
+    assert env_snapshot._run_short(["bad"]).startswith("不可用")
+
+
+def test_triage_target_handles_standalone_dex(tmp_path):
+    import triage_target
+
+    dex = tmp_path / "classes.dex"
+    dex.write_bytes(b"dex\n035\x00" + b"\x00" * 64 + b"https://api.example.invalid/v1\x00")
+    res = triage_target.triage_target(str(dex))
+    assert res["board"] == "apk-reverse"
+    assert res["dexVersion"] == "035"
+    assert "parseWarning" not in res
+
+
+
+def test_repack_apk_in_place_preserves_untouched_entries(tmp_path):
+    import zipfile
+
+    mod = load_script_module("scripts/android/repack_apk_entries.py", "repack_apk_entries_test")
+    apk = tmp_path / "sample.apk"
+    with zipfile.ZipFile(apk, "w") as zf:
+        zf.writestr("keep.txt", b"original-keep")
+        zf.writestr("replace.txt", b"old-value")
+    replacement = tmp_path / "new.txt"
+    replacement.write_bytes(b"new-value")
+
+    mod.copy_with_replacements(apk, apk, {"replace.txt": replacement})
+    with zipfile.ZipFile(apk, "r") as zf:
+        assert zf.read("keep.txt") == b"original-keep"
+        assert zf.read("replace.txt") == b"new-value"
+
+
+
+def test_add_frontmatter_escapes_quotes_and_site_en_stubs_use_at_prefix():
+    fm_mod = load_script_module("scripts/misc/add_frontmatter.py", "add_frontmatter_test")
+    rendered = fm_mod.format_frontmatter({"id": "x", "title": 'SQL "UNION" Attack', "tags": ['a"b']})
+    assert r'title: "SQL \"UNION\" Attack"' in rendered
+    assert r'tags: ["a\"b"]' in rendered
+
+    stub_script = (ROOT / "site" / "scripts" / "gen-en-kb-stubs.mjs").read_text(encoding="utf-8")
+    assert "<!-- @include: @/kb/" in stub_script
+    assert "<!-- @include: /kb/" not in stub_script
+
+    site_cfg = (ROOT / "site" / ".vitepress" / "config.mts").read_text(encoding="utf-8")
+    assert "+ location.search + location.hash" in site_cfg
+    assert "content: 'en_US'" in site_cfg
+    assert "content: 'zh_CN'" in site_cfg
+
+
+def test_gen_mcp_tool_catalog_waits_for_initialize_before_tools_list(tmp_path):
+    """_request_tools must complete the 2-phase MCP handshake instead of closing stdin early."""
+    cat_mod = load_script_module("scripts/misc/gen_mcp_tool_catalog.py", "gen_catalog_handshake_test")
+    fake_server = tmp_path / "fake_mcp.py"
+    fake_server.write_text(
+        "\n".join(
+            [
+                "import json, sys, time",
+                "initialized = False",
+                "for line in sys.stdin:",
+                "    msg = json.loads(line)",
+                "    method = msg.get('method')",
+                "    if method == 'initialize':",
+                "        time.sleep(0.05)",
+                "        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {}}) + '\\n')",
+                "        sys.stdout.flush()",
+                "    elif method == 'notifications/initialized':",
+                "        initialized = True",
+                "    elif method == 'tools/list':",
+                "        if not initialized:",
+                "            sys.exit(2)",
+                "        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'tools': [{'name': 'demo_tool'}]}}) + '\\n')",
+                "        sys.stdout.flush()",
+                "        break",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    tools, err = cat_mod._request_tools({"command": sys.executable, "args": [str(fake_server)], "env": {}})
+    assert err == ""
+    assert tools == [{"name": "demo_tool"}]

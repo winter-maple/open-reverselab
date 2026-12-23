@@ -33,7 +33,7 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ### Added — ReverseLab-Bench v1 Offline Benchmark & Ablation Harness
 
-- `feat(bench)`：新增零重依赖离线合成逆向基准测试与消融框架 **ReverseLab-Bench v1**（[reverselab_core/bench/](reverselab_core/bench/__init__.py)、[scripts/misc/run_bench.py](scripts/misc/run_bench.py)、[docs/reverselab-bench.md](docs/reverselab-bench.md) 与 [tests/test_reverselab_bench.py](tests/test_reverselab_bench.py)），内置 12 个跨模态确定性合成任务（PE/.NET、ELF64×2、APK/AXML/DEX/JNI、Python `.pyc`/PyInstaller、Electron ASAR、跨后端补丁差分、IOC/YARA/Sigma、Frida HMAC、4 板块 KB 路由、Case Ledger 反幻觉），提供 5 组对照消融预设（`full_reverselab`、`no_native_adapters`、`no_kb`、`no_ledger_guard`、`unprofiled_all_tools`）以及面向外部 LLM/MCP Agent 的 `--export-tasks` / `--grade` 客观自动判分协议
+- `feat(bench)`：新增零重依赖离线合成逆向基准测试与消融框架 **ReverseLab-Bench v1**（[reverselab_core/bench/](reverselab_core/bench/__init__.py)、[scripts/misc/run_bench.py](scripts/misc/run_bench.py)、[docs/reverselab-bench.md](docs/reverselab-bench.md) 与 [tests/core/test_reverselab_bench.py](tests/core/test_reverselab_bench.py)），内置 12 个跨模态确定性合成任务（PE/.NET、ELF64×2、APK/AXML/DEX/JNI、Python `.pyc`/PyInstaller、Electron ASAR、跨后端补丁差分、IOC/YARA/Sigma、Frida HMAC、4 板块 KB 路由、Case Ledger 反幻觉），提供 5 组对照消融预设（`full_reverselab`、`no_native_adapters`、`no_kb`、`no_ledger_guard`、`unprofiled_all_tools`）以及面向外部 LLM/MCP Agent 的 `--export-tasks` / `--grade` 客观自动判分协议
 
 ### Added — Case Investigation Ledger & Zero-Dependency Native Format Adapters
 

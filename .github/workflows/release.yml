@@ -109,8 +109,8 @@ jobs:
           (cd tools/skills/mcp/ReverseLabToolsMCP && uv run --locked pyrefly check)
           (cd tools/skills/mcp/ExaPoolMCP && uv run --locked pyrefly check)
           uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP python scripts/misc/lab_metadata_check.py --skip-catalog
-          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP pytest tests/test_mcp_audit_coverage.py tests/test_mcp_input_guard.py tests/test_mcp_output_schemas.py tests/test_mcp_tool_profiles.py tests/test_mcp_artifact_edges.py tests/test_mcp_tool_effects.py tests/test_mcp_core_behavior.py tests/test_demo_walkthrough.py tests/test_p2_core_mcp_quality.py tests/test_re_loop.py -q -rs
-          uv run --locked --project tools/skills/mcp/ExaPoolMCP pytest tests/test_audit_scripts_and_exapool.py -k exapool -q -rs
+          uv run --locked --project tools/skills/mcp/ReverseLabToolsMCP pytest tests/mcp_server/test_mcp_audit_coverage.py tests/mcp_server/test_mcp_input_guard.py tests/mcp_server/test_mcp_output_schemas.py tests/mcp_server/test_mcp_tool_profiles.py tests/mcp_server/test_mcp_artifact_edges.py tests/mcp_server/test_mcp_tool_effects.py tests/mcp_server/test_mcp_core_behavior.py tests/mcp_server/test_demo_walkthrough.py tests/mcp_server/test_p2_core_mcp_quality.py tests/core/test_re_loop.py -q -rs
+          uv run --locked --project tools/skills/mcp/ExaPoolMCP pytest tests/mcp_server/test_audit_scripts_and_exapool.py -k exapool -q -rs
 
       - name: Install site dependencies
         working-directory: site
