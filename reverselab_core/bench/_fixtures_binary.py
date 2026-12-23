@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import socket
 import struct
 
 # Deterministic synthetic .NET PE branch stub (RVA 0x2080, file offset 0x280):
@@ -339,3 +340,224 @@ def build_firmware_image_fixture() -> bytes:
     enc_blob = b"".join(hashlib.sha256(f"fw-enc-block-{i}".encode("ascii")).digest() for i in range(256))
     buf[0x3000 : 0x3000 + len(enc_blob)] = enc_blob
     return bytes(buf)
+
+
+def build_pe_rich_packed_fixture() -> bytes:
+    """Build a synthetic PE32+ DLL exercising Rich, IAT/imphash, EAT, TLS, RSDS PDB, Authenticode, and overlay."""
+    pe_off = 0xD0
+    opt_size = 0xF0
+    sec_table_off = pe_off + 4 + 20 + opt_size
+    raw_text_off = 0x400
+    text_rva = 0x1000
+    text_size = 0x800
+    raw_upx_off = raw_text_off + text_size
+    upx_rva = 0x2000
+    upx_size = 0x600
+    image_base = 0x140000000
+
+    overlay_blob = b"RLAB_OVERLAY_DATA" * 16
+    cert_off = raw_upx_off + upx_size
+    cert_blob = struct.pack("<IHH", 0x20, 0x0200, 0x0002) + (b"\xaa" * 0x18)
+    total_size = cert_off + len(cert_blob) + len(overlay_blob)
+    buf = bytearray(total_size)
+
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, pe_off)
+
+    # Rich header at [0x80, 0xA8)
+    xor_key = 0x12345678
+    clear_rich = b"DanS" + (b"\x00" * 12) + struct.pack("<IIII", (0x0104 << 16) | 30000, 5, (0x0093 << 16) | 29000, 1)
+    for i in range(0, len(clear_rich), 4):
+        word = struct.unpack_from("<I", clear_rich, i)[0] ^ xor_key
+        struct.pack_into("<I", buf, 0x80 + i, word)
+    buf[0x80 + len(clear_rich) : 0x80 + len(clear_rich) + 4] = b"Rich"
+    struct.pack_into("<I", buf, 0x80 + len(clear_rich) + 4, xor_key)
+
+    # NT + COFF headers (DLL + x86_64)
+    buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 2, 1700000000, 0, 0, opt_size, 0x2022)
+
+    opt = pe_off + 24
+    struct.pack_into("<H", buf, opt, 0x20B)
+    struct.pack_into("<I", buf, opt + 16, upx_rva + 0x10)
+    struct.pack_into("<Q", buf, opt + 24, image_base)
+    struct.pack_into("<I", buf, opt + 32, 0x1000)
+    struct.pack_into("<I", buf, opt + 36, 0x200)
+    struct.pack_into("<I", buf, opt + 56, 0x3000)
+    struct.pack_into("<I", buf, opt + 60, raw_text_off)
+    struct.pack_into("<H", buf, opt + 68, 3)  # WINDOWS_CUI
+    struct.pack_into("<H", buf, opt + 70, 0x4160)  # ASLR | HighEntropyVA | DEP | CFG
+    struct.pack_into("<I", buf, opt + 108, 16)
+
+    exp_rva = text_rva + 0x000
+    exp_off = raw_text_off + 0x000
+    imp_rva = text_rva + 0x100
+    imp_off = raw_text_off + 0x100
+    dbg_rva = text_rva + 0x300
+    dbg_off = raw_text_off + 0x300
+    tls_rva = text_rva + 0x400
+    tls_off = raw_text_off + 0x400
+
+    dd_base = opt + 112
+    struct.pack_into("<II", buf, dd_base + 0 * 8, exp_rva, 0x80)
+    struct.pack_into("<II", buf, dd_base + 1 * 8, imp_rva, 0x40)
+    struct.pack_into("<II", buf, dd_base + 4 * 8, cert_off, len(cert_blob))
+    struct.pack_into("<II", buf, dd_base + 6 * 8, dbg_rva, 28)
+    struct.pack_into("<II", buf, dd_base + 9 * 8, tls_rva, 40)
+
+    # Section 0: .text (RX)
+    buf[sec_table_off : sec_table_off + 5] = b".text"
+    struct.pack_into("<IIIIIIHHI", buf, sec_table_off + 8, text_size, text_rva, text_size, raw_text_off, 0, 0, 0, 0, 0x60000020)
+    # Section 1: UPX0 (RWX + high entropy)
+    s1 = sec_table_off + 40
+    buf[s1 : s1 + 4] = b"UPX0"
+    struct.pack_into("<IIIIIIHHI", buf, s1 + 8, upx_size, upx_rva, upx_size, raw_upx_off, 0, 0, 0, 0, 0xE0000020)
+
+    # Export directory
+    exp_dll_rva = exp_rva + 0x40
+    exp_name_rva = exp_rva + 0x58
+    exp_funcs_rva = exp_rva + 0x28
+    exp_names_rva = exp_rva + 0x2C
+    exp_ords_rva = exp_rva + 0x30
+    struct.pack_into("<IIHHIIIIIII", buf, exp_off, 0, 0, 0, 0, exp_dll_rva, 1, 1, 1, exp_funcs_rva, exp_names_rva, exp_ords_rva)
+    struct.pack_into("<I", buf, exp_off + 0x28, text_rva + 0x500)
+    struct.pack_into("<I", buf, exp_off + 0x2C, exp_name_rva)
+    struct.pack_into("<H", buf, exp_off + 0x30, 0)
+    buf[exp_off + 0x40 : exp_off + 0x40 + 13] = b"bench_dll.dll"
+    buf[exp_off + 0x58 : exp_off + 0x58 + 11] = b"RunCheckFn\x00"
+
+    # Import directory (KERNEL32.dll -> IsDebuggerPresent, VirtualAlloc)
+    dll_name_rva = imp_rva + 0x40
+    ilt_rva = imp_rva + 0x60
+    hn1_rva = imp_rva + 0x80
+    hn2_rva = imp_rva + 0xA0
+    struct.pack_into("<IIIII", buf, imp_off, ilt_rva, 0, 0, dll_name_rva, ilt_rva)
+    buf[imp_off + 0x40 : imp_off + 0x40 + 13] = b"KERNEL32.dll\x00"
+    struct.pack_into("<QQQ", buf, imp_off + 0x60, hn1_rva, hn2_rva, 0)
+    buf[imp_off + 0x80 : imp_off + 0x80 + 20] = b"\x00\x00IsDebuggerPresent\x00"
+    buf[imp_off + 0xA0 : imp_off + 0xA0 + 15] = b"\x00\x00VirtualAlloc\x00"
+
+    # Debug directory (CodeView RSDS)
+    rsds_off = dbg_off + 0x40
+    rsds_rva = dbg_rva + 0x40
+    rsds_blob = b"RSDS" + (b"\x11" * 16) + struct.pack("<I", 1) + b"C:\\build\\bench_dll.pdb\x00"
+    buf[rsds_off : rsds_off + len(rsds_blob)] = rsds_blob
+    struct.pack_into("<IIHHIIII", buf, dbg_off, 0, 0, 0, 0, 2, len(rsds_blob), rsds_rva, rsds_off)
+
+    # TLS directory (64-bit) with 1 callback
+    cb_table_rva = tls_rva + 0x40
+    cb_table_off = tls_off + 0x40
+    cb_va = image_base + text_rva + 0x520
+    struct.pack_into("<QQQQII", buf, tls_off, 0, 0, 0, image_base + cb_table_rva, 0, 0)
+    struct.pack_into("<QQ", buf, cb_table_off, cb_va, 0)
+
+    # High-entropy deterministic UPX0 section
+    enc_blob = b"".join(hashlib.sha256(f"bench-pe-upx-{i}".encode("ascii")).digest() for i in range(upx_size // 32))
+    buf[raw_upx_off : raw_upx_off + len(enc_blob)] = enc_blob
+
+    buf[cert_off : cert_off + len(cert_blob)] = cert_blob
+    buf[cert_off + len(cert_blob) :] = overlay_blob
+    return bytes(buf)
+
+
+def build_wasm_module_fixture() -> bytes:
+    """Build a synthetic WebAssembly v1 module with imports, exports, debug name, hints, and high-entropy payload."""
+
+    def _uleb128(value: int) -> bytes:
+        res = bytearray()
+        while True:
+            b = value & 0x7F
+            value >>= 7
+            res.append(b | 0x80 if value else b)
+            if not value:
+                return bytes(res)
+
+    def _wname(text: str) -> bytes:
+        raw = text.encode("utf-8")
+        return _uleb128(len(raw)) + raw
+
+    def _wsec(sec_id: int, payload: bytes) -> bytes:
+        return bytes([sec_id]) + _uleb128(len(payload)) + payload
+
+    out = bytearray(b"\x00asm\x01\x00\x00\x00")
+    out += _wsec(1, _uleb128(1) + bytes([0x60]) + _uleb128(2) + b"\x7f\x7f" + _uleb128(1) + b"\x7f")
+    imp_items = (
+        _wname("wasi_snapshot_preview1") + _wname("fd_write") + b"\x00" + _uleb128(0)
+        + _wname("env") + _wname("_emscripten_memcpy_big") + b"\x00" + _uleb128(0)
+    )
+    out += _wsec(2, _uleb128(2) + imp_items)
+    out += _wsec(3, _uleb128(1) + _uleb128(0))
+    out += _wsec(5, _uleb128(1) + b"\x01" + _uleb128(2) + _uleb128(16))
+    exp_items = _wname("verify_license") + b"\x00" + _uleb128(2) + _wname("memory") + b"\x02" + _uleb128(0)
+    out += _wsec(7, _uleb128(2) + exp_items)
+    out += _wsec(8, _uleb128(2))
+    body = b"\x00\x20\x00\x20\x01\x6a\x0b"
+    out += _wsec(10, _uleb128(1) + _uleb128(len(body)) + body)
+    seg = b"rustc 1.84.0 bench-wasm-ok"
+    out += _wsec(11, _uleb128(1) + b"\x00\x41\x00\x0b" + _uleb128(len(seg)) + seg)
+    out += _wsec(0, _wname("name") + b"\x01\x04demo")
+    enc = b"".join(hashlib.sha256(f"bench-wasm-enc-{i}".encode("ascii")).digest() for i in range(12))
+    out += _wsec(0, _wname("enc_payload") + enc)
+    return bytes(out)
+
+
+def build_pcapng_capture_fixture() -> bytes:
+    """Build a synthetic PCAPNG capture with RFC 5737 IPs and RFC 2606 .invalid domains."""
+
+    def _eth_ip(src: str, dst: str, proto: int, l4: bytes) -> bytes:
+        eth = b"\xaa\xbb\xcc\xdd\xee\xff\x11\x22\x33\x44\x55\x66\x08\x00"
+        ip = struct.pack(
+            "!BBHHHBBH4s4s",
+            0x45,
+            0,
+            20 + len(l4),
+            1,
+            0,
+            64,
+            proto,
+            0,
+            socket.inet_aton(src),
+            socket.inet_aton(dst),
+        )
+        return eth + ip + l4
+
+    def _tcp(sp: int, dp: int, payload: bytes) -> bytes:
+        return struct.pack("!HHIIBBHHH", sp, dp, 1, 1, 5 << 4, 0x18, 8192, 0, 0) + payload
+
+    def _udp(sp: int, dp: int, payload: bytes) -> bytes:
+        return struct.pack("!HHHH", sp, dp, 8 + len(payload), 0) + payload
+
+    req = (
+        b"GET /api/v1/auth HTTP/1.1\r\n"
+        b"Host: portal.example.invalid\r\n"
+        b"User-Agent: BenchProbe/1.0\r\n"
+        b"Authorization: Basic ZGVtbzp0b2tlbg==\r\n\r\n"
+    )
+    resp = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{"ok":true}'
+    qname = b"".join(bytes([len(p)]) + p.encode("ascii") for p in "beacon.example.invalid".split(".")) + b"\x00"
+    dns = struct.pack("!HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0) + qname + struct.pack("!HH", 1, 1)
+
+    host = b"vault.example.invalid"
+    sni_entry = b"\x00" + struct.pack("!H", len(host)) + host
+    sni_ext = struct.pack("!HH", 0x0000, len(sni_entry) + 2) + struct.pack("!H", len(sni_entry)) + sni_entry
+    ch_body = b"\x03\x03" + (b"\x22" * 32) + b"\x00" + struct.pack("!HH", 2, 0x1301) + b"\x01\x00" + struct.pack("!H", len(sni_ext)) + sni_ext
+    hs = b"\x01" + len(ch_body).to_bytes(3, "big") + ch_body
+    tls_rec = b"\x16\x03\x01" + struct.pack("!H", len(hs)) + hs
+
+    frames = [
+        _eth_ip("198.51.100.10", "203.0.113.20", 6, _tcp(52000, 80, req)),
+        _eth_ip("203.0.113.20", "198.51.100.10", 6, _tcp(80, 52000, resp)),
+        _eth_ip("198.51.100.10", "198.51.100.53", 17, _udp(53000, 53, dns)),
+        _eth_ip("198.51.100.10", "203.0.113.44", 6, _tcp(54000, 443, tls_rec)),
+    ]
+
+    def _block(btype: int, body: bytes) -> bytes:
+        pad = (-len(body)) % 4
+        padded = body + (b"\x00" * pad)
+        total = 12 + len(padded)
+        return struct.pack("<II", btype, total) + padded + struct.pack("<I", total)
+
+    shb = _block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1))
+    idb = _block(0x00000001, struct.pack("<HHI", 1, 0, 65535))
+    epbs = b"".join(_block(0x00000006, struct.pack("<IIIII", 0, 0, i * 1000, len(f), len(f)) + f) for i, f in enumerate(frames))
+    return shb + idb + epbs

@@ -4,12 +4,12 @@
 
 ## Design Goals
 
-1. **Zero real malware & zero private data**: All 14 synthetic binary/archive/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` test IPs only).
+1. **Zero real malware & zero private data**: All 17 synthetic binary/archive/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
 2. **Zero heavy external dependencies**: Runs in < 1 second offline on Windows/Linux/macOS without IDA, Ghidra, Frida, MuMu, or third-party packages.
 3. **Quantitative ablation**: Measures the exact contribution of each architectural pillar (zero-dep native adapters, KB attack-network router, Case Investigation Ledger anti-hallucination guard, and slim MCP profiles).
 4. **External Agent / LLM pluggability**: Exports clean agent-facing workspaces (`tasks.json` + `submission_template.json` with zero ground-truth leakage) and grades any external agent's structured output objectively.
 
-## 15-Task Suite Coverage
+## 18-Task Suite Coverage
 
 | # | Task ID | Domain | Tier | Profile | Evaluated Capabilities |
 |---:|---|---|---|---|---|
@@ -28,6 +28,9 @@
 | 13 | `macho_entitlements_fairplay` | `macho` | L2 | `general` | Mach-O arm64 PIE/ObjC/Swift inspection, FairPlay `cryptid` encryption & XML entitlements extraction |
 | 14 | `rust_crate_panic_recovery` | `rust` | L2 | `pe` | Rust `rustc` version, Cargo crate dependency table, crypto/async crates & `.rs` panic site recovery |
 | 15 | `firmware_uimage_squashfs_entropy` | `firmware` | L2 | `general` | Firmware binwalk-lite scan: U-Boot uImage, SquashFS, DTB, PEM & unexplained high-entropy partition |
+| 16 | `pe_rich_iat_tls_overlay` | `pe` | L2 | `pe` | PE32+ DLL Rich header, IAT/`imphash`, EAT, TLS callback, RSDS PDB, Authenticode, overlay & packer section |
+| 17 | `wasm_sections_imports_exports` | `wasm` | L2 | `ctf` | Zero-dep WebAssembly sections, imports, interesting exports, runtime hints, debug info & high-entropy section |
+| 18 | `pcapng_http_dns_tls_sni` | `pcap` | L2 | `ctf` | Zero-dep PCAPNG decoding: HTTP request/response, DNS query, TLS ClientHello SNI & redacted auth indicator |
 
 ## 5 Built-in Ablation Presets
 
@@ -42,7 +45,7 @@
 ## Quick Commands
 
 ```bash
-# 1. Run full reference baseline (15/15 tasks)
+# 1. Run full reference baseline (18/18 tasks)
 python scripts/misc/run_bench.py
 
 # 2. Run 5-preset ablation study and emit Markdown comparison table
@@ -58,7 +61,7 @@ python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.js
 ## Module Layout
 
 - [reverselab_core/bench/fixtures.py](../reverselab_core/bench/fixtures.py): Deterministic synthetic binary/archive/trace builders
-- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 15-task catalog, workspace materializer, and objective grader
+- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 18-task catalog, workspace materializer, and objective grader
 - [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
 - [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
 - [tests/core/test_reverselab_bench.py](../tests/core/test_reverselab_bench.py): Regression and ablation invariant tests

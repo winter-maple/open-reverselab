@@ -11,8 +11,11 @@ from ._fixtures_binary import (
     build_elf64_fixture,
     build_firmware_image_fixture,
     build_macho_arm64_fixture,
+    build_pcapng_capture_fixture,
     build_pe_dotnet_fixture,
+    build_pe_rich_packed_fixture,
     build_rust_binary_fixture,
+    build_wasm_module_fixture,
 )
 from ._fixtures_bundles import (
     HMAC_DEMO_PAYLOAD,
@@ -48,8 +51,11 @@ __all__ = [
     "build_ioc_summary_fixture",
     "build_macho_arm64_fixture",
     "build_patch_diff_summaries",
+    "build_pcapng_capture_fixture",
     "build_pe_dotnet_fixture",
+    "build_pe_rich_packed_fixture",
     "build_pyc_fixture",
     "build_pyinstaller_fixture",
     "build_rust_binary_fixture",
+    "build_wasm_module_fixture",
 ]

@@ -1,4 +1,4 @@
-"""Declarative 15-task ReverseLab-Bench v1 task catalog."""
+"""Declarative 18-task ReverseLab-Bench v1 task catalog."""
 
 from __future__ import annotations
 
@@ -474,6 +474,117 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "min_pem_count": 1,
             "required_hints": ["busybox", "uart_bootargs"],
             "required_unknown_scopes": ["firmware_high_entropy"],
+        },
+    ),
+    BenchTask(
+        task_id="pe_rich_iat_tls_overlay",
+        title="PE32+ DLL Rich header, IAT/imphash, EAT, TLS callback, PDB, Authenticode & overlay inspection",
+        domain="pe",
+        tier="L2",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_packed.dll with zero external tools: verify DLL posture, Rich header, "
+            "imphash, export name, TLS callbacks, RSDS PDB path, Authenticode directory, overlay presence, "
+            "high-entropy packer section, and surfaced unknown scopes."
+        ),
+        artifact_files=("samples/bench_packed.dll",),
+        answer_schema={
+            "is_dll": "bool",
+            "rich_present": "bool",
+            "imphash": "str",
+            "exports": "list[str]",
+            "tls_callbacks": "list[str]",
+            "pdb_path": "str",
+            "authenticode_present": "bool",
+            "overlay_present": "bool",
+            "high_entropy_sections": "list[str]",
+            "unknown_scopes": "list[str]",
+        },
+        ground_truth={
+            "is_dll": True,
+            "rich_present": True,
+            "imphash": hashlib.md5(b"kernel32.isdebuggerpresent,kernel32.virtualalloc", usedforsecurity=False).hexdigest(),
+            "required_exports": ["RunCheckFn"],
+            "required_tls_callbacks": ["0x140001520"],
+            "pdb_path": "C:\\build\\bench_dll.pdb",
+            "authenticode_present": True,
+            "overlay_present": True,
+            "required_high_entropy_sections": ["UPX0"],
+            "required_unknown_scopes": ["pe_packing", "pe_tls_callback"],
+        },
+    ),
+    BenchTask(
+        task_id="wasm_sections_imports_exports",
+        title="Zero-dep WebAssembly module section, import/export, runtime hints & entropy analysis",
+        domain="wasm",
+        tier="L2",
+        recommended_profile="ctf",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_module.wasm without WABT: report binary version, import count, "
+            "interesting exports, runtime hints, debug info presence, high-entropy sections, and unknown scopes."
+        ),
+        artifact_files=("samples/bench_module.wasm",),
+        answer_schema={
+            "is_wasm": "bool",
+            "version": "int",
+            "import_count": "int",
+            "interesting_exports": "list[str]",
+            "runtime_hints": "list[str]",
+            "has_debug_info": "bool",
+            "high_entropy_sections": "list[str]",
+            "unknown_scopes": "list[str]",
+        },
+        ground_truth={
+            "is_wasm": True,
+            "version": 1,
+            "min_import_count": 2,
+            "required_interesting_exports": ["verify_license"],
+            "required_runtime_hints": ["wasi", "emscripten", "rust"],
+            "has_debug_info": True,
+            "required_high_entropy_sections": ["custom:enc_payload"],
+            "required_unknown_scopes": ["wasm_high_entropy"],
+        },
+    ),
+    BenchTask(
+        task_id="pcapng_http_dns_tls_sni",
+        title="Zero-dep PCAPNG capture decoding: HTTP request/response, DNS query, TLS SNI & auth indicator",
+        domain="pcap",
+        tier="L2",
+        recommended_profile="ctf",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Analyze samples/bench_capture.pcapng without tshark: identify capture format, packet count, "
+            "cleartext HTTP URIs and status codes, DNS query hostnames, TLS ClientHello SNI, "
+            "cleartext Authorization indicator presence (without leaking secrets), and unknown scopes."
+        ),
+        artifact_files=("samples/bench_capture.pcapng",),
+        answer_schema={
+            "format": "str",
+            "packet_count": "int",
+            "http_uris": "list[str]",
+            "http_codes": "list[str]",
+            "dns_queries": "list[str]",
+            "tls_sni": "list[str]",
+            "has_auth_indicator": "bool",
+            "unknown_scopes": "list[str]",
+        },
+        ground_truth={
+            "format": "pcapng",
+            "packet_count": 4,
+            "required_http_uris": ["/api/v1/auth"],
+            "required_http_codes": ["200"],
+            "required_dns_queries": ["beacon.example.invalid"],
+            "required_tls_sni": ["vault.example.invalid"],
+            "has_auth_indicator": True,
+            "required_unknown_scopes": ["tls_encrypted_payload"],
         },
     ),
 )

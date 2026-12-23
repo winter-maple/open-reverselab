@@ -17,10 +17,13 @@ from .fixtures import (
     build_ioc_summary_fixture,
     build_macho_arm64_fixture,
     build_patch_diff_summaries,
+    build_pcapng_capture_fixture,
     build_pe_dotnet_fixture,
+    build_pe_rich_packed_fixture,
     build_pyc_fixture,
     build_pyinstaller_fixture,
     build_rust_binary_fixture,
+    build_wasm_module_fixture,
 )
 
 def select_tasks(task_ids: list[str] | None = None) -> list[BenchTask]:
@@ -86,6 +89,9 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         "samples/bench_ios_arm64.macho": build_macho_arm64_fixture(),
         "samples/bench_rust.elf": build_rust_binary_fixture(),
         "samples/bench_router.fw": build_firmware_image_fixture(),
+        "samples/bench_packed.dll": build_pe_rich_packed_fixture(),
+        "samples/bench_module.wasm": build_wasm_module_fixture(),
+        "samples/bench_capture.pcapng": build_pcapng_capture_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -268,6 +274,52 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("pem_count", isinstance(pem_cnt, int) and pem_cnt >= gt["min_pem_count"])
         hints = set(_norm_str_list(ans.get("embedded_hints")))
         _check("embedded_hints", all(x in hints for x in gt["required_hints"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+
+    elif tid == "pe_rich_iat_tls_overlay":
+        _check("is_dll", ans.get("is_dll") is gt["is_dll"])
+        _check("rich_present", ans.get("rich_present") is gt["rich_present"])
+        _check("imphash", str(ans.get("imphash") or "").lower() == gt["imphash"])
+        exps = set(_norm_str_list(ans.get("exports")))
+        _check("exports", all(x in exps for x in gt["required_exports"]))
+        tls_cbs = set(_norm_str_list(ans.get("tls_callbacks")))
+        _check("tls_callbacks", all(x in tls_cbs for x in gt["required_tls_callbacks"]))
+        _check("pdb_path", ans.get("pdb_path") == gt["pdb_path"])
+        _check("authenticode_present", ans.get("authenticode_present") is gt["authenticode_present"])
+        _check("overlay_present", ans.get("overlay_present") is gt["overlay_present"])
+        hi_secs = set(_norm_str_list(ans.get("high_entropy_sections")))
+        _check("high_entropy_sections", all(x in hi_secs for x in gt["required_high_entropy_sections"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+
+    elif tid == "wasm_sections_imports_exports":
+        _check("is_wasm", ans.get("is_wasm") is gt["is_wasm"])
+        _check("version", ans.get("version") == gt["version"])
+        imp_cnt = ans.get("import_count")
+        _check("import_count", isinstance(imp_cnt, int) and imp_cnt >= gt["min_import_count"])
+        exps = set(_norm_str_list(ans.get("interesting_exports")))
+        _check("interesting_exports", all(x in exps for x in gt["required_interesting_exports"]))
+        hints = set(_norm_str_list(ans.get("runtime_hints")))
+        _check("runtime_hints", all(x in hints for x in gt["required_runtime_hints"]))
+        _check("has_debug_info", ans.get("has_debug_info") is gt["has_debug_info"])
+        hi_secs = set(_norm_str_list(ans.get("high_entropy_sections")))
+        _check("high_entropy_sections", all(x in hi_secs for x in gt["required_high_entropy_sections"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+
+    elif tid == "pcapng_http_dns_tls_sni":
+        _check("format", ans.get("format") == gt["format"])
+        _check("packet_count", ans.get("packet_count") == gt["packet_count"])
+        uris = set(_norm_str_list(ans.get("http_uris")))
+        _check("http_uris", all(x in uris for x in gt["required_http_uris"]))
+        codes = set(_norm_str_list(ans.get("http_codes")))
+        _check("http_codes", all(x in codes for x in gt["required_http_codes"]))
+        dns = set(_norm_str_list(ans.get("dns_queries")))
+        _check("dns_queries", all(x in dns for x in gt["required_dns_queries"]))
+        sni = set(_norm_str_list(ans.get("tls_sni")))
+        _check("tls_sni", all(x in sni for x in gt["required_tls_sni"]))
+        _check("has_auth_indicator", ans.get("has_auth_indicator") is gt["has_auth_indicator"])
         scopes = set(_norm_str_list(ans.get("unknown_scopes")))
         _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
 

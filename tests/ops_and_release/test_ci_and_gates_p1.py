@@ -303,6 +303,21 @@ def test_prepush_check_aligns_with_ci_mcp_suites_and_locked_uv(monkeypatch: pyte
     assert "exapool" in exa_live
 
 
+def test_prepush_check_fast_mode_skips_slow_live_and_site_gates(monkeypatch: pytest.MonkeyPatch) -> None:
+    prepush = _load_prepush_check()
+    monkeypatch.setattr(prepush.shutil, "which", lambda exe: exe)
+    fast_checks = prepush.build_checks(skip_site=False, fast=True)
+    by_name = {name: cmd for name, cmd, _cwd, _timeout in fast_checks}
+
+    assert by_name["pytest"][-3:] == ["-m", "not slow", "-q"]
+    assert "ruff" in by_name
+    assert "mcp pyrefly" in by_name
+    assert "mcp metadata" in by_name
+    assert "mcp live tests" not in by_name
+    assert "exapool live tests" not in by_name
+    assert "site build" not in by_name
+
+
 def test_mcp_projects_declare_dev_dependency_groups_in_pyproject_and_uv_lock() -> None:
     for project_dir, required_pkgs in (
         (MCP_ROOT, ("pytest", "pyyaml", "pyrefly")),

@@ -15,6 +15,7 @@ on a clean checkout.
 
 Usage:
     python scripts/misc/prepush_check.py
+    python scripts/misc/prepush_check.py --fast          # non-slow pytest, skip live MCP & site build
     python scripts/misc/prepush_check.py --skip-site     # skip the slow build
     python scripts/misc/prepush_check.py --json
 """
@@ -76,8 +77,9 @@ def _run(name: str, cmd: list[str], cwd: Path = ROOT, timeout: int = 600) -> dic
     }
 
 
-def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
+def build_checks(skip_site: bool, *, fast: bool = False) -> list[tuple[str, list[str], Path, int]]:
     py = sys.executable
+    pytest_cmd = [py, "-m", "pytest", "-m", "not slow", "-q"] if fast else [py, "-m", "pytest", "-q"]
     checks: list[tuple[str, list[str], Path, int]] = [
         ("public release", [py, "scripts/misc/public_release_check.py"], ROOT, 300),
         ("lab healthcheck", [py, "scripts/misc/lab_healthcheck.py"], ROOT, 300),
@@ -89,7 +91,7 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
         ("kb signal sync", [py, "scripts/misc/sync_kb_index_signals.py", "--check"], ROOT, 300),
         ("dead links", [py, "scripts/misc/check_dead_links.py"], ROOT, 300),
         ("ruff", [py, "-m", "ruff", "check", "."], ROOT, 300),
-        ("pytest", [py, "-m", "pytest", "-q"], ROOT, 900),
+        ("pytest", pytest_cmd, ROOT, 900),
     ]
     if shutil.which("uv"):
         mcp_project = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
@@ -122,51 +124,52 @@ def build_checks(skip_site: bool) -> list[tuple[str, list[str], Path, int]]:
         if not (ROOT / "mcps" / "reverse_lab_tools" / "tools").is_dir():
             metadata_cmd.append("--skip-catalog")
         checks.append(("mcp metadata", metadata_cmd, ROOT, 300))
-        checks.append(
-            (
-                "mcp live tests",
-                [
-                    "uv",
-                    "run",
-                    "--locked",
-                    "--project",
-                    str(mcp_project),
-                    "pytest",
-                    "tests/mcp_server/test_mcp_audit_coverage.py",
-                    "tests/mcp_server/test_mcp_input_guard.py",
-                    "tests/mcp_server/test_mcp_output_schemas.py",
-                    "tests/mcp_server/test_mcp_tool_profiles.py",
-                    "tests/mcp_server/test_mcp_artifact_edges.py",
-                    "tests/mcp_server/test_mcp_tool_effects.py",
-                    "tests/mcp_server/test_mcp_core_behavior.py",
-                    "tests/mcp_server/test_demo_walkthrough.py",
-                    "tests/mcp_server/test_p2_core_mcp_quality.py",
-                    "-q",
-                ],
-                ROOT,
-                300,
+        if not fast:
+            checks.append(
+                (
+                    "mcp live tests",
+                    [
+                        "uv",
+                        "run",
+                        "--locked",
+                        "--project",
+                        str(mcp_project),
+                        "pytest",
+                        "tests/mcp_server/test_mcp_audit_coverage.py",
+                        "tests/mcp_server/test_mcp_input_guard.py",
+                        "tests/mcp_server/test_mcp_output_schemas.py",
+                        "tests/mcp_server/test_mcp_tool_profiles.py",
+                        "tests/mcp_server/test_mcp_artifact_edges.py",
+                        "tests/mcp_server/test_mcp_tool_effects.py",
+                        "tests/mcp_server/test_mcp_core_behavior.py",
+                        "tests/mcp_server/test_demo_walkthrough.py",
+                        "tests/mcp_server/test_p2_core_mcp_quality.py",
+                        "-q",
+                    ],
+                    ROOT,
+                    300,
+                )
             )
-        )
-        checks.append(
-            (
-                "exapool live tests",
-                [
-                    "uv",
-                    "run",
-                    "--locked",
-                    "--project",
-                    str(exa_project),
-                    "pytest",
-                    "tests/mcp_server/test_audit_scripts_and_exapool.py",
-                    "-k",
-                    "exapool",
-                    "-q",
-                ],
-                ROOT,
-                300,
+            checks.append(
+                (
+                    "exapool live tests",
+                    [
+                        "uv",
+                        "run",
+                        "--locked",
+                        "--project",
+                        str(exa_project),
+                        "pytest",
+                        "tests/mcp_server/test_audit_scripts_and_exapool.py",
+                        "-k",
+                        "exapool",
+                        "-q",
+                    ],
+                    ROOT,
+                    300,
+                )
             )
-        )
-    if not skip_site:
+    if not skip_site and not fast:
         checks.append(
             (
                 "site build",
@@ -197,6 +200,11 @@ def main() -> int:
         action="store_true",
         help="skip the VitePress build (slow, needs site/node_modules)",
     )
+    parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="run fast dev subset (pytest -m 'not slow', skip live MCP suites and site build)",
+    )
     parser.add_argument("--strict", action="store_true", help="fail if optional dependencies (node_modules, uv) are missing")
     parser.add_argument("--json", action="store_true", help="emit machine-readable results")
     args = parser.parse_args()
@@ -210,6 +218,9 @@ def main() -> int:
 
     results: list[dict] = []
     failures = 0
+
+    if args.fast:
+        args.skip_site = True
 
     if not args.skip_site and not (SITE / "node_modules").is_dir():
         print(
@@ -251,7 +262,7 @@ def main() -> int:
             if not args.json:
                 print("[FAIL] --strict enabled: uv executable is required.", file=sys.stderr)
 
-    checks = build_checks(args.skip_site)
+    checks = build_checks(True, fast=True) if args.fast else build_checks(args.skip_site)
 
     for name, cmd, cwd, timeout in checks:
         if shutil.which(cmd[0]) is None and not Path(cmd[0]).exists():

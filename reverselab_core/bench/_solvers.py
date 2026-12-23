@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import json
 import re
-import struct
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +15,13 @@ from ..adapters import (
     inspect_elf,
     inspect_firmware_image,
     inspect_macho,
+    inspect_pcap,
+    inspect_pe,
     inspect_python_bundle,
     inspect_rust_binary,
+    inspect_wasm,
     render_gdb_breakpoint_script,
+    rva_to_offset,
 )
 from ..boards import resolve_kb_board_dirs
 from ..case_ledger import attach_evidence, render_case_report, upsert_claim
@@ -32,7 +35,6 @@ from .tasks import BenchTask
 _URL_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+")
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _REG_RE = re.compile(r"\b(?:HKLM|HKCU|HKCR|HKU|HKEY_[A-Z_]+)\\[^\s\"']+")
-_X64_SYSCALL_STUB_RE = re.compile(rb"\x4c\x8b\xd1\xb8....\x0f\x05", re.DOTALL)
 
 
 def _repo_root_default() -> Path:
@@ -45,47 +47,14 @@ def _make_evidence_id(task_id: str, payload: Any) -> str:
 
 
 def _inspect_pe_dotnet_minimal(pe_path: Path, patches_dir: Path) -> dict[str, Any]:
-    """Pure-Python PE32+ CLR header, RVA->offset mapping, copy-on-write patch, and syscall scan."""
+    """Delegate PE32+ CLR/syscall inspection and RVA mapping to `reverselab_core.adapters.pe`."""
     data = pe_path.read_bytes()
     orig_sha = hashlib.sha256(data).hexdigest()
-    if len(data) < 0x100 or data[:2] != b"MZ":
+    pe_data = inspect_pe(pe_path)
+    if not pe_data.get("is_pe"):
         raise ValueError("not a PE file")
-    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
-    if data[pe_off : pe_off + 4] != b"PE\x00\x00":
-        raise ValueError("missing PE signature")
-    num_sections = struct.unpack_from("<H", data, pe_off + 6)[0]
-    opt_size = struct.unpack_from("<H", data, pe_off + 20)[0]
-    opt_off = pe_off + 24
-    opt_magic = struct.unpack_from("<H", data, opt_off)[0]
-    dd_off = opt_off + (112 if opt_magic == 0x20B else 96)
-    cli_rva, cli_size = struct.unpack_from("<II", data, dd_off + 14 * 8)
+    branch_off = int(rva_to_offset(pe_path, PE_BRANCH_RVA)["file_offset"])
 
-    sec_off = opt_off + opt_size
-    sections: list[tuple[int, int, int]] = []  # (vaddr, raw_size, raw_ptr)
-    for i in range(num_sections):
-        spos = sec_off + i * 40
-        vsize, vaddr, rsize, rptr = struct.unpack_from("<IIII", data, spos + 8)
-        sections.append((vaddr, max(vsize, rsize), rptr))
-
-    def _rva_to_off(rva: int) -> int:
-        for vaddr, span, rptr in sections:
-            if vaddr <= rva < vaddr + span:
-                return rptr + (rva - vaddr)
-        raise ValueError(f"RVA 0x{rva:x} not mapped")
-
-    is_managed = cli_rva > 0 and cli_size >= 72
-    clr_version = ""
-    if is_managed:
-        cli_file_off = _rva_to_off(cli_rva)
-        meta_rva = struct.unpack_from("<I", data, cli_file_off + 8)[0]
-        meta_off = _rva_to_off(meta_rva)
-        if data[meta_off : meta_off + 4] == b"BSJB":
-            ver_len = struct.unpack_from("<I", data, meta_off + 12)[0]
-            clr_version = data[meta_off + 16 : meta_off + 16 + ver_len].split(b"\x00", 1)[0].decode(
-                "utf-8", errors="replace"
-            )
-
-    branch_off = _rva_to_off(PE_BRANCH_RVA)
     patched = bytearray(data)
     patched[PE_BRANCH_PATCH_OFFSET : PE_BRANCH_PATCH_OFFSET + len(PE_PATCH_NOP_JZ)] = PE_PATCH_NOP_JZ
     patched_path = patches_dir / f"{pe_path.stem}_patched.exe"
@@ -96,14 +65,13 @@ def _inspect_pe_dotnet_minimal(pe_path: Path, patches_dir: Path) -> dict[str, An
     patched_slice = patched_path.read_bytes()[
         PE_BRANCH_PATCH_OFFSET : PE_BRANCH_PATCH_OFFSET + len(PE_PATCH_NOP_JZ)
     ]
-    has_syscall_stub = bool(_X64_SYSCALL_STUB_RE.search(data))
     return {
-        "is_managed": is_managed,
-        "clr_version": clr_version,
+        "is_managed": bool(pe_data.get("is_managed")),
+        "clr_version": str(pe_data.get("clr_version") or ""),
         "branch_file_offset": branch_off,
         "original_untouched": orig_untouched,
         "patched_bytes_hex": patched_slice.hex(),
-        "has_syscall_stub": has_syscall_stub,
+        "has_syscall_stub": bool(pe_data.get("has_syscall_stub")),
     }
 
 
@@ -457,6 +425,50 @@ def _solve_reference_task(
             "unknown_scopes": [u.get("scope", "") for u in fw_data.get("unknowns") or []],
         }
         return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, fw_data)]}
+
+    if tid == "pe_rich_iat_tls_overlay":
+        pe_data = inspect_pe(workspace / "samples/bench_packed.dll")
+        ans = {
+            "is_dll": bool(pe_data.get("is_dll")),
+            "rich_present": bool((pe_data.get("rich_header") or {}).get("present")),
+            "imphash": str(pe_data.get("imphash") or ""),
+            "exports": [str(e.get("name") or "") for e in pe_data.get("exports") or []],
+            "tls_callbacks": [str(c) for c in pe_data.get("tls_callbacks") or []],
+            "pdb_path": str(pe_data.get("pdb_path") or ""),
+            "authenticode_present": bool((pe_data.get("authenticode") or {}).get("present")),
+            "overlay_present": bool((pe_data.get("overlay") or {}).get("present")),
+            "high_entropy_sections": [str(s) for s in pe_data.get("high_entropy_sections") or []],
+            "unknown_scopes": [u.get("scope", "") for u in pe_data.get("unknowns") or []],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, pe_data)]}
+
+    if tid == "wasm_sections_imports_exports":
+        w_data = inspect_wasm(workspace / "samples/bench_module.wasm")
+        ans = {
+            "is_wasm": bool(w_data.get("is_wasm")),
+            "version": int(w_data.get("version") or 0),
+            "import_count": int(w_data.get("import_count") or 0),
+            "interesting_exports": [str(e) for e in w_data.get("interesting_exports") or []],
+            "runtime_hints": [str(h) for h in w_data.get("runtime_hints") or []],
+            "has_debug_info": bool(w_data.get("has_debug_info")),
+            "high_entropy_sections": [str(s) for s in w_data.get("high_entropy_sections") or []],
+            "unknown_scopes": [u.get("scope", "") for u in w_data.get("unknowns") or []],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, w_data)]}
+
+    if tid == "pcapng_http_dns_tls_sni":
+        p_data = inspect_pcap(workspace / "samples/bench_capture.pcapng")
+        ans = {
+            "format": str(p_data.get("format") or ""),
+            "packet_count": int(p_data.get("packet_count") or 0),
+            "http_uris": [str(r.get("http.request.uri") or "") for r in p_data.get("http_requests") or []],
+            "http_codes": [str(r.get("http.response.code") or "") for r in p_data.get("http_responses") or []],
+            "dns_queries": [str(q) for q in p_data.get("dns_queries") or []],
+            "tls_sni": [str(h) for h in p_data.get("tls_sni") or []],
+            "has_auth_indicator": any("Authorization" in str(i) for i in p_data.get("suspicious_indicators") or []),
+            "unknown_scopes": [u.get("scope", "") for u in p_data.get("unknowns") or []],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, p_data)]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

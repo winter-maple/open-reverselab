@@ -48,7 +48,7 @@
 
 - `public_release_check.py` — 公开提交隐私与边界检查（pre-commit 与 CI 门禁）
 - `lab_metadata_check.py` — MCP 元数据/注解/schema/接线图一致性检查
-- `prepush_check.py` — 本地推送前综合验证脚本
+- `prepush_check.py` — 本地推送前综合验证脚本（支持 `--fast` 快速开发模式：仅跑非 `slow` pytest 并跳过 live MCP / 站点构建）
 - `install_git_hooks.py` — 安装本地 pre-commit Git hooks
 - `workspace_audit.py` — 只读工作区审计；统计容量、未跟踪路径、未忽略根目录杂项、board 迁移项和 junction 兼容别名
 - `archive_and_prune.py` — 归档本地产物再删除：不跟随 junction/symlink（历史上 `exports/apk-reverse` 等曾指向仓库外的归档目录）、保留 tracked 骨架文件（`.gitkeep`/`README.md`）、清只读位、校验 zip 条目数与解压后字节数；支持 `--dry-run` / `--archive-only`

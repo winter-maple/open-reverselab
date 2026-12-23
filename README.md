@@ -41,19 +41,19 @@ Open-ReverseLab pairs **zero-heavy-dependency native engines** (80% of triage & 
 1. **Universal Binary Autonomous RE Loop** — One-shot zero-dependency closed loop (`re_autopilot_run` MCP tool / `open-reverselab auto <sample>`) chaining container + layered toolchain detection (`ELF + Rust`, `APK`, `Mach-O/IPA`, `Firmware`, `Electron`, `Python`, `Go`, `PE/.NET`), deterministic signal mining, 4-board KB attack-network routing, Case Ledger persistence, checkpointed resume (`DONE | CONTINUE`), and Markdown provenance reporting.
 2. **Case Investigation Ledger (Anti-Hallucination Guard)** — Cross-session `ai_manifest.json` ledger (`case_state`, `case_attach_evidence`, `case_record_claim`, `case_export_report`) enforcing that `confirmed` hypotheses and `resolved` unknowns **must cite a registered `evidence_id`**, emitting Markdown provenance reports.
 3. **Zero-Dependency Native Adapters & Cross-Version Patch Diff** — Pure-Python static engines for PE/.NET, ELF32/64 (`checksec` + GDB script), Mach-O/Universal Fat/iOS IPA (FairPlay + XML entitlements), Rust (`rustc`/crates/panic sites), Firmware binwalk-lite (U-Boot/SquashFS/DTB/entropy map), Android APK/AXML/DEX/JNI, non-executing `.pyc` / PyInstaller CArchive+PYZ, Electron ASAR, Go, PCAP, WASM, plus cross-backend IDA/Ghidra static summary security-patch diffing ([docs/static-analysis-backends.md](docs/static-analysis-backends.md)).
-4. **Zero-Clone CLI, `entry_points` Plugins & Interactive Tool Graph** — Run `open-reverselab auto|inspect|diff|bench|plugins|case|profile|mcp` via `uvx`, plug in custom binary adapters via Python `reverselab.adapters` (and opt-in `reverselab.mcp_tools`) without forking ([docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)), and explore all 44 wired tools / 93 artifact handoff edges interactively on the docs site.
+4. **Zero-Clone CLI, `entry_points` Plugins & Interactive Tool Graph** — Run `open-reverselab auto|inspect|diff|bench|plugins|case|profile|mcp` via `uvx`, plug in custom binary adapters via Python `reverselab.adapters` (and opt-in `reverselab.mcp_tools`) without forking ([docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)), review the modular codebase layout in [docs/architecture.md](docs/architecture.md), and explore all 44 wired tools / 93 artifact handoff edges interactively on the docs site.
 
 ### ReverseLab-Bench v1 Ablation (`python scripts/misc/run_bench.py --ablation`)
 
-Reproducible 15-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar:
+Reproducible 18-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar:
 
 | Preset | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction | Est. Tokens Saved/Task |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `full_reverselab` | **15/15 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **51.2** | **62.4%** | **22,048** |
-| `no_native_adapters` | 4/15 (26.7%) | 0.2667 | 26.7% | 100.0% | 0 | 51.2 | 62.4% | 22,048 |
-| `no_kb` | 14/15 (93.3%) | 0.9333 | 93.3% | 100.0% | 0 | 51.2 | 62.4% | 22,048 |
-| `no_ledger_guard` | 14/15 (93.3%) | 0.9333 | 93.3% | **0.0%** | **2** | 51.2 | 62.4% | 22,048 |
-| `unprofiled_all_tools` | 15/15 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 136.0 | **0.0%** | **0** |
+| `full_reverselab` | **18/18 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **49.7** | **63.5%** | **22,438** |
+| `no_native_adapters` | 4/18 (22.2%) | 0.2222 | 22.2% | 100.0% | 0 | 49.7 | 63.5% | 22,438 |
+| `no_kb` | 17/18 (94.4%) | 0.9444 | 94.4% | 100.0% | 0 | 49.7 | 63.5% | 22,438 |
+| `no_ledger_guard` | 17/18 (94.4%) | 0.9444 | 94.4% | **0.0%** | **2** | 49.7 | 63.5% | 22,438 |
+| `unprofiled_all_tools` | 18/18 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 136.0 | **0.0%** | **0** |
 
 ## Who is this for
 

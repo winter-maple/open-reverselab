@@ -1,0 +1,62 @@
+# Open-ReverseLab Architecture Guide
+
+This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2` and subsequent zero-dependency adapter upgrades.
+
+## 1. Layered Module Layout
+
+| Layer | Path | Responsibility |
+|---|---|---|
+| **Zero-dep kernel** | [reverselab_core/](../reverselab_core/__init__.py) | Pure-Python standard-library runtime powering CLI, Bench, KB search, Case Ledger, and MCP |
+| **Native format adapters (11)** | [reverselab_core/adapters/](../reverselab_core/adapters/__init__.py) | `apk`, `elf`, `pe` (`address`/`tables`/`inspector`), `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`, `wasm`, `pcap` |
+| **Autonomous RE loop** | [reverselab_core/re_loop/](../reverselab_core/re_loop/__init__.py) | Target planner (`_planner.py`), deterministic signal mining + KB routing (`_signals.py`), checkpointed runner (`_runner.py`) |
+| **Workspace & helpers** | [reverselab_core/workspace.py](../reverselab_core/workspace.py) | `WorkspacePaths`, `discover_workspace_root`, `is_linked_worktree`; paired with `stdio.py`, `http_safety.py`, `kb_index_sync.py`, `boards.py` |
+| **Offline benchmark** | [reverselab_core/bench/](../reverselab_core/bench/__init__.py) | 18-task deterministic synthetic benchmark & 5-preset ablation harness (`_fixtures_binary`, `_fixtures_bundles`, `_task_catalog`, `_solvers`, `_render`) |
+| **CLI (`open-reverselab`)** | [reverselab_core/cli/](../reverselab_core/cli/__init__.py) | `auto`, `inspect`, `diff`, `bench`, `plugins`, `case`, `profile`, `mcp` |
+| **MCP server (top-level)** | [reverselab_mcp/](../reverselab_mcp/__init__.py) | `server.py`, `registry.py`, `effects.py`, `profiles.py`, `artifact_edges.py`, `contracts/metadata.py` unified facade |
+| **MCP tool modules** | [reverselab_mcp/tools/](../reverselab_mcp/tools/__init__.py) | Auto-discovered via `pkgutil.iter_modules` (`load_all_tools()`), modular subpackages: `android_mumu/`, `toolbox/`, `unpack_intake/`, `web_ctf/`, `workflow/`, plus `evidence_views.py` |
+| **Standalone proxy tools** | `tools/proxy_pool/`, `tools/mitmproxy_capture/`, `tools/proxy-pipeline/` | Script-loadable modular CLI utilities with unique sibling module prefixes (`_pool_*`, `_mitm_*`, `_pipe_*`) |
+| **Domain test suite** | `tests/` | 5 domains: `tests/core/`, `tests/mcp_server/`, `tests/ctf/`, `tests/kb_and_site/`, `tests/ops_and_release/`; registered `slow` & `mcp_live` markers in [pytest.ini](../pytest.ini) |
+
+> Backward compatibility shims (`reverselab_core/*_inspect.py`) and `tools/skills/mcp/ReverseLabToolsMCP/reverse_lab_tools_mcp.py` remain intact so existing `.mcp.json` and third-party imports keep working unchanged.
+
+## 2. Core Design Invariants
+
+1. **Zero-heavy-dependency default + progressive enhancement**:
+   - All 11 built-in adapters work offline using Python stdlib only.
+   - Heavy external tools (IDA Pro, Ghidra, `diec`, `rz-bin`, `ilspycmd`, `tshark`/`capinfos`, WABT) enhance output when present.
+   - When absent from `PATH`, `triage_pe`, `wasm_info`, `pcap_summary`, and `pcap_extract_http` automatically fall back to the pure-Python adapters (`fallback_used=True`, `missing_external_tools=[...]`). Explicit invalid environment overrides (`TSHARK_COMMAND`, `CAPINFOS_COMMAND`, `WASM_OBJDUMP`, `WASM2WAT`, `ILSPYCMD_COMMAND`) always **fail closed** with `error.kind = "missing_engine"`.
+2. **Unified MCP contract metadata**:
+   - Every tool registered via `@_tool()` must exist 1:1 in `EFFECTS` and `TOOL_PROFILES`; annotations derive mechanically from effects.
+   - [reverselab_mcp/contracts/metadata.py](../reverselab_mcp/contracts/metadata.py) aggregates `ToolMetadata` (`effects`, `annotations`, `profiles`, `consumes`, `produces`) and exposes `validate_metadata_consistency()`.
+3. **Anti-hallucination evidence ledger**:
+   - [reverselab_core/case_ledger.py](../reverselab_core/case_ledger.py) enforces that `confirmed` hypotheses and `resolved` unknowns must cite a registered `evidence_id`.
+4. **Workspace isolation & Junction safety**:
+   - Always scope searches to tracked source directories or `git ls-files`; never traverse unfiltered across `tools/`, `samples/`, `exports/`, `projects/`, `patches/`, or `work/`.
+   - Local `tests/mcp_server/` intentionally avoids naming the directory `tests/mcp/` so it cannot shadow the PyPI `mcp` SDK under `pytest.ini`'s `pythonpath = . tests`.
+
+## 3. Developer Workflow
+
+```bash
+# Fast inner-loop verification (pytest -m "not slow", skips live MCP & site build)
+python scripts/misc/prepush_check.py --fast
+
+# Full 17-gate pre-push verification (matches CI + VitePress build)
+python scripts/misc/prepush_check.py
+
+# Inspect MCP profiles and tool counts from the CLI
+open-reverselab profile --list
+
+# Run the 18-task offline ReverseLab-Bench ablation study
+python scripts/misc/run_bench.py --ablation
+
+# Check and sync generated KB/site docs (llms.txt, sidebar, mcp-server-tools.json, counts)
+python scripts/misc/sync_generated_docs.py --fix
+python scripts/misc/sync_generated_docs.py --check
+```
+
+## 4. Related Docs
+
+- [plugins-and-distribution.md](plugins-and-distribution.md) — `entry_points` plugins, zero-clone CLI (`uvx`), and PyPI OIDC publishing
+- [reverselab-bench.md](reverselab-bench.md) — 18-task benchmark catalog and ablation protocol
+- [static-analysis-backends.md](static-analysis-backends.md) — IDA-first + Ghidra fallback static summary contract
+- [mcp-metadata-layer.md](mcp-metadata-layer.md) — MCP effect annotations, output schemas, and artifact edge graph
