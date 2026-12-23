@@ -1,6 +1,6 @@
 """Zero-dependency native format adapters and cross-version static summary diff.
 
-All 4 tools emit `reverselab.envelope.v1` structures, record full payloads into
+All 7 tools emit `reverselab.envelope.v1` structures, record full payloads into
 `evidence_ledger` for paginated view slicing (`inspect_analysis_view`), and can be
 attached directly to any Case Investigation Ledger (`case_attach_evidence`).
 """
@@ -13,17 +13,15 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from reverselab_core.apk_inspect import inspect_apk as inspect_apk_core
-from reverselab_core.elf_inspect import (
+from reverselab_core.adapters import (
+    inspect_apk as inspect_apk_core,
     inspect_elf as inspect_elf_core,
+    inspect_firmware_image as inspect_firmware_image_core,
+    inspect_macho as inspect_macho_core,
+    inspect_python_bundle as inspect_python_bundle_core,
+    inspect_rust_binary as inspect_rust_binary_core,
     render_gdb_breakpoint_script,
 )
-from reverselab_core.firmware_inspect import inspect_firmware_image as inspect_firmware_image_core
-from reverselab_core.macho_inspect import inspect_macho as inspect_macho_core
-from reverselab_core.python_bundle_inspect import (
-    inspect_python_bundle as inspect_python_bundle_core,
-)
-from reverselab_core.rust_inspect import inspect_rust_binary as inspect_rust_binary_core
 from reverselab_core.summary_diff import diff_static_summaries as diff_static_summaries_core
 
 from .. import config as mcp_config

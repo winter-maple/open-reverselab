@@ -10,8 +10,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from reverselab_core.electron_inspect import inspect_electron_app
-from reverselab_core.go_inspect import inspect_go_binary as inspect_go_binary_core
+from reverselab_core.adapters import (
+    inspect_electron_app,
+    inspect_go_binary as inspect_go_binary_core,
+)
 
 from ..config import REVERSE_ROOT
 from ..errors import ToolError

@@ -8,7 +8,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from reverselab_core.pe_inspect import inspect_pe as inspect_pe_core
+from reverselab_core.adapters.pe import inspect_pe as inspect_pe_core
 
 from .. import config as _config
 from ..config import EXPORTS_DIR

@@ -19,6 +19,12 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 - `refactor(mcp)`：将全部 136 个 MCP 工具的 `effects=` 与 `profiles=` 内联迁移至各自 46 个工具文件中的 `@_tool(...)` 装饰器处（单一事实来源）；[reverselab_mcp/effects.py](reverselab_mcp/effects.py) 与 [reverselab_mcp/profiles.py](reverselab_mcp/profiles.py) 移除约 500 行手工集中字典，改为经 `load_inline_effects()` / `load_inline_profiles()` 从 AST 机械汇总导出，并在 [tests/mcp_server/test_mcp_tool_effects.py](tests/mcp_server/test_mcp_tool_effects.py) 新增 AST 全覆盖与运行期一致回归门禁
 
+### Hardened — Canonical Adapter Imports & 11-Adapter Adversarial Suite
+
+- `refactor(core,mcp)`：将 `native_formats.py`、`rea_bridge.py`、`triage.py`、`scripts/electron/inspect_electron.py` 与 `scripts/general/go_inspect.py` 的内部导入统一收敛至规范入口 `reverselab_core.adapters`（保留 `reverselab_core/*_inspect.py` 兼容垫片与原有 JSON `engine` 字符串）
+- `fix(core)`：修复 [reverselab_core/adapters/electron.py](reverselab_core/adapters/electron.py) `AsarArchive.load()` 在 ASAR 头部为合法非对象 JSON（如 `[]`）时抛出未捕获 `AttributeError` 的缺陷，收紧为 `ValueError`
+- `test(core)`：新增全 11 个零依赖适配器对抗性畸形输入回归套 [tests/core/test_adapters_adversarial.py](tests/core/test_adapters_adversarial.py)（覆盖空/截断/越界魔数、WASM LEB128 溢出、PCAP/PCAPNG 非法块长与 DNS 指针环、PE/CLR 越界与虚尾 RVA、ELF/Mach-O/APK 无限循环防卫、深嵌套 `.pyc` 防递归爆栈、ASAR 与 Go 异常载荷）
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

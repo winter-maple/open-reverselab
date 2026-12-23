@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Go Binary Inspector CLI wrapper (core logic lives in reverselab_core.go_inspect)."""
+"""Go Binary Inspector CLI wrapper (core logic lives in reverselab_core.adapters.go)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from reverselab_core.go_inspect import (  # noqa: E402, F401
+from reverselab_core.adapters.go import (  # noqa: E402, F401
     BUILDINFO_MAGIC,
     MODULE_END,
     MODULE_START,

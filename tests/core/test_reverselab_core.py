@@ -192,8 +192,9 @@ def test_rea_bridge_imports_reverselab_core_directly_without_scripts_reverse_dep
         / "tools"
         / "rea_bridge.py"
     ).read_text(encoding="utf-8")
-    assert "from reverselab_core.go_inspect" in src
-    assert "from reverselab_core.electron_inspect" in src
+    assert "from reverselab_core.adapters import" in src
+    assert "inspect_go_binary" in src
+    assert "inspect_electron_app" in src
     assert "scripts/general/go_inspect.py" not in src
     assert "scripts/electron/inspect_electron.py" not in src
 

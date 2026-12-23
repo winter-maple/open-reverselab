@@ -85,7 +85,10 @@ class AsarArchive:
             if len(header_bytes) < json_len:
                 raise ValueError("Corrupt ASAR: header truncated.")
 
-        self.header_json = json.loads(header_bytes.decode("utf-8"))
+        header_json = json.loads(header_bytes.decode("utf-8"))
+        if not isinstance(header_json, dict):
+            raise ValueError("Corrupt ASAR: header JSON root must be an object.")
+        self.header_json = header_json
         self.header_size = header_size
         self._data_offset = self.header_size
         self._flatten_tree(self.header_json.get("files", {}), "")
