@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from reverselab_core.stdio import configure_utf8_stdio as _configure_stdio  # noqa: E402
+
 SIDEBAR_OUTPUT_FILES = (
     "sidebar.ts",
     "boards.json",
@@ -37,17 +39,6 @@ SIDEBAR_OUTPUT_FILES = (
     "mcp-server-tools.json",
     "mcp-tool-graph.json",
 )
-
-
-def _configure_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            if stream.isatty():
-                stream.reconfigure(errors="replace")
-            else:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def _run_step(name: str, cmd: list[str], cwd: Path = ROOT) -> dict[str, Any]:

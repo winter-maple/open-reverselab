@@ -18,6 +18,22 @@ WORKSPACE_BOARDS: frozenset[str] = frozenset(
     {"ctf-website", "android", "windows", "general", "misc"}
 )
 
+WORKSPACE_TO_KB_BOARDS: dict[str, tuple[str, ...]] = {
+    "ctf-website": ("ctf-website",),
+    "android": ("apk-reverse",),
+    "windows": ("pe-reverse", "windows"),
+    "general": ("general",),
+    "misc": (),
+}
+
+KB_TO_WORKSPACE_BOARD: dict[str, str] = {
+    "ctf-website": "ctf-website",
+    "apk-reverse": "android",
+    "pe-reverse": "windows",
+    "general": "general",
+    "windows": "windows",
+}
+
 BOARD_ALIASES: dict[str, str] = {
     "android": "apk-reverse",
     "apk": "apk-reverse",
@@ -89,6 +105,23 @@ def resolve_kb_board_dirs(root: Path | None = None) -> dict[str, Path]:
         return bundled_kb_board_dirs()
     fallback_root = root if root is not None else Path(__file__).resolve().parents[1]
     return kb_board_dirs(fallback_root)
+
+
+def kb_boards_for_workspace(workspace_board: str) -> tuple[str, ...]:
+    """Return canonical KB board names mapped to a workspace board directory."""
+    key = workspace_board.strip().lower()
+    if key not in WORKSPACE_TO_KB_BOARDS:
+        raise ValueError(
+            f"unknown workspace board: {workspace_board!r}; expected one of "
+            f"{', '.join(sorted(WORKSPACE_TO_KB_BOARDS))}"
+        )
+    return WORKSPACE_TO_KB_BOARDS[key]
+
+
+def workspace_board_for_kb(kb_board: str) -> str:
+    """Return the workspace board directory owning a canonical KB board (or alias)."""
+    canonical = resolve_kb_board(kb_board)
+    return KB_TO_WORKSPACE_BOARD[canonical]
 
 
 def resolve_kb_board(board: str, known_boards: Iterable[str] = KB_BOARDS) -> str:

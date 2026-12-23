@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
 
 from reverselab_core.boards import KB_BOARD_META, KB_BOARDS, kb_board_dirs  # noqa: E402
 from reverselab_core.frontmatter import parse_frontmatter, strip_frontmatter  # noqa: E402
+from reverselab_core.stdio import configure_utf8_stdio as _configure_stdio  # noqa: E402
 
 PUBLIC = ROOT / "site" / "public"
 
@@ -206,13 +207,6 @@ def generate_llms_full(articles: list[dict]) -> str:
     return "\n".join(line.rstrip() for line in lines)
 
 
-def _stream_is_tty(stream) -> bool:
-    try:
-        return bool(stream is not None and stream.isatty())
-    except Exception:
-        return False
-
-
 # 产物里嵌了 "Generated: <UTC 日期>"，比对时必须归一化，
 # 否则跨天后 --check 会必然误报 STALE（内容没变、只是日期变了）。
 GENERATED_DATE_RE = re.compile(r"^Generated: \d{4}-\d{2}-\d{2}$", re.MULTILINE)
@@ -221,23 +215,6 @@ GENERATED_DATE_RE = re.compile(r"^Generated: \d{4}-\d{2}-\d{2}$", re.MULTILINE)
 def _comparable(text: str) -> str:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     return GENERATED_DATE_RE.sub("Generated: <date>", normalized)
-
-
-def _configure_stdio() -> None:
-    """让编码错误永不致命。
-
-    Windows 管道/重定向下 stdout 是 locale 编码 (cp936)，打印对勾字符 (U+2713)
-    会抛 UnicodeEncodeError 并以退出码 1 中断；非 tty 时改用 UTF-8，真控制台保持原生编码。
-    配合下面的 ASCII 标记，任何终端/管道下都不会再崩。
-    """
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            if _stream_is_tty(stream):
-                stream.reconfigure(errors="replace")
-            else:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def main() -> int:

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from reverselab_core.stdio import configure_utf8_stdio as _configure_stdio  # noqa: E402
 from reverselab_core.winlinks import is_link_or_junction  # noqa: E402
 
 SKIP_DIRS = frozenset({
@@ -53,17 +54,6 @@ SKIP_DIRS = frozenset({
 
 # 仓库内非源码工具目录（可能含大量外部二进制/上游快照）在非 git 遍历时跳过，仅保留 tools/skills
 SKIP_TOOLS_SUBDIRS_EXCEPT = frozenset({"skills"})
-
-
-def _configure_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            if stream.isatty():
-                stream.reconfigure(errors="replace")
-            else:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def tracked_files(root: Path = ROOT) -> set[str] | None:

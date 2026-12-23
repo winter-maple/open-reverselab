@@ -65,6 +65,7 @@ from reverselab_core.kb_search import (  # noqa: E402, F401
     search_entries,
     signal_matches as _signal_matches,
 )
+from reverselab_core.stdio import configure_utf8_stdio as _configure_stdio  # noqa: E402
 
 KB_ROOT = os.path.join(ROOT, "kb")
 BOARDS: dict[str, str] = {
@@ -97,33 +98,6 @@ class IndexUnavailable(RuntimeError):
     旧版这里静默 return []，调用方无法把它和"信号无命中"区分开；
     现在显式抛出，由 main() 映射成退出码 3。
     """
-
-
-def _stream_is_tty(stream) -> bool:
-    try:
-        return bool(stream is not None and stream.isatty())
-    except Exception:
-        return False
-
-
-def _configure_stdio() -> None:
-    """按消费方选择输出编码，并让编码错误永不致命。
-
-    Windows 上 PEP 528 让真实控制台走 UTF-8，只有重定向/管道才回落 locale (cp936)
-    —— 而管道恰好是 agent、GUI、workflow 捕获输出的场景。因此：
-      - 非 tty（管道 / 重定向）→ 强制 UTF-8：消费方普遍按 UTF-8 解码，
-        中文不再乱码，原本的对勾/叉号字符 (U+2713 / U+2717) 也不会再触发
-        UnicodeEncodeError；
-      - 真 tty → 保持原生编码（Windows 已是 UTF-8），只把编码错误降级为替换。
-    """
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            if _stream_is_tty(stream):
-                stream.reconfigure(errors="replace")
-            else:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def _raise_broken_pipe(exc: OSError) -> None:

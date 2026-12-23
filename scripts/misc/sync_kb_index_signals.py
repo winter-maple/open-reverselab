@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -13,106 +12,18 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import KB_BOARDS  # noqa: E402
-from reverselab_core.frontmatter import parse_frontmatter  # noqa: E402
+from reverselab_core.kb_index_sync import (  # noqa: E402, F401
+    EXTRA_BOARD_SIGNALS,
+    extract_frontmatter_signals as _extract_frontmatter_signals,
+    sync_board as _core_sync_board,
+)
+from reverselab_core.stdio import configure_utf8_stdio as _configure_stdio  # noqa: E402
 
 BOARDS = KB_BOARDS
 
-# Core Chinese domain aliases so `AGENTS.md` canonical Chinese queries hit across boards.
-EXTRA_BOARD_SIGNALS: dict[tuple[str, str], list[str]] = {
-    ("apk-reverse", "packer"): ["加固", "壳", "脱壳", "混淆"],
-    ("apk-reverse", "03-vmp-dex2c-detection"): ["加固", "壳", "虚拟化"],
-    ("apk-reverse", "04-vmp-dump-trace-recovery"): ["脱壳", "壳"],
-    ("apk-reverse", "05-vmp-anti-debug-bypass"): ["反调试"],
-    ("apk-reverse", "network"): ["网络协议", "协议", "抓包"],
-    ("pe-reverse", "crypto-unpack"): ["壳", "加壳", "脱壳", "加密"],
-    ("pe-reverse", "dynamic-analysis"): ["反调试", "注入"],
-    ("general", "crypto"): ["加密", "加密算法", "密码学", "解密"],
-    ("general", "prng"): ["随机数", "伪随机"],
-    ("general", "protocol"): ["协议", "协议格式", "网络协议"],
-    ("general", "cheating"): ["游戏作弊", "外挂", "反作弊"],
-    ("general", "04-anti-cheat-bypass"): ["反作弊", "反作弊绕过"],
-    ("general", "06-anti-cheat-detection-mechanisms"): ["反作弊", "反作弊检测"],
-    ("general", "firmware"): ["固件", "固件逆向"],
-    ("general", "hardware"): ["硬件", "硬件安全"],
-    ("general", "radio"): ["无线电", "射频"],
-}
-
-
-def _extract_frontmatter_signals(md_path: Path) -> list[str]:
-    text = md_path.read_text(encoding="utf-8", errors="replace")
-    data = parse_frontmatter(text)
-    raw = data.get("signals")
-    if isinstance(raw, list):
-        return [str(item).strip() for item in raw if isinstance(item, str) and item.strip()]
-    return []
-
 
 def sync_board(board: str, check: bool = False) -> int:
-    tech_dir = ROOT / "kb" / board / "techniques"
-    index_path = tech_dir / "kb-index.json"
-    if not index_path.is_file():
-        return 0
-    raw = index_path.read_text(encoding="utf-8")
-    data = json.loads(raw)
-    added_total = 0
-
-    for entry in data.get("entries", []):
-        if not isinstance(entry, dict):
-            continue
-        existing_raw = list(entry.get("signals") or [])
-        existing: list[str] = []
-        lower_seen: set[str] = set()
-        for s in existing_raw:
-            if not isinstance(s, str):
-                continue
-            norm = s.strip()
-            if norm and norm.lower() not in lower_seen:
-                existing.append(norm)
-                lower_seen.add(norm.lower())
-            elif norm:
-                added_total += 1  # flag duplicate case-variant signals in --check too
-
-        candidates: list[str] = list(EXTRA_BOARD_SIGNALS.get((board, str(entry.get("id", ""))), []))
-        for rel in entry.get("files") or []:
-            if not isinstance(rel, str):
-                continue
-            md_path = tech_dir / rel
-            if md_path.is_file():
-                candidates.extend(_extract_frontmatter_signals(md_path))
-
-        for cand in candidates:
-            norm = cand.strip()
-            if norm and norm.lower() not in lower_seen:
-                existing.append(norm)
-                lower_seen.add(norm.lower())
-                added_total += 1
-        entry["signals"] = existing
-
-    if added_total and not check:
-        index_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-    # Mirror kb-index.json into reverselab_core/_bundled_kb so zero-clone wheels carry KB routing indices.
-    bundled_path = ROOT / "reverselab_core" / "_bundled_kb" / board / "techniques" / "kb-index.json"
-    source_norm = index_path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    bundled_norm = bundled_path.read_text(encoding="utf-8").replace("\r\n", "\n") if bundled_path.is_file() else None
-    if bundled_norm != source_norm:
-        added_total += 1
-        if not check:
-            bundled_path.parent.mkdir(parents=True, exist_ok=True)
-            bundled_path.write_text(source_norm, encoding="utf-8", newline="\n")
-    return added_total
-
-
-def _configure_stdio() -> None:
-    """Force UTF-8 on pipes so CJK/dash output survives agent and CI capture."""
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            if stream.isatty():
-                stream.reconfigure(errors="replace")
-            else:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
+    return _core_sync_board(board, root=ROOT, check=check)
 
 
 def main() -> int:

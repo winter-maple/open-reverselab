@@ -10,7 +10,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import ssl
 import sys
@@ -26,6 +25,8 @@ if str(ROOT) not in sys.path:
 
 from reverselab_core.http_safety import (  # noqa: E402
     SafeRedirectHandler,
+    StrictProxyHandler as _StrictProxyHandler,
+    ssl_context as _ssl_context,
     validate_http_url,
 )
 
@@ -45,14 +46,6 @@ _IP_LEAK_HEADERS = frozenset(
 )
 _PROXY_DISCLOSE_HEADERS = frozenset({"via", "x-proxy-id", "proxy-connection"})
 _REQUEST_HEADERS = {"User-Agent": "ReverseLab-ProxyTest/1.0", "Accept": "*/*"}
-
-
-def _ssl_context(*, verify: bool = True) -> ssl.SSLContext:
-    ctx = ssl.create_default_context()
-    if not verify:
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-    return ctx
 
 
 def _validate_test_url(test_url: str) -> str | None:
@@ -85,36 +78,6 @@ def _parse_proxy(proxy_url: str) -> tuple[str, str]:
     except ValueError as exc:
         raise ValueError(f"invalid proxy port in {proxy_url!r}") from exc
     return scheme, candidate
-
-
-class _StrictProxyHandler(urllib.request.ProxyHandler):
-    """ProxyHandler that never bypasses the proxy via NO_PROXY/ProxyOverride and refuses insecure https:// tunneling."""
-
-    def proxy_open(self, req: urllib.request.Request, proxy: str, type: str):  # noqa: A002
-        orig_type = req.type
-        candidate = proxy if "://" in proxy else f"{type}://{proxy}"
-        parsed = urllib.parse.urlsplit(candidate)
-        proxy_type = (parsed.scheme or orig_type).lower()
-        if proxy_type == "https":
-            raise RuntimeError(
-                "urllib ProxyHandler cannot tunnel securely over https:// proxies; use TLS-to-proxy client"
-            )
-        host = parsed.hostname
-        if not host:
-            raise ValueError(f"invalid proxy URL (missing host): {proxy!r}")
-        host_part = f"[{host}]" if ":" in host and not host.startswith("[") else host
-        port = parsed.port
-        hostport = f"{host_part}:{port}" if port is not None else host_part
-
-        if parsed.username is not None:
-            user = urllib.parse.unquote(parsed.username)
-            pwd = urllib.parse.unquote(parsed.password or "")
-            creds = base64.b64encode(f"{user}:{pwd}".encode()).decode("ascii")
-            req.add_header("Proxy-authorization", f"Basic {creds}")
-        req.set_proxy(hostport, proxy_type)
-        if orig_type == proxy_type or orig_type == "https":
-            return None
-        return self.parent.open(req, timeout=req.timeout)
 
 
 def _urllib_proxy_handler(proxy_url: str) -> urllib.request.ProxyHandler:

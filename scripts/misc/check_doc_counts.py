@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_core.boards import KB_BOARD_META, KB_BOARDS  # noqa: E402
+from reverselab_core.stdio import configure_utf8_stdio as _configure_stdio  # noqa: E402
 from reverselab_core.toolchain import load_tool_registry  # noqa: E402
 
 BOARDS = KB_BOARDS
@@ -383,22 +384,6 @@ def check_social_preview(counts: dict, failures: list[str]) -> None:
         counts["articles"],
         "articles",
     )
-
-
-def _configure_stdio() -> None:
-    """Force UTF-8 on pipes.
-
-    Windows 的 PEP 528 只让真实控制台走 UTF-8；重定向/管道会回落 locale
-    (cp936)，中文与 U+2014 破折号在按 UTF-8 解码的消费方（agent、CI）里变乱码。
-    """
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            if stream.isatty():
-                stream.reconfigure(errors="replace")
-            else:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def fix_doc_counts(counts: dict) -> list[str]:

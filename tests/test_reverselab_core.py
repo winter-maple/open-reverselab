@@ -297,3 +297,63 @@ def test_asar_extract_all_blocks_windows_reserved_device_names(tmp_path: Path) -
     assert (out_dir / "safe.js").read_bytes() == payload
     assert not (out_dir / "sub").exists()
     assert not (out_dir / "LPT1").exists()
+
+
+def test_phase4_boards_http_safety_stdio_and_kb_index_sync(tmp_path: Path) -> None:
+    import ssl
+    import urllib.request
+
+    from reverselab_core.boards import (
+        KB_BOARDS,
+        KB_TO_WORKSPACE_BOARD,
+        WORKSPACE_BOARDS,
+        WORKSPACE_TO_KB_BOARDS,
+        kb_boards_for_workspace,
+        workspace_board_for_kb,
+    )
+    from reverselab_core.http_safety import StrictProxyHandler, ssl_context
+    from reverselab_core.kb_index_sync import dump_kb_index, is_routable, mirror_bundled_kb_index
+    from reverselab_core.stdio import configure_utf8_stdio
+
+    # Workspace <-> KB canonical board mapping covers every board
+    assert set(WORKSPACE_TO_KB_BOARDS) == set(WORKSPACE_BOARDS)
+    assert set(KB_TO_WORKSPACE_BOARD) == set(KB_BOARDS)
+    assert kb_boards_for_workspace("android") == ("apk-reverse",)
+    assert kb_boards_for_workspace("windows") == ("pe-reverse", "windows")
+    assert kb_boards_for_workspace("misc") == ()
+    assert workspace_board_for_kb("apk") == "android"
+    assert workspace_board_for_kb("pe") == "windows"
+    with pytest.raises(ValueError, match="unknown workspace board"):
+        kb_boards_for_workspace("nonexistent")
+
+    # Shared SSL context & StrictProxyHandler
+    assert ssl_context(verify=True).verify_mode == ssl.CERT_REQUIRED
+    insecure_ctx = ssl_context(verify=False)
+    assert insecure_ctx.verify_mode == ssl.CERT_NONE
+    assert insecure_ctx.check_hostname is False
+
+    handler = StrictProxyHandler({"http": "http://u:p@127.0.0.1:8080", "https": "http://u:p@127.0.0.1:8080"})
+    req = urllib.request.Request("https://example.invalid/ping")
+    assert handler.proxy_open(req, "http://u:p@127.0.0.1:8080", "https") is None
+    assert req.get_header("Proxy-authorization", "").startswith("Basic ")
+    with pytest.raises(RuntimeError, match="https://"):
+        handler.proxy_open(urllib.request.Request("https://example.invalid/ping"), "https://127.0.0.1:8443", "https")
+
+    # Safe stdio configuration helper
+    configure_utf8_stdio()
+
+    # Shared KB index sync helpers
+    assert is_routable("ghidra") is True
+    assert is_routable("x64") is False
+    assert is_routable("hook") is False
+
+    rendered = dump_kb_index({"board": "general", "entries": [{"id": "demo", "signals": ["ghidra"], "files": ["a.md"]}]})
+    assert json.loads(rendered)["entries"][0]["id"] == "demo"
+
+    src_index = tmp_path / "kb" / "general" / "techniques" / "kb-index.json"
+    src_index.parent.mkdir(parents=True)
+    src_index.write_text(rendered, encoding="utf-8")
+    assert mirror_bundled_kb_index("general", src_index, tmp_path, check=True) is True
+    assert mirror_bundled_kb_index("general", src_index, tmp_path, check=False) is True
+    assert mirror_bundled_kb_index("general", src_index, tmp_path, check=True) is False
+

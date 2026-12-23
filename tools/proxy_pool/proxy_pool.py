@@ -12,520 +12,63 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import base64
 import json
-import os
 import random
 import sys
-import time
-import urllib.parse
-import urllib.request
-import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, asdict
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any
 
-import ssl
+_TOOL_DIR = Path(__file__).resolve().parent
+ROOT = _TOOL_DIR.parents[1]
+for _entry in (str(ROOT), str(_TOOL_DIR)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
 
-ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from reverselab_core.http_safety import (  # noqa: E402
-    SafeRedirectHandler,
-    validate_http_url,
+import _pool_sources  # noqa: E402
+import _pool_state  # noqa: E402
+from _pool_models import (  # noqa: E402, F401
+    _DEFAULT_PORTS,
+    _MAX_VALIDATE_BODY_BYTES,
+    DEFAULT_TEST_URL,
+    MAX_SOURCE_BYTES,
+    Proxy,
+    _MissingDependencyError,
+    _ssl_context,
+    _StrictProxyHandler,
+    _urllib_proxy_handler,
 )
-
-# ---------------------------------------------------------------------------
-# Data models
-# ---------------------------------------------------------------------------
-
-_DEFAULT_PORTS = {"http": 8080, "https": 443, "socks4": 1080, "socks5": 1080, "socks5h": 1080}
-DEFAULT_TEST_URL = "https://httpbin.org/ip"
-MAX_SOURCE_BYTES = 16 * 1024 * 1024  # 16 MiB cap for local files and remote API feeds
-_MAX_VALIDATE_BODY_BYTES = 4096
-
-
-class _MissingDependencyError(RuntimeError):
-    """Raised when an optional proxy transport dependency (e.g. httpx[socks]) is missing."""
-
-
-@dataclass
-class Proxy:
-    url: str          # protocol://[user:pass@]host:port
-    protocol: str = ""  # http, https, socks4, socks5, socks5h
-    host: str = ""
-    port: int = 0
-    source_id: str = ""
-    latency_ms: float = 0.0
-    anon_level: str = "unknown"
-    country: str = ""
-    last_checked: float = 0.0
-    failures: int = 0
-    last_failure: float = 0.0
-
-    def __post_init__(self):
-        raw = self.url.strip()
-        if not self.protocol or not self.host or not self.port or "://" not in raw:
-            parse_target = raw if "://" in raw else f"{self.protocol or 'http'}://{raw}"
-            parsed = urllib.parse.urlsplit(parse_target)
-            if not self.protocol:
-                self.protocol = (parsed.scheme or "http").lower()
-            else:
-                self.protocol = self.protocol.lower()
-            if not self.host:
-                self.host = parsed.hostname or ""
-            if not self.port:
-                try:
-                    parsed_port = parsed.port
-                except ValueError as exc:
-                    raise ValueError(f"invalid proxy port in {self.url!r}") from exc
-                self.port = parsed_port or _DEFAULT_PORTS.get(self.protocol, 8080)
-            if not (1 <= int(self.port) <= 65535):
-                raise ValueError(f"proxy port out of range (1-65535): {self.port}")
-            if "://" not in raw and self.host:
-                host_part = (
-                    f"[{self.host}]"
-                    if ":" in self.host and not self.host.startswith("[")
-                    else self.host
-                )
-                if parsed.username is not None:
-                    creds = (
-                        parsed.username
-                        if parsed.password is None
-                        else f"{parsed.username}:{parsed.password}"
-                    )
-                    self.url = f"{self.protocol}://{creds}@{host_part}:{self.port}"
-                else:
-                    self.url = f"{self.protocol}://{host_part}:{self.port}"
-            elif raw != self.url:
-                self.url = raw
-        else:
-            self.protocol = self.protocol.lower()
-            if raw != self.url:
-                self.url = raw
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> Proxy:
-        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
-
-    @property
-    def is_socks(self) -> bool:
-        return self.protocol in ("socks4", "socks5", "socks5h")
-
-    @property
-    def alive(self) -> bool:
-        return self.latency_ms > 0
+from _pool_sources import (  # noqa: E402, F401
+    _safe_proxy,
+    fetch_inline_source,
+    load_sources,
+)
+from _pool_state import (  # noqa: E402, F401
+    _normalize_pool_entry_url,
+    _proxies_from_pool,
+    load_pool,
+    save_pool,
+)
+from _pool_validator import (  # noqa: E402, F401
+    _validate_https_proxy,
+    _validate_socks_proxy,
+    validate_batch,
+    validate_proxy,
+)
+from reverselab_core.http_safety import validate_http_url  # noqa: E402
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def _ssl_context(*, verify: bool = True) -> ssl.SSLContext:
-    ctx = ssl.create_default_context()
-    if not verify:
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-    return ctx
+def fetch_api_source(source: dict) -> list[Proxy]:
+    """Fetch proxies from an API source (respecting module-level MAX_SOURCE_BYTES)."""
+    return _pool_sources.fetch_api_source(source, max_source_bytes=MAX_SOURCE_BYTES)
 
 
-class _StrictProxyHandler(urllib.request.ProxyHandler):
-    """ProxyHandler that never bypasses the proxy via NO_PROXY/ProxyOverride and refuses insecure https:// tunneling."""
-
-    def proxy_open(self, req: urllib.request.Request, proxy: str, type: str):  # noqa: A002
-        orig_type = req.type
-        candidate = proxy if "://" in proxy else f"{type}://{proxy}"
-        parsed = urllib.parse.urlsplit(candidate)
-        proxy_type = (parsed.scheme or orig_type).lower()
-        if proxy_type == "https":
-            raise RuntimeError(
-                "urllib ProxyHandler cannot tunnel securely over https:// proxies; use TLS-to-proxy client"
-            )
-        host = parsed.hostname
-        if not host:
-            raise ValueError(f"invalid proxy URL (missing host): {proxy!r}")
-        host_part = f"[{host}]" if ":" in host and not host.startswith("[") else host
-        port = parsed.port
-        hostport = f"{host_part}:{port}" if port is not None else host_part
-
-        if parsed.username is not None:
-            user = urllib.parse.unquote(parsed.username)
-            pwd = urllib.parse.unquote(parsed.password or "")
-            creds = base64.b64encode(f"{user}:{pwd}".encode()).decode("ascii")
-            req.add_header("Proxy-authorization", f"Basic {creds}")
-        req.set_proxy(hostport, proxy_type)
-        if orig_type == proxy_type or orig_type == "https":
-            return None
-        return self.parent.open(req, timeout=req.timeout)
+def fetch_file_source(source: dict) -> list[Proxy]:
+    """Load proxies from a local file inside ROOT (respecting module-level ROOT & MAX_SOURCE_BYTES)."""
+    return _pool_sources.fetch_file_source(source, root=ROOT, max_source_bytes=MAX_SOURCE_BYTES)
 
 
-def _urllib_proxy_handler(proxy: Proxy) -> urllib.request.ProxyHandler:
-    """Build a ProxyHandler for urllib that routes both HTTP and HTTPS strictly through an HTTP proxy."""
-    if proxy.is_socks:
-        raise ValueError(f"urllib ProxyHandler does not support {proxy.protocol} proxies")
-    proxy_url = proxy.url if "://" in proxy.url else f"{proxy.protocol}://{proxy.host}:{proxy.port}"
-    return _StrictProxyHandler({"http": proxy_url, "https": proxy_url})
-
-
-# ---------------------------------------------------------------------------
-# Source loaders
-# ---------------------------------------------------------------------------
-
-def load_sources(config_path: Path) -> list[dict[str, Any]]:
-    config = json.loads(config_path.read_text(encoding="utf-8"))
-    if config.get("schema") != "reverselab.proxy_sources.v1":
-        print(f"[warn] unknown schema: {config.get('schema')}", file=sys.stderr)
-    sources = config.get("sources", [])
-    enabled = [s for s in sources if s.get("enabled", True)]
-    if not enabled:
-        print("[warn] no enabled sources found", file=sys.stderr)
-    return enabled
-
-
-def _safe_proxy(url: str, *, source_id: str = "", **kwargs: Any) -> Proxy | None:
-    try:
-        proxy = Proxy(url=url, source_id=source_id, **kwargs)
-    except ValueError as exc:
-        print(f"[warn] source {source_id or '?'}: skipping invalid proxy {url!r}: {exc}", file=sys.stderr)
-        return None
-    if not proxy.host:
-        print(f"[warn] source {source_id or '?'}: skipping proxy with empty host {url!r}", file=sys.stderr)
-        return None
-    return proxy
-
-
-def fetch_api_source(source: dict[str, Any]) -> list[Proxy]:
-    """Fetch proxies from an API source."""
-    proxies: list[Proxy] = []
-    url = str(source["url"]).strip()
-    url_err = validate_http_url(url)
-    if url_err:
-        print(f"[warn] source {source.get('id', '?')}: {url_err} ({url})", file=sys.stderr)
-        return proxies
-    fmt = source.get("format", "raw")
-    timeout = source.get("timeout_sec", 15.0)
-    sid = str(source.get("id") or "")
-
-    try:
-        req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "ReverseLab-ProxyPool/1.0",
-                "Accept": "application/json" if fmt != "raw" else "text/plain,*/*",
-            },
-        )
-        https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=True))
-        opener = urllib.request.build_opener(https_handler, SafeRedirectHandler())
-        with opener.open(req, timeout=timeout) as resp:
-            raw_bytes = resp.read(MAX_SOURCE_BYTES + 1)
-            if len(raw_bytes) > MAX_SOURCE_BYTES:
-                raise ValueError(
-                    f"API response exceeds {MAX_SOURCE_BYTES} byte limit for source {source.get('id', '?')}"
-                )
-            raw_text = raw_bytes.decode("utf-8", errors="replace")
-
-        if fmt in {"geonode", "proxyscrape", "json_list"}:
-            data = json.loads(raw_text)
-            if fmt == "geonode":
-                for item in data.get("data", []):
-                    proto = (item.get("protocols", ["http"]) or ["http"])[0].lower()
-                    p = _safe_proxy(
-                        f"{proto}://{item['ip']}:{item['port']}",
-                        source_id=sid,
-                        anon_level=item.get("anonymityLevel", "unknown"),
-                        country=item.get("country", ""),
-                    )
-                    if p is not None:
-                        proxies.append(p)
-            elif fmt == "proxyscrape":
-                for item in data.get("proxies", []):
-                    p = _safe_proxy(
-                        f"{item['protocol']}://{item['ip']}:{item['port']}",
-                        source_id=sid,
-                        anon_level=item.get("anonymityLevel", "unknown"),
-                    )
-                    if p is not None:
-                        proxies.append(p)
-            else:
-                for item in data if isinstance(data, list) else data.get("proxies", data.get("data", [])):
-                    if isinstance(item, str):
-                        p = _safe_proxy(item, source_id=sid)
-                    elif isinstance(item, dict):
-                        p = _safe_proxy(
-                            str(item.get("url", item.get("proxy", f"{item.get('host','')}:{item.get('port','')}"))),
-                            source_id=sid,
-                        )
-                    else:
-                        p = None
-                    if p is not None:
-                        proxies.append(p)
-        else:
-            # raw: parse line-by-line text without forcing json.loads
-            for line in raw_text.splitlines():
-                line = line.strip()
-                if line and not line.startswith("#"):
-                    p = _safe_proxy(line, source_id=sid)
-                    if p is not None:
-                        proxies.append(p)
-    except Exception as exc:
-        print(f"[warn] source {source.get('id', '?')}: {exc}", file=sys.stderr)
-
-    return proxies
-
-
-def fetch_file_source(source: dict[str, Any]) -> list[Proxy]:
-    """Load proxies from a local file inside ROOT (bounded to MAX_SOURCE_BYTES)."""
-    proxies: list[Proxy] = []
-    sid = str(source.get("id") or "")
-    raw_rel = str(source.get("path") or "").strip()
-    if not raw_rel:
-        print(f"[warn] source {source.get('id', '?')}: empty file path", file=sys.stderr)
-        return proxies
-    root_resolved = ROOT.resolve()
-    candidate = Path(raw_rel)
-    path = candidate.resolve() if candidate.is_absolute() else (root_resolved / candidate).resolve()
-    if path != root_resolved and root_resolved not in path.parents:
-        print(f"[warn] source {source.get('id', '?')}: file path escapes ROOT: {raw_rel}", file=sys.stderr)
-        return proxies
-    if not path.is_file():
-        print(f"[warn] file not found: {path}", file=sys.stderr)
-        return proxies
-    try:
-        size = path.stat().st_size
-    except OSError as exc:
-        print(f"[warn] cannot stat file {path}: {exc}", file=sys.stderr)
-        return proxies
-    if size > MAX_SOURCE_BYTES:
-        print(
-            f"[warn] source {source.get('id', '?')}: file exceeds {MAX_SOURCE_BYTES} byte limit ({size} bytes)",
-            file=sys.stderr,
-        )
-        return proxies
-
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            p = _safe_proxy(line, source_id=sid)
-            if p is not None:
-                proxies.append(p)
-    return proxies
-
-
-def fetch_inline_source(source: dict[str, Any]) -> list[Proxy]:
-    """Load proxies from inline config."""
-    sid = str(source.get("id") or "")
-    proxies: list[Proxy] = []
-    for raw in source.get("proxies", []):
-        p = _safe_proxy(str(raw), source_id=sid)
-        if p is not None:
-            proxies.append(p)
-    return proxies
-
-
-# ---------------------------------------------------------------------------
-# Validation
-# ---------------------------------------------------------------------------
-
-def _validate_socks_proxy(
-    proxy: Proxy,
-    test_url: str,
-    timeout: float,
-    *,
-    verify_tls: bool = True,
-) -> None:
-    """Validate a SOCKS4/SOCKS5 proxy without leaking direct host connections."""
-    url_err = validate_http_url(test_url)
-    if url_err:
-        raise ValueError(url_err)
-    try:
-        import httpx
-        import socksio  # noqa: F401
-    except ImportError as exc:
-        raise _MissingDependencyError(
-            "SOCKS proxy validation requires httpx[socks] (httpx and socksio must be installed)"
-        ) from exc
-    tls_context: bool | ssl.SSLContext = True if verify_tls else _ssl_context(verify=False)
-    headers = {"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"}
-    with httpx.Client(
-        proxy=proxy.url,
-        verify=tls_context,
-        timeout=timeout,
-        follow_redirects=True,
-        trust_env=False,
-    ) as client:
-        if hasattr(client, "stream"):
-            with client.stream("GET", test_url, headers=headers) as resp:
-                resp.raise_for_status()
-                received = 0
-                for chunk in resp.iter_bytes():
-                    received += len(chunk)
-                    if received >= _MAX_VALIDATE_BODY_BYTES:
-                        break
-        else:
-            resp = client.get(test_url, headers=headers)
-            resp.raise_for_status()
-
-
-def _validate_https_proxy(
-    proxy: Proxy,
-    test_url: str,
-    timeout: float,
-    *,
-    verify_tls: bool = True,
-) -> None:
-    """Validate an HTTPS proxy using TLS-to-proxy via httpx (fail-closed; never plaintext CONNECT)."""
-    url_err = validate_http_url(test_url)
-    if url_err:
-        raise ValueError(url_err)
-    try:
-        import httpx
-    except ImportError as exc:
-        raise RuntimeError(
-            "HTTPS proxy validation requires httpx (not installed); refusing insecure plaintext urllib fallback"
-        ) from exc
-    tls_context: bool | ssl.SSLContext = _ssl_context(verify=verify_tls)
-    proxy_arg: Any = (
-        httpx.Proxy(url=proxy.url, ssl_context=tls_context)
-        if hasattr(httpx, "Proxy")
-        else proxy.url
-    )
-    headers = {"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"}
-    with httpx.Client(
-        proxy=proxy_arg,
-        verify=tls_context,
-        timeout=timeout,
-        follow_redirects=True,
-        trust_env=False,
-    ) as client:
-        if hasattr(client, "stream"):
-            with client.stream("GET", test_url, headers=headers) as resp:
-                resp.raise_for_status()
-                received = 0
-                for chunk in resp.iter_bytes():
-                    received += len(chunk)
-                    if received >= _MAX_VALIDATE_BODY_BYTES:
-                        break
-        else:
-            resp = client.get(test_url, headers=headers)
-            resp.raise_for_status()
-
-
-def validate_proxy(
-    proxy: Proxy,
-    test_url: str,
-    timeout: float = 8.0,
-    *,
-    verify_tls: bool = True,
-) -> Proxy:
-    """Test a single proxy against test_url. Updates latency_ms on success."""
-    url_err = validate_http_url(test_url)
-    if url_err:
-        raise ValueError(url_err)
-    start = time.time()
-    try:
-        if proxy.is_socks:
-            _validate_socks_proxy(proxy, test_url, timeout, verify_tls=verify_tls)
-        elif proxy.protocol == "https":
-            _validate_https_proxy(proxy, test_url, timeout, verify_tls=verify_tls)
-        else:
-            proxy_handler = _urllib_proxy_handler(proxy)
-            https_handler = urllib.request.HTTPSHandler(context=_ssl_context(verify=verify_tls))
-            opener = urllib.request.build_opener(proxy_handler, https_handler, SafeRedirectHandler())
-            req = urllib.request.Request(
-                test_url,
-                headers={"User-Agent": "ReverseLab-ProxyPool/1.0", "Accept": "*/*"},
-            )
-            with opener.open(req, timeout=timeout) as resp:
-                resp.read(1024)
-        proxy.latency_ms = max(0.1, round((time.time() - start) * 1000, 1))
-        proxy.last_checked = time.time()
-        proxy.failures = 0
-    except _MissingDependencyError as exc:
-        proxy.latency_ms = 0
-        host_part = (
-            f"[{proxy.host}]"
-            if ":" in proxy.host and not proxy.host.startswith("[")
-            else proxy.host
-        )
-        safe_target = f"{proxy.protocol}://{host_part}:{proxy.port}" if proxy.host else proxy.protocol
-        print(f"[warn] skipping validation for {safe_target}: {exc}", file=sys.stderr)
-    except Exception:
-        proxy.latency_ms = 0
-        proxy.failures += 1
-        proxy.last_failure = time.time()
-    return proxy
-
-
-def validate_batch(
-    proxies: list[Proxy],
-    test_url: str,
-    timeout: float = 8.0,
-    concurrency: int = 10,
-    *,
-    verify_tls: bool = True,
-) -> list[Proxy]:
-    """Validate a batch of proxies concurrently."""
-    url_err = validate_http_url(test_url)
-    if url_err:
-        raise ValueError(url_err)
-    results: list[Proxy] = []
-    max_workers = max(1, int(concurrency))
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {
-            pool.submit(validate_proxy, p, test_url, timeout, verify_tls=verify_tls): p
-            for p in proxies
-        }
-        for fut in as_completed(futures):
-            results.append(fut.result())
-    results.sort(key=lambda p: p.latency_ms if p.latency_ms > 0 else float("inf"))
-    return results
-
-
-# ---------------------------------------------------------------------------
-# Pool state
-# ---------------------------------------------------------------------------
-
-def load_pool(pool_path: Path) -> dict[str, Any]:
-    if pool_path.exists():
-        return json.loads(pool_path.read_text(encoding="utf-8"))
-    return {"schema": "reverselab.proxy_pool_state.v1", "proxies": [], "cursor": 0, "updated": 0.0}
-
-
-def save_pool(pool_path: Path, pool: dict[str, Any]) -> None:
-    pool["updated"] = time.time()
-    pool_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = pool_path.with_name(f"{pool_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp.write_text(json.dumps(pool, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(pool_path)
-    except Exception:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-
-
-def _normalize_pool_entry_url(entry: dict[str, Any]) -> str:
-    """Return canonical Proxy.url for a raw pool_state.json entry dict."""
-    try:
-        return Proxy.from_dict(entry).url
-    except (TypeError, ValueError):
-        return str(entry.get("url") or "").strip()
-
-
-def _proxies_from_pool(pool: dict[str, Any]) -> list[Proxy]:
-    """Deserialize stored proxy dicts, evicting dead entries (3+ consecutive failures)."""
-    proxies = [Proxy.from_dict(d) for d in pool.get("proxies", [])]
-    cleaned: list[Proxy] = []
-    for p in proxies:
-        if p.failures >= 3 and not p.alive:
-            continue  # evict persistently dead proxy
-        cleaned.append(p)
-    pool["proxies"] = [asdict(p) for p in cleaned]
-    return cleaned
+def _default_pool_strategy() -> str:
+    return _pool_state._default_pool_strategy(ROOT)
 
 
 # ---------------------------------------------------------------------------
@@ -658,18 +201,6 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
     print(json.dumps([asdict(p) for p in results], ensure_ascii=False, indent=2))
     return 0
-
-
-def _default_pool_strategy() -> str:
-    example = ROOT / "tools/proxy_pool/proxy_sources.example.json"
-    if example.exists():
-        try:
-            data = json.loads(example.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return str((data.get("pool") or {}).get("strategy", "round_robin"))
-        except (OSError, ValueError):
-            pass
-    return "round_robin"
 
 
 def cmd_rotate(args: argparse.Namespace) -> int:
