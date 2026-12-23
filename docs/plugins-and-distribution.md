@@ -1,6 +1,6 @@
 # Zero-Clone Distribution (`uvx` / PyPI) & Plugin Architecture
 
-Open-ReverseLab v3.1 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
+Open-ReverseLab v3.2 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
 
 ## 1. Zero-Clone CLI Usage (`open-reverselab` / `uvx`)
 
@@ -14,6 +14,7 @@ uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab i
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab diff v1_summary.json v2_summary.json
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab bench --ablation
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab case demo-case --create --report
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab profile --list
 
 # Launch the MCP server with slim profiles (with mcp extra)
 uvx --from "open-reverselab[mcp]" open-reverselab mcp --root /path/to/workspace --profile core

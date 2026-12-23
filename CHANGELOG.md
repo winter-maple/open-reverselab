@@ -4,11 +4,23 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-23
+
+零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。
+
 ### Added & Fixed — Zero-Dep PE Adapter, KB Signal Closure & Zero-Clone Wheel Packaging
 
-- `feat(core,mcp)`：新增零重依赖纯 Python PE32/PE32+ 静态分析引擎 [reverselab_core/pe_inspect.py](reverselab_core/pe_inspect.py)（头与缓解标志、Rich Header、节区香农熵/RWX/壳节识别、IAT/EAT/`imphash`、TLS Callback、RSDS PDB、Authenticode、Overlay、`.NET` CLR `BSJB` 元数据、x64 `syscall` stub 与反调试特征），注册为第 9 个内置适配器 `pe` 替代 `re_loop.py` 中的 `pe_dotnet_lite` 兜底，并为 MCP `triage_pe` 增加缺失 `diec`/`rz-bin` 时的零依赖自动回退（新增 `fallback_used`、`missing_external_tools`、`pe_inspect` 字段）
-- `docs(kb)`：补齐 `re_loop.py` 信号路由的 4 篇缺失知识库文档（Python 打包/字节码、Mach-O/iOS IPA、Linux ELF `checksec`/GDB、`.NET` CLR/IL 反编译），同步更新 `kb-index.json`（总计 `204 → 208` 篇）并在 `tests/test_re_loop.py` 增加回归门禁验证全部 9 个内置适配器的信号查询在仓库与内置索引中均有命中
-- `fix(packaging,cli)`：修复零克隆 wheel 分发断链 —— 根 `pyproject.toml` 显式打包 `reverselab_mcp`（新增 `reverselab_mcp/server.py` 入口）、将 `kb-index.json` 自动镜像至 `reverselab_core/_bundled_kb/` 并经 `resolve_kb_board_dirs()` 兜底、为 `open-reverselab mcp` 增加 `--root` 参数与独立 `--list-profiles` 支持、强化 `config._discover_root()` 的 `cwd` 双标记探测（保留 fail-closed 安全边界），并扩展 `.github/workflows/publish-pypi.yml` 隔离 wheel 冒烟测试覆盖 `plugins`、`bench`、`mcp --list-profiles` 与 `auto`
+- `feat(core,mcp)`：新增零重依赖纯 Python PE32/PE32+ 静态分析引擎 [reverselab_core/adapters/pe/](reverselab_core/adapters/pe/__init__.py)（保留兼容垫片 [reverselab_core/pe_inspect.py](reverselab_core/pe_inspect.py)；涵盖头与缓解标志、Rich Header、节区香农熵/RWX/壳节识别、IAT/EAT/`imphash`、TLS Callback、RSDS PDB、Authenticode、Overlay、`.NET` CLR `BSJB` 元数据、x64 `syscall` stub 与反调试特征），注册为第 9 个内置适配器 `pe` 替代 `reverselab_core/re_loop/` 中的 `pe_dotnet_lite` 兜底，并为 MCP `triage_pe` 增加缺失 `diec`/`rz-bin` 时的零依赖自动回退（新增 `fallback_used`、`missing_external_tools`、`pe_inspect` 字段）
+- `docs(kb)`：补齐 `reverselab_core/re_loop/` 信号路由的 4 篇缺失知识库文档（Python 打包/字节码、Mach-O/iOS IPA、Linux ELF `checksec`/GDB、`.NET` CLR/IL 反编译），同步更新 `kb-index.json`（总计 `204 → 208` 篇）并在 `tests/core/test_re_loop.py` 增加回归门禁验证全部 9 个内置适配器的信号查询在仓库与内置索引中均有命中
+- `fix(packaging,cli)`：修复零克隆 wheel 分发断链 —— 根 `pyproject.toml` 显式打包 `reverselab_mcp`（新增 `reverselab_mcp/server.py` 入口，并修正 `reverselab_mcp/__init__.py` 顶层 `parents[1]` 回退路径）、将 `kb-index.json` 自动镜像至 `reverselab_core/_bundled_kb/` 并经 `resolve_kb_board_dirs()` 兜底、为 `open-reverselab mcp` 增加 `--root` 参数与独立 `--list-profiles` 支持、强化 `config._discover_root()` 的 `cwd` 双标记探测（保留 fail-closed 安全边界），并扩展 `.github/workflows/publish-pypi.yml` 隔离 wheel 冒烟测试覆盖 `plugins`、`bench`、`mcp --list-profiles` 与 `auto`
+
+### Refactored — Progressive Architecture, Core/MCP Modularization & Domain Test Suite (Phases 1–5)
+
+- `refactor(packaging,config)`：将 `reverselab_mcp/` 提升为仓库顶层包，新增 [reverselab_core/workspace.py](reverselab_core/workspace.py)（`WorkspacePaths`、`discover_workspace_root`、`is_linked_worktree`），并清理 42 个测试模块中的 `sys.path` 样板代码
+- `refactor(core)`：抽离 [reverselab_core/adapters/](reverselab_core/adapters/__init__.py)（9 个内置零重依赖适配器）与 `reverselab_core/_binary.py`，以 `reverselab_core.adapters.pe.address` 统一双份 PE 解析器（`reverselab_mcp/pe.py` 收敛为薄门面），并将 `toolchain/`、`re_loop/`、`cli/`、`bench/` 拆分为职责清晰的子模块，同时保留 `*_inspect.py` 兼容垫片
+- `refactor(mcp,cli)`：以 `reverselab_mcp/tools/__init__.py` 的 `pkgutil` 自动发现替代 `reverselab_mcp/server.py` 中的 30 模块手工导入列表；扩展 `@_tool(..., effects=, profiles=)` 并新增统一元数据门面 [reverselab_mcp/contracts/metadata.py](reverselab_mcp/contracts/metadata.py)；拆分超长 MCP 工具模块（`web_ctf/`、`workflow/`、`toolbox/`、`android_mumu/`、`evidence_views.py`）；新增 `open-reverselab profile` CLI 子命令
+- `refactor(scripts,tools,core)`：移除 5 个零引用孤立脚本；统一 `reverselab_core/stdio.py`、`reverselab_core/kb_index_sync.py`、`reverselab_core/http_safety.py` 与 `reverselab_core/boards.py` 中的双向板块映射；模块化 `tools/proxy_pool/`、`tools/mitmproxy_capture/` 与 `tools/proxy-pipeline/`
+- `refactor(tests,ci)`：按 5 大领域重组测试套件（`tests/core/`、`tests/mcp_server/`、`tests/ctf/`、`tests/kb_and_site/`、`tests/ops_and_release/`；92 个测试模块、1019 条用例），将 5 个超大批次测试文件拆分为聚焦模块，并在 `pytest.ini` 中注册 `slow` / `mcp_live` 标记
 
 ## [3.1.0] - 2026-12-23
 
