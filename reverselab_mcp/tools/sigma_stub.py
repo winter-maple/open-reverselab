@@ -33,7 +33,7 @@ from ._sigma_rules import (
     _win_basename as _win_basename,
     _yaml_scalar as _yaml_scalar,
 )
-from .ioc_extract import _extract_import_artifacts
+from ._ioc_engine import _extract_import_artifacts
 
 
 def _default_output_base(sample_name: str, rule_name: str) -> Path:

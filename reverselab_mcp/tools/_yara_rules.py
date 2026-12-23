@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..utils import slug
-from .debug_scripts import PRESET_APIS
+from ._api_presets import PRESET_APIS
 
 DEFAULT_NOISY_STRINGS = {
     "mz",

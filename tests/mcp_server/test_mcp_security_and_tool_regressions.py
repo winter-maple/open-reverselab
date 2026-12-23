@@ -183,6 +183,34 @@ def test_sigma_image_and_process_rules_normalize_basenames_and_dedupe():
     assert proc_rule["detection"]["selection_child"]["Image|endswith"] == r"\cmd.exe"
 
 
+def test_ioc_extract_excludes_ip_literals_from_domains_and_dedupes_sources():
+    from reverselab_mcp.tools import ioc_extract
+
+    found = ioc_extract._extract_from_texts(
+        [
+            {
+                "source_type": "note",
+                "source_ref": "note",
+                "text": (
+                    "http://198.51.100.10:8080/beacon "
+                    "http://[::1]/health "
+                    "https://c2.example.invalid/a "
+                    "https://c2.example.invalid/b"
+                ),
+            }
+        ]
+    )
+    domains = found.get("domains", {})
+    ipv4s = found.get("ipv4s", {})
+    assert "198.51.100.10" not in domains
+    assert "::1" not in domains
+    assert "198.51.100.10" in ipv4s
+    assert "c2.example.invalid" in domains
+    assert domains["c2.example.invalid"]["sources"] == [
+        {"source_type": "note", "source_ref": "note"}
+    ]
+
+
 def test_crypto_unpack_parses_int_image_base():
     assert crypto_unpack._parse_image_base(0x400000) == 0x400000
     assert crypto_unpack._parse_image_base("00400000") == 0x400000
