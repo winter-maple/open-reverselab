@@ -579,6 +579,33 @@ def test_cli_smoke_self_test(
     assert payload["hash_file"]["sha256"].lower() == hashlib.sha256(sample.read_bytes()).hexdigest()
 
 
+def test_cli_smoke_import_is_lazy_and_dispatch_noop() -> None:
+    import argparse
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, reverselab_mcp.cli_smoke; "
+                "mods = [m for m in sys.modules if m.startswith('reverselab_mcp.tools')]; "
+                "assert not mods, mods"
+            ),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+    parser = argparse.ArgumentParser()
+    cli_smoke.register_smoke_args(parser)
+    args = parser.parse_args([])
+    assert cli_smoke.dispatch_smoke_args(args) is None
+
+
 def test_android_app_baseline_recipe_mocked(
     isolated_workspace: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,

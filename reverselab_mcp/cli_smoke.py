@@ -1,39 +1,32 @@
-"""CLI smoke runners for reverse_lab_tools_mcp.py."""
+"""CLI smoke runners for reverse_lab_tools_mcp.py.
+
+Tool modules are imported lazily inside each smoke runner so importing
+`reverselab_mcp.cli_smoke` pulls in zero tool modules upfront.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
+from typing import Any
 
 from .config import REVERSE_ROOT
 from .paths import resolve_file
 from .registry import _safe_call
-from .tools import (
-    analysis_notes,
-    android_mumu,
-    crypto_unpack,
-    debug_scripts,
-    ghidra_headless,
-    ghidra_summary,
-    ioc_extract,
-    mcp_update,
-    mutations,
-    patch_reports,
-    procmon_filters,
-    python_re_tools,
-    rizin_write,
-    sample_crud,
-    sigma_stub,
-    toolbox,
-    triage,
-    unpack_intake,
-    workflow,
-    workspace_crud,
-    yara_stub,
-)
+
+
+def _emit(payload: dict[str, Any], *, ok: bool) -> int:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0 if ok else 1
+
+
+def _checks_ok(checks: dict[str, Any]) -> bool:
+    return all(isinstance(v, dict) and "error" not in v for v in checks.values())
 
 
 def _self_test(path: str) -> int:
+    from .tools import triage
+
     target = str(resolve_file(path))
     checks = {
         "hash_file": _safe_call(triage.hash_file, target),
@@ -44,11 +37,12 @@ def _self_test(path: str) -> int:
         "rizin_strings": _safe_call(triage.rizin_strings, target, limit=10),
         "triage_pe": _safe_call(triage.triage_pe, target, write_markdown=True),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _headless_test(path: str) -> int:
+    from .tools import ghidra_headless
+
     target = str(resolve_file(path))
     result = _safe_call(
         ghidra_headless.ghidra_headless_analyze,
@@ -61,11 +55,13 @@ def _headless_test(path: str) -> int:
         string_limit=30,
         import_limit=30,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("returncode") == 0 and result.get("summary") else 1
+    ok = "error" not in result and result.get("returncode") == 0 and bool(result.get("summary"))
+    return _emit(result, ok=ok)
 
 
 def _summary_test(summary_path: str = "") -> int:
+    from .tools import ghidra_summary
+
     checks = {
         "ghidra_summary_list": _safe_call(ghidra_summary.ghidra_summary_list),
         "ghidra_summary_overview": _safe_call(ghidra_summary.ghidra_summary_overview, summary_path),
@@ -80,11 +76,12 @@ def _summary_test(summary_path: str = "") -> int:
             limit=5,
         ),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _mutation_test(path: str) -> int:
+    from .tools import mutations
+
     target = str(resolve_file(path))
     copied = _safe_call(mutations.copy_sample_to_patches, target, case_name="mcp_mutation_smoke", output_name="notepad_copy.exe", overwrite=True)
     patched = _safe_call(mutations.patch_bytes, target, offset=0, new_bytes_hex="5A", case_name="mcp_mutation_smoke", overwrite=True)
@@ -99,11 +96,12 @@ def _mutation_test(path: str) -> int:
         "list_generated_artifacts": _safe_call(mutations.list_generated_artifacts, "patches", limit=10),
         "mutation_audit_tail": _safe_call(mutations.mutation_audit_tail, limit=10),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _pe_patch_test(path: str) -> int:
+    from .tools import mutations
+
     target = str(resolve_file(path))
     rva_mapping = _safe_call(mutations.pe_address_to_offset, target, "0x0", address_type="rva")
     image_base = rva_mapping.get("image_base", 0)
@@ -123,11 +121,12 @@ def _pe_patch_test(path: str) -> int:
         "patch_pe_bytes": patched,
         "mutation_audit_tail": _safe_call(mutations.mutation_audit_tail, limit=10),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _pattern_test(path: str) -> int:
+    from .tools import mutations, patch_reports
+
     target = str(resolve_file(path))
     search = _safe_call(mutations.search_pattern, target, "4D 5A ?? 00 03 00 00 00", max_matches=3)
     patched = _safe_call(
@@ -147,11 +146,12 @@ def _pattern_test(path: str) -> int:
         "generate_patch_report": report,
         "mutation_audit_tail": _safe_call(mutations.mutation_audit_tail, limit=10),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _toolbox_test() -> int:
+    from .tools import toolbox
+
     listed = _safe_call(toolbox.toolbox_list)
     checks = {
         "toolbox_list": listed,
@@ -159,11 +159,12 @@ def _toolbox_test() -> int:
         "toolbox_version_rz_hash": _safe_call(toolbox.toolbox_version, "rz_hash"),
         "toolbox_version_die_cli": _safe_call(toolbox.toolbox_version, "die_cli"),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _debug_script_test(path: str, summary_path: str = "") -> int:
+    from .tools import debug_scripts
+
     target = str(resolve_file(path))
     result = _safe_call(
         debug_scripts.make_x64dbg_breakpoint_script,
@@ -173,11 +174,12 @@ def _debug_script_test(path: str, summary_path: str = "") -> int:
         function_query="FUN_140001",
         function_limit=3,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("output_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("output_path")))
 
 
 def _procmon_filter_test(path: str, summary_path: str = "") -> int:
+    from .tools import procmon_filters
+
     target = str(resolve_file(path))
     result = _safe_call(
         procmon_filters.make_procmon_filters,
@@ -187,11 +189,13 @@ def _procmon_filter_test(path: str, summary_path: str = "") -> int:
         include_noise_excludes=True,
         max_path_hints=6,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("output_path") and result.get("csv_path") else 1
+    ok = "error" not in result and bool(result.get("output_path")) and bool(result.get("csv_path"))
+    return _emit(result, ok=ok)
 
 
 def _triage_note_test(path: str, summary_path: str = "") -> int:
+    from .tools import analysis_notes
+
     target = str(resolve_file(path))
     output = str((analysis_notes.NOTES_DIR / "notepad_generated_analysis.md").resolve()) if hasattr(analysis_notes, "NOTES_DIR") else ""
     result = _safe_call(
@@ -204,18 +208,21 @@ def _triage_note_test(path: str, summary_path: str = "") -> int:
         max_imports=12,
         max_strings=12,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("output_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("output_path")))
 
 
 def _ioc_extract_test(path: str, summary_path: str = "", note_path: str = "") -> int:
+    from .tools import ioc_extract
+
     target = str(resolve_file(path))
     result = _safe_call(ioc_extract.extract_iocs_from_summary, summary_path, target, note_path, "")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("json_path") and result.get("markdown_path") else 1
+    ok = "error" not in result and bool(result.get("json_path")) and bool(result.get("markdown_path"))
+    return _emit(result, ok=ok)
 
 
 def _yara_stub_test(path: str, summary_path: str = "", ioc_json_path: str = "") -> int:
+    from .tools import yara_stub
+
     target = str(resolve_file(path))
     result = _safe_call(
         yara_stub.make_yara_stub,
@@ -226,11 +233,13 @@ def _yara_stub_test(path: str, summary_path: str = "", ioc_json_path: str = "") 
         max_strings=8,
         max_imports=4,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("rule_path") and result.get("manifest_path") else 1
+    ok = "error" not in result and bool(result.get("rule_path")) and bool(result.get("manifest_path"))
+    return _emit(result, ok=ok)
 
 
 def _pe_crypto_unpack_test(path: str, summary_path: str = "") -> int:
+    from .tools import crypto_unpack
+
     target = str(resolve_file(path))
     result = _safe_call(
         crypto_unpack.make_pe_crypto_unpack_plan,
@@ -240,48 +249,56 @@ def _pe_crypto_unpack_test(path: str, summary_path: str = "") -> int:
         include_frida=True,
         focus_limit=8,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("plan_path") and result.get("x64dbg_script_path") else 1
+    ok = "error" not in result and bool(result.get("plan_path")) and bool(result.get("x64dbg_script_path"))
+    return _emit(result, ok=ok)
 
 
 def _carve_payloads_test(path: str) -> int:
+    from .tools import unpack_intake
+
     target = str(resolve_file(path))
     result = _safe_call(unpack_intake.carve_payloads_from_dump, target, "cli", True, 5, 128, False)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("manifest_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("manifest_path")))
 
 
 def _android_crypto_parse_test(path: str) -> int:
+    from .tools import unpack_intake
+
     result = _safe_call(unpack_intake.parse_android_crypto_unpack_result, path, "")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("output_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("output_path")))
 
 
 def _frida_buffer_extract_test(path: str) -> int:
+    from .tools import unpack_intake
+
     result = _safe_call(unpack_intake.extract_frida_buffers, path, "cli", True, True, 10)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("manifest_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("manifest_path")))
 
 
 def _crypto_replay_scaffold_test(path: str) -> int:
+    from .tools import unpack_intake
+
     result = _safe_call(unpack_intake.make_crypto_replay_scaffold, path, "", "")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("script_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("script_path")))
 
 
 def _crypto_solve_test(path: str) -> int:
+    from .tools import unpack_intake
+
     result = _safe_call(unpack_intake.solve_crypto_from_evidence, path, "cli", "", True)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("manifest_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("manifest_path")))
 
 
 def _frida_crypto_postprocess_test(path: str) -> int:
+    from .tools import unpack_intake
+
     result = _safe_call(unpack_intake.postprocess_frida_crypto_result, path, "cli", "", True, True, True)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("manifest_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("manifest_path")))
 
 
 def _sigma_stub_test(path: str, summary_path: str = "", ioc_json_path: str = "") -> int:
+    from .tools import sigma_stub
+
     target = str(resolve_file(path))
     result = _safe_call(
         sigma_stub.make_sigma_stub,
@@ -290,11 +307,13 @@ def _sigma_stub_test(path: str, summary_path: str = "", ioc_json_path: str = "")
         ioc_json_path=ioc_json_path,
         rule_name="notepad_auto",
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("yaml_path") and result.get("manifest_path") else 1
+    ok = "error" not in result and bool(result.get("yaml_path")) and bool(result.get("manifest_path"))
+    return _emit(result, ok=ok)
 
 
 def _procmon_export_test(pml_path: str, config_path: str = "") -> int:
+    from .tools import toolbox
+
     result = _safe_call(
         toolbox.procmon_export_csv,
         pml_path=pml_path,
@@ -304,17 +323,20 @@ def _procmon_export_test(pml_path: str, config_path: str = "") -> int:
         terminate_when_done=True,
         wait_timeout=20,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("output_path") else 1
+    return _emit(result, ok="error" not in result and bool(result.get("output_path")))
 
 
 def _ioc_refine_test(ioc_json_path: str) -> int:
+    from .tools import ioc_extract
+
     result = _safe_call(ioc_extract.refine_ioc_sources, ioc_json_path=ioc_json_path, output_path="")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("json_path") and result.get("markdown_path") else 1
+    ok = "error" not in result and bool(result.get("json_path")) and bool(result.get("markdown_path"))
+    return _emit(result, ok=ok)
 
 
 def _workspace_crud_test() -> int:
+    from .tools import workspace_crud
+
     test_dir = REVERSE_ROOT
     base = str(test_dir / "notes" / "mcp_workspace_crud_test.md")
     copy_path = str(test_dir / "reports" / "mcp_workspace_crud_test_copy.md")
@@ -328,11 +350,12 @@ def _workspace_crud_test() -> int:
         "workspace_delete_artifact_dry_run": _safe_call(workspace_crud.workspace_delete_artifact, moved_path, dry_run=True),
         "workspace_delete_artifact": _safe_call(workspace_crud.workspace_delete_artifact, moved_path, dry_run=False),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _sample_crud_test(path: str) -> int:
+    from .tools import sample_crud
+
     imported = _safe_call(sample_crud.import_sample, path, destination_name="notepad_sample.exe", destination_subdir="smoke", overwrite=True, move_source=False)
     sample_path = imported.get("destination_path", "")
     checks = {
@@ -348,22 +371,24 @@ def _sample_crud_test(path: str) -> int:
     quarantined_path = checks["quarantine_sample"].get("destination_path", "")
     checks["delete_sample_dry_run"] = _safe_call(sample_crud.delete_sample, quarantined_path, dry_run=True)
     checks["delete_sample"] = _safe_call(sample_crud.delete_sample, quarantined_path, dry_run=False)
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _rizin_write_test(path: str) -> int:
+    from .tools import rizin_write
+
     target = str(resolve_file(path))
     checks = {
         "rizin_assemble_bytes": _safe_call(rizin_write.rizin_assemble_bytes, "nop; ret", arch="x86", bits=64),
         "rizin_write_bytes": _safe_call(rizin_write.rizin_write_bytes, target, offset=0, new_bytes_hex="5A 5A", case_name="mcp_rizin_write_smoke", overwrite=True),
         "rizin_assemble_patch": _safe_call(rizin_write.rizin_assemble_patch, target, offset=0, assembly="nop", arch="x86", bits=64, case_name="mcp_rizin_asm_smoke", overwrite=True),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _python_re_tools_test() -> int:
+    from .tools import python_re_tools
+
     checks = {
         "python_re_tool_status": _safe_call(python_re_tools.python_re_tool_status),
         "python_re_tool_version_lief": _safe_call(python_re_tools.python_re_tool_version, "lief"),
@@ -371,32 +396,36 @@ def _python_re_tools_test() -> int:
         "python_re_tool_version_angr": _safe_call(python_re_tools.python_re_tool_version, "angr"),
         "python_re_tool_version_capstone": _safe_call(python_re_tools.python_re_tool_version, "capstone"),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _mcp_update_audit_test() -> int:
+    from .tools import mcp_update
+
     checks = {
         "mcp_update_audit": _safe_call(mcp_update.mcp_update_audit, True, True),
     }
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if "error" not in checks["mcp_update_audit"] else 1
+    return _emit(checks, ok=_checks_ok(checks))
 
 
 def _sample_full_workup_test(path: str, summary_path: str = "", run_ghidra: bool = False) -> int:
+    from .tools import workflow
+
     result = _safe_call(workflow.sample_full_workup, path, summary_path, run_ghidra, True, True, "", 1800)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result and result.get("error_count", 0) == 0 else 1
+    return _emit(result, ok="error" not in result and result.get("error_count", 0) == 0)
 
 
 def _sample_autopilot_round_test(manifest_path: str = "", execute: bool = False) -> int:
+    from .tools import workflow
+
     result = _safe_call(workflow.sample_autopilot_round, manifest_path, 4, execute)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if "error" not in result else 1
+    return _emit(result, ok="error" not in result)
 
 
 def _android_mumu_test() -> int:
-    checks = {
+    from .tools import android_mumu
+
+    checks: dict[str, Any] = {
         "android_mumu_instance_info": _safe_call(android_mumu.android_mumu_instance_info, ""),
         "android_adb_connect": _safe_call(android_mumu.android_adb_connect, ""),
         "android_adb_devices": _safe_call(android_mumu.android_adb_devices),
@@ -509,8 +538,11 @@ def _android_mumu_test() -> int:
     else:
         checks["android_frida_processes_systemui"] = {"skipped": True, "reason": "Frida bridge or frida-server unavailable"}
         checks["android_frida_run_script_systemui"] = {"skipped": True, "reason": "Frida bridge or frida-server unavailable"}
-    print(json.dumps(checks, ensure_ascii=False, indent=2))
-    return 0 if all("error" not in value for value in checks.values()) else 1
+    templates_ok = all(
+        isinstance(v, dict) and "error" not in v
+        for v in checks["android_crypto_unpack_templates"].values()
+    )
+    return _emit(checks, ok=_checks_ok(checks) and templates_ok)
 
 
 def register_smoke_args(parser: argparse.ArgumentParser) -> None:
