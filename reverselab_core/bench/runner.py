@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..apk_inspect import inspect_apk
-from ..boards import kb_board_dirs
+from ..boards import resolve_kb_board_dirs
 from ..case_ledger import attach_evidence, render_case_report, upsert_claim
 from ..electron_inspect import inspect_electron_app
 from ..elf_inspect import inspect_elf, render_gdb_breakpoint_script
@@ -478,7 +478,7 @@ def _solve_reference_task(
         return {"answers": out, "evidence_ids": [_make_evidence_id(tid, out)]}
 
     if tid == "kb_attack_network_routing":
-        dirs = kb_board_dirs(repo_root)
+        dirs = resolve_kb_board_dirs(repo_root)
         ctf_hits, _ = search_board_dir("JWT alg none", "ctf-website", dirs["ctf-website"])
         gen_hits, _ = search_board_dir("Electron IPC contextIsolation", "general", dirs["general"])
         pe_hits, _ = search_board_dir("YARA", "pe-reverse", dirs["pe-reverse"])

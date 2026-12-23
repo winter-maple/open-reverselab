@@ -1,6 +1,6 @@
-# PE Reverse 逆向工程知识库 — Windows 二进制分析 32 篇
+# PE Reverse 逆向工程知识库 — Windows 二进制分析 33 篇
 
-Windows PE/二进制逆向技术库，共 **10 类、32 篇正文**。
+Windows PE/二进制逆向技术库，共 **10 类、33 篇正文**。
 
 ## 入口
 

@@ -4,6 +4,12 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added & Fixed — Zero-Dep PE Adapter, KB Signal Closure & Zero-Clone Wheel Packaging
+
+- `feat(core,mcp)`：新增零重依赖纯 Python PE32/PE32+ 静态分析引擎 [reverselab_core/pe_inspect.py](reverselab_core/pe_inspect.py)（头与缓解标志、Rich Header、节区香农熵/RWX/壳节识别、IAT/EAT/`imphash`、TLS Callback、RSDS PDB、Authenticode、Overlay、`.NET` CLR `BSJB` 元数据、x64 `syscall` stub 与反调试特征），注册为第 9 个内置适配器 `pe` 替代 `re_loop.py` 中的 `pe_dotnet_lite` 兜底，并为 MCP `triage_pe` 增加缺失 `diec`/`rz-bin` 时的零依赖自动回退（新增 `fallback_used`、`missing_external_tools`、`pe_inspect` 字段）
+- `docs(kb)`：补齐 `re_loop.py` 信号路由的 4 篇缺失知识库文档（Python 打包/字节码、Mach-O/iOS IPA、Linux ELF `checksec`/GDB、`.NET` CLR/IL 反编译），同步更新 `kb-index.json`（总计 `204 → 208` 篇）并在 `tests/test_re_loop.py` 增加回归门禁验证全部 9 个内置适配器的信号查询在仓库与内置索引中均有命中
+- `fix(packaging,cli)`：修复零克隆 wheel 分发断链 —— 根 `pyproject.toml` 显式打包 `reverselab_mcp`（新增 `reverselab_mcp/server.py` 入口）、将 `kb-index.json` 自动镜像至 `reverselab_core/_bundled_kb/` 并经 `resolve_kb_board_dirs()` 兜底、为 `open-reverselab mcp` 增加 `--root` 参数与独立 `--list-profiles` 支持、强化 `config._discover_root()` 的 `cwd` 双标记探测（保留 fail-closed 安全边界），并扩展 `.github/workflows/publish-pypi.yml` 隔离 wheel 冒烟测试覆盖 `plugins`、`bench`、`mcp --list-profiles` 与 `auto`
+
 ## [3.1.0] - 2026-12-23
 
 跨平台零重依赖原生适配器扩展与通用二进制自治逆向闭环版本：新增 Mach-O/IPA、Rust 与固件零依赖引擎、通用二进制自治逆向闭环（`re_autopilot_run` / `open-reverselab auto`）、15 题 `ReverseLab-Bench` 基准与可选 PyPI OIDC Trusted Publishing 工作流。

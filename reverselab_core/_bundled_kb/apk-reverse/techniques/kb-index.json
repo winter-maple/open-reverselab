@@ -1,0 +1,569 @@
+{
+  "version": "1.1",
+  "purpose": "Signal → technique file mapping for APK reverse analysis",
+  "entries": [
+    {
+      "id": "dex-java",
+      "signals": [
+        "dex",
+        "java",
+        "smali",
+        "jadx",
+        "decompile",
+        "class",
+        "method",
+        "dalvik",
+        "art",
+        "apktool",
+        "smali injection",
+        "DEX 修改",
+        "APK repack",
+        "loadLibrary hook",
+        "Application.attachBaseContext",
+        "register conflict",
+        "apksigner 签名",
+        "injection",
+        "repack",
+        "loadLibrary",
+        "字节码注入",
+        "APK修改"
+      ],
+      "files": [
+        "01-dex-java/01-smali-injection.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "native",
+      "signals": [
+        "IL2CPP",
+        "global-metadata.dat",
+        "pointer chain",
+        "libil2cpp.so",
+        "module base",
+        "offset discovery",
+        "Frida verification",
+        "Ghidra 静态分析",
+        "Unity",
+        "global-metadata",
+        "offset",
+        "Ghidra",
+        "Frida",
+        "libil2cpp",
+        "静态逆向"
+      ],
+      "files": [
+        "02-native/01-il2cpp-offset-discovery.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "02-pointer-chain-patterns",
+      "signals": [
+        "pointer chain",
+        "process_vm_readv",
+        "ioctl driver",
+        "getZZ macro",
+        "array traversal",
+        "memory read",
+        "offset patterns",
+        "ioctl",
+        "内存读取",
+        "getZZ",
+        "偏移遍历",
+        "kernel driver"
+      ],
+      "files": [
+        "02-native/02-pointer-chain-patterns.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "03-ue4-offset-hunting",
+      "signals": [
+        "GWorld",
+        "GNames",
+        "Actor chain",
+        "FName pool",
+        "RootComponent",
+        "RelativeLocation",
+        "Frida FVector",
+        "Unreal Engine",
+        "Actor",
+        "offset",
+        "FName",
+        "虚幻引擎",
+        "UE4"
+      ],
+      "files": [
+        "02-native/03-ue4-offset-hunting.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "04-kernel-procfs-driver",
+      "signals": [
+        "kernel driver",
+        "/proc node",
+        "insmod",
+        "ioctl",
+        "proc_read",
+        "proc_write",
+        "dmesg clear",
+        "multi-kernel adaptation",
+        "proc",
+        "内核驱动",
+        "内存读写",
+        "ko injection",
+        "root",
+        "procfs"
+      ],
+      "files": [
+        "02-native/04-kernel-procfs-driver.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "05-virt-phys-memory",
+      "signals": [
+        "pagemap",
+        "page table",
+        "virt_to_phys",
+        "KPTI",
+        "KASLR",
+        "HugePage",
+        "/dev/mem",
+        "物理地址",
+        "虚拟地址",
+        "内存转换",
+        "PFN"
+      ],
+      "files": [
+        "02-native/05-virt-phys-memory.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "06-jni-register-natives-tracing",
+      "signals": [
+        "JNI_OnLoad",
+        "RegisterNatives",
+        "native method",
+        "Java_com_",
+        "UnsatisfiedLinkError",
+        "System.loadLibrary",
+        "native entry",
+        "Ghidra",
+        "Frida"
+      ],
+      "files": [
+        "02-native/06-jni-register-natives-tracing.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "manifest",
+      "signals": [
+        "manifest",
+        "activity",
+        "service",
+        "receiver",
+        "provider",
+        "intent",
+        "broadcast",
+        "exported",
+        "permission",
+        "entry point",
+        "startup chain",
+        "attachbasecontext",
+        "AndroidManifest",
+        "Application",
+        "JNI_OnLoad",
+        "exported components",
+        "native loading",
+        "loadLibrary",
+        "组件分析"
+      ],
+      "files": [
+        "03-manifest/01-entry-point-tracing.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "crypto",
+      "signals": [
+        "aes",
+        "des",
+        "rsa",
+        "ecb",
+        "cbc",
+        "cipher",
+        "crypt",
+        "key",
+        "iv",
+        "secretkey",
+        "javax.crypto",
+        "encrypt",
+        "decrypt",
+        "hash",
+        "md5",
+        "sha",
+        "hmac",
+        "ssl pinning",
+        "certificate",
+        "rc4",
+        "ksa",
+        "prga",
+        "custom encrypt",
+        "AES-CBC",
+        "Cipher.init",
+        "SecretKeySpec",
+        "XOR obfuscation",
+        "IvParameterSpec",
+        "key extraction",
+        "crypto bypass",
+        "encryption",
+        "Frida",
+        "crypto",
+        "S-Box",
+        "256-byte loop",
+        "XOR swap",
+        "stream cipher",
+        "md5 signature",
+        "自定义加密"
+      ],
+      "files": [
+        "04-crypto/01-game-encryption-patterns.md",
+        "04-crypto/02-rc4-custom-crypto.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "network",
+      "signals": [
+        "okhttp",
+        "http",
+        "https",
+        "url",
+        "request",
+        "response",
+        "retrofit",
+        "volley",
+        "certificate",
+        "ssl",
+        "tls",
+        "socket",
+        "websocket",
+        "api",
+        "protobuf",
+        "protocol",
+        "packet",
+        "封包",
+        "sendto",
+        "recvfrom",
+        "微验",
+        "verify",
+        "license",
+        "channel verify",
+        "频道验证",
+        "traffic redirection",
+        "packet capture",
+        "协议分析",
+        "Frida",
+        "网络Hook",
+        "license verification",
+        "API signature",
+        "RC4 encryption",
+        "Telegram channel",
+        "httppost",
+        "curl_easy_perform",
+        "access hook",
+        "bypass",
+        "verification",
+        "验证绕过",
+        "Telegram",
+        "在线验证",
+        "网络协议",
+        "协议",
+        "抓包"
+      ],
+      "files": [
+        "05-network/01-game-protocol-hook.md",
+        "05-network/02-license-verification-bypass.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "dynamic-frida",
+      "signals": [
+        "frida",
+        "hook",
+        "intercept",
+        "overload",
+        "implementation",
+        "attach",
+        "spawn",
+        "send",
+        "rpc",
+        "java.perform",
+        "process_vm_readv",
+        "ioctl",
+        "/proc/pid/mem",
+        "memory read",
+        "overlay",
+        "imgui",
+        "anativewindow",
+        "touch",
+        "input",
+        "注入",
+        "process_vm_writev",
+        "ioctl driver",
+        "strace",
+        "memory detection",
+        "Frida interceptor",
+        "内存检测",
+        "OpenGL ES",
+        "Vulkan",
+        "eglSwapBuffers",
+        "vkQueuePresentKHR",
+        "SurfaceFlinger",
+        "touch injection",
+        "/dev/input",
+        "InputManager",
+        "MotionEvent",
+        "AccessibilityService",
+        "aimbot detection",
+        "input_event",
+        "getevent",
+        "injection",
+        "触摸注入"
+      ],
+      "files": [
+        "06-dynamic/01-memory-rw-hook.md",
+        "06-dynamic/02-overlay-rendering-hook.md",
+        "06-dynamic/03-touch-input-hook.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "packer",
+      "signals": [
+        "oxorany",
+        "OLLVM",
+        "control flow flattening",
+        "string encryption",
+        "packer detection",
+        ".init_array",
+        "obfuscation",
+        "控制流平坦化",
+        "字符串加密",
+        "加固",
+        "壳",
+        "脱壳",
+        "混淆",
+        "UPX",
+        "XOR",
+        "DiE"
+      ],
+      "files": [
+        "07-packer/01-obfuscation-detection.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "02-self-extracting-payload",
+      "signals": [
+        "self-extracting",
+        "shell embedding",
+        "gzip",
+        "LINENO",
+        "sed boundary",
+        "C header",
+        "finit_module",
+        "payload extraction",
+        "payload",
+        "shell",
+        "脚本嵌入"
+      ],
+      "files": [
+        "07-packer/02-self-extracting-payload.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "03-vmp-dex2c-detection",
+      "signals": [
+        "dex2c",
+        "libjiagu",
+        "libDexHelper",
+        "libshell",
+        "nop 填充",
+        "native stub",
+        "VMProtect",
+        "packer",
+        "ijiami",
+        "bangcle",
+        "legu",
+        "CodeItem",
+        "加固",
+        "壳",
+        "虚拟化",
+        "VMP"
+      ],
+      "files": [
+        "07-packer/03-vmp-dex2c-detection.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "04-vmp-dump-trace-recovery",
+      "signals": [
+        "dex2c",
+        "BlackDex",
+        "FART",
+        "Youpk",
+        "frida-dexdump",
+        "unidbg",
+        "Stalker",
+        "unpack",
+        "interpreter",
+        "脱壳",
+        "壳",
+        "VMP",
+        "trace",
+        "dump",
+        "解释器"
+      ],
+      "files": [
+        "07-packer/04-vmp-dump-trace-recovery.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "05-vmp-anti-debug-bypass",
+      "signals": [
+        "TracerPid",
+        "ptrace",
+        "frida 检测",
+        "anti-debug",
+        "maps 检测",
+        "时间检测",
+        "clock_gettime",
+        "syscall",
+        "frida detection",
+        "maps",
+        "双进程守护",
+        "bypass",
+        "反调试",
+        "双进程"
+      ],
+      "files": [
+        "07-packer/05-vmp-anti-debug-bypass.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "patch-repack",
+      "signals": [
+        "patch",
+        "repack",
+        "重打包",
+        "sign",
+        "签名",
+        "apktool",
+        "apk sign",
+        "integrity",
+        "signature check",
+        "modify",
+        "so inject",
+        "inject",
+        "libinject",
+        "native SO injection",
+        "APK repack",
+        "loadLibrary",
+        "JNI_OnLoad",
+        "constructor",
+        "uber-apk-signer",
+        "integrity bypass",
+        "SO injection",
+        "native"
+      ],
+      "files": [
+        "08-patch-repack/01-so-injection-repack.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "tls-pinning",
+      "signals": [
+        "SSLHandshakeException",
+        "Certificate pinning failure",
+        "okhttp3.CertificatePinner",
+        "TrustManager",
+        "X509TrustManager",
+        "CronetEngine",
+        "SSL_get_verify_result",
+        "TLS pinning",
+        "certificate pinning",
+        "unpinning",
+        "OkHttp",
+        "Cronet",
+        "BoringSSL"
+      ],
+      "files": [
+        "05-network/03-tls-pinning-unpinning.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "signature-integrity",
+      "signals": [
+        "signature check",
+        "getPackageInfo",
+        "SigningInfo",
+        "MessageDigest",
+        "classes.dex hash",
+        "Play Integrity",
+        "installer package",
+        "APK signature",
+        "integrity check",
+        "repack"
+      ],
+      "files": [
+        "08-patch-repack/02-signature-integrity-bypass.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "root-detection-bypass",
+      "signals": [
+        "root detection",
+        "magisk",
+        "zygisk",
+        "selinux",
+        "su binary",
+        "safetynet",
+        "play integrity",
+        "denylist",
+        "mount detection",
+        "proc mounts",
+        "build tags",
+        "test-keys",
+        "ro.debuggable",
+        "detectRoot",
+        "RootBeer",
+        "isDeviceRooted",
+        "root detection bypass",
+        "Magisk hide",
+        "SELinux permissive",
+        "mount namespace",
+        "su path enumeration",
+        "anti-tamper"
+      ],
+      "files": [
+        "06-dynamic/04-root-magisk-zygisk-detection.md"
+      ],
+      "priority": 10
+    }
+  ]
+}

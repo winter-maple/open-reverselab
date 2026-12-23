@@ -8,6 +8,8 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from reverselab_core.pe_inspect import inspect_pe as inspect_pe_core
+
 from .. import config as _config
 from ..config import EXPORTS_DIR
 from ..paths import check_tool, resolve_file
@@ -291,26 +293,172 @@ def rizin_strings(path: str, limit: int = 300) -> RizinStringsResult:
     return rz_strings_text(resolve_file(path), limit)
 
 
+def _pe_fallback_envelopes(pe_data: dict[str, Any], target: Path) -> dict[str, Any]:
+    """Convert `reverselab_core.pe_inspect` findings into `triage_pe`-compatible CLI envelopes."""
+    is_pe = bool(pe_data.get("is_pe"))
+    if not is_pe:
+        note = "not a PE file; pure-Python PE fallback skipped"
+        empty = {"tool": "pe_inspect", "option": "fallback", "returncode": 0, "stdout": {}, "stderr": note}
+        return {
+            "die_scan": empty,
+            "die_entropy": empty,
+            "rizin_info": empty,
+            "sections": {"tool": "pe_inspect", "option": "fallback", "returncode": 0, "stdout": {"sections": []}, "stderr": note},
+            "imports": {"tool": "pe_inspect", "option": "fallback", "returncode": 0, "stdout": {"imports": []}, "stderr": note},
+            "strings": {"tool": "pe_inspect", "option": "fallback", "returncode": 0, "stdout": {"strings": [], "strings_total": 0, "format": "pe_inspect ascii fallback"}, "stderr": note},
+        }
+
+    mitigations = pe_data.get("mitigations") or {}
+    packer_hits = [str(s) for s in (pe_data.get("packed_indicators") or [])]
+    entropy_records = [
+        {
+            "name": str(sec.get("name") or ""),
+            "entropy": sec.get("entropy", 0.0),
+            "status": "packed" if sec.get("is_high_entropy") or sec.get("packer_section_hit") else "not packed",
+        }
+        for sec in (pe_data.get("sections") or [])
+    ]
+    overall_status = "packed" if (pe_data.get("high_entropy_sections") or packer_hits) else "not packed"
+    die_detects: list[dict[str, Any]] = [
+        {"filetype": f"PE{pe_data.get('bits', '')}", "values": [{"type": "Architecture", "name": str(pe_data.get("arch") or "")}]}
+    ]
+    if pe_data.get("is_managed"):
+        die_detects[0]["values"].append({"type": "Runtime", "name": f".NET CLR {pe_data.get('clr_version') or ''}".strip()})
+
+    rz_sections = [
+        {
+            "name": str(sec.get("name") or ""),
+            "paddr": sec.get("raw_offset_hex", ""),
+            "vaddr": sec.get("virtual_address_hex", ""),
+            "size": sec.get("raw_size", 0),
+            "vsize": sec.get("virtual_size", 0),
+            "perm": sec.get("perm", ""),
+            "flags": sec.get("flags", []),
+            "entropy": sec.get("entropy", 0.0),
+        }
+        for sec in (pe_data.get("sections") or [])
+    ]
+    rz_imports = [
+        {"libname": str(imp.get("dll") or ""), "name": str(imp.get("name") or "")}
+        for imp in (pe_data.get("imports_flat") or [])
+    ]
+    strings_list = [str(s) for s in (pe_data.get("strings") or [])]
+    note = f"zero-dependency fallback via reverselab_core.pe_inspect on {target.name}"
+
+    return {
+        "die_scan": {
+            "tool": "pe_inspect",
+            "option": "fallback",
+            "returncode": 0,
+            "stdout": {"detects": die_detects, "packed_indicators": packer_hits},
+            "stderr": note,
+        },
+        "die_entropy": {
+            "tool": "pe_inspect",
+            "option": "fallback-entropy",
+            "returncode": 0,
+            "stdout": {"status": overall_status, "records": entropy_records},
+            "stderr": note,
+        },
+        "rizin_info": {
+            "tool": "pe_inspect",
+            "option": "fallback-I",
+            "returncode": 0,
+            "stdout": {
+                "info": {
+                    "bintype": "pe",
+                    "class": f"PE{pe_data.get('bits', '')}",
+                    "arch": str(pe_data.get("arch") or ""),
+                    "bits": pe_data.get("bits", 0),
+                    "subsys": str(pe_data.get("subsystem") or ""),
+                    "baddr": pe_data.get("image_base_hex", ""),
+                    "entry": pe_data.get("entry_point_rva_hex", ""),
+                    "compiler": "CLR/.NET" if pe_data.get("is_managed") else "",
+                    "dbg_file": str(pe_data.get("pdb_path") or ""),
+                    "NX": bool(mitigations.get("dep_nx")),
+                    "PIE": bool(mitigations.get("aslr")),
+                    "imphash": str(pe_data.get("imphash") or ""),
+                }
+            },
+            "stderr": note,
+        },
+        "sections": {
+            "tool": "pe_inspect",
+            "option": "fallback-S",
+            "returncode": 0,
+            "stdout": {"sections": rz_sections},
+            "stderr": note,
+        },
+        "imports": {
+            "tool": "pe_inspect",
+            "option": "fallback-i",
+            "returncode": 0,
+            "stdout": {"imports": rz_imports},
+            "stderr": note,
+        },
+        "strings": {
+            "tool": "pe_inspect",
+            "option": "fallback-zz",
+            "returncode": 0,
+            "stdout": {
+                "strings": strings_list,
+                "strings_total": len(strings_list),
+                "format": "pe_inspect ascii fallback",
+            },
+            "stderr": note,
+        },
+    }
+
+
+def _probe_optional(fn, tool_label: str, missing: list[str], lock: threading.Lock) -> Any:
+    try:
+        return fn()
+    except FileNotFoundError:
+        with lock:
+            if tool_label not in missing:
+                missing.append(tool_label)
+        return None
+
+
 @_tool(audit=True)
 def triage_pe(path: str, write_markdown: bool = False) -> TriagePeResult:
-    """组合 hash、DiE、rz-bin info/sections/imports/strings，生成只读初筛结果。"""
+    """组合 hash、DiE、rz-bin info/sections/imports/strings 生成初筛结果；缺外部工具时自动回落至零依赖 PE 解析器。"""
     target = resolve_file(path)
+    missing_tools: list[str] = []
+    missing_lock = threading.Lock()
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_hashes = pool.submit(lambda: hashes(target))
-        f_die = pool.submit(lambda: die_json(target, ["-j"]))
-        f_entropy = pool.submit(lambda: die_json(target, ["-j", "-e"]))
-        f_info = pool.submit(lambda: rz_bin_json(target, "-I"))
-        f_sections = pool.submit(lambda: rz_bin_json(target, "-S"))
-        f_imports = pool.submit(lambda: rizin_imports(str(target), limit=500))
-        f_strings = pool.submit(lambda: rizin_strings(str(target), limit=500))
+        f_die = pool.submit(lambda: _probe_optional(lambda: die_json(target, ["-j"]), "diec", missing_tools, missing_lock))
+        f_entropy = pool.submit(lambda: _probe_optional(lambda: die_json(target, ["-j", "-e"]), "diec", missing_tools, missing_lock))
+        f_info = pool.submit(lambda: _probe_optional(lambda: rz_bin_json(target, "-I"), "rz-bin", missing_tools, missing_lock))
+        f_sections = pool.submit(lambda: _probe_optional(lambda: rz_bin_json(target, "-S"), "rz-bin", missing_tools, missing_lock))
+        f_imports = pool.submit(lambda: _probe_optional(lambda: rizin_imports(str(target), limit=500), "rz-bin", missing_tools, missing_lock))
+        f_strings = pool.submit(lambda: _probe_optional(lambda: rizin_strings(str(target), limit=500), "rz-bin", missing_tools, missing_lock))
+
+    die_res = f_die.result()
+    entropy_res = f_entropy.result()
+    info_res = f_info.result()
+    sections_res = f_sections.result()
+    imports_res = f_imports.result()
+    strings_res = f_strings.result()
+
+    pe_data: dict[str, Any] | None = None
+    fallback_map: dict[str, Any] = {}
+    if missing_tools:
+        pe_data = inspect_pe_core(target)
+        fallback_map = _pe_fallback_envelopes(pe_data, target)
+
     result: Any = {
         "hashes": f_hashes.result(),
-        "die_scan": f_die.result(),
-        "die_entropy": f_entropy.result(),
-        "rizin_info": f_info.result(),
-        "sections": f_sections.result(),
-        "imports": f_imports.result(),
-        "strings": f_strings.result(),
+        "die_scan": die_res if die_res is not None else fallback_map["die_scan"],
+        "die_entropy": entropy_res if entropy_res is not None else fallback_map["die_entropy"],
+        "rizin_info": info_res if info_res is not None else fallback_map["rizin_info"],
+        "sections": sections_res if sections_res is not None else fallback_map["sections"],
+        "imports": imports_res if imports_res is not None else fallback_map["imports"],
+        "strings": strings_res if strings_res is not None else fallback_map["strings"],
+        "fallback_used": bool(missing_tools),
+        "missing_external_tools": sorted(missing_tools),
+        "pe_inspect": pe_data,
     }
     if write_markdown:
         EXPORTS_DIR.mkdir(parents=True, exist_ok=True)

@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Open-ReverseLab — AI Reverse Engineering Agent & MCP Lab
-description: 开源 AI 逆向工程 Agent 与 MCP 平台（Open-ReverseLab v3.1）：204 篇文章 + 136 个 MCP 工具 + 通用二进制自治逆向闭环 + 反幻觉调查账本 + ReverseLab-Bench + 交互式工具接线图。
+description: 开源 AI 逆向工程 Agent 与 MCP 平台（Open-ReverseLab v3.1）：208 篇文章 + 136 个 MCP 工具 + 通用二进制自治逆向闭环 + 反幻觉调查账本 + ReverseLab-Bench + 交互式工具接线图。
 ---
 
 <HomePage />

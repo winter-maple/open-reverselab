@@ -408,7 +408,7 @@ Evidence: MD5/SHA256、VA/RVA/offset、原始字节、新字节、寄存器/栈�
 
 ## 板块分类入口
 
-- [PE 逆向完整目录（10 类 / 32 篇）](README.md)
-- [初筛（`01-triage`）](01-triage/01-aob-signature-scan.md) · [PE 结构（`02-pe-structure`）](02-pe-structure/01-pe-header-parsing.md) · [静态与 PDB 符号恢复（`03-static-analysis`）](03-static-analysis/06-pdb-symbol-recovery.md)
+- [PE 逆向完整目录（10 类 / 33 篇）](README.md)
+- [初筛（`01-triage`）](01-triage/01-aob-signature-scan.md) · [PE 结构（`02-pe-structure`）](02-pe-structure/01-pe-header-parsing.md) · [静态、PDB 与 .NET IL 反编译（`03-static-analysis`）](03-static-analysis/07-dotnet-il-decompilation.md)
 - [动态调试与注入（`04-dynamic-analysis`）](04-dynamic-analysis/01-dll-injection.md) · [加密与脱壳/VMP（`05-crypto-unpack`）](05-crypto-unpack/02-vmp-virtualization-analysis.md) · [IOC 提取（`06-ioc-extraction`）](06-ioc-extraction/01-ioc-extraction.md) · [YARA/Sigma 检测规则（`07-yara-sigma`）](07-yara-sigma/01-yara-rule-writing.md)
 - [Patch（`08-patch`）](08-patch/01-code-patching.md) · [免杀对抗（`09-av-evasion`）](09-av-evasion/01-ai-powered-evasion.md) · [授权校验与 Keygen（`10-license-keygen`）](10-license-keygen/01-license-mechanism-classification.md)

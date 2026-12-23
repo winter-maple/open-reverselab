@@ -2,7 +2,7 @@
 
 跨平台逆向技术库。覆盖密码算法、协议、研究型对抗与方法论、Linux 内核漏洞。
 
-## 完整目录（11 类 / 26 篇）
+## 完整目录（11 类 / 29 篇）
 
 ### cheating — 游戏与对抗研究（6）
 
@@ -38,14 +38,17 @@
 - [`kernel/04-cifswitch-nss-privesc.md`](kernel/04-cifswitch-nss-privesc.md) — CIFSwitch cifs.spnego 身份混淆（QVD-2026-29453）
 - [`kernel/05-pintheft-io-uring-page-cache.md`](kernel/05-pintheft-io-uring-page-cache.md) — PinTheft: RDS zcopy double-free + io_uring 页缓存写入（QVD-2026-27616）
 
-### languages — 语言运行时逆向（2）
+### languages — 语言运行时逆向（3）
 
 - [`languages/01-go-binary-triage.md`](languages/01-go-binary-triage.md) — Go 二进制初筛：BuildInfo / pclntab / 符号与模块还原
 - [`languages/02-rust-binary-triage.md`](languages/02-rust-binary-triage.md) — Rust 二进制初筛：panic 特征、cargo-auditable、符号 demangle
+- [`languages/03-python-bundle-bytecode-reverse.md`](languages/03-python-bundle-bytecode-reverse.md) — Python 打包产物与字节码安全静态逆向：PyInstaller / .pyc / Nuitka
 
-### applications — 应用层逆向（1）
+### applications — 应用层逆向（3）
 
 - [`applications/01-electron-asar-ipc.md`](applications/01-electron-asar-ipc.md) — Electron ASAR 归档结构与 IPC 边界攻击面
+- [`applications/02-macho-ios-ipa-triage.md`](applications/02-macho-ios-ipa-triage.md) — Mach-O 与 iOS IPA 静态初筛：FairPlay 与 Entitlements
+- [`applications/03-elf-userland-checksec-gdb.md`](applications/03-elf-userland-checksec-gdb.md) — Linux ELF 用户态初筛：checksec 与 GDB 断点规划
 
 ### firmware — 固件与嵌入式（1）
 

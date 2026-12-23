@@ -1,0 +1,3089 @@
+{
+  "version": "1.0",
+  "purpose": "Signal → technique file mapping for kb_router.py",
+  "entries": [
+    {
+      "id": "24h-loop-orchestration",
+      "signals": [
+        "24h",
+        "24小时",
+        "loop",
+        "workflow",
+        "fleet",
+        "多目标",
+        "多个网站",
+        "autopilot",
+        "checkpoint",
+        "无人值守",
+        "全流程",
+        "24h loop",
+        "ctf_autopilot",
+        "ai_manifest",
+        "fleet orchestration",
+        "24h CTF",
+        "loop orchestration",
+        "manifest"
+      ],
+      "files": [
+        "00-workflow/24h-loop-orchestration.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "jwt",
+      "signals": [
+        "签名绕过",
+        "算法混淆",
+        "kid注入",
+        "token窃取",
+        "JWT攻击",
+        "JSON Web Token",
+        "jwt_tool",
+        "jwt攻击面",
+        "Bearer Token",
+        "JWT",
+        "jku",
+        "x5u",
+        "弱密钥"
+      ],
+      "files": [
+        "02-auth/jwt/00-overview.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "01-alg-none",
+      "signals": [
+        "alg:none",
+        "none算法",
+        "签名绕过",
+        "jwt_tool",
+        "JWT alg:none",
+        "无签名绕过",
+        "none攻击",
+        "JWT签名绕过",
+        "alg none",
+        "无签名",
+        "JWT"
+      ],
+      "files": [
+        "02-auth/jwt/01-alg-none.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "02-algorithm-confusion",
+      "signals": [
+        "算法混淆",
+        "algorithm confusion",
+        "RS256",
+        "HS256",
+        "JWKS",
+        "HMAC",
+        "jwt_tool",
+        "JWT算法混淆",
+        "RS256转HS256",
+        "JWT bypass",
+        "公钥泄露",
+        "jwks.json",
+        "公钥"
+      ],
+      "files": [
+        "02-auth/jwt/02-algorithm-confusion.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "03-weak-key-bruteforce",
+      "signals": [
+        "HMAC",
+        "hashcat",
+        "HS256",
+        "JWT cracker",
+        "wordlist",
+        "secret",
+        "JWT爆破",
+        "HMAC密钥",
+        "hashcat jwt",
+        "jwt-cracker",
+        "jwt_tool",
+        "密钥破解",
+        "弱密钥",
+        "爆破"
+      ],
+      "files": [
+        "02-auth/jwt/03-weak-key-bruteforce.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "04-kid-injection",
+      "signals": [
+        "Key ID",
+        "路径穿越",
+        "SQL注入",
+        "命令注入",
+        "kid injection",
+        "jwt_tool",
+        "kid注入",
+        "JWT kid",
+        "kid",
+        "JWT"
+      ],
+      "files": [
+        "02-auth/jwt/04-kid-injection.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "05-jku-x5u-abuse",
+      "signals": [
+        "JWK Set URL",
+        "X.509",
+        "密钥劫持",
+        "JWKS",
+        "jwt_tool",
+        "jku劫持",
+        "x5u攻击",
+        "JWT密钥劫持",
+        "jku injection",
+        "RSA密钥对",
+        "JWK Set",
+        "jku",
+        "x5u",
+        "RSA"
+      ],
+      "files": [
+        "02-auth/jwt/05-jku-x5u-abuse.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "06-claim-missing",
+      "signals": [
+        "Claim",
+        "Token混用",
+        "ID Token",
+        "Access Token",
+        "权限绕过",
+        "JWT claim",
+        "过期Token",
+        "aud验证",
+        "iss验证",
+        "jwt_tool",
+        "exp",
+        "aud",
+        "iss"
+      ],
+      "files": [
+        "02-auth/jwt/06-claim-missing.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "07-theft-replay",
+      "signals": [
+        "token窃取",
+        "Bearer Token",
+        "HttpOnly",
+        "Referer泄露",
+        "HSTS",
+        "Cookie属性",
+        "refresh token",
+        "JWT窃取",
+        "token重放",
+        "Referer",
+        "token泄露",
+        "refresh持久化",
+        "XSS",
+        "重放"
+      ],
+      "files": [
+        "02-auth/jwt/07-theft-replay.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "08-cve-library",
+      "signals": [
+        "jsonwebtoken",
+        "PyJWT",
+        "python-jose",
+        "jjwt",
+        "node-jsonwebtoken",
+        "版本指纹",
+        "JWT CVE",
+        "jsonwebtoken漏洞",
+        "CVE-2022-23529",
+        "CVE-2015-9235",
+        "JWT库漏洞",
+        "依赖库CVE",
+        "jwt库指纹",
+        "CVE",
+        "库漏洞",
+        "依赖库"
+      ],
+      "files": [
+        "02-auth/jwt/08-cve-library.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "09-toolchain-operations",
+      "signals": [
+        "jwt_tool",
+        "hashcat",
+        "攻击流程",
+        "结果矩阵",
+        "jwt-cracker",
+        "Burp",
+        "JWT工具链",
+        "hashcat jwt",
+        "JWT对抗",
+        "token操作",
+        "jwt攻击流程",
+        "JWT oracle",
+        "工具链",
+        "JWT"
+      ],
+      "files": [
+        "02-auth/jwt/09-toolchain-operations.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "oauth",
+      "signals": [
+        "oauth",
+        "oauth2",
+        "oidc",
+        "openid",
+        "sso",
+        "redirect_uri",
+        "authorization code",
+        "implicit flow",
+        "pkce",
+        "state nonce",
+        "ID token",
+        "access token",
+        "state",
+        "code reuse",
+        "client_secret",
+        "OAuth攻击",
+        "redirect_uri绕过",
+        "code复用",
+        "client secret",
+        "CSRF",
+        "token混淆"
+      ],
+      "files": [
+        "02-auth/oauth-sso.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "saml",
+      "signals": [
+        "saml",
+        "xml signature",
+        "assertion",
+        "saml response",
+        "xml canonicalization",
+        "xml wrapping",
+        "identity provider",
+        "idp",
+        "XML Signature Wrapping",
+        "canonicalization",
+        "NameID",
+        "SAML攻击",
+        "XML签名绕过",
+        "SAML注入",
+        "SSO安全",
+        "断言伪造",
+        "XSW",
+        "SSO",
+        "XML"
+      ],
+      "files": [
+        "02-auth/saml-attacks.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "ldap",
+      "signals": [
+        "ldap",
+        "active directory",
+        "directory service",
+        "ldap filter",
+        "jndi",
+        "389",
+        "636",
+        "过滤器注入",
+        "LDAP injection",
+        "anonymous bind",
+        "OpenLDAP",
+        "LDAP注入",
+        "filter bypass",
+        "认证绕过",
+        "盲注"
+      ],
+      "files": [
+        "02-auth/ldap-injection.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "host-header",
+      "signals": [
+        "host header",
+        "host injection",
+        "password reset",
+        "vhost",
+        "x-forwarded-host",
+        "host override",
+        "密码重置劫持",
+        "Host注入",
+        "SSRF",
+        "Cache Poisoning",
+        "host header attack",
+        "缓存投毒",
+        "vhost绕过"
+      ],
+      "files": [
+        "02-auth/host-header.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "sqli",
+      "signals": [
+        "sql",
+        "sqli",
+        "sql injection",
+        "database",
+        "mysql",
+        "postgresql",
+        "oracle",
+        "mssql",
+        "sqlite",
+        "nosql",
+        "mongodb",
+        "query",
+        "waf bypass sql",
+        "NoSQLi",
+        "WAF bypass",
+        "$regex",
+        "支付SQLi",
+        "账本错位",
+        "SQL注入",
+        "NoSQL注入",
+        "MongoDB注入",
+        "WAF绕过",
+        "sqlmap",
+        "订单账本",
+        "盲注",
+        "OOB",
+        "宽字节",
+        "订单表"
+      ],
+      "files": [
+        "03-injection/sqli-nosqli.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "ssti",
+      "signals": [
+        "ssti",
+        "template injection",
+        "template engine",
+        "jinja2",
+        "twig",
+        "freemarker",
+        "thymeleaf",
+        "velocity",
+        "smarty",
+        "razor",
+        "pebble",
+        "tornado",
+        "erb",
+        "模板注入",
+        "沙盒逃逸",
+        "__class__",
+        "tplmap",
+        "sstimap",
+        "RCE"
+      ],
+      "files": [
+        "03-injection/ssti.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "prototype-pollution",
+      "signals": [
+        "prototype pollution",
+        "pp",
+        "__proto__",
+        "constructor.prototype",
+        "node.js",
+        "object merge",
+        "deep copy",
+        "ejs",
+        "pug",
+        "原型链污染",
+        "child_process",
+        "模板引擎",
+        "qs"
+      ],
+      "files": [
+        "03-injection/prototype-pollution.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "graphql",
+      "signals": [
+        "graphql",
+        "graphiql",
+        "introspection",
+        "mutation",
+        "subscription",
+        "fragment",
+        "alias",
+        "persisted query",
+        "__typename",
+        "__schema",
+        "schema",
+        "batch query",
+        "field suggestion",
+        "GraphQL攻击",
+        "GraphQL注入",
+        "alias绕过",
+        "clairvoyance"
+      ],
+      "files": [
+        "03-injection/graphql.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "hpp-crlf",
+      "signals": [
+        "hpp",
+        "parameter pollution",
+        "crlf",
+        "crlf injection",
+        "response splitting",
+        "header injection",
+        "smtp injection",
+        "email injection",
+        "%0d%0a",
+        "参数污染",
+        "换行注入",
+        "响应拆分",
+        "WAF bypass",
+        "Header注入",
+        "email注入",
+        "duplicate parameter",
+        "CRLF注入",
+        "HTTP响应拆分",
+        "WAF绕过",
+        "duplicate key"
+      ],
+      "files": [
+        "03-injection/hpp-crlf.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "redos-timing",
+      "signals": [
+        "redos",
+        "regex",
+        "backtracking",
+        "regular expression",
+        "timing attack",
+        "side channel",
+        "catastrophic backtracking",
+        "event loop block",
+        "正则回溯",
+        "时序攻击",
+        "WAF超时",
+        "event loop",
+        "正则攻击",
+        "WAF绕过"
+      ],
+      "files": [
+        "03-injection/redos-timing.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "grpc",
+      "signals": [
+        "grpc",
+        "protobuf",
+        "protocol buffer",
+        "grpc-web",
+        "h2",
+        "field number",
+        "field injection",
+        "wire type",
+        "varint",
+        "reflection",
+        "Protoscope",
+        "grpc-status",
+        "gRPC攻击",
+        "protobuf注入",
+        "gRPC枚举",
+        "HTTP/2"
+      ],
+      "files": [
+        "03-injection/grpc-protobuf.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "ssrf",
+      "signals": [
+        "ssrf",
+        "server-side request forgery",
+        "gopher",
+        "metadata",
+        "169.254",
+        "internal network",
+        "dns rebinding",
+        "url parser",
+        "imds",
+        "Gopher协议",
+        "内网穿透",
+        "cloud metadata",
+        "IMDSv2 bypass",
+        "Redis攻击",
+        "DNS重绑定",
+        "云metadata",
+        "内网渗透",
+        "URL解析器绕过",
+        "IMDSv2"
+      ],
+      "files": [
+        "04-ssrf/ssrf.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "open-redirect",
+      "signals": [
+        "open redirect",
+        "redirect",
+        "redirect_uri",
+        "302",
+        "301",
+        "location header",
+        "next param",
+        "return url",
+        "开放重定向",
+        "redirect chain",
+        "OAuth redirect",
+        "URL redirection bypass",
+        "parser differential",
+        "OAuth code",
+        "redirect bypass",
+        "URL过滤器绕过",
+        "302重定向链",
+        "Unicode同形字",
+        "CRLF头注入"
+      ],
+      "files": [
+        "04-ssrf/open-redirect.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "deserialization",
+      "signals": [
+        "deserialization",
+        "unserialize",
+        "pickle",
+        "ysoserial",
+        "gadget",
+        "binaryformatter",
+        "node-serialize",
+        "hessian",
+        "jackson polymorphic",
+        "反序列化",
+        "PHP unserialize",
+        "Java gadget chain",
+        "ViewState",
+        "YAML",
+        "PHP反序列化",
+        "Java gadget",
+        "YAML反序列化",
+        ".NET ViewState"
+      ],
+      "files": [
+        "05-deserialization/deserialization.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "file-attacks",
+      "signals": [
+        "file upload",
+        "lfi",
+        "xxe",
+        "path traversal",
+        "zip slip",
+        "php wrapper",
+        "pdf generation",
+        "wkhtmltopdf",
+        "include",
+        "../",
+        "file read",
+        "文件上传",
+        "路径穿越",
+        "盲XXE",
+        "文件上传绕过",
+        "文件包含",
+        "Blind XXE",
+        "Session Upload Progress",
+        "PDF生成RCE"
+      ],
+      "files": [
+        "06-file-attacks/file-upload-xxe-lfi.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "xss",
+      "signals": [
+        "xss",
+        "cross site scripting",
+        "csp",
+        "content security policy",
+        "dom clobbering",
+        "svg",
+        "sanitizer",
+        "dompurify",
+        "admin bot",
+        "mutation xss",
+        "exfiltration",
+        "CSP bypass",
+        "跨站脚本",
+        "sanitizer bypass",
+        "headless chrome",
+        "CSP绕过",
+        "Sanitizer绕过",
+        "Cookie窃取",
+        "外带通道",
+        "SVG XSS",
+        "parser differential"
+      ],
+      "files": [
+        "07-client/admin-bot-xss.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "js-runtime",
+      "signals": [
+        "javascript",
+        "js",
+        "obfuscation",
+        "deobfuscate",
+        "webpack",
+        "hook",
+        "fetch api",
+        "webcrypto",
+        "cryptojs",
+        "ast",
+        "babel",
+        "wasm",
+        "JS逆向",
+        "AST去混淆",
+        "WebAssembly",
+        "runtime hook",
+        "浏览器逆向",
+        "JS运行时逆向",
+        "Babel AST",
+        "代码去混淆",
+        "CryptoJS Hook",
+        "前端逆向",
+        "Proxy劫持"
+      ],
+      "files": [
+        "07-client/js-runtime.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "websocket",
+      "signals": [
+        "websocket",
+        "ws",
+        "wss",
+        "socket.io",
+        "mqtt",
+        "cswsh",
+        "real-time",
+        "realtime",
+        "消息注入",
+        "race condition",
+        "跨域WebSocket",
+        "WebSocket攻击",
+        "Socket.IO越权",
+        "消息重放",
+        "竞态攻击",
+        "WebSocket注入"
+      ],
+      "files": [
+        "07-client/websocket.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "cors-csrf",
+      "signals": [
+        "cors",
+        "csrf",
+        "cross origin",
+        "access-control",
+        "same origin",
+        "cross-site request forgery",
+        "samesite",
+        "aca-header",
+        "origin header",
+        "跨域请求",
+        "跨站请求伪造",
+        "ACAO",
+        "ACAC",
+        "csrf token bypass",
+        "preflight",
+        "SameSite Cookie",
+        "跨域读取",
+        "CSRF token绕过",
+        "null origin",
+        "JSON CSRF"
+      ],
+      "files": [
+        "07-client/cors-csrf.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "postmessage",
+      "signals": [
+        "postmessage",
+        "post message",
+        "window.postmessage",
+        "cross origin communication",
+        "event.source",
+        "structured clone",
+        "跨域通信",
+        "null origin",
+        "OAuth token",
+        "prototype pollution",
+        "iframe",
+        "null origin绕过",
+        "OAuth token窃取",
+        "event.source劫持"
+      ],
+      "files": [
+        "07-client/postmessage.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "web-crypto",
+      "signals": [
+        "web crypto",
+        "subtle",
+        "crypto.subtle",
+        "math.random",
+        "prng",
+        "rsa key",
+        "extractable",
+        "ecb",
+        "jwe",
+        "Web Crypto API",
+        "CryptoJS",
+        "V8 XorShift128",
+        "AES-GCM",
+        "Math.random破解",
+        "RSA密钥分解",
+        "PRNG预测",
+        "ECB降级",
+        "V8 PRNG",
+        "RSA",
+        "JWK"
+      ],
+      "files": [
+        "07-client/web-crypto-abuse.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "race-smuggling",
+      "signals": [
+        "race condition",
+        "cache poisoning",
+        "request smuggling",
+        "cl.te",
+        "te.cl",
+        "turbo intruder",
+        "concurrent",
+        "toctou",
+        "double spend",
+        "条件竞争",
+        "缓存投毒",
+        "H2.CL",
+        "并发攻击",
+        "HTTP走私"
+      ],
+      "files": [
+        "08-infra/race-cache-smuggling.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "http2",
+      "signals": [
+        "http2",
+        "h2",
+        "hpack",
+        "continuation",
+        "stream multiplexing",
+        "h2c",
+        "http/2",
+        "memory exhaustion",
+        "CVE-2025-53020",
+        "协议攻击",
+        "HTTP/2 attack",
+        "HPACK bomb",
+        "HTTP/2 DoS",
+        "HTTP/2 攻击",
+        "协议层 DoS",
+        "DoS"
+      ],
+      "files": [
+        "08-infra/http2-attacks.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "cache-deception",
+      "signals": [
+        "cache deception",
+        "web cache",
+        "cdn cache",
+        "cached response",
+        "x-cache",
+        "cache hit",
+        "fat get",
+        "web cache deception",
+        "缓存欺骗",
+        "静态文件缓存",
+        "path delimiter",
+        "CDN缓存欺骗",
+        "缓存投毒区别",
+        "动态页面缓存",
+        "路径分隔符绕过",
+        "敏感数据泄露",
+        "cache deception vs poisoning",
+        "CDN"
+      ],
+      "files": [
+        "08-infra/web-cache-deception.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "cve",
+      "signals": [
+        "cve",
+        "nvd",
+        "epss",
+        "kev",
+        "vulnerability",
+        "exploit",
+        "poc",
+        "cvss",
+        "cwe",
+        "cpe",
+        "CVE workflow",
+        "fingerprint",
+        "applicability",
+        "exploit adaptation",
+        "漏洞验证流程",
+        "NVD API",
+        "CISA KEV",
+        "CVE工作流",
+        "版本指纹",
+        "漏洞适用性验证",
+        "exploit适配",
+        "RCE via template",
+        "CVE correlation",
+        "CWE mapping",
+        "vulnerability graph",
+        "漏洞关联",
+        "CVE graph",
+        "CVE关联网",
+        "漏洞优先级",
+        "漏洞图谱",
+        "CVE chain",
+        "multi-CVE",
+        "primitive mapping",
+        "漏洞组合链",
+        "info_leak to RCE",
+        "CVE chaining",
+        "exploit chain",
+        "多CVE链式利用",
+        "primitive组合",
+        "ssrf到rce",
+        "信息泄露到接管",
+        "CVE链",
+        "auth bypass到RCE",
+        "漏洞组合"
+      ],
+      "files": [
+        "09-cve/cve-workflow.md",
+        "09-cve/cve-correlation-graph.md",
+        "09-cve/multi-cve-chain-playbook.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "cloud-serverless",
+      "signals": [
+        "lambda",
+        "serverless",
+        "aws",
+        "cloud function",
+        "azure function",
+        "metadata service",
+        "169.254.169.254",
+        "iam role",
+        "function url",
+        "sts",
+        "assume role",
+        "passrole",
+        "policy simulation",
+        "irsa",
+        "IAM credential",
+        "Runtime API",
+        "event injection",
+        "无服务器",
+        "Lambda layer",
+        "Serverless攻击",
+        "Lambda攻击",
+        "IAM凭证",
+        "冷启动竞态",
+        "IMDSv2",
+        "SSRF to metadata",
+        "AssumeRole",
+        "metadata",
+        "权限提升",
+        "AWS IAM",
+        "权限枚举",
+        "policy simulator",
+        "metadata credential",
+        "least privilege",
+        "冷启动",
+        "IAM",
+        "云凭证"
+      ],
+      "files": [
+        "10-cloud/serverless-lambda.md",
+        "10-cloud/aws-iam-privesc.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "kubernetes",
+      "signals": [
+        "kubernetes",
+        "k8s",
+        "pod",
+        "container",
+        "docker",
+        "service account",
+        "kubelet",
+        "etcd",
+        "runc",
+        "rbac",
+        "hostpath",
+        "selfsubjectaccessreview",
+        "pods/exec",
+        "docker.sock",
+        "privileged",
+        "containerd",
+        "container escape",
+        "SA token",
+        "privileged pod",
+        "容器逃逸",
+        "Kubernetes攻击",
+        "ServiceAccount token",
+        "RBAC提权",
+        "runc漏洞",
+        "kubelet API",
+        "hostPath挂载",
+        "CVE-2024-21626",
+        "RoleBinding",
+        "ClusterRoleBinding",
+        "secrets/get",
+        "serviceaccounts/token",
+        "Kubernetes RBAC",
+        "权限枚举",
+        "pods exec",
+        "secrets get",
+        "service account token",
+        "kubectl auth can-i",
+        "capabilities",
+        "seccomp",
+        "AppArmor",
+        "Docker socket",
+        "privileged container"
+      ],
+      "files": [
+        "10-cloud/kubernetes-container.md",
+        "10-cloud/k8s-rbac-attack-paths.md",
+        "10-cloud/container-runtime-escape.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "ci-cd",
+      "signals": [
+        "ci/cd",
+        "jenkins",
+        "github actions",
+        "gitlab ci",
+        "pipeline",
+        "runner",
+        "workflow",
+        "self-hosted",
+        "groovy",
+        "pull_request_target",
+        "github_token",
+        "oidc",
+        "terraform",
+        "tfstate",
+        "iac",
+        "self-hosted runner",
+        "pipeline injection",
+        "Groovy RCE",
+        "artifact poisoning",
+        "CI/CD攻击",
+        "Jenkins Script Console",
+        "GitHub Actions注入",
+        "GitLab CI YAML",
+        "pipeline攻击",
+        "供应链攻击",
+        "secrets渗出",
+        "OIDC滥用",
+        "workflow injection",
+        "cache poisoning",
+        "artifact leak",
+        "artifact 泄露",
+        "backend",
+        "state file",
+        "terraform plan",
+        "cloud secret",
+        "S3 backend",
+        "CI artifact",
+        "Terraform state",
+        "tfstate 泄露",
+        "backend config",
+        "sensitive outputs",
+        "secret exposure"
+      ],
+      "files": [
+        "10-cloud/ci-cd-pipeline.md",
+        "10-cloud/github-actions-abuse-paths.md",
+        "10-cloud/terraform-state-secrets.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "payment",
+      "signals": [
+        "Payment Logic",
+        "支付逻辑",
+        "路由发现",
+        "金额篡改",
+        "回调签名",
+        "订单IDOR",
+        "支付SQLi",
+        "订单账本",
+        "支付逻辑漏洞",
+        "CTF支付题",
+        "订单状态机",
+        "支付回调",
+        "并发攻击",
+        "web CTF",
+        "账本错位",
+        "状态机",
+        "幂等",
+        "并发"
+      ],
+      "files": [
+        "12-payment/payment-logic.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "platform-fingerprints",
+      "signals": [
+        "platform fingerprint",
+        "平台指纹",
+        "发卡系统",
+        "acg-faka",
+        "dujiaoka",
+        "XYCMS",
+        "CMS识别",
+        "ready.js",
+        "发卡平台指纹",
+        "Emlog",
+        "平台特征",
+        "电商指纹",
+        "订单查询"
+      ],
+      "files": [
+        "12-payment/platform-fingerprints.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "ticket-rush-api-reversing",
+      "signals": [
+        "ticket rush",
+        "token逆向",
+        "ctoken",
+        "prepare create",
+        "风控参数",
+        "JSHook",
+        "票务逆向",
+        "抢票API",
+        "token结构",
+        "状态机分析",
+        "bilibili",
+        "API逆向",
+        "风控绕过",
+        "抢票",
+        "状态机"
+      ],
+      "files": [
+        "12-payment/ticket-rush-api-reversing.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "payment-bypass",
+      "signals": [
+        "payment bypass",
+        "支付绕过",
+        "zero price",
+        "零元购",
+        "amount tampering",
+        "price manipulation",
+        "type confusion",
+        "mass assignment",
+        "state machine",
+        "rounding attack",
+        "float precision",
+        "currency attack",
+        "coupon abuse",
+        "discount abuse",
+        "参数篡改",
+        "amount manipulation",
+        "type juggling",
+        "amount fuzzing",
+        "race condition",
+        "payment security"
+      ],
+      "files": [
+        "12-payment/payment-bypass.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "payment-callback",
+      "signals": [
+        "payment callback",
+        "支付回调",
+        "async payment",
+        "异步支付",
+        "notify",
+        "webhook",
+        "signature bypass",
+        "签名绕过",
+        "idempotency",
+        "幂等",
+        "replay attack",
+        "settlement",
+        "结算",
+        "reconciliation",
+        "对账",
+        "message queue",
+        "mq attack",
+        "TOCTOU payment",
+        "notify_url",
+        "SSRF",
+        "幂等绕过",
+        "MQ注入",
+        "异步竞态",
+        "callback bypass",
+        "webhook攻击",
+        "TOCTOU",
+        "消息队列",
+        "签名伪造"
+      ],
+      "files": [
+        "12-payment/payment-callback-async.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "payment-subscription",
+      "signals": [
+        "subscription",
+        "订阅",
+        "recurring",
+        "定期付款",
+        "trial",
+        "试用",
+        "renewal",
+        "续费",
+        "auto-renew",
+        "自动续费",
+        "proration",
+        "按比例",
+        "plan switch",
+        "升级",
+        "降级",
+        "metered billing",
+        "计量计费",
+        "seat",
+        "license",
+        "stripe billing",
+        "invoice",
+        "订阅攻击",
+        "试用绕过",
+        "trial abuse",
+        "seat管理",
+        "Stripe webhook",
+        "subscription bypass",
+        "续费操纵",
+        "礼品卡攻击",
+        "Stripe安全",
+        "seat bypass"
+      ],
+      "files": [
+        "12-payment/payment-subscription.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "payment-digital-goods",
+      "signals": [
+        "digital goods",
+        "虚拟商品",
+        "IAP",
+        "in-app purchase",
+        "内购",
+        "receipt",
+        "收据",
+        "app store",
+        "google play",
+        "steam",
+        "cdkey",
+        "卡密",
+        "license key",
+        "激活码",
+        "virtual currency",
+        "虚拟货币",
+        "token",
+        "代币",
+        "loyalty points",
+        "积分",
+        "gift card",
+        "礼品卡",
+        "receipt验证",
+        "purchaseToken",
+        "数字商品",
+        "铸币攻击",
+        "IAP攻击",
+        "receipt绕过",
+        "卡密系统",
+        "license key逆向",
+        "内购绕过"
+      ],
+      "files": [
+        "12-payment/payment-digital-goods.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "payment-bounce-idor",
+      "signals": [
+        "bounce",
+        "退信",
+        "NDR",
+        "non-delivery receipt",
+        "email bounce",
+        "bounce callback",
+        "order idor",
+        "订单越权",
+        "order enumeration",
+        "guest order leak",
+        "card key leak",
+        "卡密泄露",
+        "voucher leak",
+        "IDOR",
+        "insecure direct object reference",
+        "CWE-639",
+        "CWE-862",
+        "CWE-200",
+        "order detail leak",
+        "order leak",
+        "退信攻击",
+        "bounce email",
+        "NDR利用",
+        "邮件退信链",
+        "订单号"
+      ],
+      "files": [
+        "12-payment/payment-email-bounce-idor.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "race-lost-update",
+      "signals": [
+        "lost update",
+        "race condition",
+        "TOCTOU",
+        "optimistic lock",
+        "version conflict",
+        "乐观锁",
+        "version number",
+        "balance bypass",
+        "quota bypass",
+        "余额绕过",
+        "new-api",
+        "new api",
+        "one api",
+        "ai gateway",
+        "LLM proxy",
+        "并发扣费",
+        "write skew",
+        "double spend",
+        "重复消费",
+        "竞争条件",
+        "数据库竞态",
+        "SQLite write lock",
+        "余额扣减",
+        "竞态条件",
+        "read-modify-write",
+        "quota",
+        "并发一致性",
+        "差分实验",
+        "余额丢失",
+        "余额扣减绕过"
+      ],
+      "files": [
+        "12-payment/payment-race-lost-update.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "payment-php",
+      "signals": [
+        "php",
+        "laravel",
+        "thinkphp",
+        "wordpress",
+        "woocommerce",
+        "magento",
+        "extract",
+        "strcmp",
+        "type juggling",
+        "magic hash",
+        "0e",
+        "php serialization",
+        "phar",
+        "php session",
+        "eloquent",
+        "mass assignment",
+        "cashier",
+        "omnipay",
+        "yansongda",
+        "composer",
+        "strcmp绕过",
+        "反序列化",
+        "PHP支付攻击",
+        "strcmp bypass",
+        "Laravel Cashier",
+        "WooCommerce安全",
+        "支付"
+      ],
+      "files": [
+        "12-payment/payment-php.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "signature",
+      "signals": [
+        "signature forgery",
+        "签名伪造",
+        "算法降级",
+        "alg none",
+        "magic hash",
+        "签名绕过",
+        "sign_type",
+        "HMAC",
+        "signature bypass",
+        "JWT绕过",
+        "签名验证",
+        "HMAC攻击",
+        "支付签名",
+        "JWT"
+      ],
+      "files": [
+        "13-signature/00-overview.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "signature-algorithm",
+      "signals": [
+        "algorithm downgrade",
+        "alg:none",
+        "sign_type",
+        "sign_method",
+        "algorithm confusion",
+        "rs256 hs256",
+        "md5 downgrade",
+        "none algorithm",
+        "空签名",
+        "算法降级",
+        "alg none",
+        "JWT confusion",
+        "MD5签名",
+        "签名编码",
+        "签名算法攻击",
+        "JWT算法混淆",
+        "sign_type绕过",
+        "编码攻击",
+        "HMAC混淆"
+      ],
+      "files": [
+        "13-signature/01-algorithm.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "signature-implementation",
+      "signals": [
+        "strcmp bypass",
+        "md5 array",
+        "sha1 array",
+        "magic hash",
+        "0e",
+        "type juggling sign",
+        "== vs ===",
+        "timing attack sign",
+        "extract bypass",
+        "parse_str",
+        "variable override",
+        "implementation bugs",
+        "实现缺陷",
+        "strcmp绕过",
+        "timing attack",
+        "异常绕过",
+        "类型强制",
+        "extract覆盖",
+        "支付回调",
+        "签名实现缺陷",
+        "PHP type juggling",
+        "HMAC时序攻击",
+        "支付回调签名",
+        "空签名"
+      ],
+      "files": [
+        "13-signature/02-implementation.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "signature-key",
+      "signals": [
+        "weak key",
+        "弱密钥",
+        "secret key leak",
+        "hardcoded key",
+        "key reuse",
+        "api key leak",
+        ".env key",
+        "secret_key",
+        "app_key",
+        "hmac key",
+        "signing key",
+        "jwt secret",
+        "密钥泄露",
+        "key attack",
+        "密钥攻击",
+        "硬编码密钥",
+        "HMAC爆破",
+        "source map",
+        ".env泄露",
+        "PRNG预测",
+        "密钥重用",
+        "弱密钥爆破",
+        "HMAC破解",
+        "source map泄露",
+        ".env扫描",
+        "PRNG种子恢复",
+        "密钥预测",
+        "key recovery"
+      ],
+      "files": [
+        "13-signature/03-key-attacks.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "signature-canonicalization",
+      "signals": [
+        "canonicalization",
+        "参数排序",
+        "url encoding sign",
+        "json canonicalization",
+        "xml canonicalization",
+        "c14n",
+        "parameter pollution",
+        "hpp",
+        "规范化",
+        "规范化绕过",
+        "JSON规范化",
+        "URL编码",
+        "XML C14N",
+        "签名差异",
+        "canonicalization攻击",
+        "参数排序差异",
+        "JSON签名",
+        "HTTP参数污染",
+        "XML签名绕过",
+        "URL编码绕过"
+      ],
+      "files": [
+        "13-signature/04-canonicalization.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "signature-length-extension",
+      "signals": [
+        "length extension",
+        "hash length extension",
+        "hash extender",
+        "hashpumpy",
+        "md5 extension",
+        "sha1 extension",
+        "sha256 extension",
+        "长度扩展",
+        "hash length attack",
+        "Merkle-Damgard",
+        "H(secret||message)",
+        "MD5扩展",
+        "SHA256扩展",
+        "支付回调",
+        "裸hash签名",
+        "长度扩展攻击",
+        "Flask签名",
+        "支付签名扩展",
+        "HLE"
+      ],
+      "files": [
+        "13-signature/05-length-extension.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "signature-replay",
+      "signals": [
+        "replay attack",
+        "重放",
+        "nonce bypass",
+        "nonce reuse",
+        "timestamp bypass",
+        "replay sig",
+        "signature replay",
+        "expired sign",
+        "nonce predict",
+        "signature nonce",
+        "重放攻击",
+        "nonce绕过",
+        "nonce预测",
+        "timestamp操纵",
+        "重放窗口",
+        "nonce耗尽",
+        "跨用户重放",
+        "支付回调重放",
+        "幂等绕过",
+        "timestamp绕过",
+        "并发重放",
+        "窗口攻击"
+      ],
+      "files": [
+        "13-signature/06-replay-nonce.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "supply-chain",
+      "signals": [
+        "dependency confusion",
+        "supply chain",
+        "npm",
+        "pypi",
+        "typosquatting",
+        "manifest confusion",
+        "package hijack",
+        "package.json",
+        "内部包名枚举",
+        "npm publish",
+        "CI build",
+        "preinstall script",
+        "PyPI registry",
+        "manifest tarball",
+        "lockfile",
+        "private registry",
+        "供应链攻击",
+        "npm投毒",
+        "PyPI攻击",
+        "CI/CD攻击",
+        "包管理攻击",
+        "私有源错位"
+      ],
+      "files": [
+        "11-supply-chain/dependency-confusion.md"
+      ],
+      "priority": 7
+    },
+    {
+      "id": "recon",
+      "signals": [
+        "recon",
+        "reconnaissance",
+        "header fuzzing",
+        "route",
+        "directory",
+        "path",
+        "method override",
+        "technology stack",
+        "fingerprint",
+        "wappalyzer",
+        "whatweb",
+        "路径绕过",
+        "HTTP Method",
+        "代理差异",
+        "指纹识别",
+        "参数发现",
+        "dirsearch",
+        "API Schema",
+        "路由绕过",
+        "路径穿越",
+        "HTTP方法",
+        "参数爆破",
+        "ffuf",
+        "版本识别",
+        "Server header",
+        "favicon hash",
+        "JS framework",
+        "CVE lookup",
+        "版本指纹",
+        "fingerprinting",
+        "技术栈识别",
+        "nuclei",
+        "JS框架"
+      ],
+      "files": [
+        "01-recon/recon-routing.md",
+        "01-recon/version-fingerprinting.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "cloudflare-bypass",
+      "signals": [
+        "cloudflare",
+        "cf-ray",
+        "cf-cache-status",
+        "cdn bypass",
+        "origin ip",
+        "源站",
+        "real ip",
+        "true ip",
+        "waf bypass",
+        "cdn",
+        "cloudfront",
+        "akamai",
+        "fastly",
+        "imperva",
+        "dns history",
+        "securitytrails",
+        "censys",
+        "shodan",
+        "crt.sh",
+        "certificate transparency",
+        "ssl search",
+        "源站IP",
+        "cloudflare bypass",
+        "CDN绕过",
+        "DNS历史",
+        "SSL证书",
+        "子域名爆破",
+        "dnsdumpster"
+      ],
+      "files": [
+        "01-recon/cloudflare-bypass.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "captcha-bypass",
+      "signals": [
+        "captcha",
+        "验证码",
+        "recaptcha",
+        "hcaptcha",
+        "turnstile",
+        "geetest",
+        "极验",
+        "滑块",
+        "slider",
+        "ddddocr",
+        "2captcha",
+        "anticaptcha",
+        "capsolver",
+        "ocr",
+        "token reuse",
+        "automation",
+        "playwright",
+        "stealth",
+        "sms verify",
+        "验证码绕过",
+        "滑块验证",
+        "打码平台",
+        "captcha bypass",
+        "playwright stealth",
+        "短信验证码绕过",
+        "token重用"
+      ],
+      "files": [
+        "01-recon/captcha-bypass.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "fofa",
+      "signals": [
+        "fofa",
+        "网络空间测绘",
+        "资产测绘",
+        "asset discovery",
+        "space mapping",
+        "fofa.so",
+        "hunter",
+        "quake",
+        "被动收集",
+        "passive recon",
+        "网络空间搜索引擎",
+        "scan engine",
+        "org filter",
+        "fofa query",
+        "fofa语法",
+        "漏洞狩猎",
+        "Shodan",
+        "批量扫描",
+        "org字段",
+        "CVE批量",
+        "org",
+        "app",
+        "弱口令"
+      ],
+      "files": [
+        "01-recon/fofa-hunting.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "attack-network",
+      "signals": [
+        "attack network",
+        "attack graph",
+        "attack chain",
+        "attack path",
+        "entry point",
+        "多入口",
+        "攻击路径",
+        "分叉",
+        "全网图"
+      ],
+      "files": [
+        "attack-network.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "idor",
+      "signals": [
+        "idor",
+        "insecure direct object reference",
+        "越权",
+        "authorization bypass",
+        "object reference",
+        "uuid predictable",
+        "batch idor",
+        "graphql idor",
+        "enumeration",
+        "id increment",
+        "horizontal privilege",
+        "vertical privilege",
+        "CWE-639",
+        "UUID预测",
+        "GraphQL别名",
+        "批量端点",
+        "越权漏洞",
+        "水平越权",
+        "批量枚举",
+        "访问控制",
+        "broken access control",
+        "访问控制缺失",
+        "垂直越权",
+        "隐藏端点",
+        "方法覆写",
+        "actuator",
+        "步骤跳过",
+        "CWE-862",
+        "隐藏端点发现",
+        "Spring Actuator",
+        "方法覆写绕过",
+        "权限提升",
+        "枚举",
+        "跨租户",
+        "多步链",
+        "BAC"
+      ],
+      "files": [
+        "14-idor/01-idor-enumeration.md",
+        "14-idor/02-bac-business-logic.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "mass-assignment",
+      "signals": [
+        "mass assignment",
+        "批量赋值",
+        "属性注入",
+        "parameter injection",
+        "laravel fillable",
+        "spring boot binding",
+        "nesting params",
+        "price manipulation",
+        "价格篡改",
+        "coupon stacking",
+        "优惠券叠加",
+        "currency confusion",
+        "race condition coupon",
+        "CWE-915",
+        "$fillable",
+        "strong_parameters",
+        "extract",
+        "parse_str",
+        "Serializer",
+        "Laravel绑定",
+        "Rails参数绑定",
+        "extract绕过",
+        "GraphQL注入",
+        "parameter tampering",
+        "参数篡改",
+        "价格操纵",
+        "优惠券竞态",
+        "TOCTOU",
+        "currency bypass",
+        "CWE-20",
+        "价格绕过",
+        "优惠券攻击",
+        "竞态条件",
+        "货币混淆",
+        "零元购"
+      ],
+      "files": [
+        "15-mass-assignment/01-mass-assignment.md",
+        "15-mass-assignment/02-parameter-tampering.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "rate-limit",
+      "signals": [
+        "rate limit",
+        "速率限制",
+        "brute force",
+        "暴力破解",
+        "credential spraying",
+        "凭证喷洒",
+        "mfa fatigue",
+        "push bombing",
+        "ip rotation",
+        "x-forwarded-for",
+        "throttle bypass",
+        "password spray",
+        "concurrent bypass",
+        "rate limit bypass",
+        "速率限制绕过",
+        "IP轮换",
+        "IPv6旋转",
+        "并发绕过",
+        "验证码绕过",
+        "CDN bypass",
+        "429绕过",
+        "并发限流",
+        "CDN源站",
+        "credential stuffing",
+        "Pass-the-Hash",
+        "Kerberoasting",
+        "用户枚举",
+        "MFA绕过",
+        "hashcat"
+      ],
+      "files": [
+        "16-rate-limit/01-rate-limit-bypass.md",
+        "16-rate-limit/02-brute-force-tactics.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "api-attacks",
+      "signals": [
+        "api",
+        "swagger",
+        "openapi",
+        "graphql introspection",
+        "wsdl",
+        "soap",
+        "postman collection",
+        "api key leak",
+        "github dorking",
+        "firebase config",
+        "aws key",
+        "gcp key",
+        "stripe key",
+        "source map",
+        "unwebpack",
+        "API discovery",
+        "GraphQL",
+        "端点发现",
+        "信息泄露",
+        "API发现",
+        "端点枚举",
+        "Swagger文档",
+        "GraphQL内省",
+        "Source Map反解",
+        "APK逆向",
+        "endpoint enumeration",
+        "information disclosure",
+        "Firebase",
+        "Stripe",
+        "密钥泄露",
+        "云服务滥用",
+        "硬编码凭据",
+        "API密钥泄露",
+        "GitHub搜索",
+        "Firebase配置泄露",
+        "Stripe密钥滥用",
+        "AWS密钥验证",
+        "hardcoded credentials",
+        "cloud service abuse",
+        "APK",
+        "AWS"
+      ],
+      "files": [
+        "17-api-attacks/01-api-discovery-leak.md",
+        "17-api-attacks/02-api-key-leak.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "csp-cors-advanced",
+      "signals": [
+        "csp bypass",
+        "content security policy",
+        "csp evaluator",
+        "jsonp",
+        "cdn gadget",
+        "dom clobber",
+        "strict-dynamic bypass",
+        "xs-leaks",
+        "cross-site leak",
+        "side channel",
+        "frame counting",
+        "xs-search",
+        "xs-leak",
+        "performance api",
+        "DOM Clobbering",
+        "strict-dynamic",
+        "nonce",
+        "CSS injection",
+        "CSP绕过",
+        "JSONP端点",
+        "CDN白名单",
+        "CSS注入",
+        "Content-Security-Policy",
+        "side-channel",
+        "cache probing",
+        "CORP bypass",
+        "timing attack",
+        "侧信道攻击",
+        "跨域信息泄露",
+        "CORP绕过",
+        "浏览器安全",
+        "侧信道",
+        "浏览器"
+      ],
+      "files": [
+        "18-cors-csp-advanced/01-csp-bypass.md",
+        "18-cors-csp-advanced/02-xs-leaks-browser-sidechannels.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "dns-email",
+      "signals": [
+        "subdomain takeover",
+        "子域名接管",
+        "dangling dns",
+        "cname takeover",
+        "cloudfront takeover",
+        "email spoofing",
+        "spf",
+        "dkim",
+        "dmarc",
+        "smtp injection",
+        "phishing",
+        "microsoft 365",
+        "spf bypass",
+        "sender forgery",
+        "CNAME",
+        "cloud service",
+        "S3 bucket",
+        "CloudFront",
+        "DNS劫持",
+        "CNAME接管",
+        "NS接管",
+        "cloud security",
+        "邮件伪造",
+        "显示名伪造",
+        "邮件认证",
+        "SPF配置",
+        "DKIM密钥",
+        "DMARC策略",
+        "SMTP头注入",
+        "email security",
+        "DNS"
+      ],
+      "files": [
+        "19-dns-email/01-subdomain-takeover.md",
+        "19-dns-email/02-email-spoofing.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "oauth-deep",
+      "signals": [
+        "oauth attack",
+        "pkce bypass",
+        "redirect_uri bypass",
+        "state replay",
+        "scope escalation",
+        "implicit flow",
+        "session fixation",
+        "sso hijack",
+        "remember-me",
+        "refresh token abuse",
+        "sameSite bypass",
+        "session puzzling",
+        "OAuth",
+        "PKCE",
+        "CSRF",
+        "redirect_uri",
+        "token theft",
+        "授权码拦截",
+        "OAuth攻击",
+        "PKCE绕过",
+        "redirect_uri绕过",
+        "OAuth CSRF",
+        "Scope提升",
+        "Token窃取",
+        "OAuth security",
+        "SSO hijacking",
+        "JWT bypass",
+        "Redis session",
+        "会话固定",
+        "SameSite",
+        "Session固定",
+        "会话劫持",
+        "SSO劫持",
+        "JWT绕过",
+        "Redis未授权",
+        "SameSite绕过",
+        "session hijacking",
+        "SSO"
+      ],
+      "files": [
+        "20-oauth-deep/01-oauth-attack-chains.md",
+        "20-oauth-deep/02-session-fixation-attacks.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "mobile-bridge",
+      "signals": [
+        "webview",
+        "addjavascriptinterface",
+        "deeplink",
+        "intent hijacking",
+        "cordova",
+        "react native",
+        "electron",
+        "nodeintegration",
+        "contextisolation",
+        "flutter",
+        "platform channel",
+        "capacitor",
+        "wkwebview",
+        "javascript bridge",
+        "JavaScriptInterface",
+        "URL scheme",
+        "桥接攻击",
+        "file://",
+        "WebView攻击",
+        "Deeplink注入",
+        "SSL Pinning绕过",
+        "file协议",
+        "mobile security",
+        "bridge exploit",
+        "Ionic",
+        "Metro Bundler",
+        "NativeModules",
+        "跨平台框架",
+        "Cordova攻击",
+        "React Native NativeModules",
+        "Flutter逆向",
+        "Electron RCE",
+        "Metro Bundler泄露",
+        "nodeIntegration绕过",
+        "cross-platform framework",
+        "hybrid app"
+      ],
+      "files": [
+        "21-mobile-bridge/01-webview-attacks.md",
+        "21-mobile-bridge/02-cordova-reactnative.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "dos",
+      "signals": [
+        "半开连接 SYN_RCVD CLOSE_WAIT",
+        "HTTP Header 逐字节发送",
+        "HTTP/2 RST_STREAM 帧",
+        "WebSocket 连接数飙升",
+        "GraphQL 别名轰炸",
+        "Slowloris incomplete request",
+        "Rapid Reset CVE-2023-44487",
+        "application-layer denial of service",
+        "Slowloris",
+        "RUDY",
+        "HTTP/2 Rapid Reset",
+        "CVE-2023-44487",
+        "WebSocket DoS",
+        "GraphQL 别名放大",
+        "应用层拒绝服务",
+        "连接池耗尽",
+        "R-U-Dead-Yet",
+        "application layer DoS"
+      ],
+      "files": [
+        "22-dos/01-application-layer-dos.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "02-resource-exhaustion",
+      "signals": [
+        "Hash 碰撞 CPU 100%",
+        "HashDoS CVE-2011-4885",
+        "XML Entity Expansion Billion Laughs",
+        "Zip Bomb 42.zip",
+        "文件描述符耗尽 fd exhaustion",
+        "连接池满 max_connections",
+        "线程池饥饿 Thread Pool Starvation",
+        "JSON 深度嵌套解析器崩溃",
+        "HashDoS",
+        "hash collision DoS",
+        "XML Bomb",
+        "Billion Laughs",
+        "Zip Bomb",
+        "文件描述符耗尽",
+        "连接池耗尽",
+        "线程池饥饿",
+        "JSON 解析器炸弹",
+        "algorithm complexity attack"
+      ],
+      "files": [
+        "22-dos/02-resource-exhaustion.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "03-amplification-drdos",
+      "signals": [
+        "UDP 流量洪泛 伪造源IP",
+        "DNS amplification ANY 查询",
+        "NTP monlist 放大 556x",
+        "Memcached UDP 50,000x 放大",
+        "CLDAP rootDSE 反射",
+        "DRDoS Distributed Reflection DoS",
+        "IP spoofing 原始套接字",
+        "SSDP WS-Discovery 放大",
+        "DRDoS",
+        "DNS 放大攻击",
+        "Memcached 放大",
+        "NTP monlist",
+        "CLDAP 反射",
+        "IP 伪造",
+        "反射放大",
+        "amplification attack",
+        "UDP reflection",
+        "BCP38"
+      ],
+      "files": [
+        "22-dos/03-amplification-drdos.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "04-redos",
+      "signals": [
+        "正则回溯爆炸 backtracking",
+        "嵌套量词 (a+)+",
+        "重叠交替 a|aa",
+        "单请求响应时间异常增长 50ms→30s",
+        "ReDoS CVE-2020-5243",
+        "preg_match CPU 100%",
+        "Event Loop 延迟 >1s",
+        "正则表达式拒绝服务",
+        "ReDoS",
+        "backtracking explosion",
+        "指数回溯",
+        "CVE-2020-5243",
+        "正则引擎 NFA",
+        "regex catastrophic backtracking",
+        "uap-core",
+        "算法复杂度攻击",
+        "redos payload"
+      ],
+      "files": [
+        "22-dos/04-redos.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "05-http2-continuation",
+      "signals": [
+        "CONTINUATION 帧无 END_HEADERS",
+        "HPACK 动态表引用",
+        "Stream 优先级 starvation",
+        "HTTP/2 连接内存 OOM",
+        "CVE-2024-27316",
+        "QUIC CID 耗尽",
+        "HTTP/3 0-RTT 重放",
+        "SETTINGS_HEADER_TABLE_SIZE",
+        "CONTINUATION Flood",
+        "HPACK Bomb",
+        "HTTP/2 DoS",
+        "QUIC 攻击",
+        "HTTP/3 拒绝服务",
+        "h2 continuation",
+        "stream multiplexing",
+        "header compression attack",
+        "HTTP/2 Rapid Reset"
+      ],
+      "files": [
+        "22-dos/05-http2-continuation.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "06-tcp-state-exhaustion",
+      "signals": [
+        "SYN_RECV 半连接队列溢出",
+        "TIME_WAIT 条目 > 50000",
+        "conntrack table full",
+        "TCP window 0 Sockstress",
+        "nf_conntrack_max 耗尽",
+        "TCP Fast Open 滥用",
+        "socket buffer 内存压力",
+        "netstat SYN flooding",
+        "SYN Flood",
+        "Sockstress",
+        "TIME_WAIT 耗尽",
+        "conntrack 表满",
+        "TCP Fast Open",
+        "TCP 状态耗尽",
+        "半连接队列",
+        "nf_conntrack",
+        "tcp_syncookies",
+        "window zero attack"
+      ],
+      "files": [
+        "22-dos/06-tcp-state-exhaustion.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "07-dns-dos",
+      "signals": [
+        "随机子域 Water Torture",
+        "NXDOMAIN 响应占比 >90%",
+        "Phantom domain 静默丢弃",
+        "DNS cache poisoning",
+        "递归器 cache miss rate 100%",
+        "DNSSEC ANY 查询放大",
+        "DNS 权威服务器 QPS 异常",
+        "cache hit rate 接近 0%",
+        "DNS Water Torture",
+        "水刑攻击",
+        "Phantom Domain",
+        "NXDOMAIN Flood",
+        "CVE-2008-1447",
+        "DNSSEC 放大",
+        "DNS 拒绝服务",
+        "递归解析器耗尽",
+        "Kaminsky attack"
+      ],
+      "files": [
+        "22-dos/07-dns-dos.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "08-tls-exhaustion",
+      "signals": [
+        "TLS 握手不对称 RSA 2048",
+        "大量 ClientHello 无后续",
+        "Renegotiation 重协商循环",
+        "SSL_accept 超时",
+        "Session Ticket cache churn",
+        "CVE-2011-1473 OpenSSL",
+        "SSL 结构体内存 ~70KB/连接",
+        "证书链验证 CPU 高",
+        "TLS 握手洪水",
+        "TLS renegotiation DoS",
+        "CVE-2011-1473",
+        "SSL 耗尽",
+        "ClientHello 洪泛",
+        "Session Ticket 攻击",
+        "RSA 私钥解密不对称",
+        "TLS handshake exhaustion",
+        "THC-SSL-DOS",
+        "TLS 1.3 PSK 攻击"
+      ],
+      "files": [
+        "22-dos/08-tls-exhaustion.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "09-cache-cdn-dos",
+      "signals": [
+        "Cache Busting 随机查询参数",
+        "X-Cache: MISS 命中率骤降",
+        "源站 IP 暴露 DNS 历史",
+        "Range Header 缓存穿透",
+        "Cache Poison 投毒",
+        "CDN 边缘节点 CPU 异常",
+        "crt.sh 证书透明度",
+        "X-Forwarded-Host 缓存分片",
+        "Cache Busting",
+        "缓存穿透",
+        "CDN 绕过",
+        "源站暴露",
+        "Cache Poison",
+        "Range Header 滥用",
+        "CDN DoS",
+        "origin IP discovery",
+        "CPDoS",
+        "缓存投毒"
+      ],
+      "files": [
+        "22-dos/09-cache-cdn-dos.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "10-api-abuse",
+      "signals": [
+        "分页 page > 10000",
+        "批量操作放大 bulk API",
+        "搜索宽泛查询 q=*",
+        "Webhook 回调慢速响应",
+        "文件上传 inode 耗尽",
+        "API rate limit 绕过",
+        "X-Forwarded-For 轮换",
+        "cursor 分页遍历",
+        "API 滥用",
+        "分页攻击",
+        "批量操作放大",
+        "搜索 API DoS",
+        "Webhook 耗尽",
+        "rate limit bypass",
+        "文件上传 DoS",
+        "API rate limiting",
+        "pagination abuse",
+        "bulk operation DoS"
+      ],
+      "files": [
+        "22-dos/10-api-abuse.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "11-cloud-container-dos",
+      "signals": [
+        "Kubernetes ResourceQuota 耗尽",
+        "HPA 扩容至 maxReplicas",
+        "Pod OOMKilled exit 137",
+        "Serverless 计费爆炸",
+        "冷启动 cold_start_count",
+        "IMDS 169.254.169.254",
+        "容器 PID namespace 耗尽",
+        "CrashLoopBackOff",
+        "Kubernetes DoS",
+        "ResourceQuota 攻击",
+        "HPA 无限扩容",
+        "Serverless 计费攻击",
+        "冷启动放大",
+        "云元数据攻击",
+        "容器逃逸",
+        "cloud-native denial of service",
+        "IMDS 限频",
+        "denial of wallet"
+      ],
+      "files": [
+        "22-dos/11-cloud-container-dos.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "12-ssrf-dos",
+      "signals": [
+        "SSRF 内网 IP 10.x 172.16.x",
+        "Gopher 协议 Redis 命令",
+        "递归 SSRF self-call",
+        "云元数据 169.254.169.254",
+        "file:///dev/random 阻塞",
+        "FLUSHALL DEBUG SLEEP",
+        "内部服务洪泛",
+        "dict:// gopher:// 协议走私",
+        "SSRF DoS",
+        "Gopher 协议",
+        "Redis 命令注入",
+        "递归 SSRF",
+        "云元数据攻击",
+        "file 协议阻塞",
+        "SSRF to DoS",
+        "internal network flood",
+        "SSRF amplification"
+      ],
+      "files": [
+        "22-dos/12-ssrf-dos.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "13-database-dos",
+      "signals": [
+        "慢查询 pg_stat_activity",
+        "idle in transaction 连接",
+        "行锁等待 pg_locks",
+        "死锁 deadlock 回滚",
+        "WAL 日志膨胀",
+        "ORDER BY random()",
+        "SELECT SLEEP(30)",
+        "递归 CTE 炸弹",
+        "数据库 DoS",
+        "慢查询注入",
+        "连接池耗尽",
+        "死锁攻击",
+        "WAL 膨胀",
+        "database denial of service",
+        "pg_sleep",
+        "FOR UPDATE 行锁",
+        "笛卡尔积",
+        "BENCHMARK 注入"
+      ],
+      "files": [
+        "22-dos/13-database-dos.md"
+      ],
+      "priority": 8
+    },
+    {
+      "id": "paywall-bypass",
+      "signals": [
+        "Piano Tinypass script[src*=\"tinypass.com\"]",
+        "Poool script[src*=\".poool.fr/\"]",
+        "Sophi script[src*=\".sophi.io/\"]",
+        "paywall overlay div.paywall",
+        "metered paywall article_limit cookie",
+        "JSON-LD articleBody",
+        "Googlebot UA 差异化",
+        "AMP amp-access",
+        "paywall 绕过",
+        "paywall bypass",
+        "Piano",
+        "metered paywall",
+        "Googlebot UA",
+        "JSON-LD 提取",
+        "DOM fingerprinting",
+        "浏览器扩展绕过",
+        "SEO 后门",
+        "declarativeNetRequest",
+        "Piano Tinypass script[src*=\\\"tinypass.com\\\"]",
+        "Poool script[src*=\\\".poool.fr/\\\"]",
+        "Sophi script[src*=\\\".sophi.io/\\\"]"
+      ],
+      "files": [
+        "23-paywall-bypass/01-paywall-detection-bypass.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "02-http-header-manipulation",
+      "signals": [
+        "User-Agent: Googlebot/2.1",
+        "Referer: https://www.google.com/",
+        "declarativeNetRequest modifyHeaders",
+        "vary: User-Agent 响应头",
+        "Google Web Cache 完整内容",
+        "Cookie articleReads meterCount",
+        "X-Forwarded-For 伪装",
+        "响应体大小 Googlebot > Chrome",
+        "Googlebot UA",
+        "User-Agent 伪装",
+        "declarativeNetRequest",
+        "HTTP header spoofing",
+        "Referer 绕过",
+        "X-Forwarded-For",
+        "Manifest V3",
+        "Cookie 清除",
+        "paywall header bypass",
+        "爬虫伪装"
+      ],
+      "files": [
+        "23-paywall-bypass/02-http-header-manipulation.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "03-network-rule-blocking",
+      "signals": [
+        "script[src*=\"tinypass.com\"]",
+        "script[src*=\"piano.io\"]",
+        "script[src*=\"poool.fr\"]",
+        "declarativeNetRequest block",
+        "regexFilter paywall SDK",
+        "CSP injection script-src",
+        "amp-access-hide",
+        "block_regex_general",
+        "declarativeNetRequest",
+        "脚本阻止",
+        "Piano SDK 阻止",
+        "Poool 阻止",
+        "CSP 注入",
+        "AMP unhide",
+        "paywall script blocking",
+        "Manifest V3 block",
+        "request blocking",
+        "网络层拦截",
+        "script[src*=\\\"tinypass.com\\\"]",
+        "script[src*=\\\"piano.io\\\"]",
+        "script[src*=\\\"poool.fr\\\"]"
+      ],
+      "files": [
+        "23-paywall-bypass/03-network-rule-blocking.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "04-content-extraction",
+      "signals": [
+        "script type=\"application/ld+json\"",
+        "script id=\"__NEXT_DATA__\"",
+        "articleBody JSON-LD",
+        "archive.is TEXT-BLOCK",
+        "DOMPurify sanitize",
+        "findKeyJson 递归搜索",
+        "view-source 完整正文",
+        "Google webcache",
+        "JSON-LD 提取",
+        "Next.js __NEXT_DATA__",
+        "archive.is 代理",
+        "结构化数据提取",
+        "articleBody",
+        "content extraction",
+        "SEO 内容泄露",
+        "paywall 内容抓取",
+        "Google Cache",
+        "DOMPurify",
+        "script type=\\\"application/ld+json\\",
+        "script id=\\\"__NEXT_DATA__\\"
+      ],
+      "files": [
+        "23-paywall-bypass/04-content-extraction.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "05-dom-css-manipulation",
+      "signals": [
+        "paywall overlay position:fixed z-index:9999",
+        "overflow: hidden body 截断",
+        "max-height: 200px 正文容器",
+        "MutationObserver 动态注入",
+        "localStorage.clear()",
+        "injectImmediately document_start",
+        "cs_code 规则引擎",
+        "no-scroll paywall-active class",
+        "CSS 注入 隐藏 paywall",
+        "DOM 操作 移除 overlay",
+        "MutationObserver",
+        "localStorage 清除",
+        "injectImmediately",
+        "DOM manipulation bypass",
+        "css paywall bypass",
+        "content script",
+        "浏览阅读计数重置",
+        "动态 DOM 删除"
+      ],
+      "files": [
+        "23-paywall-bypass/05-dom-css-manipulation.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "database-attacks",
+      "signals": [
+        "SQL 注入 injection",
+        "NoSQL 注入 MongoDB Redis",
+        "默认密码 default credentials",
+        "备份文件 .sql .dump",
+        "phpMyAdmin Adminer 未授权",
+        "连接字符串泄露 .env",
+        "SSRF 内网数据库",
+        "ORM 注入 HQL JPQL",
+        "数据库攻击",
+        "SQL 注入",
+        "NoSQL 注入",
+        "数据库配置泄露",
+        "备份文件暴露",
+        "database attack surface",
+        "default credentials",
+        "connection string leak",
+        "MySQL PostgreSQL MongoDB",
+        "phpMyAdmin"
+      ],
+      "files": [
+        "24-database/00-overview.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "01-sqli-fundamentals",
+      "signals": [
+        "ORDER BY 列数探测",
+        "UNION SELECT 回显位",
+        "information_schema tables",
+        "extractvalue updatexml 报错",
+        "SLEEP BENCHMARK 时间盲注",
+        "LOAD_FILE 文件读取",
+        "WAF 大小写双写注释绕过",
+        "宽字节 %bf%27 GBK",
+        "SQL 注入",
+        "UNION SELECT",
+        "报错注入",
+        "布尔盲注",
+        "时间盲注",
+        "information_schema",
+        "WAF 绕过",
+        "LOAD_FILE",
+        "宽字节注入",
+        "extractvalue"
+      ],
+      "files": [
+        "24-database/01-sqli-fundamentals.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "02-sqli-advanced",
+      "signals": [
+        "二阶注入 second-order SQLi",
+        "OOB DNS 带外 DNSLog",
+        "HPP HTTP 参数污染",
+        "分块传输 Transfer-Encoding chunked",
+        "multipart 绕过 WAF",
+        "INSERT UPDATE DELETE 注入",
+        "ORDER BY 注入 CASE WHEN",
+        "内联注释 /*!50000SELECT*/",
+        "高级 SQL 注入",
+        "二阶注入",
+        "OOB 带外",
+        "DNSLog",
+        "WAF 深度绕过",
+        "HPP 参数污染",
+        "分块传输",
+        "INSERT 注入",
+        "ORDER BY 注入",
+        "宽字节绕过"
+      ],
+      "files": [
+        "24-database/02-sqli-advanced.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "03-nosql-injection",
+      "signals": [
+        "MongoDB $ne $gt $regex",
+        "Redis PING 未授权 CONFIG SET",
+        "Elasticsearch Groovy 脚本",
+        "CouchDB _all_dbs",
+        "$where JavaScript 注入",
+        "RESP 协议 Redis",
+        "CVE-2017-12635 CouchDB",
+        "BSON 注入",
+        "NoSQL 注入",
+        "MongoDB 注入",
+        "Redis 未授权",
+        "Elasticsearch 注入",
+        "CouchDB RCE",
+        "$where 代码执行",
+        "Memcached 攻击",
+        "主从复制 RCE",
+        "Groovy 脚本注入",
+        "$ne 绕过"
+      ],
+      "files": [
+        "24-database/03-nosql-injection.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "04-config-exposure",
+      "signals": [
+        ".env 文件可读",
+        "config.php backup .bak .swp",
+        ".git/HEAD 目录泄露",
+        "phpinfo() DOCUMENT_ROOT",
+        "actuator/env Spring Boot",
+        "web.config 暴露",
+        "php://filter 源码读取",
+        "默认密码 root:root sa:sa",
+        "数据库配置泄露",
+        ".env 文件",
+        "config.php",
+        "备份文件",
+        "Git 泄露",
+        "phpinfo()",
+        "默认密码",
+        "Spring Boot actuator",
+        "连接字符串",
+        "源码泄露"
+      ],
+      "files": [
+        "24-database/04-config-exposure.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "05-backup-log-leak",
+      "signals": [
+        ".sql .dump 备份文件",
+        "backup_20250101.sql",
+        "slow.log general.log MySQL",
+        "install/install.sql",
+        "phpMyAdmin /phpmyadmin/",
+        "Adminer /adminer.php",
+        ".git/HEAD git-dumper",
+        "install.lock",
+        "数据库备份泄露",
+        ".sql 文件",
+        "备份路径枚举",
+        "日志泄露",
+        "phpMyAdmin",
+        "Adminer",
+        "install.sql",
+        "Git 泄露",
+        "慢查询日志",
+        "源码恢复"
+      ],
+      "files": [
+        "24-database/05-backup-log-leak.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "06-card-platform",
+      "signals": [
+        "die() exit() 缺失",
+        "act=query IDOR",
+        "act=order skey",
+        "kminfo innerHTML XSS",
+        "ajax.php CSRF Referer",
+        "支付回调签名缺失",
+        "act=getcount 无认证",
+        "CDK 明文泄露",
+        "发卡平台",
+        "CDK 泄露",
+        "IDOR",
+        "PHP die 缺失",
+        "DOM XSS",
+        "支付回调",
+        "ajax.php",
+        "自动发卡",
+        "库存泄露"
+      ],
+      "files": [
+        "24-database/06-card-platform.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "07-data-cleaning",
+      "signals": [
+        "HTML 堆叠 多段 body",
+        "JSON 响应 泄露数据",
+        "前缀聚类 2-3 字符",
+        "计数器归一化 十六进制",
+        "锚点映射 ground truth",
+        "置信度分级 确认 高 中 低",
+        "假数据 占位符 asd123",
+        "数据行 分隔符行 标记行",
+        "数据清洗",
+        "泄露数据",
+        "格式分类",
+        "前缀聚类",
+        "特征提取",
+        "锚点映射",
+        "置信度分级",
+        "data dump cleaning",
+        "data classification",
+        "泄露数据库"
+      ],
+      "files": [
+        "24-database/07-data-cleaning.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "chrome-uaf-blink",
+      "signals": [
+        "chrome",
+        "blink",
+        "cssfontfeaturevalues",
+        "uaf",
+        "use after free",
+        "chromium",
+        "hashmap rehash",
+        "renderer sandbox",
+        "CVE-2026-2441",
+        "Blink UAF",
+        "Chrome sandbox escape",
+        "CSSFontFeatureValuesMap",
+        "浏览器沙箱逃逸",
+        "Chrome UAF",
+        "Blink渲染引擎",
+        "HashMap悬空指针",
+        "浏览器漏洞利用",
+        "Chromium沙箱",
+        "heap grooming",
+        "V8对象混淆"
+      ],
+      "files": [
+        "09-cve/01-browser-sandbox-escape.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "redis-valkey-restore-zipmap",
+      "signals": [
+        "redis",
+        "valkey",
+        "restore",
+        "zipmap",
+        "rdb",
+        "serialized value",
+        "heap buffer overflow",
+        "CVE-2026-25243",
+        "Redis RCE",
+        "heap overflow",
+        "overlong encoding",
+        "RESTORE命令",
+        "overlong编码",
+        "heap-buffer-overflow"
+      ],
+      "files": [
+        "09-cve/02-redis-zipmap-rce.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "07-valkey-resp-dos",
+      "signals": [
+        "valkey",
+        "resp",
+        "pipeline",
+        "multibulk",
+        "pre-auth dos",
+        "assertion failure",
+        "networking.c",
+        "CVE-2026-27623",
+        "Redis",
+        "pre-auth",
+        "断言失败",
+        "Valkey DoS",
+        "RESP protocol",
+        "Redis DoS",
+        "预认证拒绝服务",
+        "预认证",
+        "DoS"
+      ],
+      "files": [
+        "09-cve/07-valkey-resp-dos.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "cpanel-caldav-traversal",
+      "signals": [
+        "cpanel",
+        "whm",
+        "caldav",
+        "cpdavd",
+        "path traversal",
+        "maildir",
+        "plus alias",
+        "CVE-2026-29205",
+        "pre-auth",
+        "路径穿越",
+        "URL编码绕过",
+        "root file read",
+        "预认证路径穿越",
+        "URL解码绕过",
+        "root文件读取",
+        "权限降级"
+      ],
+      "files": [
+        "09-cve/03-cpanel-caldav-traversal.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "nginx-rewrite-heapoverflow",
+      "signals": [
+        "nginx",
+        "rewrite",
+        "set",
+        "heap overflow",
+        "buffer overflow",
+        "capture group",
+        "ngx_http_rewrite_module",
+        "CVE-2026-42945",
+        "set directive",
+        "缓冲区长度错配",
+        "URI escape",
+        "NGINX堆溢出",
+        "rewrite模块",
+        "set指令",
+        "缓冲区溢出",
+        "URI转义",
+        "heap spray",
+        "system()劫持",
+        "堆溢出"
+      ],
+      "files": [
+        "09-cve/06-nginx-rewrite-heapoverflow.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "nezha-path-traversal",
+      "signals": [
+        "nezha",
+        "哪吒",
+        "dashboard",
+        "monitoring",
+        "path traversal",
+        "jwt secret",
+        "fallbackToFrontend",
+        "CVE-2026-53519",
+        "Nezha Monitoring",
+        "JWT forgery",
+        "HS256",
+        "路径遍历",
+        "JWT伪造",
+        "HasPrefix bypass",
+        "哪吒监控",
+        "HS256密钥泄露",
+        "管理员接管",
+        "Go HasPrefix绕过",
+        "CVSS 9.1"
+      ],
+      "files": [
+        "09-cve/04-nezha-path-traversal-jwt.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "litellm-privesc",
+      "signals": [
+        "litellm",
+        "api key",
+        "key/generate",
+        "user/update",
+        "proxy_admin",
+        "internal_user",
+        "privilege escalation",
+        "allowed_routes",
+        "CVE-2026-47101",
+        "API key bypass",
+        "权限提升",
+        "internal_user to proxy_admin",
+        "API key生成绕过",
+        "LLM网关安全"
+      ],
+      "files": [
+        "09-cve/05-litellm-privesc.md"
+      ],
+      "priority": 10
+    }
+  ]
+}

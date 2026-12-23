@@ -828,6 +828,28 @@
         "03-static-analysis/06-pdb-symbol-recovery.md"
       ],
       "priority": 9
+    },
+    {
+      "id": "dotnet-il",
+      "signals": [
+        ".net",
+        "dotnet",
+        "c#",
+        "clr",
+        "bsjb",
+        "dnspy",
+        "ilspycmd",
+        "msil",
+        "cil",
+        "confuserex",
+        "p/invoke",
+        "托管程序集",
+        ".NET 逆向"
+      ],
+      "files": [
+        "03-static-analysis/07-dotnet-il-decompilation.md"
+      ],
+      "priority": 9
     }
   ]
 }

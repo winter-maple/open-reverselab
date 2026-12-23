@@ -17,12 +17,11 @@ import json
 import os
 import re
 import secrets
-import struct
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .boards import kb_board_dirs
+from .boards import resolve_kb_board_dirs
 from .case_ledger import (
     attach_evidence,
     ensure_case_ledger,
@@ -41,7 +40,6 @@ from .plugins import (
 
 RE_LOOP_SCHEMA = "reverselab.re_loop.v1"
 
-_X64_SYSCALL_STUB_RE = re.compile(rb"\x4c\x8b\xd1\xb8....\x0f\x05", re.DOTALL)
 _RUST_QUICK_MARKERS = (b"RUST_BACKTRACE", b"core::panicking::", b"/cargo/registry/src/", b"rustc ")
 _GO_QUICK_MARKERS = (b"\xff Go buildinf:", b"go.buildid", b"runtime.main")
 _PYINSTALLER_MAGIC = b"MEI\x0c\x0b\x0a\x0b\x0e"
@@ -55,7 +53,7 @@ _ADAPTER_TO_BOARD: dict[str, str] = {
     "go": "general",
     "rust": "general",
     "firmware": "general",
-    "pe_dotnet_lite": "windows",
+    "pe": "windows",
 }
 
 
@@ -82,56 +80,6 @@ def _make_evidence_id(adapter: str, target_name: str, findings: dict[str, Any]) 
     return f"ev_auto_{safe}_{digest}"
 
 
-def _inspect_pe_lite(path: Path) -> dict[str, Any]:
-    """Minimal pure-Python PE32/PE32+ triage fallback when no specialized container matched."""
-    data = path.read_bytes()
-    sha256 = hashlib.sha256(data).hexdigest()
-    if len(data) < 0x80 or data[:2] != b"MZ":
-        return {"is_pe": False, "sha256": sha256, "unknowns": []}
-    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
-    if pe_off + 24 > len(data) or data[pe_off : pe_off + 4] != b"PE\x00\x00":
-        return {"is_pe": False, "sha256": sha256, "unknowns": []}
-    machine, num_sections = struct.unpack_from("<HH", data, pe_off + 4)
-    opt_size = struct.unpack_from("<H", data, pe_off + 20)[0]
-    opt_off = pe_off + 24
-    opt_magic = struct.unpack_from("<H", data, opt_off)[0] if opt_off + 2 <= len(data) else 0
-    is_64 = opt_magic == 0x20B
-    dd_off = opt_off + (112 if is_64 else 96)
-    is_managed = False
-    if dd_off + 15 * 8 <= len(data):
-        cli_rva, cli_size = struct.unpack_from("<II", data, dd_off + 14 * 8)
-        is_managed = cli_rva > 0 and cli_size >= 72
-
-    has_syscall_stub = bool(_X64_SYSCALL_STUB_RE.search(data))
-    anti_debug_hits = [
-        name.decode("ascii")
-        for name in (b"IsDebuggerPresent", b"CheckRemoteDebuggerPresent", b"NtQueryInformationProcess", b"VirtualProtect")
-        if name in data
-    ]
-    arch_map = {0x14C: "x86", 0x8664: "x86_64", 0xAA64: "arm64"}
-    unknowns: list[dict[str, str]] = []
-    if not is_managed:
-        unknowns.append(
-            {
-                "scope": "pe_decompilation",
-                "detail": "Native PE binary requires IDA/Ghidra headless summary (static_headless_analyze) for function-level CFG/decompilation.",
-            }
-        )
-    return {
-        "is_pe": True,
-        "sha256": sha256,
-        "file_size": len(data),
-        "arch": arch_map.get(machine, hex(machine)),
-        "bits": 64 if is_64 else 32,
-        "section_count": num_sections,
-        "opt_size": opt_size,
-        "is_managed": is_managed,
-        "has_syscall_stub": has_syscall_stub,
-        "anti_debug_markers": anti_debug_hits,
-        "unknowns": unknowns,
-    }
-
-
 def _plan_adapters(
     target: Path,
     plugins: dict[str, AdapterPlugin],
@@ -144,7 +92,7 @@ def _plan_adapters(
             clean = raw_name.strip().lower()
             if not clean:
                 continue
-            if clean != "pe_dotnet_lite" and clean not in plugins:
+            if clean not in plugins:
                 available = ", ".join(sorted(plugins))
                 raise ValueError(f"unknown adapter {raw_name!r}; available: {available}")
             if clean not in planned:
@@ -172,8 +120,8 @@ def _plan_adapters(
         except OSError:
             sample_bytes = b""
 
-    if not planned and sample_bytes.startswith(b"MZ"):
-        planned.append("pe_dotnet_lite")
+    if not planned and "pe" in plugins and sample_bytes.startswith(b"MZ"):
+        planned.append("pe")
 
     if "rust" in plugins and "rust" not in planned:
         if sum(1 for m in _RUST_QUICK_MARKERS if m in sample_bytes) >= 2:
@@ -346,32 +294,47 @@ def _mine_signals_and_claims(
             _sig("general", "Go", "go_binary", "low", f"Go binary module={findings.get('module_path')}")
             actions.append("Use recovered pclntab user function symbols to focus static_headless_analyze on business logic.")
 
-    elif adapter_name == "pe_dotnet_lite":
+    elif adapter_name == "pe":
         if findings.get("is_pe"):
+            clr_suffix = f", clr={findings.get('clr_version')}" if findings.get("clr_version") else ""
+            imphash = findings.get("imphash") or "none"
             claims.append(
                 {
-                    "text": f"PE {findings.get('arch')} binary (managed={findings.get('is_managed')}, syscall_stub={findings.get('has_syscall_stub')})",
+                    "text": (
+                        f"PE {findings.get('arch')} ({findings.get('bits')}-bit, sections={findings.get('section_count', 0)}, "
+                        f"imphash={imphash}, managed={findings.get('is_managed')}{clr_suffix})"
+                    ),
                     "confidence": "high",
                 }
             )
+            pe_sig_count_before = len(signals)
             if findings.get("is_managed"):
-                _sig("pe-reverse", ".NET C# dnSpy", "dotnet", "medium", "Managed .NET PE assembly detected")
-                actions.append("Run dotnet_list_types / dotnet_decompile_type to inspect managed IL logic.")
+                _sig("pe-reverse", ".NET C# dnSpy ilspycmd", "dotnet", "medium", "Managed .NET PE assembly detected")
+                actions.append("Run dotnet_metadata / dotnet_list_types / dotnet_decompile_type to inspect managed IL logic.")
+            if findings.get("tls_callbacks"):
+                _sig("pe-reverse", "TLS Callback", "tls_callback", "high", f"{len(findings['tls_callbacks'])} PE TLS callback(s) detected")
+                actions.append("Set early breakpoints on LdrpCallTlsInitializers to capture pre-EntryPoint TLS callbacks.")
+            if findings.get("packed_indicators"):
+                _sig("pe-reverse", "脱壳 加壳 packer", "packing", "high", "; ".join(findings["packed_indicators"][:3]))
+                actions.append("Run make_pe_crypto_unpack_plan to prepare dynamic OEP/dump breakpoints.")
             if findings.get("has_syscall_stub") or findings.get("anti_debug_markers"):
-                _sig("pe-reverse", "反调试 YARA", "evasion", "high", "PE anti-debug or direct syscall stub indicators detected")
+                _sig("pe-reverse", "反调试 direct syscall", "evasion", "high", "PE anti-debug or direct syscall stub indicators detected")
                 actions.append("Run static_headless_analyze -> extract_iocs_from_summary -> make_yara_stub / make_sigma_stub.")
+            if len(signals) == pe_sig_count_before:
+                _sig("pe-reverse", "PE header import table", "pe_structure", "low", "Standard PE header and import table extracted")
+                actions.append("Run static_headless_analyze to build a function-level call graph and decompilation summary.")
 
     return signals, claims, actions
 
 
 def _route_kb_signals(
     signals: list[dict[str, str]],
-    repo_root: Path,
+    repo_root: Path | None,
     *,
     max_hits_per_signal: int = 3,
 ) -> list[dict[str, Any]]:
     """Query ReverseLab's KB index across boards for each mined signal."""
-    board_dirs = kb_board_dirs(repo_root)
+    board_dirs = resolve_kb_board_dirs(repo_root)
     routed: list[dict[str, Any]] = []
     seen_ids: set[tuple[str, str]] = set()
 
@@ -473,10 +436,7 @@ def run_autonomous_re_loop(
 
     for adapter_name in planned:
         try:
-            if adapter_name == "pe_dotnet_lite":
-                findings = _inspect_pe_lite(resolved_target)
-            else:
-                findings = plugins[adapter_name].inspect_fn(resolved_target)
+            findings = plugins[adapter_name].inspect_fn(resolved_target)
         except Exception as exc:
             adapter_runs.append({"adapter": adapter_name, "status": "error", "error": str(exc)})
             continue

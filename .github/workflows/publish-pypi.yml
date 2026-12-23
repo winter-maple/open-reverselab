@@ -76,8 +76,13 @@ jobs:
           ls -la dist
           uv venv "$RUNNER_TEMP/smoke-venv"
           uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" dist/*.whl
-          "$RUNNER_TEMP/smoke-venv/bin/open-reverselab" plugins
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/smoke-venv/bin/open-reverselab" plugins --json | python -c "import json,sys; d=json.load(sys.stdin); names={a['name'] for a in d['adapters']}; assert 'pe' in names and len(names) >= 9, names; print('plugins OK:', sorted(names))"
           "$RUNNER_TEMP/smoke-venv/bin/open-reverselab" bench --list-tasks
+          "$RUNNER_TEMP/smoke-venv/bin/open-reverselab" bench --preset full_reverselab
+          "$RUNNER_TEMP/smoke-venv/bin/open-reverselab" mcp --list-profiles | python -c "import json,sys; d=json.load(sys.stdin); assert d['total_tool_count'] >= 136, d['total_tool_count']; print('mcp profiles OK:', d['total_tool_count'])"
+          "$RUNNER_TEMP/smoke-venv/bin/python" -c "from pathlib import Path; from reverselab_core.bench.fixtures import build_pe_dotnet_fixture; p = Path('$RUNNER_TEMP/smoke_pe.exe'); p.write_bytes(build_pe_dotnet_fixture())"
+          "$RUNNER_TEMP/smoke-venv/bin/open-reverselab" auto "$RUNNER_TEMP/smoke_pe.exe" --root "$RUNNER_TEMP/smoke-ws" --json | python -c "import json,sys; d=json.load(sys.stdin); assert d['planned_adapters'] == ['pe'], d['planned_adapters']; assert len(d['kb_hits']) >= 1, d['kb_hits']; print('auto OK:', d['planned_adapters'], len(d['kb_hits']), 'kb hits')"
 
       - name: Publish distributions via OIDC Trusted Publishing
         run: |

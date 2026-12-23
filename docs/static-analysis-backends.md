@@ -41,6 +41,7 @@ ReverseLab 支持 **IDA Pro (`idat`/`ida`)** 与 **Ghidra (`analyzeHeadless`)** 
 - **跨版本/补丁差分（纯静态零依赖）**：`diff_static_summaries`（对比任意两份同构 IDA/Ghidra JSON 摘要，输出函数增删改、导入/字符串变更与安全补丁相关度评分）
 - **`Mach-O / Universal Fat / iOS IPA`（纯静态零依赖）**：`triage_macho`（Mach-O 32/64、Fat 切片与 `.ipa` 包解析、PIE/ASLR/Restrict 加固、ObjC/Swift 节、FairPlay 加密检测与代码签名 Entitlements 提取）
 - **`Rust` 二进制（纯静态零依赖）**：`inspect_rust_binary`（跨 PE/ELF/Mach-O 恢复 `rustc` 版本、Cargo crate 依赖与版本、密码/异步 crate 与本地 `.rs` panic 源码路径）
+- **`PE` 二进制（纯静态零依赖）**：`reverselab_core.pe_inspect`（PE32/PE32+ 头、缓解标志、Rich Header、节区香农熵与 RWX/壳节识别、IAT/EAT/imphash、TLS Callback、RSDS PDB、Authenticode、Overlay 与 `.NET` CLR `BSJB` 元数据），已作为内置 `pe` 适配器接入 `open-reverselab auto` / `re_autopilot_run`，并在 `triage_pe` 缺少 `diec` 或 `rz-bin` 时自动零依赖回退
 - **固件镜像（纯静态零依赖 binwalk-lite）**：`inspect_firmware_image`（扫描 U-Boot uImage、Android Boot、DTB/FIT、SquashFS/CramFS/UBIFS/RomFS、压缩流与 PEM 证书，并输出分块香农熵图与疑似加密区告警）
 
 可用 `python scripts/misc/verify_engines.py` 一键查看全部后端与可选引擎可用状态。

@@ -402,7 +402,7 @@ Evidence: 样本 hash、复现脚本、测试向量、抓包/日志片段、截�
 
 ## 板块分类入口
 
-- [General 完整目录（11 类 / 26 篇）](README.md)
+- [General 完整目录（11 类 / 29 篇）](README.md)
 - [密码学（`crypto`）](crypto/01-algorithm-identification.md) · [协议逆向与 MQTT（`protocol`）](protocol/03-mqtt-analysis.md) · [游戏与反作弊（`cheating`）](cheating/04-anti-cheat-bypass.md)
-- [Linux 内核利用（`kernel`）](kernel/01-page-cache-write-family.md) · [Go / Rust 语言逆向（`languages`）](languages/02-rust-binary-triage.md) · [Electron 应用（`applications`）](applications/01-electron-asar-ipc.md)
+- [Linux 内核利用（`kernel`）](kernel/01-page-cache-write-family.md) · [Go / Rust / Python 逆向（`languages`）](languages/03-python-bundle-bytecode-reverse.md) · [Electron / Mach-O / ELF 应用（`applications`）](applications/02-macho-ios-ipa-triage.md) · [ELF checksec 与 GDB](applications/03-elf-userland-checksec-gdb.md)
 - [固件分析（`firmware`）](firmware/01-firmware-extraction-analysis.md) · [硬件调试与 Flash（`hardware`）](hardware/01-debug-port-and-flash-access.md) · [无线电与协议抓取（`radio`）](radio/01-wireless-protocol-capture-decode.md) · [AI 安全（`ai-security`）](ai-security/01-llm-attack-surface.md) · [工具链决策树（`methodology`）](methodology/02-toolchain-decision-tree.md)

@@ -756,6 +756,72 @@
         "protocol/03-mqtt-analysis.md"
       ],
       "priority": 8
+    },
+    {
+      "id": "python-bundle",
+      "signals": [
+        "python",
+        "pyinstaller",
+        "pyc",
+        "pyz",
+        "carchive",
+        "bytecode",
+        "nuitka",
+        "cython",
+        "marshal",
+        "pyimod00_crypto_key",
+        "Python 打包",
+        "字节码逆向"
+      ],
+      "files": [
+        "languages/03-python-bundle-bytecode-reverse.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "macho-ios",
+      "signals": [
+        "mach-o",
+        "macho",
+        "ipa",
+        "ios",
+        "entitlements",
+        "fairplay",
+        "cryptid",
+        "lc_encryption_info",
+        "universal fat",
+        "objc",
+        "swift",
+        "frida-ios-dump",
+        "iOS 逆向",
+        "签名权限"
+      ],
+      "files": [
+        "applications/02-macho-ios-ipa-triage.md"
+      ],
+      "priority": 9
+    },
+    {
+      "id": "elf-userland",
+      "signals": [
+        "elf",
+        "checksec",
+        "relro",
+        "canary",
+        "nx",
+        "pie",
+        "fortify",
+        "gdb",
+        "pwndbg",
+        "elf64",
+        "stripped elf",
+        "Linux 二进制",
+        "ELF 初筛"
+      ],
+      "files": [
+        "applications/03-elf-userland-checksec-gdb.md"
+      ],
+      "priority": 9
     }
   ]
 }

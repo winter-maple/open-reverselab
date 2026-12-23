@@ -24,6 +24,7 @@ from .elf_inspect import inspect_elf
 from .firmware_inspect import inspect_firmware_image
 from .go_inspect import inspect_go_binary
 from .macho_inspect import inspect_macho
+from .pe_inspect import inspect_pe
 from .python_bundle_inspect import inspect_python_bundle
 from .rust_inspect import inspect_rust_binary
 
@@ -148,6 +149,15 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             version="builtin",
             source="builtin",
             priority=56,
+        ),
+        AdapterPlugin(
+            name="pe",
+            formats=(".exe", ".dll", ".sys", ".scr", ".ocx", ".cpl", ".efi"),
+            inspect_fn=inspect_pe,
+            description="Zero-dependency PE32/PE32+ header, sections/entropy, IAT/EAT/imphash, Rich/TLS/CLR/overlay analyzer",
+            version="builtin",
+            source="builtin",
+            priority=55,
         ),
         AdapterPlugin(
             name="firmware",
@@ -347,6 +357,21 @@ def detect_adapter_for_file(
 
         if head.startswith(b"\x7fELF") and "elf" in registry:
             return registry["elf"]
+
+        if head.startswith(b"MZ") and "pe" in registry and len(head) >= 0x40:
+            pe_off = int.from_bytes(head[0x3C:0x40], "little")
+            sig = b""
+            if 0x40 <= pe_off and pe_off + 4 <= len(head):
+                sig = head[pe_off : pe_off + 4]
+            elif pe_off >= 0x40:
+                try:
+                    with path.open("rb") as fh:
+                        fh.seek(pe_off)
+                        sig = fh.read(4)
+                except OSError:
+                    sig = b""
+            if sig == b"PE\x00\x00":
+                return registry["pe"]
 
         if "firmware" in registry and any(head.startswith(m) for m in _FIRMWARE_HEAD_MAGICS):
             return registry["firmware"]

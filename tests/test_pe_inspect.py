@@ -1,0 +1,259 @@
+"""Unit tests for zero-dependency `reverselab_core.pe_inspect` and MCP `triage_pe` fallback."""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP_ROOT = ROOT / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(MCP_ROOT) not in sys.path:
+    sys.path.insert(0, str(MCP_ROOT))
+
+from reverselab_core.bench.fixtures import build_pe_dotnet_fixture  # noqa: E402
+from reverselab_core.pe_inspect import inspect_pe, inspect_pe_bytes  # noqa: E402
+from reverselab_core.plugins import detect_adapter_for_file, get_builtin_adapters  # noqa: E402
+
+
+def _build_rich_pe64_fixture() -> bytes:
+    """Build a synthetic PE32+ image exercising Rich, IAT, EAT, TLS, RSDS PDB, Authenticode, and overlay."""
+    pe_off = 0xD0
+    opt_size = 0xF0
+    sec_table_off = pe_off + 4 + 20 + opt_size
+    raw_text_off = 0x400
+    text_rva = 0x1000
+    text_size = 0x800
+    raw_upx_off = raw_text_off + text_size
+    upx_rva = 0x2000
+    upx_size = 0x600
+    image_base = 0x140000000
+
+    overlay_blob = b"RLAB_OVERLAY_DATA" * 16
+    cert_off = raw_upx_off + upx_size
+    cert_blob = struct.pack("<IHH", 0x20, 0x0200, 0x0002) + (b"\xAA" * 0x18)
+    total_size = cert_off + len(cert_blob) + len(overlay_blob)
+    buf = bytearray(total_size)
+
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, pe_off)
+
+    # Rich header at [0x80, 0xA8)
+    xor_key = 0x12345678
+    clear_rich = b"DanS" + (b"\x00" * 12) + struct.pack("<IIII", (0x0104 << 16) | 30000, 5, (0x0093 << 16) | 29000, 1)
+    for i in range(0, len(clear_rich), 4):
+        word = struct.unpack_from("<I", clear_rich, i)[0] ^ xor_key
+        struct.pack_into("<I", buf, 0x80 + i, word)
+    buf[0x80 + len(clear_rich) : 0x80 + len(clear_rich) + 4] = b"Rich"
+    struct.pack_into("<I", buf, 0x80 + len(clear_rich) + 4, xor_key)
+
+    # NT + COFF headers (DLL + x86_64)
+    buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 2, 1700000000, 0, 0, opt_size, 0x2022)
+
+    opt = pe_off + 24
+    struct.pack_into("<H", buf, opt, 0x20B)
+    struct.pack_into("<I", buf, opt + 16, upx_rva + 0x10)  # EP inside UPX0 (unusual)
+    struct.pack_into("<Q", buf, opt + 24, image_base)
+    struct.pack_into("<I", buf, opt + 32, 0x1000)
+    struct.pack_into("<I", buf, opt + 36, 0x200)
+    struct.pack_into("<I", buf, opt + 56, 0x3000)
+    struct.pack_into("<I", buf, opt + 60, raw_text_off)
+    struct.pack_into("<H", buf, opt + 68, 3)  # WINDOWS_CUI
+    struct.pack_into("<H", buf, opt + 70, 0x4160)  # ASLR | HighEntropyVA | DEP | CFG
+    struct.pack_into("<I", buf, opt + 108, 16)
+
+    # Relative layout inside .text
+    exp_rva = text_rva + 0x000
+    exp_off = raw_text_off + 0x000
+    imp_rva = text_rva + 0x100
+    imp_off = raw_text_off + 0x100
+    dbg_rva = text_rva + 0x300
+    dbg_off = raw_text_off + 0x300
+    tls_rva = text_rva + 0x400
+    tls_off = raw_text_off + 0x400
+
+    dd_base = opt + 112
+    struct.pack_into("<II", buf, dd_base + 0 * 8, exp_rva, 0x80)  # Export
+    struct.pack_into("<II", buf, dd_base + 1 * 8, imp_rva, 0x40)  # Import
+    struct.pack_into("<II", buf, dd_base + 4 * 8, cert_off, len(cert_blob))  # Security (file offset!)
+    struct.pack_into("<II", buf, dd_base + 6 * 8, dbg_rva, 28)  # Debug
+    struct.pack_into("<II", buf, dd_base + 9 * 8, tls_rva, 40)  # TLS
+
+    # Section 0: .text (RX)
+    buf[sec_table_off : sec_table_off + 5] = b".text"
+    struct.pack_into("<IIIIIIHHI", buf, sec_table_off + 8, text_size, text_rva, text_size, raw_text_off, 0, 0, 0, 0, 0x60000020)
+    # Section 1: UPX0 (RWX + high entropy)
+    s1 = sec_table_off + 40
+    buf[s1 : s1 + 4] = b"UPX0"
+    struct.pack_into("<IIIIIIHHI", buf, s1 + 8, upx_size, upx_rva, upx_size, raw_upx_off, 0, 0, 0, 0, 0xE0000020)
+
+    # Export directory
+    exp_dll_rva = exp_rva + 0x40
+    exp_name_rva = exp_rva + 0x58
+    exp_funcs_rva = exp_rva + 0x28
+    exp_names_rva = exp_rva + 0x2C
+    exp_ords_rva = exp_rva + 0x30
+    struct.pack_into(
+        "<IIHHIIIIIII",
+        buf,
+        exp_off,
+        0,
+        0,
+        0,
+        0,
+        exp_dll_rva,
+        1,
+        1,
+        1,
+        exp_funcs_rva,
+        exp_names_rva,
+        exp_ords_rva,
+    )
+    struct.pack_into("<I", buf, exp_off + 0x28, text_rva + 0x500)
+    struct.pack_into("<I", buf, exp_off + 0x2C, exp_name_rva)
+    struct.pack_into("<H", buf, exp_off + 0x30, 0)
+    buf[exp_off + 0x40 : exp_off + 0x40 + 13] = b"bench_dll.dll"
+    buf[exp_off + 0x58 : exp_off + 0x58 + 11] = b"RunCheckFn\x00"
+
+    # Import directory (KERNEL32.dll -> IsDebuggerPresent, VirtualAlloc)
+    dll_name_rva = imp_rva + 0x40
+    ilt_rva = imp_rva + 0x60
+    hn1_rva = imp_rva + 0x80
+    hn2_rva = imp_rva + 0xA0
+    struct.pack_into("<IIIII", buf, imp_off, ilt_rva, 0, 0, dll_name_rva, ilt_rva)
+    buf[imp_off + 0x40 : imp_off + 0x40 + 13] = b"KERNEL32.dll\x00"
+    struct.pack_into("<QQQ", buf, imp_off + 0x60, hn1_rva, hn2_rva, 0)
+    buf[imp_off + 0x80 : imp_off + 0x80 + 20] = b"\x00\x00IsDebuggerPresent\x00"
+    buf[imp_off + 0xA0 : imp_off + 0xA0 + 15] = b"\x00\x00VirtualAlloc\x00"
+
+    # Debug directory (CodeView RSDS)
+    rsds_off = dbg_off + 0x40
+    rsds_rva = dbg_rva + 0x40
+    rsds_blob = b"RSDS" + (b"\x11" * 16) + struct.pack("<I", 1) + b"C:\\build\\bench_dll.pdb\x00"
+    buf[rsds_off : rsds_off + len(rsds_blob)] = rsds_blob
+    struct.pack_into("<IIHHIIII", buf, dbg_off, 0, 0, 0, 0, 2, len(rsds_blob), rsds_rva, rsds_off)
+
+    # TLS directory (64-bit) with 1 callback
+    cb_table_rva = tls_rva + 0x40
+    cb_table_off = tls_off + 0x40
+    cb_va = image_base + text_rva + 0x520
+    struct.pack_into("<QQQQII", buf, tls_off, 0, 0, 0, image_base + cb_table_rva, 0, 0)
+    struct.pack_into("<QQ", buf, cb_table_off, cb_va, 0)
+
+    # High-entropy deterministic UPX0 section
+    enc_blob = b"".join(hashlib.sha256(f"pe-upx-{i}".encode("ascii")).digest() for i in range(upx_size // 32))
+    buf[raw_upx_off : raw_upx_off + len(enc_blob)] = enc_blob
+
+    # Authenticode + overlay
+    buf[cert_off : cert_off + len(cert_blob)] = cert_blob
+    buf[cert_off + len(cert_blob) :] = overlay_blob
+    return bytes(buf)
+
+
+def test_inspect_pe_dotnet_fixture_and_plugin_detection(tmp_path: Path):
+    raw = build_pe_dotnet_fixture()
+    res = inspect_pe_bytes(raw, name="managed.exe")
+    assert res["is_pe"] is True
+    assert res["arch"] == "x86_64"
+    assert res["bits"] == 64
+    assert res["is_managed"] is True
+    assert res["clr_version"] == "v4.0.30319"
+    assert "#~" in res["clr_streams"]
+    assert res["has_syscall_stub"] is True
+    assert "IsDebuggerPresent" in res["anti_debug_markers"]
+
+    exe = tmp_path / "no_ext_pe"
+    exe.write_bytes(raw)
+    builtins = {p.name: p for p in get_builtin_adapters()}
+    assert detect_adapter_for_file(exe, builtins) == builtins["pe"]
+
+
+def test_inspect_pe_rich_iat_eat_tls_pdb_authenticode_overlay(tmp_path: Path):
+    raw = _build_rich_pe64_fixture()
+    pe_path = tmp_path / "bench_dll.dll"
+    pe_path.write_bytes(raw)
+    res = inspect_pe(pe_path)
+
+    assert res["is_pe"] is True
+    assert res["is_dll"] is True
+    assert res["subsystem"] == "WINDOWS_CUI"
+    assert res["mitigations"]["aslr"] is True
+    assert res["mitigations"]["dep_nx"] is True
+    assert res["mitigations"]["cfg"] is True
+    assert res["rich_header"]["present"] is True
+    assert res["rich_header"]["xor_key"] == "0x12345678"
+    assert len(res["rich_header"]["entries"]) == 2
+    assert res["import_count"] == 2
+    expected_imphash = hashlib.md5(b"kernel32.isdebuggerpresent,kernel32.virtualalloc", usedforsecurity=False).hexdigest()
+    assert res["imphash"] == expected_imphash
+    assert "IsDebuggerPresent" in res["suspicious_imports"]["anti_debug"]
+    assert "VirtualAlloc" in res["suspicious_imports"]["memory"]
+    assert res["export_dll_name"] == "bench_dll.dll"
+    assert res["exports"][0]["name"] == "RunCheckFn"
+    assert res["tls_callbacks"] == ["0x140001520"]
+    assert res["pdb_path"] == "C:\\build\\bench_dll.pdb"
+    assert res["authenticode"]["present"] is True
+    assert res["overlay"]["present"] is True
+    assert res["overlay"]["size"] > 0
+    assert "UPX0" in res["high_entropy_sections"]
+    assert any("packer section" in msg for msg in res["packed_indicators"])
+    scopes = {u["scope"] for u in res["unknowns"]}
+    assert {"pe_packing", "pe_tls_callback", "pe_decompilation"} <= scopes
+
+
+def test_inspect_pe_rejects_missing_and_non_pe(tmp_path: Path):
+    with pytest.raises(FileNotFoundError):
+        inspect_pe(tmp_path / "missing.exe")
+    res = inspect_pe_bytes(b"not a pe file at all", name="plain.bin")
+    assert res["is_pe"] is False
+
+
+def test_mcp_triage_pe_falls_back_cleanly_when_external_tools_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from reverselab_mcp import config as mcp_config
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import triage
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(triage, "EXPORTS_DIR", tmp_path / "exports" / "windows" / "triage")
+
+    def _missing(*_args, **_kwargs):
+        raise FileNotFoundError("tool not installed")
+
+    monkeypatch.setattr(triage, "die_json", _missing)
+    monkeypatch.setattr(triage, "rz_bin_json", _missing)
+    monkeypatch.setattr(triage, "rizin_imports", _missing)
+    monkeypatch.setattr(triage, "rizin_strings", _missing)
+
+    sample = tmp_path / "samples" / "fallback_demo.dll"
+    sample.parent.mkdir(parents=True, exist_ok=True)
+    sample.write_bytes(_build_rich_pe64_fixture())
+
+    out = triage.triage_pe(str(sample), write_markdown=True)
+    assert out["fallback_used"] is True
+    assert out["missing_external_tools"] == ["diec", "rz-bin"]
+    assert out["pe_inspect"]["is_pe"] is True
+    assert out["pe_inspect"]["tls_callbacks"] == ["0x140001520"]
+    assert out["rizin_info"]["stdout"]["info"]["bintype"] == "pe"
+    assert len(out["sections"]["stdout"]["sections"]) == 2
+    assert len(out["imports"]["stdout"]["imports"]) == 2
+    assert Path(str(out["markdown_path"])).is_file()
+
+    fastmcp_mod = pytest.importorskip(
+        "mcp.server.fastmcp.utilities.func_metadata",
+        reason="mcp SDK not installed in this interpreter",
+    )
+    meta = fastmcp_mod.func_metadata(triage.triage_pe, structured_output=True)
+    _content, structured = meta.convert_result(out)
+    assert isinstance(structured, dict)
+    assert structured["fallback_used"] is True
+    assert structured["missing_external_tools"] == ["diec", "rz-bin"]

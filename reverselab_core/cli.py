@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -249,37 +251,66 @@ def _cmd_auto(args: argparse.Namespace) -> int:
     return 0
 
 
+def _has_workspace_markers(start: Path) -> bool:
+    return any((p / "AGENTS.md").exists() and (p / ".mcp.json").exists() for p in (start, *start.parents))
+
+
 def _cmd_mcp(args: argparse.Namespace) -> int:
-    """Delegate to `reverse_lab_tools_mcp` when available in the current environment."""
+    """Delegate to packaged `reverselab_mcp.server` (with source-checkout fallback)."""
     repo_mcp_dir = Path(__file__).resolve().parents[1] / "tools" / "skills" / "mcp" / "ReverseLabToolsMCP"
     if repo_mcp_dir.is_dir() and str(repo_mcp_dir) not in sys.path:
         sys.path.insert(0, str(repo_mcp_dir))
-    try:
-        import reverse_lab_tools_mcp
-    except ImportError as exc:
-        print(
-            "MCP server dependencies are not installed in this environment.\n"
-            "Install with the `mcp` extra or run from the ReverseLabToolsMCP uv project:\n"
-            "  uvx --from 'open-reverselab[mcp]' open-reverselab mcp --profile core\n"
-            f"Details: {exc}",
-            file=sys.stderr,
-        )
-        return 2
 
-    forwarded: list[str] = ["reverse_lab_tools_mcp"]
-    if args.profile:
-        forwarded.extend(["--profile", args.profile])
-    if args.list_profiles:
-        forwarded.append("--list-profiles")
-    if args.enable_plugins:
-        forwarded.append("--enable-plugins")
-    saved_argv = sys.argv
-    sys.argv = forwarded
+    prior_env_root = os.environ.get("REVERSELAB_ROOT")
+    temp_ctx: tempfile.TemporaryDirectory[str] | None = None
     try:
-        reverse_lab_tools_mcp.main()
+        if args.root:
+            os.environ["REVERSELAB_ROOT"] = str(Path(args.root).expanduser().resolve())
+        elif args.list_profiles and not prior_env_root:
+            if not _has_workspace_markers(Path.cwd().resolve()) and not _has_workspace_markers(Path(__file__).resolve().parent):
+                temp_ctx = tempfile.TemporaryDirectory(prefix="reverselab-profiles-")
+                os.environ["REVERSELAB_ROOT"] = temp_ctx.name
+
+        try:
+            from reverselab_mcp import server as mcp_server
+        except ImportError as exc:
+            print(
+                "MCP server dependencies are not installed in this environment.\n"
+                "Install with the `mcp` extra or run from the ReverseLabToolsMCP uv project:\n"
+                "  uvx --from 'open-reverselab[mcp]' open-reverselab mcp --profile core\n"
+                f"Details: {exc}",
+                file=sys.stderr,
+            )
+            return 2
+
+        forwarded: list[str] = []
+        if args.profile:
+            forwarded.extend(["--profile", args.profile])
+        if args.list_profiles:
+            forwarded.append("--list-profiles")
+        if args.enable_plugins:
+            forwarded.append("--enable-plugins")
+        try:
+            mcp_server.main(forwarded)
+        except SystemExit as exc:
+            return exc.code if isinstance(exc.code, int) else 0
+        except ImportError as exc:
+            print(
+                "MCP server runtime dependencies are missing (install the `mcp` extra):\n"
+                "  uvx --from 'open-reverselab[mcp]' open-reverselab mcp --profile core\n"
+                f"Details: {exc}",
+                file=sys.stderr,
+            )
+            return 2
+        return 0
     finally:
-        sys.argv = saved_argv
-    return 0
+        if temp_ctx is not None:
+            temp_ctx.cleanup()
+        if args.root or temp_ctx is not None:
+            if prior_env_root is None:
+                os.environ.pop("REVERSELAB_ROOT", None)
+            else:
+                os.environ["REVERSELAB_ROOT"] = prior_env_root
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -289,7 +320,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/Python/Electron/Go or plugin-supported binary")
+    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE/Mach-O/Rust/Firmware/Python/Electron/Go or plugin-supported binary")
     p_ins.add_argument("path", help="path to binary/archive")
     p_ins.add_argument("--adapter", default="", help="explicit adapter name (auto-detected if omitted)")
     p_ins.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
@@ -338,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_auto.set_defaults(func=_cmd_auto)
 
     p_mcp = sub.add_parser("mcp", help="start reverse_lab_tools MCP server (requires mcp extra)")
+    p_mcp.add_argument("--root", default="", help="workspace root for REVERSELAB_ROOT allowlist")
     p_mcp.add_argument("--profile", default=None, help="MCP tool profile (core, pe, android, ctf, general, all)")
     p_mcp.add_argument("--list-profiles", action="store_true", help="list MCP profiles as JSON and exit")
     p_mcp.add_argument("--enable-plugins", action="store_true", help="load opt-in reverselab.mcp_tools plugins")

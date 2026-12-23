@@ -1,0 +1,53 @@
+{
+  "version": "1.1",
+  "purpose": "Signal → technique file mapping for Windows ecosystem attack surface",
+  "entries": [
+    {
+      "id": "notepadpp-config-injection",
+      "signals": ["Notepad++", "notepadpp", "config.xml", "命令注入", "command injection", "CVE-2026-48778", "GHSA-7hm3-wp5q-ccv9", "配置污染", "configuration poisoning", "ShellExecute", "RCE", "供应链攻击", "应用配置注入", "config poisoning"],
+      "files": ["notepadpp-config-injection.md"],
+      "priority": 9
+    },
+    {
+      "id": "persistence",
+      "signals": [
+        "persistence",
+        "run key",
+        "runonce",
+        "startup folder",
+        "scheduled task",
+        "schtasks",
+        "service creation",
+        "sc create",
+        "wmi subscription",
+        "autostart",
+        "持久化",
+        "自启动",
+        "计划任务",
+        "服务创建",
+        "注册表自启",
+        "启动目录",
+        "Windows persistence",
+        "Run registry key",
+        "WMI event subscription",
+        "autoruns",
+        "persistence verification",
+        "reboot persistence"
+      ],
+      "files": ["persistence.md"],
+      "priority": 8
+    },
+    {
+      "id": "component-hijack",
+      "signals": ["com hijack", "clsid", "dll hijack", "dll search order", "unquoted service path", "path hijack", "phantom dll", "com 劫持", "dll 劫持", "未加引号服务路径", "组件劫持", "search order hijack", "COM hijacking", "HKCU Software Classes", "procmon Path filter", "LoadLibrary"],
+      "files": ["component-hijack.md"],
+      "priority": 8
+    },
+    {
+      "id": "browser-native-messaging",
+      "signals": ["native messaging", "browser extension", "chrome extension", "edge extension", "host manifest", "浏览器扩展", "原生消息", "native host", "extension id", "nativeMessagingHosts", "firefox native host", "allowed_origins", "browser bridge"],
+      "files": ["browser-native-messaging.md"],
+      "priority": 7
+    }
+  ]
+}

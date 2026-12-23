@@ -82,7 +82,7 @@ uv run --project tools/skills/mcp/ReverseLabToolsMCP \
 | `notes/` | 分析笔记 | Agent 写 | ❌ 否 |
 | `reports/` | 最终报告 | Agent 写 | ❌ 否 |
 | `cases/` | 案例轻量索引 | 你/Agent | ❌ 否 |
-| `kb/` | 204 篇可执行知识库 | 沉淀 | ✅ 是 |
+| `kb/` | 208 篇可执行知识库 | 沉淀 | ✅ 是 |
 | `boards/` | 板块入口说明 | 维护 | ✅ 是 |
 | `tools/` | 工具链与 MCP | 维护 | ✅ 是 |
 | `scripts/` | 自动化脚本 | 维护 | ✅ 是 |

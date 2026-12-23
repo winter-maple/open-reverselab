@@ -90,6 +90,16 @@ def sync_board(board: str, check: bool = False) -> int:
 
     if added_total and not check:
         index_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # Mirror kb-index.json into reverselab_core/_bundled_kb so zero-clone wheels carry KB routing indices.
+    bundled_path = ROOT / "reverselab_core" / "_bundled_kb" / board / "techniques" / "kb-index.json"
+    source_norm = index_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    bundled_norm = bundled_path.read_text(encoding="utf-8").replace("\r\n", "\n") if bundled_path.is_file() else None
+    if bundled_norm != source_norm:
+        added_total += 1
+        if not check:
+            bundled_path.parent.mkdir(parents=True, exist_ok=True)
+            bundled_path.write_text(source_norm, encoding="utf-8", newline="\n")
     return added_total
 
 

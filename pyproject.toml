@@ -49,5 +49,21 @@ pe = ["pefile>=2023.2"]
 proxy = ["httpx[socks]>=0.27"]
 ctf = ["requests>=2.31"]
 
-[tool.setuptools.packages.find]
-include = ["reverselab_core*"]
+[tool.setuptools]
+include-package-data = false
+packages = [
+  "reverselab_core",
+  "reverselab_core.bench",
+  "reverselab_mcp",
+  "reverselab_mcp.contracts",
+  "reverselab_mcp.tools",
+  "reverselab_mcp.tools.android_mumu",
+  "reverselab_mcp.tools.unpack_intake",
+]
+
+[tool.setuptools.package-dir]
+reverselab_core = "reverselab_core"
+reverselab_mcp = "tools/skills/mcp/ReverseLabToolsMCP/reverselab_mcp"
+
+[tool.setuptools.package-data]
+reverselab_core = ["_bundled_kb/*/techniques/kb-index.json"]

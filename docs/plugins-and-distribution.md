@@ -16,7 +16,7 @@ uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab b
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab case demo-case --create --report
 
 # Launch the MCP server with slim profiles (with mcp extra)
-uvx --from "open-reverselab[mcp]" open-reverselab mcp --profile core
+uvx --from "open-reverselab[mcp]" open-reverselab mcp --root /path/to/workspace --profile core
 ```
 
 Available console scripts defined in [pyproject.toml](../pyproject.toml):
@@ -55,7 +55,7 @@ def get_adapter() -> AdapterPlugin:
     )
 ```
 
-Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`).
+Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `pe`, `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`). The wheel also bundles synchronized `kb-index.json` routing indices under `reverselab_core/_bundled_kb/` and packages `reverselab_mcp` so `open-reverselab auto`, `bench`, and `mcp --list-profiles` work without cloning the repository.
 
 ## 3. Writing an Opt-In MCP Tool Plugin (`reverselab.mcp_tools`)
 

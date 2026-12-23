@@ -6,8 +6,8 @@ from pathlib import Path
 
 from reverselab_core.boards import (  # noqa: F401
     BOARD_ALIASES,
-    kb_board_dirs as build_kb_roots,
     resolve_kb_board,
+    resolve_kb_board_dirs as build_kb_roots,
 )
 from reverselab_core.kb_search import (  # noqa: F401
     MIN_QUERY_LEN,

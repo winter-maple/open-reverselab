@@ -8,8 +8,10 @@ from .boards import (
     KB_BOARD_META,
     KB_BOARDS,
     WORKSPACE_BOARDS,
+    bundled_kb_board_dirs,
     kb_board_dirs,
     resolve_kb_board,
+    resolve_kb_board_dirs,
 )
 from .case_ledger import (
     CLAIM_ACTIONS,
@@ -42,6 +44,7 @@ from .manifest import (
     resolve_manifest_path,
     save_manifest,
 )
+from .pe_inspect import inspect_pe, inspect_pe_bytes
 from .plugins import (
     ADAPTER_ENTRYPOINT_GROUP,
     MCP_TOOL_ENTRYPOINT_GROUP,
@@ -90,6 +93,7 @@ __all__ = [
     "WORKSPACE_BOARDS",
     "allowed_manifest_roots",
     "attach_evidence",
+    "bundled_kb_board_dirs",
     "collect_evidence_ids",
     "detect_adapter_for_file",
     "diff_static_summaries",
@@ -103,6 +107,8 @@ __all__ = [
     "inspect_firmware_image",
     "inspect_go_binary",
     "inspect_macho",
+    "inspect_pe",
+    "inspect_pe_bytes",
     "inspect_python_bundle",
     "inspect_rust_binary",
     "inspect_with_adapter",
@@ -117,6 +123,7 @@ __all__ = [
     "render_case_report",
     "render_gdb_breakpoint_script",
     "resolve_kb_board",
+    "resolve_kb_board_dirs",
     "resolve_manifest_path",
     "run_autonomous_re_loop",
     "safe_exists",

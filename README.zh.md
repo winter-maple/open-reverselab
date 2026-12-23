@@ -28,7 +28,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 ReverseLab 是一份「观点鲜明、可直接跑」的逆向工程攻击知识库，面向逆向工程师、安全研究员、CTF 选手与 AI Agent。每篇文章的结构都是 **`场景 → 输入信号 → 方法 → 攻击链 → MCP 工具映射`**，让人或 Agent 都能从任意入口信号出发，沿着攻击链走到证据闭环。
 
 - **5 大板块**，覆盖 Web、移动端、Windows、跨领域逆向。
-- **204 篇文章**，按攻击面而非按工具组织。
+- **208 篇文章**，按攻击面而非按工具组织。
 - **136 个 MCP 工具**，通过 `reverse_lab_tools` 按 7 套裁剪 Profile 暴露（工具面最高缩减 92.6%）—— `re_autopilot_run` / `triage_apk` / `triage_elf` / `triage_macho` / `inspect_rust_binary` / `inspect_firmware_image` / `inspect_python_bundle` / `diff_static_summaries` / `case_*` / Frida / IDA / Ghidra / Rizin / YARA / Sigma / `kb_router` … 均可在 Claude Code、Codex 或任意 MCP 兼容 Agent 中直接调用。
 - **目录即约定**：每个产物都有固定归宿（`samples/` / `exports/` / `patches/` / `kb/` / `reports/`）。样本丢进去，沿链走完，报告交出来。
 
@@ -79,11 +79,11 @@ Open-ReverseLab 采用 **「零重依赖原生引擎（开箱完成 80% 核心�
 ## 知识库速览
 
 ```
-kb/                                204 篇文章，5 大板块
+kb/                                208 篇文章，5 大板块
 ├── ctf-website/techniques/        25 类 118 篇 —— Web 攻击全表面
 ├── apk-reverse/techniques/         8 类  24 篇 —— Android 逆向
-├── pe-reverse/techniques/         10 类  32 篇 —— Windows PE / 二进制
-├── general/techniques/            11 类  26 篇 —— 密码学 · 协议 · 作弊 · 内核 · 语言 · 固件 · 硬件 · 射频 · AI
+├── pe-reverse/techniques/         10 类  33 篇 —— Windows PE / 二进制
+├── general/techniques/            11 类  29 篇 —— 密码学 · 协议 · 作弊 · 内核 · 语言 · 固件 · 硬件 · 射频 · AI
 └── windows/techniques/             4 篇 —— 配置注入 · 持久化 · 组件滥用
 ```
 

@@ -206,7 +206,8 @@ class TriagePeResult(_ToolResultEnvelope):
 
     路径在 `hashes.path` 里，顶层没有 `path` 键。各子项都是外部 CLI 的
     信封（`{tool, option, returncode, stdout, stderr}`），真正的数据在各自的
-    `stdout` 下。
+    `stdout` 下；当本机缺失 `diec` 或 `rz-bin` 时，自动回落至零依赖
+    `reverselab_core.pe_inspect` 并在 `fallback_used` / `pe_inspect` 中标明。
     """
 
     hashes: NotRequired[dict[str, Any] | None]
@@ -216,6 +217,9 @@ class TriagePeResult(_ToolResultEnvelope):
     sections: NotRequired[dict[str, Any] | None]
     imports: NotRequired[dict[str, Any] | None]
     strings: NotRequired[dict[str, Any] | None]
+    fallback_used: NotRequired[bool | None]
+    missing_external_tools: NotRequired[list[str] | None]
+    pe_inspect: NotRequired[dict[str, Any] | None]
     markdown_path: NotRequired[str | None]
 
 

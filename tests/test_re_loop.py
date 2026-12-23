@@ -90,7 +90,7 @@ def test_re_loop_macho_firmware_electron_and_pe_fallback(tmp_path: Path):
     pe = tmp_path / "managed_agent.exe"
     pe.write_bytes(build_pe_dotnet_fixture())
     res_p = run_autonomous_re_loop(pe, workspace_root=tmp_path, repo_root=ROOT, write_report=False)
-    assert res_p["planned_adapters"] == ["pe_dotnet_lite"]
+    assert res_p["planned_adapters"] == ["pe"]
     assert res_p["board"] == "windows"
     assert any(sig["category"] == "dotnet" for sig in res_p["signals"])
     assert any(sig["category"] == "evasion" for sig in res_p["signals"])
@@ -200,3 +200,91 @@ def test_mcp_re_autopilot_run_fastmcp_output_schema(
     assert isinstance(structured, dict)
     assert structured["case"] == "mcp-fastmcp-apk"
     assert structured["planned_adapters"] == ["apk"]
+
+
+def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
+    from reverselab_core.boards import bundled_kb_board_dirs, kb_board_dirs
+    from reverselab_core.kb_search import search_board_dir
+    from reverselab_core.re_loop import _mine_signals_and_claims
+
+    synthetic_findings = {
+        "apk": {
+            "manifest": {"package": "com.example.app", "debuggable": True, "exported_components": [{"name": "A"}]},
+            "abis": ["arm64-v8a"],
+            "packers": [{"name": "jiagu"}],
+            "native_libs": [{"java_jni_exports": ["Java_com_example_Init"]}],
+        },
+        "elf": {
+            "arch": "x86_64",
+            "checksec": {"relro": "none", "canary": False, "nx": False, "pie": False, "stripped": True},
+            "high_entropy_sections": [".enc"],
+            "dangerous_imports": ["system"],
+        },
+        "macho": {
+            "format": "macho",
+            "archs": ["arm64"],
+            "primary": {
+                "hardening": {"pie": True, "code_signed": True},
+                "encryption": {"encrypted": True},
+                "dangerous_entitlements": ["get-task-allow"],
+                "has_objc": True,
+                "has_swift": False,
+            },
+        },
+        "rust": {
+            "is_rust": True,
+            "rustc_version": "1.80.0",
+            "crate_count": 3,
+            "strip_posture": "stripped",
+            "crypto_crates": ["ring"],
+            "async_crates": ["tokio"],
+            "local_sources": ["src/main.rs"],
+        },
+        "firmware": {
+            "signature_count": 2,
+            "bootloaders": ["uimage"],
+            "filesystems": ["squashfs"],
+            "overall_entropy": 7.6,
+            "unexplained_high_entropy_count": 1,
+            "pem_blocks": [],
+        },
+        "python_bundle": {
+            "is_python_bundle": True,
+            "bundle_type": "pyinstaller",
+            "pyinstaller": {"has_crypto_key": True},
+        },
+        "electron": {
+            "is_electron": True,
+            "metadata": {"name": "demo"},
+            "security_findings": [{"id": "node_integration"}],
+            "ipc_channel_count": 2,
+        },
+        "go": {
+            "is_go": True,
+            "compiler_version": "go1.22",
+            "module_path": "example.invalid/app",
+        },
+        "pe": {
+            "is_pe": True,
+            "arch": "x86_64",
+            "bits": 64,
+            "section_count": 3,
+            "imphash": "deadbeef",
+            "is_managed": True,
+            "clr_version": "v4.0.30319",
+            "tls_callbacks": ["0x140001500"],
+            "packed_indicators": ["packer section name(s): UPX0"],
+            "has_syscall_stub": True,
+            "anti_debug_markers": ["IsDebuggerPresent"],
+        },
+    }
+
+    for source_label, dirs in (("repo", kb_board_dirs(ROOT)), ("bundled", bundled_kb_board_dirs())):
+        for adapter_name, findings in synthetic_findings.items():
+            signals, _claims, _actions = _mine_signals_and_claims(adapter_name, findings)
+            assert signals, f"{adapter_name} emitted no signals"
+            for sig in signals:
+                hits, err = search_board_dir(sig["query"], sig["board"], dirs[sig["board"]])
+                assert not err, f"{source_label} KB search error for {adapter_name}/{sig['category']}: {err}"
+                assert hits, f"{source_label} KB miss for {adapter_name}/{sig['category']}: ({sig['board']}, {sig['query']!r})"
+

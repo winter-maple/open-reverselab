@@ -74,6 +74,23 @@ def kb_board_dirs(root: Path) -> dict[str, Path]:
     return {board: root / "kb" / board / "techniques" for board in KB_BOARDS}
 
 
+def bundled_kb_board_dirs() -> dict[str, Path]:
+    """Return mapping of canonical KB board name to bundled `kb-index.json` directories."""
+    base = Path(__file__).resolve().parent / "_bundled_kb"
+    return {board: base / board / "techniques" for board in KB_BOARDS}
+
+
+def resolve_kb_board_dirs(root: Path | None = None) -> dict[str, Path]:
+    """Prefer `<root>/kb/*/techniques`, falling back to packaged `_bundled_kb` indices."""
+    if root is not None and (root / "kb").is_dir():
+        return kb_board_dirs(root)
+    bundled = Path(__file__).resolve().parent / "_bundled_kb"
+    if bundled.is_dir():
+        return bundled_kb_board_dirs()
+    fallback_root = root if root is not None else Path(__file__).resolve().parents[1]
+    return kb_board_dirs(fallback_root)
+
+
 def resolve_kb_board(board: str, known_boards: Iterable[str] = KB_BOARDS) -> str:
     """Resolve a user-supplied board name or alias against `known_boards`."""
     if not board:
