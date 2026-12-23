@@ -186,3 +186,56 @@ def test_unknown_adapter_and_missing_file_errors(tmp_path):
         inspect_with_adapter(plain, include_entry_points=False)
     with pytest.raises(ValueError, match="unknown adapter"):
         inspect_with_adapter(plain, adapter_name="no_such_adapter", include_entry_points=False)
+
+
+def test_cli_profile_command_metadata_facade_and_tool_autodiscovery(tmp_path, capsys):
+    from reverselab_mcp.contracts import (
+        get_tool_metadata,
+        list_all_tool_metadata,
+        validate_metadata_consistency,
+    )
+    from reverselab_mcp.effects import READ_ONLY, annotation_flags, effect_flags
+    from reverselab_mcp.profiles import VALID_PROFILES, is_tool_in_profile
+    from reverselab_mcp.tools import load_all_tools
+
+    # 1. Auto-discovery loads all public tool modules/subpackages
+    loaded = load_all_tools()
+    for expected in ("evidence_views", "rea_bridge", "toolbox", "web_ctf", "workflow", "android_mumu"):
+        assert expected in loaded
+
+    # 2. Unified metadata facade
+    consistency = validate_metadata_consistency()
+    assert consistency["ok"] is True, consistency
+    assert consistency["tool_count"] == 136
+    all_meta = list_all_tool_metadata()
+    assert len(all_meta) == 136
+    hash_meta = get_tool_metadata("hash_file")
+    assert hash_meta.annotations["readOnlyHint"] is True
+    assert "core" in hash_meta.profiles
+
+    # 3. Inline @_tool(effects=..., profiles=...) metadata declaration
+    @mcp_registry._tool(
+        name="_probe_inline_meta_tool",
+        effects=READ_ONLY,
+        profiles=frozenset({"core"}),
+    )
+    def _probe_inline_meta_tool() -> dict[str, bool]:
+        return {"ok": True}
+
+    assert effect_flags("_probe_inline_meta_tool") == frozenset()
+    assert annotation_flags("_probe_inline_meta_tool")["readOnlyHint"] is True
+    assert is_tool_in_profile("_probe_inline_meta_tool", "core") is True
+    assert is_tool_in_profile("_probe_inline_meta_tool", "pe") is False
+    assert "core" in VALID_PROFILES
+
+    # 4. CLI `profile --list` and `profile --set`
+    assert cli.main(["profile", "--list", "--json"]) == 0
+    prof_out = json.loads(capsys.readouterr().out)
+    assert prof_out["total_tool_count"] == 136
+
+    assert cli.main(["profile", "--set", "pe", "--root", str(tmp_path), "--json"]) == 0
+    set_out = json.loads(capsys.readouterr().out)
+    assert set_out["active_profile"] == "pe"
+    assert (tmp_path / ".reverselab-local" / "mcp-profile").read_text(encoding="utf-8").strip() == "pe"
+
+    assert cli.main(["profile", "--set", "no_such_profile", "--root", str(tmp_path)]) == 2

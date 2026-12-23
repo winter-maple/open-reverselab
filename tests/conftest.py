@@ -63,7 +63,7 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.fixture(autouse=True)
 def _isolate_mcp_state(tmp_path, monkeypatch):
     """Redirect MCP audit log, evidence ledger, spill dir & profile state to tmp_path."""
-    from reverselab_mcp import audit, evidence_ledger, registry, utils
+    from reverselab_mcp import audit, effects, evidence_ledger, profiles, registry, utils
 
     monkeypatch.setattr(audit, "AUDIT_LOG", tmp_path / "mutation_audit.jsonl")
     monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", tmp_path / "evidence")
@@ -72,6 +72,8 @@ def _isolate_mcp_state(tmp_path, monkeypatch):
     monkeypatch.delenv("REVERSELAB_MCP_PROFILE", raising=False)
     saved_regs = list(registry._REGISTRATIONS)
     saved_names = list(registry._ALL_TOOL_NAMES)
+    saved_inline_effects = dict(effects._INLINE_EFFECTS)
+    saved_inline_profiles = dict(profiles._INLINE_PROFILES)
     saved_mcp = registry._mcp_instance
     saved_mcp_profile = registry._mcp_profile
     saved_profile = registry._ACTIVE_PROFILE
@@ -91,6 +93,10 @@ def _isolate_mcp_state(tmp_path, monkeypatch):
         real_new_names = [reg.tool_name for reg in real_new_regs if not reg.tool_name.startswith("_")]
         registry._REGISTRATIONS[:] = saved_regs + real_new_regs
         registry._ALL_TOOL_NAMES[:] = list(dict.fromkeys([*saved_names, *real_new_names]))
+        effects._INLINE_EFFECTS.clear()
+        effects._INLINE_EFFECTS.update(saved_inline_effects)
+        profiles._INLINE_PROFILES.clear()
+        profiles._INLINE_PROFILES.update(saved_inline_profiles)
         registry._mcp_instance = saved_mcp
         registry._mcp_profile = saved_mcp_profile
         registry._ACTIVE_PROFILE = saved_profile
@@ -129,7 +135,9 @@ ANDROID_SUBMODULES = (
     "_exec",
     "_paths",
     "_transfer",
+    "_frida_template_catalog",
     "_frida_templates",
+    "_frida_install",
     "_frida_runtime",
     "_apps",
     "_recipes",

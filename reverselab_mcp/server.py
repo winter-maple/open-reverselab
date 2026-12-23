@@ -15,40 +15,11 @@ from .cli_smoke import dispatch_smoke_args, register_smoke_args
 from .config import SERVER_NAME, linked_worktree_notice
 from .registry import build_mcp, profile_summary
 
-# import 各工具模块：模块级 @_tool() 装饰器在 import 时完成注册。
+# 自动发现并 import 各工具模块：模块级 @_tool() 装饰器在 import 时完成注册。
 # 广告契约（签名/docstring/返回类型）与实现在同一处，见 reverselab_mcp/registry.py。
-from .tools import (  # noqa: F401 - import 即注册
-    analysis_notes,
-    android_mumu,
-    case_ledger,
-    crypto_unpack,
-    debug_scripts,
-    dotnet,
-    ghidra_headless,
-    ghidra_summary,
-    ida_headless,
-    ioc_extract,
-    mcp_update,
-    mutations,
-    native_formats,
-    patch_reports,
-    pcap,
-    procmon_filters,
-    python_re_tools,
-    rea_bridge,
-    rizin_write,
-    sample_crud,
-    sigma_stub,
-    static_analysis,
-    toolbox,
-    triage,
-    unpack_intake,
-    wasm,
-    web_ctf,
-    workflow,
-    workspace_crud,
-    yara_stub,
-)
+from .tools import load_all_tools
+
+load_all_tools()
 
 
 def __getattr__(name: str):

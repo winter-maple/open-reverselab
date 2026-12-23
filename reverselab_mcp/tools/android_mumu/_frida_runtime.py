@@ -7,29 +7,40 @@ from __future__ import annotations
 
 import glob
 import json
-import lzma
 import re
-import threading
-import time
-import urllib.request
-import uuid
+import time  # noqa: F401 - shared module attribute for tests monkeypatching _frida_runtime.time
 from pathlib import Path
 from typing import Any
 
-from reverselab_core.http_safety import SafeRedirectHandler
-
-from ...audit import append_audit, audit_log_path
+from ...audit import append_audit, audit_log_path  # noqa: F401
 from ... import config as _config
-from ...config import IS_WINDOWS, REVERSE_ROOT
+from ...config import IS_WINDOWS, REVERSE_ROOT  # noqa: F401
 from ...errors import ToolError
-from ...paths import check_tool, ensure_child_path
+from ...paths import check_tool, ensure_child_path  # noqa: F401
 from ...registry import _tool
-from ...runner import run
+from ...runner import run  # noqa: F401
 from ...utils import slug
-from ._exec import _adb, _sh_quote, _shell
+from ._exec import _adb, _sh_quote, _shell  # noqa: F401
+from ._frida_install import (  # noqa: F401
+    DEFAULT_FRIDA_VERSION,
+    MAX_FRIDA_ARCHIVE_BYTES,
+    MAX_FRIDA_BINARY_BYTES,
+    _INSTALL_JOBS,
+    _INSTALL_JOBS_LOCK,
+    _INSTALL_JOB_HISTORY,
+    _android_frida_ensure_server_adb,
+    _android_frida_ensure_server_blocking,
+    _decompress_xz_bounded,
+    _frida_binary,
+    _job_snapshot,
+    _validate_adb_serial,
+    _validate_frida_install_params,
+    android_frida_ensure_server,
+    android_frida_install_status,
+)
 from ._frida_templates import _FRIDA_PRELUDE_MARKER, _frida_bridge_prelude, _frida_export_helper_js
-from ._paths import _android_output_path, _clip_output
-from ._serial import _serial
+from ._paths import _android_output_path, _clip_output  # noqa: F401
+from ._serial import _serial  # noqa: F401
 
 ADB_EXE: Path | None = None
 HOST_PYTHON_EXE: Path | None = None
@@ -41,13 +52,6 @@ def _adb_exe() -> Path:
 
 def _host_python_exe() -> Path:
     return HOST_PYTHON_EXE if HOST_PYTHON_EXE is not None else _config.get_host_python_exe()
-
-
-# frida 的 host client 与 device server 必须 major.minor 相同，否则握手失败。
-# 这个版本号只能有一处定义：MCP 工具包装层（reverse_lab_tools_mcp.py）也引用它，
-# 否则两处各写一份就会漂移——曾出现包装层停留在 17.9.8 而实现已升到 17.17.0，
-# 导致 agent 不显式传版本时部署旧版并握手失败。
-DEFAULT_FRIDA_VERSION = "17.32.1"
 
 
 def _activity_pid_candidates(activity_lines: list[str], package_name: str) -> list[dict[str, Any]]:
@@ -153,317 +157,8 @@ def _frida_message_event_summary(messages: list[dict[str, Any]]) -> dict[str, An
     }
 
 
-def _validate_frida_install_params(version: str, arch: str, remote_path: str = "/data/local/tmp/frida-server") -> tuple[str, str, str]:
-    clean_version = version.strip()
-    clean_arch = arch.strip()
-    clean_remote = remote_path.strip()
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", clean_version):
-        raise ToolError(f"invalid frida version: {version!r}")
-    # 真实 arch 形如 android-x86_64 / linux-arm64-musl，含连字符。
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", clean_arch):
-        raise ToolError(f"invalid frida arch: {arch!r}")
-    if (
-        not clean_remote.startswith("/")
-        or clean_remote.endswith("/")
-        or ".." in clean_remote.split("/")
-        or not re.fullmatch(r"/[A-Za-z0-9._/@+-]+", clean_remote)
-    ):
-        raise ToolError(f"invalid frida remote_path: {remote_path!r}")
-    return clean_version, clean_arch, clean_remote
-
-
-def _validate_adb_serial(serial: str) -> str:
-    cleaned = serial.strip()
-    if not cleaned or cleaned.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._:\[\]@-]+", cleaned):
-        raise ToolError(f"invalid adb serial: {serial!r}")
-    return cleaned
-
-
-MAX_FRIDA_ARCHIVE_BYTES = 64 * 1024 * 1024   # 64 MiB compressed .xz ceiling
-MAX_FRIDA_BINARY_BYTES = 200 * 1024 * 1024   # 200 MiB decompressed ELF ceiling
 MAX_FRIDA_SIDECAR_BYTES = 64 * 1024 * 1024   # 64 MiB total sidecar .bin budget per script run
 MAX_FRIDA_PREVIEW_TOTAL_BYTES = 1024 * 1024  # 1 MiB raw (= 2 MiB hex) total preview budget per script run
-
-
-def _decompress_xz_bounded(archive: Path, max_bytes: int = MAX_FRIDA_BINARY_BYTES) -> bytes:
-    """Stream-decompress an .xz archive while enforcing a hard output byte cap."""
-    decompressor = lzma.LZMADecompressor()
-    out = bytearray()
-    with archive.open("rb") as fh:
-        while True:
-            chunk = fh.read(256 * 1024)
-            if not chunk:
-                break
-            while chunk or decompressor.needs_input is False:
-                remaining = max_bytes - len(out)
-                piece = decompressor.decompress(chunk, max_length=remaining + 1)
-                chunk = b""
-                if piece:
-                    out.extend(piece)
-                    if len(out) > max_bytes:
-                        raise ToolError(
-                            f"frida-server archive exceeds maximum decompressed size ({max_bytes} bytes): {archive}"
-                        )
-                if decompressor.eof or decompressor.needs_input:
-                    break
-            if decompressor.eof:
-                break
-    if not decompressor.eof:
-        raise ToolError(
-            f"frida-server archive is truncated or incomplete (EOF not reached): {archive}"
-        )
-    return bytes(out)
-
-
-def _frida_binary(version: str, arch: str) -> Path:
-    # version/arch reach the cache filename and the release URL unvalidated; a
-    # `..\..` version would write outside the cache dir.
-    version, arch, _ = _validate_frida_install_params(version, arch)
-    cache_dir = REVERSE_ROOT / "tools" / "android" / "mobile" / "frida"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    archive = ensure_child_path(cache_dir, f"frida-server-{version}-{arch}.xz", label="frida archive")
-    binary = ensure_child_path(cache_dir, f"frida-server-{version}-{arch}", label="frida binary")
-    if binary.exists():
-        return binary
-    if not archive.exists():
-        url = f"https://github.com/frida/frida/releases/download/{version}/{archive.name}"
-        tmp_archive = ensure_child_path(cache_dir, f"{archive.name}.tmp.{uuid.uuid4().hex[:8]}", label="frida archive temp")
-        try:
-            opener = urllib.request.build_opener(SafeRedirectHandler())
-            req = urllib.request.Request(url, headers={"User-Agent": "ReverseLab-FridaInstaller/1.0"})
-            total = 0
-            with opener.open(req, timeout=120) as resp:
-                with tmp_archive.open("wb") as fh:
-                    while True:
-                        chunk = resp.read(256 * 1024)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > MAX_FRIDA_ARCHIVE_BYTES:
-                            raise ToolError(
-                                f"frida-server download exceeded {MAX_FRIDA_ARCHIVE_BYTES} bytes: {url}"
-                            )
-                        fh.write(chunk)
-            tmp_archive.replace(archive)
-        except BaseException:
-            tmp_archive.unlink(missing_ok=True)
-            raise
-    payload = _decompress_xz_bounded(archive, max_bytes=MAX_FRIDA_BINARY_BYTES)
-    # Frida publishes no checksum file, so integrity is asserted by shape: the
-    # decompressed payload must be an ELF/PE/Mach-O with a plausible size. That
-    # catches a truncated download or an HTML error page served as .xz, which is
-    # the realistic failure mode here (the archive itself is decompressed, so a
-    # corrupt one raises before this point).
-    if len(payload) < 1024 * 1024:
-        raise ToolError(f"frida-server payload looks truncated: {len(payload)} bytes from {archive}")
-    if payload[:4] != b"\x7fELF":
-        raise ToolError(f"frida-server payload is not an ELF binary: {archive}")
-    tmp_bin = ensure_child_path(cache_dir, f"{binary.name}.tmp.{uuid.uuid4().hex[:8]}", label="frida binary temp")
-    try:
-        tmp_bin.write_bytes(payload)
-        tmp_bin.chmod(0o755)
-        tmp_bin.replace(binary)
-    except BaseException:
-        tmp_bin.unlink(missing_ok=True)
-        raise
-    return binary
-
-
-def _android_frida_ensure_server_adb(serial: str, version: str, arch: str, remote_path: str) -> dict[str, str | int]:
-    binary = _frida_binary(version, arch)
-    adb = _adb_exe()
-    check_tool(adb, "adb")
-    if ":" in serial:
-        run([str(adb), "connect", serial], timeout=30)
-    _shell("pkill frida-server >/dev/null 2>&1 || true", serial=serial, as_root=True, timeout=30)
-    push_code, push_stdout, push_stderr = _adb(["push", str(binary), remote_path], serial=serial, timeout=300, check=True)
-    chmod_result = _shell(f"chmod 755 {_sh_quote(remote_path)}", serial=serial, as_root=True, timeout=30)
-    start_result = _shell(f"nohup {_sh_quote(remote_path)} </dev/null >/dev/null 2>&1 &", serial=serial, as_root=True, timeout=30)
-    time.sleep(3)
-    ps_result = _shell("ps -A | grep frida-server", serial=serial, as_root=True, timeout=30, check=False)
-    return {
-        "binary_path": str(binary),
-        "remote_path": remote_path,
-        "push_returncode": push_code,
-        "chmod_returncode": chmod_result["returncode"],
-        "start_returncode": start_result["returncode"],
-        "ps_returncode": ps_result["returncode"],
-        "stdout": "\n".join([push_stdout, chmod_result["stdout"], start_result["stdout"], ps_result["stdout"]]).strip(),
-        "stderr": "\n".join([push_stderr, chmod_result["stderr"], start_result["stderr"], ps_result["stderr"]]).strip(),
-    }
-
-
-def _android_frida_ensure_server_blocking(
-    serial: str = "",
-    version: str = DEFAULT_FRIDA_VERSION,
-    arch: str = "android-x86_64",
-    remote_path: str = "/data/local/tmp/frida-server",
-    force: bool = False,
-) -> dict[str, Any]:
-    version, arch, remote_path = _validate_frida_install_params(version, arch, remote_path)
-    target = _validate_adb_serial(_serial(serial))
-    script = (REVERSE_ROOT / "scripts" / "android" / "install_frida_server.ps1").resolve()
-    if IS_WINDOWS and script.exists():
-        args = [
-            "powershell",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(script),
-            "-AdbPath",
-            str(_adb_exe()),
-            "-Serial",
-            target,
-            "-Version",
-            version,
-            "-Arch",
-            arch,
-            "-RemotePath",
-            remote_path,
-        ]
-        if force:
-            args.append("-Force")
-        code, stdout, stderr = run(args, timeout=900)
-        # 先截断再进响应体：客户端 30s 超时后就不再读 stdio，未截断的大段输出会把
-        # 服务端阻塞在管道 write 上，导致后续所有 MCP 调用一起超时。
-        stdout = _clip_output(stdout)
-        stderr = _clip_output(stderr)
-        install_meta: dict[str, Any] = {"method": "powershell", "returncode": code, "stdout": stdout, "stderr": stderr}
-        if code != 0:
-            raise ToolError(f"frida-server install failed: returncode={code}; stderr={stderr or stdout}")
-    else:
-        install_meta = {"method": "python-adb", **_android_frida_ensure_server_adb(target, version, arch, remote_path)}
-        for key in ("stdout", "stderr"):
-            if isinstance(install_meta.get(key), str):
-                install_meta[key] = _clip_output(install_meta[key])
-    audit_record = append_audit(
-        {
-            "action": "android_frida_ensure_server",
-            "status": "ok",
-            "serial": target,
-            "version": version,
-            "arch": arch,
-            "method": install_meta["method"],
-        }
-    )
-    return {
-        "operation_id": audit_record["operation_id"],
-        "serial": target,
-        "version": version,
-        "arch": arch,
-        **install_meta,
-        "audit_log": str(audit_log_path()),
-    }
-
-
-# ── 异步部署作业 ──
-# 部署要跑 10-40s（冷设备还要推 105 MB），而 MCP 客户端默认 30s 超时。旧实现是
-# 阻塞式调用：客户端超时后不再读 stdio，服务端写不出那份响应就永久卡在管道 write
-# 上，之后连 toolbox_list 都超时，只能杀进程恢复。
-# 改为「后台线程 + 作业句柄」：调用方在 wait_seconds 内拿到结果，否则拿 job_id 轮询，
-# 永远不会被客户端超时截断，服务端也不会被一个大响应堵死。
-_INSTALL_JOBS: dict[str, dict[str, Any]] = {}
-
-
-_INSTALL_JOBS_LOCK = threading.Lock()
-
-
-_INSTALL_JOB_HISTORY = 8
-
-
-def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
-    snapshot: dict[str, Any] = {
-        "job_id": job["job_id"],
-        "status": job["status"],
-        "serial": job["serial"],
-        "version": job["version"],
-        "arch": job["arch"],
-        "elapsed_seconds": round(time.time() - job["started"], 1),
-    }
-    if job["status"] == "finished":
-        snapshot.update(job["result"] or {})
-    elif job["status"] == "failed":
-        snapshot["error"] = job["error"]
-    else:
-        snapshot["next"] = "poll android_frida_install_status with this job_id"
-    return snapshot
-
-
-@_tool(audit=True)
-def android_frida_ensure_server(
-    serial: str = "",
-    version: str = "",
-    arch: str = "android-x86_64",
-    wait_seconds: int = 25,
-    force: bool = False,
-) -> dict[str, Any]:
-    """在 MuMu/Android root 设备上部署并启动 frida-server。
-
-    version 留空 = 用实现里的默认值（必须与 host frida client 的 major.minor 一致）。
-    这里刻意不再复制一份版本号：曾出现包装层停留在 17.9.8 而实现已升到 17.17.0，
-    不显式传版本时会部署旧版并握手失败。
-
-    部署在后台线程里跑：wait_seconds 内完成就直接返回结果，否则返回 job_id，
-    用 android_frida_install_status 轮询。这样不会撞上 MCP 客户端 30s 超时。
-    force=True 强制整份重推 frida-server（默认按设备端 sha256 一致则跳过）。
-    """
-    # 广告默认值保持 ""（docstring 解释语义），真实默认值只此一处定义。
-    version, arch, _ = _validate_frida_install_params(version or DEFAULT_FRIDA_VERSION, arch)
-    target = _serial(serial)
-    job_id = uuid.uuid4().hex[:12]
-    job: dict[str, Any] = {
-        "job_id": job_id,
-        "status": "running",
-        "serial": target,
-        "version": version,
-        "arch": arch,
-        "started": time.time(),
-        "result": None,
-        "error": "",
-    }
-    with _INSTALL_JOBS_LOCK:
-        _INSTALL_JOBS[job_id] = job
-        # 只保留最近若干个已结束的作业，避免长时间运行的服务器无限堆积
-        finished = sorted(
-            (item for item in _INSTALL_JOBS.values() if item["status"] != "running"),
-            key=lambda item: item["started"],
-        )
-        for stale in finished[:-_INSTALL_JOB_HISTORY]:
-            _INSTALL_JOBS.pop(stale["job_id"], None)
-
-    def worker() -> None:
-        try:
-            res = _android_frida_ensure_server_blocking(target, version, arch, force=force)
-            with _INSTALL_JOBS_LOCK:
-                job["result"] = res
-                job["status"] = "finished"
-        except Exception as exc:  # noqa: BLE001 - 失败原因要回传给轮询方
-            with _INSTALL_JOBS_LOCK:
-                job["error"] = str(exc)
-                job["status"] = "failed"
-    threading.Thread(target=worker, name=f"frida-install-{job_id}", daemon=True).start()
-
-    deadline = time.time() + max(0, wait_seconds)
-    while time.time() < deadline:
-        with _INSTALL_JOBS_LOCK:
-            if job["status"] != "running":
-                return _job_snapshot(job)
-        time.sleep(0.2)
-    with _INSTALL_JOBS_LOCK:
-        return _job_snapshot(job)
-
-
-@_tool()
-def android_frida_install_status(job_id: str = "") -> dict[str, Any]:
-    """查询 frida-server 部署作业状态；不传 job_id 时列出最近的作业。"""
-    with _INSTALL_JOBS_LOCK:
-        if job_id:
-            job = _INSTALL_JOBS.get(job_id)
-            if job is None:
-                raise ToolError(f"unknown job_id: {job_id}")
-            return _job_snapshot(job)
-        jobs = sorted(_INSTALL_JOBS.values(), key=lambda item: item["started"], reverse=True)
-        return {"job_count": len(jobs), "jobs": [_job_snapshot(item) for item in jobs]}
 
 
 def _host_frida_json(source: str) -> dict[str, Any]:

@@ -300,3 +300,55 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
                 os.environ.pop("REVERSELAB_ROOT", None)
             else:
                 os.environ["REVERSELAB_ROOT"] = prior_env_root
+
+
+def _cmd_profile(args: argparse.Namespace) -> int:
+    """List or persist the active local MCP tool profile under `.reverselab-local/mcp-profile`."""
+    from reverselab_mcp.profiles import VALID_PROFILES, normalize_profile
+
+    root = Path(args.root).expanduser().resolve()
+    profile_file = root / ".reverselab-local" / "mcp-profile"
+
+    if args.set_profile:
+        canonical = normalize_profile(args.set_profile)
+        if canonical != "all" and canonical not in VALID_PROFILES:
+            valid_list = ", ".join([*sorted(VALID_PROFILES), "all"])
+            print(f"error: unknown profile {args.set_profile!r}; valid: {valid_list}", file=sys.stderr)
+            return 2
+        profile_file.parent.mkdir(parents=True, exist_ok=True)
+        profile_file.write_text(canonical + "\n", encoding="utf-8")
+        payload = {"active_profile": canonical, "profile_file": str(profile_file), "updated": True}
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"Set MCP profile to {canonical} ({profile_file})")
+        return 0
+
+    prior_env_root = os.environ.get("REVERSELAB_ROOT")
+    temp_ctx: tempfile.TemporaryDirectory[str] | None = None
+    try:
+        if args.root and args.root != ".":
+            os.environ["REVERSELAB_ROOT"] = str(root)
+        elif not prior_env_root and not has_workspace_markers(Path.cwd().resolve()):
+            temp_ctx = tempfile.TemporaryDirectory(prefix="reverselab-profiles-")
+            os.environ["REVERSELAB_ROOT"] = temp_ctx.name
+
+        from reverselab_mcp.registry import profile_summary
+
+        summary = profile_summary()
+    finally:
+        if temp_ctx is not None:
+            temp_ctx.cleanup()
+        if (args.root and args.root != ".") or temp_ctx is not None:
+            if prior_env_root is None:
+                os.environ.pop("REVERSELAB_ROOT", None)
+            else:
+                os.environ["REVERSELAB_ROOT"] = prior_env_root
+
+    if args.json:
+        _print_json(summary)
+        return 0
+    print(f"Active MCP Profile: {summary['active_profile']} ({summary['active_tool_count']}/{summary['total_tool_count']} tools)")
+    for name, meta in summary["profiles"].items():
+        print(f"  - {name:12s} {meta['tool_count']:3d} tools (-{meta['reduction_pct']:4.1f}%) — {meta['description']}")
+    return 0

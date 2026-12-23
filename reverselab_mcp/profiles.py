@@ -281,8 +281,18 @@ def normalize_profile(profile: str) -> str:
     return PROFILE_ALIASES.get(key, key)
 
 
+_INLINE_PROFILES: dict[str, frozenset[str]] = {}
+
+
+def register_inline_profiles(tool_name: str, profiles: frozenset[str]) -> None:
+    """Register inline profile memberships supplied directly on `@_tool(profiles=...)`."""
+    _INLINE_PROFILES[tool_name] = frozenset(profiles)
+
+
 def profiles_for(tool_name: str) -> frozenset[str]:
     """返回工具声明的 profile 集合；未登记的工具直接抛 KeyError。"""
+    if tool_name in _INLINE_PROFILES:
+        return _INLINE_PROFILES[tool_name]
     return TOOL_PROFILES[tool_name]
 
 

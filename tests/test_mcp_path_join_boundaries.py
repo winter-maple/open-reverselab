@@ -212,7 +212,10 @@ def test_known_bad_patterns_stay_fixed():
         "package_name 直接拼路径会让 `..\\..\\evil` 越出 exports/android"
     )
 
-    web_ctf = (PKG_ROOT / "tools" / "web_ctf.py").read_text(encoding="utf-8")
+    web_ctf_dir = PKG_ROOT / "tools" / "web_ctf"
+    web_ctf = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(web_ctf_dir.rglob("*.py"))
+    )
     assert "_CMD_METACHARS" in web_ctf and "_reject_cmd_metachars" in web_ctf, (
         "web_ctf 的 cmd 回退分支必须拒绝 cmd.exe 元字符 —— "
         "subprocess 在 Windows 上不转义它们"

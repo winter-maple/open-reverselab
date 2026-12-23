@@ -436,6 +436,20 @@ EFFECTS: dict[str, dict[str, bool]] = {
 }
 
 
+_INLINE_EFFECTS: dict[str, dict[str, bool]] = {}
+
+
+def register_inline_effect(tool_name: str, effects: dict[str, bool]) -> None:
+    """Register inline effect flags supplied directly on `@_tool(effects=...)`."""
+    _INLINE_EFFECTS[tool_name] = dict(effects)
+
+
+def _lookup_effects(name: str) -> dict[str, bool]:
+    if name in _INLINE_EFFECTS:
+        return _INLINE_EFFECTS[name]
+    return EFFECTS[name]
+
+
 def annotation_flags(name: str) -> dict[str, bool]:
     """从效应表机械派生 MCP 注解的四个布尔量。缺条目直接 KeyError，不兜底。
 
@@ -452,7 +466,7 @@ def annotation_flags(name: str) -> dict[str, bool]:
       idempotentHint  = idempotent
       openWorldHint   = launches_process | accesses_network
     """
-    effects = EFFECTS[name]
+    effects = _lookup_effects(name)
     active_non_idempotent = {k for k, v in effects.items() if v and k != "idempotent"}
     if not active_non_idempotent:
         return {
@@ -496,7 +510,7 @@ def annotations_for(name: str) -> Any:
 
 def effect_flags(name: str) -> frozenset[str]:
     """该工具声明为 True 的活跃效应名集合，供测试与自省使用。"""
-    return frozenset(k for k, v in EFFECTS[name].items() if v)
+    return frozenset(k for k, v in _lookup_effects(name).items() if v)
 
 
 def tool_name_from_ast(node: Any) -> str:

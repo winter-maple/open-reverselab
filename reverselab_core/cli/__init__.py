@@ -13,6 +13,7 @@ from ._commands import (
     _cmd_inspect,
     _cmd_mcp,
     _cmd_plugins,
+    _cmd_profile,
     _print_json,
 )
 
@@ -79,6 +80,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.add_argument("--enable-plugins", action="store_true", help="load opt-in reverselab.mcp_tools plugins")
     p_mcp.set_defaults(func=_cmd_mcp)
 
+    p_prof = sub.add_parser("profile", help="list or set active local MCP tool profile")
+    p_prof.add_argument("--list", action="store_true", help="list all profiles and tool counts")
+    p_prof.add_argument("--set", dest="set_profile", default="", help="write active profile to .reverselab-local/mcp-profile")
+    p_prof.add_argument("--root", default=".", help="workspace root containing .reverselab-local/")
+    p_prof.add_argument("--json", action="store_true", help="emit JSON output")
+    p_prof.set_defaults(func=_cmd_profile)
+
     return parser
 
 
@@ -96,6 +104,7 @@ __all__ = [
     "_cmd_inspect",
     "_cmd_mcp",
     "_cmd_plugins",
+    "_cmd_profile",
     "_print_json",
     "build_parser",
     "main",

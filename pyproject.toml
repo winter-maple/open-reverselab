@@ -63,7 +63,10 @@ packages = [
   "reverselab_mcp.contracts",
   "reverselab_mcp.tools",
   "reverselab_mcp.tools.android_mumu",
+  "reverselab_mcp.tools.toolbox",
   "reverselab_mcp.tools.unpack_intake",
+  "reverselab_mcp.tools.web_ctf",
+  "reverselab_mcp.tools.workflow",
 ]
 
 [tool.setuptools.package-data]

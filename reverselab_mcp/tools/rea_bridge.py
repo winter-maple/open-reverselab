@@ -1,9 +1,8 @@
 """
-REA-inspired tools for ReverseLab MCP:
-1. inspect_go_binary: direct static triage of Go binaries.
-2. analyze_electron_app: static inspection of ASAR archives and Electron application trees.
-3. inspect_analysis_view: view pagination and facet slicing for large analysis evidence.
-4. list_evidence_records: list recent session evidence entries.
+Desktop application static adapters for ReverseLab MCP (Go & Electron).
+
+`inspect_analysis_view` and `list_evidence_records` live in `evidence_views.py`
+and are re-exported here without `@_tool()` for backward compatibility.
 """
 
 from __future__ import annotations
@@ -16,13 +15,17 @@ from reverselab_core.go_inspect import inspect_go_binary as inspect_go_binary_co
 
 from ..config import REVERSE_ROOT
 from ..errors import ToolError
-from ..evidence_ledger import (
-    inspect_analysis_view as inspect_analysis_view_impl,
-    list_evidence,
-    record_evidence,
-)
+from ..evidence_ledger import record_evidence
 from ..paths import ensure_under, is_root_itself, resolve_file, resolve_target
 from ..registry import _tool
+from .evidence_views import inspect_analysis_view, list_evidence_records
+
+__all__ = [
+    "analyze_electron_app",
+    "inspect_analysis_view",
+    "inspect_go_binary",
+    "list_evidence_records",
+]
 
 
 @_tool(audit=True)
@@ -72,28 +75,3 @@ def analyze_electron_app(path: str, extract_to: str = "") -> dict[str, Any]:
         res["view_hint"] = f"Use inspect_analysis_view(source_ref='{ev_id}', facet='ipc_channels') to paginate IPC mechanisms."
 
     return res
-
-
-@_tool()
-def inspect_analysis_view(
-    source_ref: str,
-    facet: str = "summary",
-    offset: int = 0,
-    limit: int = 50,
-    filter_query: str = "",
-) -> dict[str, Any]:
-    """对分析结果或 Ghidra summary 进行分面切片与按需分页读取，防止上下文超限。"""
-    return inspect_analysis_view_impl(
-        source_ref=source_ref,
-        facet=facet,
-        offset=offset,
-        limit=limit,
-        filter_query=filter_query,
-    )
-
-
-@_tool()
-def list_evidence_records(limit: int = 30) -> dict[str, Any]:
-    """列出当前工作区会话保留的分析证据记录清单。"""
-    items = list_evidence(limit=limit)
-    return {"total_records": len(items), "records": items}

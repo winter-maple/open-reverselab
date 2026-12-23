@@ -34,10 +34,16 @@ from collections.abc import Callable
 from .artifact_edges import edges_from, edges_to
 from .audit import append_audit
 from .config import REVERSE_ROOT, SERVER_NAME
-from .effects import annotations_for
+from .effects import annotations_for, register_inline_effect
 from .errors import enrich_error_dict, error_response
 from .input_guard import make_structured_error_tool_manager
-from .profiles import PROFILE_DESCRIPTIONS, VALID_PROFILES, is_tool_in_profile, normalize_profile
+from .profiles import (
+    PROFILE_DESCRIPTIONS,
+    VALID_PROFILES,
+    is_tool_in_profile,
+    normalize_profile,
+    register_inline_profiles,
+)
 from .utils import clip_response
 
 LOCAL_PROFILE_FILE = REVERSE_ROOT / ".reverselab-local" / "mcp-profile"
@@ -125,6 +131,9 @@ _REGISTRATIONS: list[_Registration] = []
 def _tool(
     name: str = "",
     audit: bool = False,
+    *,
+    effects: dict[str, bool] | None = None,
+    profiles: frozenset[str] | None = None,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """在实现函数上注册一个 MCP 工具；名字省略时用函数名。
 
@@ -146,6 +155,10 @@ def _tool(
 
     def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
         tool_name = name or func.__name__
+        if effects is not None:
+            register_inline_effect(tool_name, effects)
+        if profiles is not None:
+            register_inline_profiles(tool_name, profiles)
         if not tool_name.startswith("_") and tool_name not in _ALL_TOOL_NAMES:
             _ALL_TOOL_NAMES.append(tool_name)
         # 始终记录全量注册项，profile 过滤延后到 build_mcp(profile=...)，
