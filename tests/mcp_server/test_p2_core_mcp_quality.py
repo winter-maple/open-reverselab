@@ -1873,3 +1873,106 @@ def test_solve_crypto_aes_gcm_chacha20_hmac_sha384_and_skips_digest_carve(
     assert solved["matches"][0]["label"] == "hmac-sha384"
     assert solved["materialized_outputs"]
     assert "carve" not in solved["materialized_outputs"][0]
+
+
+def test_carve_elf_and_dll_replay_parity_and_ioc_fixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import hmac
+    import subprocess
+    import sys
+
+    from reverselab_mcp import config as mcp_config
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import _ioc_engine
+    from reverselab_mcp.tools.unpack_intake import _carve, _replay
+
+    aes_mod = pytest.importorskip("Crypto.Cipher.AES")
+    chacha_mod = pytest.importorskip("Crypto.Cipher.ChaCha20")
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(_carve, "_unpack_exports_dir", lambda: tmp_path / "exports" / "unpack")
+    monkeypatch.setattr(_carve, "_unpacked_samples_dir", lambda: tmp_path / "samples" / "unpacked")
+    monkeypatch.setattr(_replay, "_unpack_exports_dir", lambda: tmp_path / "exports" / "unpack")
+    monkeypatch.setattr(_replay, "_scripts_dir", lambda: tmp_path / "scripts")
+    samples = tmp_path / "samples"
+    samples.mkdir(parents=True, exist_ok=True)
+
+    # 1. Carve embedded ELF64 + PE DLL from synthetic memory dump
+    elf_blob = bytearray(0x140)
+    elf_blob[:16] = b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+    struct.pack_into("<HHIQQQIHHHHHH", elf_blob, 16, 3, 62, 1, 0, 64, 0, 0, 64, 56, 1, 64, 0, 0)
+    struct.pack_into("<IIQQQQQQ", elf_blob, 64, 1, 5, 0, 0, 0, len(elf_blob), len(elf_blob), 0x1000)
+
+    dll_blob = bytearray(0x200)
+    dll_blob[:2] = b"MZ"
+    struct.pack_into("<I", dll_blob, 0x3C, 0x80)
+    dll_blob[0x80:0x84] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", dll_blob, 0x84, 0x8664, 0, 0, 0, 0, 0xF0, 0x2022)  # IMAGE_FILE_DLL
+    struct.pack_into("<H", dll_blob, 0x98, 0x20B)
+    struct.pack_into("<II", dll_blob, 0x98 + 56, 0x1000, 0x200)
+
+    dump = samples / "mixed_dump.bin"
+    dump.write_bytes(b"\x00" * 32 + bytes(elf_blob) + b"\x00" * 32 + bytes(dll_blob))
+    carved = _carve.carve_payloads_from_dump(
+        str(dump), output_subdir="mixed", import_to_samples=False, run_triage=True
+    )
+    by_kind = {c["kind"]: c for c in carved["candidates"]}
+    assert set(by_kind) == {"elf", "pe"}
+    assert by_kind["elf"]["carved_path"].endswith(".elf")
+    assert by_kind["elf"]["triage"]["is_elf"] is True
+    assert by_kind["pe"]["carved_path"].endswith(".dll")
+    assert by_kind["pe"]["metadata"]["is_dll"] is True
+
+    # 2. Replay scaffold parity (AES-GCM, ChaCha20, SHA-384, SHA-512, HMAC-SHA384)
+    key32 = b"S" * 32
+    nonce12 = b"N" * 12
+    pt = b"replay-parity-secret!"
+    gcm_ct, gcm_tag = aes_mod.new(key32, aes_mod.MODE_GCM, nonce=nonce12).encrypt_and_digest(pt)
+    cc_ct = chacha_mod.new(key=key32, nonce=nonce12).encrypt(pt)
+    hmac384 = hmac.new(key32, pt, hashlib.sha384).digest()
+    trace = samples / "parity_trace.json"
+    trace.write_text(
+        json.dumps(
+            {
+                "messages": [
+                    {"payload": {"buffer_role": "crypto_key", "algorithm_hint": "AES-GCM"}, "data_hex": key32.hex()},
+                    {"payload": {"buffer_role": "crypto_iv"}, "data_hex": nonce12.hex()},
+                    {"payload": {"buffer_role": "crypto_input"}, "data_hex": (gcm_ct + gcm_tag).hex()},
+                    {"payload": {"buffer_role": "crypto_input"}, "data_hex": cc_ct.hex()},
+                    {"payload": {"buffer_role": "crypto_input"}, "data_hex": pt.hex()},
+                    {"payload": {"buffer_role": "crypto_output"}, "data_hex": pt.hex()},
+                    {"payload": {"buffer_role": "crypto_output"}, "data_hex": hmac384.hex()},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep = _replay.make_crypto_replay_scaffold(str(trace))
+    script_path = Path(rep["script_path"])
+    script_text = script_path.read_text(encoding="utf-8")
+    compile(script_text, str(script_path), "exec")
+    for token in ("AES-GCM-tag", "ChaCha20", "sha384", "sha512", "hmac-sha384", "hmac-sha512"):
+        assert token in script_text
+    proc = subprocess.run([sys.executable, str(script_path)], capture_output=True, text=True, check=True)
+    assert "AES-GCM-tag MATCH" in proc.stdout
+    assert "ChaCha20 MATCH" in proc.stdout
+    assert "hmac-sha384 MATCH" in proc.stdout
+
+    # 3. IOC engine fixes: libname=None, delay_imports, wss:// URL extraction
+    entries, tags = _ioc_engine._extract_import_artifacts(
+        {"imports": [{"libname": None, "namespace": "KERNEL32.DLL", "name": "VirtualAlloc"}]},
+        {"pe_inspect": {"delay_imports": {"winhttp.dll": ["WinHttpSendRequest"]}}},
+    )
+    assert entries[0]["library"] == "KERNEL32.DLL"
+    assert all(e["library"] != "None" for e in entries)
+    assert any(e["library"] == "winhttp.dll" and e["name"] == "WinHttpSendRequest" for e in entries)
+    assert "network" in tags
+
+    found = _ioc_engine._extract_from_texts(
+        [{"source_type": "summary_string", "source_ref": "0x1", "text": "wss://c2.example.invalid/beacon"}]
+    )
+    assert "wss://c2.example.invalid/beacon" in {i["value"] for i in found["urls"].values()}
+    assert "c2.example.invalid" in {i["value"] for i in found["domains"].values()}

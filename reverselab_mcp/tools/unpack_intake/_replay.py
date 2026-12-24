@@ -106,15 +106,36 @@ def try_block_ciphers() -> None:
     except Exception as exc:
         print("pycryptodome is not installed; install it or port constants into your preferred crypto library:", exc)
         return
+    try:
+        from Crypto.Cipher import ChaCha20
+    except Exception:
+        ChaCha20 = None
 
     for key in KEYS:
         for data in INPUTS:
             if len(key) in (16, 24, 32):
-                ciphers = [("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB))]
+                ciphers = []
+                if len(data) % 16 == 0:
+                    ciphers.append(("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB)))
                 for iv in IVS:
-                    if len(iv) == 16:
+                    if len(iv) == 12:
+                        if len(data) > 16:
+                            try:
+                                out = AES.new(key, AES.MODE_GCM, nonce=iv).decrypt_and_verify(data[:-16], data[-16:])
+                                show("AES-GCM-tag", out)
+                            except ValueError:
+                                pass
+                            except Exception as exc:
+                                print("AES-GCM-tag failed", exc)
+                        try:
+                            out = AES.new(key, AES.MODE_GCM, nonce=iv).decrypt(data)
+                            show("AES-GCM", out)
+                        except Exception as exc:
+                            print("AES-GCM failed", exc)
+                    elif len(iv) == 16:
+                        if len(data) % 16 == 0:
+                            ciphers.append(("AES-CBC", lambda key=key, iv=iv: AES.new(key, AES.MODE_CBC, iv)))
                         ciphers.extend([
-                            ("AES-CBC", lambda key=key, iv=iv: AES.new(key, AES.MODE_CBC, iv)),
                             ("AES-CFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_CFB, iv)),
                             ("AES-OFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_OFB, iv)),
                             ("AES-CTR", lambda key=key, iv=iv: AES.new(key, AES.MODE_CTR, nonce=b"", initial_value=iv)),
@@ -126,13 +147,21 @@ def try_block_ciphers() -> None:
                         show(name + "-unpad", unpad_pkcs7(out, 16))
                     except Exception as exc:
                         print(name, "failed", exc)
+            if ChaCha20 and len(key) == 32:
+                for iv in IVS:
+                    if len(iv) in (8, 12):
+                        try:
+                            out = ChaCha20.new(key=key, nonce=iv).decrypt(data)
+                            show("ChaCha20", out)
+                        except Exception as exc:
+                            print("ChaCha20 failed", exc)
             if 1 <= len(key) <= 256:
                 try:
                     out = ARC4.new(key).decrypt(data)
                     show("ARC4", out)
                 except Exception as exc:
                     print("ARC4 failed", exc)
-            if len(key) in (8, 16, 24):
+            if len(key) in (8, 16, 24) and len(data) % 8 == 0:
                 if len(key) == 8:
                     klass = DES
                     des_key = key
@@ -165,10 +194,15 @@ def try_hashes() -> None:
         show("md5", hashlib.md5(data).digest())
         show("sha1", hashlib.sha1(data).digest())
         show("sha256", hashlib.sha256(data).digest())
+        show("sha384", hashlib.sha384(data).digest())
+        show("sha512", hashlib.sha512(data).digest())
     for key in KEYS:
         for data in INPUTS:
+            show("hmac-md5", hmac.new(key, data, hashlib.md5).digest())
             show("hmac-sha1", hmac.new(key, data, hashlib.sha1).digest())
             show("hmac-sha256", hmac.new(key, data, hashlib.sha256).digest())
+            show("hmac-sha384", hmac.new(key, data, hashlib.sha384).digest())
+            show("hmac-sha512", hmac.new(key, data, hashlib.sha512).digest())
 
 
 def compare_expected() -> None:

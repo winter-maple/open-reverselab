@@ -44,7 +44,7 @@ def _pe_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] |
         size_of_headers = struct.unpack_from("<I", data, optional_offset + 60)[0]
         max_raw_end = size_of_headers
         sections: list[dict[str, Any]] = []
-        for index in range(section_count):
+        for index in range(min(section_count, 96)):
             base = section_table + index * 40
             if base + 40 > len(data):
                 break
@@ -69,6 +69,7 @@ def _pe_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] |
             "type": "pe",
             "machine": f"0x{machine:04x}",
             "characteristics": f"0x{characteristics:04x}",
+            "is_dll": bool(characteristics & 0x2000),
             "bits": 64 if magic == 0x20B else 32,
             "section_count": section_count,
             "size_of_image": size_of_image,
@@ -99,9 +100,81 @@ def _dex_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] 
         return None
 
 
+def _elf_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] | None:
+    if offset + 52 > len(data) or data[offset : offset + 4] != b"\x7fELF":
+        return None
+    ei_class = data[offset + 4]
+    ei_data = data[offset + 5]
+    if ei_class not in (1, 2) or ei_data not in (1, 2):
+        return None
+    is_64 = ei_class == 2
+    endian = "<" if ei_data == 1 else ">"
+    hdr_size = 64 if is_64 else 52
+    if offset + hdr_size > len(data):
+        return None
+    try:
+        if is_64:
+            e_type, _e_machine, _e_ver, _e_entry, e_phoff, e_shoff, _e_flags, _ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, _e_shstrndx = (
+                struct.unpack_from(f"{endian}HHIQQQIHHHHHH", data, offset + 16)
+            )
+            min_ph, min_sh = 56, 64
+        else:
+            e_type, _e_machine, _e_ver, _e_entry, e_phoff, e_shoff, _e_flags, _ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, _e_shstrndx = (
+                struct.unpack_from(f"{endian}HHIIIIIHHHHHH", data, offset + 16)
+            )
+            min_ph, min_sh = 32, 40
+        if e_type not in (1, 2, 3, 4):
+            return None
+        if e_phnum > 0 and e_phentsize < min_ph:
+            return None
+        if e_shnum > 0 and e_shentsize < min_sh:
+            return None
+        expected_size = hdr_size
+        ph_count = min(e_phnum, 128)
+        if ph_count > 0:
+            expected_size = max(expected_size, e_phoff + ph_count * e_phentsize)
+            for i in range(ph_count):
+                p = offset + e_phoff + i * e_phentsize
+                if p + e_phentsize > len(data):
+                    break
+                if is_64:
+                    _pt, _pf, p_off, _va, _pa, p_filesz = struct.unpack_from(f"{endian}IIQQQQ", data, p)
+                else:
+                    _pt, p_off, _va, _pa, p_filesz = struct.unpack_from(f"{endian}IIIII", data, p)
+                if p_filesz > 0:
+                    expected_size = max(expected_size, p_off + p_filesz)
+        sh_count = min(e_shnum, 256)
+        if sh_count > 0:
+            expected_size = max(expected_size, e_shoff + sh_count * e_shentsize)
+            for i in range(sh_count):
+                sp = offset + e_shoff + i * e_shentsize
+                if sp + e_shentsize > len(data):
+                    break
+                if is_64:
+                    _sn, sh_type, _sf, _sa, sh_off, sh_size = struct.unpack_from(f"{endian}IIQQQQ", data, sp)
+                else:
+                    _sn, sh_type, _sf, _sa, sh_off, sh_size = struct.unpack_from(f"{endian}IIIIII", data, sp)
+                if sh_type != 8 and sh_size > 0:  # skip SHT_NOBITS
+                    expected_size = max(expected_size, sh_off + sh_size)
+        if expected_size < 52:
+            return None
+        available_size = len(data) - offset
+        return min(available_size, expected_size), {
+            "type": "elf",
+            "bits": 64 if is_64 else 32,
+            "endian": "little" if ei_data == 1 else "big",
+            "e_type": e_type,
+            "expected_file_size": expected_size,
+            "available_size": available_size,
+            "truncated": available_size < expected_size,
+        }
+    except Exception:
+        return None
+
+
 def _candidate_offsets(data: bytes) -> list[tuple[int, str]]:
     offsets: list[tuple[int, str]] = []
-    for magic, kind in [(b"MZ", "pe"), (b"dex\n", "dex")]:
+    for magic, kind in [(b"MZ", "pe"), (b"dex\n", "dex"), (b"\x7fELF", "elf")]:
         start = 0
         while True:
             found = data.find(magic, start)
@@ -145,13 +218,23 @@ def carve_payloads_from_dump(
     for offset, kind in _candidate_offsets(data):
         if len(candidates) >= max(0, max_candidates):
             break
-        parsed = _pe_candidate_size(data, offset) if kind == "pe" else _dex_candidate_size(data, offset)
+        if kind == "pe":
+            parsed = _pe_candidate_size(data, offset)
+        elif kind == "dex":
+            parsed = _dex_candidate_size(data, offset)
+        else:
+            parsed = _elf_candidate_size(data, offset)
         if not parsed:
             continue
         size, meta = parsed
         if size < max(0, min_size):
             continue
-        suffix = ".exe" if kind == "pe" else ".dex"
+        if kind == "pe":
+            suffix = ".dll" if meta.get("is_dll") else ".exe"
+        elif kind == "dex":
+            suffix = ".dex"
+        else:
+            suffix = ".elf"
         blob = data[offset:offset + size]
         carved_path = _output_path(source, kind, offset, suffix, output_subdir)
         carved_path.write_bytes(blob)
@@ -185,6 +268,15 @@ def carve_payloads_from_dump(
                 item["triage"] = inspect_dex(carved_path)
             except Exception as exc:
                 item["triage_error"] = str(exc)
+        elif run_triage and kind == "elf" and not bool(meta.get("truncated")):
+            try:
+                from reverselab_core.adapters.elf import inspect_elf
+
+                item["triage"] = inspect_elf(carved_path)
+            except Exception as exc:
+                item["triage_error"] = str(exc)
+        elif kind == "elf" and bool(meta.get("truncated")):
+            item["triage_skipped"] = "truncated ELF candidate; dump a larger region before full reanalysis"
         candidates.append(item)
 
     manifest: dict[str, Any] = {

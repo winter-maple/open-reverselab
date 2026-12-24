@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 from ._procmon_presets import PRESET_FILTERS
 
-URL_RE = re.compile(r"https?://[^\s\"'<>`]+", re.IGNORECASE)
+URL_RE = re.compile(r"(?:https?|wss?|ftp)://[^\s\"'<>`]+", re.IGNORECASE)
 EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[A-Za-z]{2,}\b")
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 REGISTRY_RE = re.compile(
@@ -157,13 +157,21 @@ def _extract_import_artifacts(summary_data: dict[str, Any], triage_result: dict[
         imports.extend(item for item in summary_data.get("imports", []) if isinstance(item, dict))
     triage_imports = ((triage_result.get("imports", {}) or {}).get("stdout", {}) or {}).get("imports", []) or []
     imports.extend(item for item in triage_imports if isinstance(item, dict))
+    pe_inspect = triage_result.get("pe_inspect") if isinstance(triage_result.get("pe_inspect"), dict) else {}
+    delay_imports = pe_inspect.get("delay_imports") if isinstance(pe_inspect.get("delay_imports"), dict) else {}
+    for dll_name, funcs in delay_imports.items():
+        if not isinstance(funcs, list):
+            continue
+        for fn_name in funcs:
+            if isinstance(fn_name, str) and fn_name.strip():
+                imports.append({"library": str(dll_name), "name": fn_name.strip(), "address": ""})
 
     import_entries: list[dict[str, Any]] = []
     import_names: set[str] = set()
     seen_entries: set[tuple[str, str, str]] = set()
     for item in imports:
-        lib = str(item.get("libname", item.get("namespace", ""))).strip()
-        name = str(item.get("name", "")).strip()
+        lib = str(item.get("libname") or item.get("namespace") or item.get("library") or item.get("dll") or "").strip()
+        name = str(item.get("name") or "").strip()
         addr = item.get("plt", item.get("address", ""))
         key = (lib.lower(), name.lower(), str(addr).lower())
         if key in seen_entries:
