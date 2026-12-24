@@ -5,15 +5,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import re
+import sys
 import threading
 import time
+import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
 import requests
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reverselab_core.http_safety import validate_http_url  # noqa: E402
 
 
 FLAG_RE = re.compile(r"(?:flag|ctf|dasctf)\{[^}\r\n]{1,256}\}", re.I)
@@ -93,9 +103,13 @@ def get_self(args: argparse.Namespace) -> dict[str, Any]:
     )
     out = summarize(r, started)
     try:
-        out["json"] = r.json()
-        data = out["json"].get("data", {})
-        out["quota"] = data.get("quota")
+        parsed_json = r.json()
+        out["json"] = parsed_json
+        if isinstance(parsed_json, dict):
+            data = parsed_json.get("data")
+            out["quota"] = data.get("quota") if isinstance(data, dict) else None
+        else:
+            out["quota"] = None
     except (ValueError, AttributeError):
         out["quota"] = None
     return out
@@ -162,15 +176,27 @@ def shield_worker(
 
 def quota_delta(before: dict[str, Any], after: dict[str, Any]) -> int | float | None:
     a, b = before.get("quota"), after.get("quota")
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+    if (
+        isinstance(a, (int, float))
+        and not isinstance(a, bool)
+        and isinstance(b, (int, float))
+        and not isinstance(b, bool)
+    ):
         return b - a
     return None
 
 
 def main() -> int:
     args = parse_args()
-    if args.trigger_count < 1 or args.shield_workers < 1:
-        raise SystemExit("trigger-count 和 shield-workers 必须大于 0")
+    url_err = validate_http_url(args.base)
+    if url_err:
+        raise SystemExit(f"--base 非法: {url_err}")
+    if args.trigger_count < 1 or args.trigger_workers < 1 or args.shield_workers < 1:
+        raise SystemExit("trigger-count、trigger-workers 和 shield-workers 必须大于 0")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        raise SystemExit("timeout 必须是正数")
+    if not math.isfinite(args.warmup) or args.warmup < 0 or not math.isfinite(args.settle) or args.settle < 0:
+        raise SystemExit("warmup 和 settle 必须为非负数")
     try:
         update_body = json.loads(args.update_json)
     except json.JSONDecodeError as exc:
@@ -225,7 +251,13 @@ def main() -> int:
     evidence["flags"] = sorted(set(FLAG_RE.findall(all_text)))
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = out.with_name(f".{out.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
     base_delta = evidence.get("baseline", {}).get("quota_delta")
     race_delta = evidence["race"]["quota_delta"]

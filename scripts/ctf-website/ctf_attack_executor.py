@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import html.parser
 import json
+import math
+import os
 import re
 import ssl
 import sys
@@ -13,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +66,17 @@ class AssetParser(html.parser.HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "form":
             self._form = None
+
+
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def utc_ms() -> int:
@@ -123,6 +137,17 @@ class _SameOriginRedirectHandler(_SafeRedirectHandler):
         self._origin_url = origin_url
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        if any(ch in newurl for ch in ("\r", "\n", "\x00")):
+            raise urllib.error.URLError("refusing redirect URL containing control characters")
+        raw_scheme = urllib.parse.urlsplit(newurl).scheme.lower()
+        if raw_scheme:
+            if raw_scheme not in {"http", "https"}:
+                raise urllib.error.URLError(
+                    f"refusing redirect to unsupported scheme: {raw_scheme}"
+                )
+            raw_err = _validate_http_url(newurl)
+            if raw_err:
+                raise urllib.error.URLError(f"refusing redirect to invalid URL: {raw_err}")
         target = urllib.parse.urljoin(req.full_url, newurl)
         scheme = urllib.parse.urlsplit(target).scheme.lower()
         if scheme not in {"http", "https"}:
@@ -144,6 +169,26 @@ def request_url(
     max_body: int = 256 * 1024,
     follow_redirects: bool = True,
 ) -> dict[str, Any]:
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        return {
+            "url": url,
+            "status": 0,
+            "elapsed_ms": 0.0,
+            "headers": {},
+            "body_text": "",
+            "body_size": 0,
+            "error": "timeout must be a positive number",
+        }
+    if isinstance(max_body, bool) or max_body < 0:
+        return {
+            "url": url,
+            "status": 0,
+            "elapsed_ms": 0.0,
+            "headers": {},
+            "body_text": "",
+            "body_size": 0,
+            "error": "max_body must be a non-negative integer",
+        }
     url_err = _validate_http_url(url)
     if url_err:
         return {
@@ -242,7 +287,8 @@ def append_query(url: str, params: dict[str, str]) -> str:
 
 
 def output_dir(manifest: dict[str, Any], manifest_path: Path, name: str) -> Path:
-    paths = manifest.get("paths", {}) or {}
+    raw_paths = manifest.get("paths")
+    paths = raw_paths if isinstance(raw_paths, dict) else {}
     fallback = ROOT / "exports" / "ctf-website" / str(manifest.get("case") or manifest_path.parent.name)
     exports_root = workspace_path(
         str(paths.get("exports") or ""),
@@ -256,7 +302,9 @@ def output_dir(manifest: dict[str, Any], manifest_path: Path, name: str) -> Path
 
 
 def target_url(manifest: dict[str, Any]) -> str:
-    return str((manifest.get("target") or {}).get("url") or "").strip()
+    raw_target = manifest.get("target")
+    target = raw_target if isinstance(raw_target, dict) else {}
+    return str(target.get("url") or "").strip()
 
 
 def is_same_origin(base_url: str, candidate_url: str) -> bool:
@@ -326,10 +374,13 @@ def _resolve_same_origin_url(base: str, raw_url: Any) -> str | None:
 
 def same_origin_links(manifest: dict[str, Any]) -> list[str]:
     base = target_url(manifest)
-    raw_links = list(((manifest.get("parsed") or {}).get("links")) or [])
+    raw_parsed = manifest.get("parsed")
+    parsed = raw_parsed if isinstance(raw_parsed, dict) else {}
+    raw_links = parsed.get("links")
+    link_items = raw_links if isinstance(raw_links, list) else []
     resolved_links: list[str] = []
     seen: set[str] = set()
-    for item in raw_links:
+    for item in link_items:
         resolved = _resolve_same_origin_url(base, item)
         if resolved and resolved not in seen:
             seen.add(resolved)
@@ -338,11 +389,15 @@ def same_origin_links(manifest: dict[str, Any]) -> list[str]:
 
 
 def add_evidence(manifest: dict[str, Any], item: dict[str, Any]) -> None:
-    manifest.setdefault("evidence", []).append({"time_ms": utc_ms(), "source": "ctf_attack_executor", **item})
+    if not isinstance(manifest.get("evidence"), list):
+        manifest["evidence"] = []
+    manifest["evidence"].append({"time_ms": utc_ms(), "source": "ctf_attack_executor", **item})
 
 
 def add_focus(manifest: dict[str, Any], action: str, reason: str, priority: str = "P1") -> None:
-    manifest.setdefault("next_round_focus", []).append({"action": action, "reason": reason, "priority": priority})
+    if not isinstance(manifest.get("next_round_focus"), list):
+        manifest["next_round_focus"] = []
+    manifest["next_round_focus"].append({"action": action, "reason": reason, "priority": priority})
 
 
 def parse_assets(base_url: str, html: str) -> dict[str, list[Any]]:
@@ -356,6 +411,7 @@ def parse_assets(base_url: str, html: str) -> dict[str, list[Any]]:
 
 
 def probe_routes(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> dict[str, Any]:
+    limit = max(0, limit)
     base = target_url(manifest)
     if not base:
         return {"status": "skipped", "reason": "target.url missing"}
@@ -378,7 +434,7 @@ def probe_routes(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -
     interesting = [item for item in results if item.get("status") in {200, 204, 301, 302, 401, 403}]
     out = output_dir(manifest, manifest_path, "routes")
     artifact = out / "routes.json"
-    artifact.write_text(json.dumps({"results": results, "interesting": interesting}, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(artifact, {"results": results, "interesting": interesting})
     if interesting:
         add_evidence(manifest, {"type": "route_discovery", "artifact": display_path(artifact), "count": len(interesting)})
         add_focus(manifest, "Review discovered routes for API/auth/injection pivots", f"{len(interesting)} interesting routes found", "P0")
@@ -386,8 +442,12 @@ def probe_routes(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -
 
 
 def inspect_javascript(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> dict[str, Any]:
+    limit = max(0, limit)
     base = target_url(manifest)
-    raw_scripts = list(((manifest.get("parsed") or {}).get("scripts")) or [])
+    raw_parsed = manifest.get("parsed")
+    parsed = raw_parsed if isinstance(raw_parsed, dict) else {}
+    raw_scripts_val = parsed.get("scripts")
+    raw_scripts = list(raw_scripts_val) if isinstance(raw_scripts_val, list) else []
     if not raw_scripts and base:
         baseline = request_url(base)
         assets = parse_assets(baseline.get("final_url") or base, baseline.get("body_text", ""))
@@ -411,7 +471,7 @@ def inspect_javascript(manifest: dict[str, Any], manifest_path: Path, *, limit: 
     out = output_dir(manifest, manifest_path, "javascript")
     artifact = out / "js-endpoints.json"
     payload = {"scripts": fetched, "endpoints": sorted(endpoint_tokens)}
-    artifact.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(artifact, payload)
     if endpoint_tokens:
         add_evidence(manifest, {"type": "js_endpoint_mining", "artifact": display_path(artifact), "count": len(endpoint_tokens)})
         add_focus(manifest, "Probe JavaScript-discovered endpoints", f"{len(endpoint_tokens)} endpoint tokens found", "P0")
@@ -430,7 +490,7 @@ def probe_cors(manifest: dict[str, Any], manifest_path: Path, *, origin: str) ->
     finding = bool(acao == origin and acac.lower() == "true")
     out = output_dir(manifest, manifest_path, "cors")
     artifact = out / "cors.json"
-    artifact.write_text(json.dumps({"baseline": baseline, "probe": probe, "origin": origin, "finding": finding}, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(artifact, {"baseline": baseline, "probe": probe, "origin": origin, "finding": finding})
     if finding:
         add_evidence(manifest, {"type": "cors_misconfig", "artifact": display_path(artifact), "origin": origin})
         add_focus(manifest, "Chain CORS read with credential/session targets", "ACAO reflects origin with credentials", "P0")
@@ -438,6 +498,7 @@ def probe_cors(manifest: dict[str, Any], manifest_path: Path, *, origin: str) ->
 
 
 def probe_sqli(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> dict[str, Any]:
+    limit = max(0, limit)
     candidates = same_origin_links(manifest)
     base = target_url(manifest)
     if base:
@@ -476,7 +537,7 @@ def probe_sqli(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> 
             tested.append(record)
     out = output_dir(manifest, manifest_path, "sqli")
     artifact = out / "sqli-differential.json"
-    artifact.write_text(json.dumps({"tested": tested, "suspicious": suspicious}, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(artifact, {"tested": tested, "suspicious": suspicious})
     if suspicious:
         add_evidence(manifest, {"type": "sqli_differential", "artifact": display_path(artifact), "count": len(suspicious)})
         add_focus(manifest, "Run sqlmap/request replay for suspicious SQLi parameters", f"{len(suspicious)} suspicious parameters", "P0")
@@ -484,6 +545,7 @@ def probe_sqli(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> 
 
 
 def probe_ssrf(manifest: dict[str, Any], manifest_path: Path, *, targets: list[str], limit: int) -> dict[str, Any]:
+    limit = max(0, limit)
     candidates = []
     for url in same_origin_links(manifest):
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True))
@@ -498,13 +560,14 @@ def probe_ssrf(manifest: dict[str, Any], manifest_path: Path, *, targets: list[s
             tested.append({"url": url, "parameter": key, "payload": target, "baseline_ms": baseline.get("elapsed_ms"), "probe_ms": probe.get("elapsed_ms"), "status": probe.get("status"), "error": probe.get("error")})
     out = output_dir(manifest, manifest_path, "ssrf")
     artifact = out / "ssrf-differential.json"
-    artifact.write_text(json.dumps({"tested": tested}, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(artifact, {"tested": tested})
     if tested:
         add_focus(manifest, "Review SSRF differential probes", f"{len(tested)} SSRF payload probes executed", "P1")
     return {"status": "executed", "handler": "probe_ssrf", "tested": len(tested), "artifact": display_path(artifact)}
 
 
 def probe_open_redirect(manifest: dict[str, Any], manifest_path: Path, *, redirect_host: str, limit: int) -> dict[str, Any]:
+    limit = max(0, limit)
     payloads = [
         f"https://{redirect_host}",
         f"//{redirect_host}",
@@ -534,7 +597,7 @@ def probe_open_redirect(manifest: dict[str, Any], manifest_path: Path, *, redire
                 findings.append(record)
     out = output_dir(manifest, manifest_path, "open-redirect")
     artifact = out / "open-redirect.json"
-    artifact.write_text(json.dumps({"tested": tested, "findings": findings}, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(artifact, {"tested": tested, "findings": findings})
     if findings:
         add_evidence(manifest, {"type": "open_redirect", "artifact": display_path(artifact), "count": len(findings)})
         add_focus(manifest, "Chain open redirect into OAuth/CAS/SSRF paths", f"{len(findings)} redirect variants found", "P0")
@@ -542,6 +605,7 @@ def probe_open_redirect(manifest: dict[str, Any], manifest_path: Path, *, redire
 
 
 def probe_lfi(manifest: dict[str, Any], manifest_path: Path, *, payloads: list[str], limit: int) -> dict[str, Any]:
+    limit = max(0, limit)
     candidates = []
     for url in same_origin_links(manifest):
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True))
@@ -563,7 +627,7 @@ def probe_lfi(manifest: dict[str, Any], manifest_path: Path, *, payloads: list[s
                 findings.append(record)
     out = output_dir(manifest, manifest_path, "lfi")
     artifact = out / "lfi.json"
-    artifact.write_text(json.dumps({"tested": tested, "findings": findings}, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(artifact, {"tested": tested, "findings": findings})
     if findings:
         add_evidence(manifest, {"type": "lfi_path_traversal", "artifact": display_path(artifact), "count": len(findings)})
         add_focus(manifest, "Use file read to extract config/source/flag paths", f"{len(findings)} LFI signatures found", "P0")
@@ -571,6 +635,7 @@ def probe_lfi(manifest: dict[str, Any], manifest_path: Path, *, payloads: list[s
 
 
 def probe_xss_reflection(manifest: dict[str, Any], manifest_path: Path, *, limit: int) -> dict[str, Any]:
+    limit = max(0, limit)
     payload = "reverselab-xss-probe"
     reflected: list[dict[str, Any]] = []
     tested = 0
@@ -586,7 +651,7 @@ def probe_xss_reflection(manifest: dict[str, Any], manifest_path: Path, *, limit
                 reflected.append({"url": url, "parameter": key, "status": resp.get("status")})
     out = output_dir(manifest, manifest_path, "xss")
     artifact = out / "xss-reflection.json"
-    artifact.write_text(json.dumps({"tested": tested, "reflected": reflected}, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(artifact, {"tested": tested, "reflected": reflected})
     if reflected:
         add_evidence(manifest, {"type": "xss_reflection", "artifact": display_path(artifact), "count": len(reflected)})
         add_focus(manifest, "Escalate reflected parameters to context-aware XSS payloads", f"{len(reflected)} reflected parameters", "P0")
@@ -605,7 +670,9 @@ def execute(
     write: bool,
 ) -> dict[str, Any]:
     manifest = load_manifest(manifest_path)
-    paths = manifest.get("paths") or {}
+    limit = max(0, limit)
+    raw_paths = manifest.get("paths")
+    paths = raw_paths if isinstance(raw_paths, dict) else {}
     case_slug = str(manifest.get("case") or manifest_path.parent.name)
     if paths.get("case"):
         workspace_path(

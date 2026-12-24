@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -25,8 +26,8 @@ ANTI_SANDBOX_MARKERS = (
 )
 
 UUID_RE = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-IPV4_RE = re.compile(rb"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-MAC_RE = re.compile(rb"(?:[0-9A-F]{2}-){5}[0-9A-F]{2}", re.I)
+IPV4_RE = re.compile(rb"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b")
+MAC_RE = re.compile(rb"\b(?:[0-9A-F]{2}([:-]))(?:[0-9A-F]{2}\1){4}[0-9A-F]{2}\b", re.I)
 # x64 direct syscall pattern: mov r10, rcx (4C 8B D1) + mov eax, imm32 (B8 ?? ?? 00 00) + syscall (0F 05)
 SYSCALL_STUB_RE = re.compile(rb"\x4c\x8b\xd1\xb8.{2}\x00\x00.{0,12}\x0f\x05", re.S)
 
@@ -71,6 +72,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sample", type=Path, help="Path to binary sample to inspect")
     args = parser.parse_args(argv)
+    if not args.sample.is_file():
+        print(f"error: sample file does not exist: {args.sample}", file=sys.stderr)
+        return 2
     data = args.sample.read_bytes()
     result = scan_bytes(data)
     result["sample"] = str(args.sample)

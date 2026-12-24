@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
+import math
+import os
 import subprocess
 import sys
 import time
 import urllib.parse
+import uuid
 from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
@@ -108,17 +110,28 @@ def ensure_manifest_shape(manifest: dict[str, Any], manifest_path: Path) -> None
     manifest.setdefault("schema", SCHEMA)
     manifest.setdefault("case", manifest_path.parent.name)
     manifest.setdefault("board", "ctf-website")
-    manifest.setdefault("target", {})
-    manifest.setdefault("paths", {})
-    manifest.setdefault("baseline", {})
-    manifest.setdefault("parsed", {"links": [], "scripts": [], "forms": []})
-    manifest.setdefault("hypotheses", [])
-    manifest.setdefault("next_actions", [])
-    manifest.setdefault("next_round_focus", [])
-    manifest.setdefault("attack_paths", [])
-    manifest.setdefault("loop_status", {"status": "CONTINUE", "reason": "manifest shape initialized"})
-    manifest.setdefault("evidence", [])
-    manifest.setdefault("dead_ends", [])
+    if not isinstance(manifest.get("target"), dict):
+        manifest["target"] = {}
+    if not isinstance(manifest.get("paths"), dict):
+        manifest["paths"] = {}
+    if not isinstance(manifest.get("baseline"), dict):
+        manifest["baseline"] = {}
+    if not isinstance(manifest.get("parsed"), dict):
+        manifest["parsed"] = {"links": [], "scripts": [], "forms": []}
+    if not isinstance(manifest.get("hypotheses"), list):
+        manifest["hypotheses"] = []
+    if not isinstance(manifest.get("next_actions"), list):
+        manifest["next_actions"] = []
+    if not isinstance(manifest.get("next_round_focus"), list):
+        manifest["next_round_focus"] = []
+    if not isinstance(manifest.get("attack_paths"), list):
+        manifest["attack_paths"] = []
+    if not isinstance(manifest.get("loop_status"), dict):
+        manifest["loop_status"] = {"status": "CONTINUE", "reason": "manifest shape initialized"}
+    if not isinstance(manifest.get("evidence"), list):
+        manifest["evidence"] = []
+    if not isinstance(manifest.get("dead_ends"), list):
+        manifest["dead_ends"] = []
 
     paths = manifest["paths"]
     paths.setdefault("case", str(manifest_path.parent))
@@ -147,7 +160,9 @@ def ensure_manifest_shape(manifest: dict[str, Any], manifest_path: Path) -> None
 
 
 def append_evidence(manifest: dict[str, Any], evidence: dict[str, Any]) -> None:
-    manifest.setdefault("evidence", []).append(
+    if not isinstance(manifest.get("evidence"), list):
+        manifest["evidence"] = []
+    manifest["evidence"].append(
         {
             "time": utc_now(),
             "source": "ctf_autopilot",
@@ -156,9 +171,14 @@ def append_evidence(manifest: dict[str, Any], evidence: dict[str, Any]) -> None:
     )
 
 
+def _manifest_dict(manifest: dict[str, Any], key: str) -> dict[str, Any]:
+    raw = manifest.get(key)
+    return raw if isinstance(raw, dict) else {}
+
+
 def case_path(manifest: dict[str, Any], manifest_path: Path) -> Path:
     return resolve_workspace_path(
-        str(manifest.get("paths", {}).get("case", "")),
+        str(_manifest_dict(manifest, "paths").get("case", "")),
         manifest_path.parent,
         manifest_path=manifest_path,
         allow_manifest_parent=True,
@@ -169,7 +189,7 @@ def case_path(manifest: dict[str, Any], manifest_path: Path) -> Path:
 def reports_path(manifest: dict[str, Any], manifest_path: Path) -> Path:
     fallback = ROOT / "reports" / "ctf-website" / str(manifest.get("case") or manifest_path.parent.name)
     path = resolve_workspace_path(
-        str(manifest.get("paths", {}).get("reports", "")),
+        str(_manifest_dict(manifest, "paths").get("reports", "")),
         fallback,
         manifest_path=manifest_path,
         allowed_subdir="reports",
@@ -179,7 +199,7 @@ def reports_path(manifest: dict[str, Any], manifest_path: Path) -> Path:
 
 
 def collect_http_baseline(manifest: dict[str, Any], manifest_path: Path) -> dict[str, Any]:
-    target_url = str(manifest.get("target", {}).get("url") or "").strip()
+    target_url = str(_manifest_dict(manifest, "target").get("url") or "").strip()
     if not target_url:
         return {"status": "skipped", "reason": "target.url is empty"}
 
@@ -196,7 +216,7 @@ def collect_http_baseline(manifest: dict[str, Any], manifest_path: Path) -> dict
     manifest["error"] = ""
 
     exports_dir = resolve_workspace_path(
-        str(manifest.get("paths", {}).get("exports", "")),
+        str(_manifest_dict(manifest, "paths").get("exports", "")),
         ROOT / "exports" / "ctf-website" / str(manifest.get("case") or manifest_path.parent.name),
         manifest_path=manifest_path,
         allowed_subdir="exports",
@@ -236,16 +256,23 @@ def create_fingerprint_template(manifest: dict[str, Any], manifest_path: Path) -
     template_path = ROOT / "templates" / "cases" / "fingerprints.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if template_path.exists():
-        shutil.copyfile(template_path, out_path)
-        data = json.loads(out_path.read_text(encoding="utf-8"))
+        data = json.loads(template_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {"target": "", "url": "", "timestamp": "", "fingerprints": []}
     else:
         data = {"target": "", "url": "", "timestamp": "", "fingerprints": []}
 
-    target_url = str(manifest.get("target", {}).get("url") or "")
+    target_url = str(_manifest_dict(manifest, "target").get("url") or "")
     data["target"] = manifest.get("case", "")
     data["url"] = target_url
     data["timestamp"] = utc_now()
-    out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = out_path.with_name(f".{out_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, out_path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     manifest["fingerprints"] = str(out_path)
     append_evidence(
         manifest,
@@ -260,6 +287,8 @@ def create_fingerprint_template(manifest: dict[str, Any], manifest_path: Path) -
 
 
 def run_command(cmd: list[str], timeout: int) -> dict[str, Any]:
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive number")
     result = subprocess.run(
         cmd,
         cwd=str(ROOT),
@@ -363,7 +392,7 @@ def run_fingerprint_cve_pipeline(
 
 
 def rebuild_cve_graph_chain(manifest: dict[str, Any], manifest_path: Path, *, timeout: int) -> dict[str, Any]:
-    cve_reports = str(manifest.get("cve_reports") or manifest.get("paths", {}).get("cve_reports") or "")
+    cve_reports = str(manifest.get("cve_reports") or _manifest_dict(manifest, "paths").get("cve_reports") or "")
     if not cve_reports:
         return {"status": "skipped", "handler": "rebuild_cve_graph_chain", "reason": "cve_reports path is missing"}
 
@@ -516,16 +545,20 @@ def _consecutive_action_failures(rounds: list[dict[str, Any]], action_name: str)
     """Count consecutive trailing executed rounds where `action_name` failed or errored."""
     streak = 0
     for round_rec in reversed(rounds):
-        if not round_rec.get("execute"):
+        if not isinstance(round_rec, dict) or not round_rec.get("execute"):
             continue
+        raw_actions = round_rec.get("actions")
         matched = [
             item
-            for item in (round_rec.get("actions") or [])
-            if str(item.get("action") or "").strip() == action_name
+            for item in (raw_actions if isinstance(raw_actions, list) else [])
+            if isinstance(item, dict) and str(item.get("action") or "").strip() == action_name
         ]
         if not matched:
             continue
-        statuses = {str((item.get("execution") or {}).get("status") or "").lower() for item in matched}
+        statuses = {
+            str((item["execution"] if isinstance(item.get("execution"), dict) else {}).get("status") or "").lower()
+            for item in matched
+        }
         if statuses & {"executed", "ok"}:
             break
         if statuses <= {"failed", "error"}:
@@ -542,18 +575,25 @@ def _promote_repeated_failures_to_dead_ends(
     max_failures: int = MAX_CONSECUTIVE_ACTION_FAILURES,
 ) -> set[str]:
     """Promote deterministically failing actions to `dead_ends` after `max_failures` consecutive rounds."""
-    if not round_record.get("execute"):
+    if not isinstance(round_record, dict) or not round_record.get("execute"):
         return set()
-    rounds = list(((manifest.get("autopilot") or {}).get("rounds")) or [])
-    dead_ends = manifest.setdefault("dead_ends", [])
+    autopilot = _manifest_dict(manifest, "autopilot")
+    raw_rounds = autopilot.get("rounds")
+    rounds = [r for r in raw_rounds if isinstance(r, dict)] if isinstance(raw_rounds, list) else []
+    if not isinstance(manifest.get("dead_ends"), list):
+        manifest["dead_ends"] = []
+    dead_ends = manifest["dead_ends"]
     active_dead = {
         str(entry.get("action") or "").strip()
         for entry in dead_ends
         if isinstance(entry, dict) and not entry.get("reopen_reason")
     }
     promoted: set[str] = set()
-    for item in round_record.get("actions") or []:
-        exec_info = item.get("execution") or {}
+    raw_actions = round_record.get("actions")
+    for item in raw_actions if isinstance(raw_actions, list) else []:
+        if not isinstance(item, dict):
+            continue
+        exec_info = item.get("execution") if isinstance(item.get("execution"), dict) else {}
         if str(exec_info.get("status") or "").lower() not in {"failed", "error"}:
             continue
         action_name = str(item.get("action") or "").strip()
@@ -591,7 +631,9 @@ def update_autopilot_state(
     max_rounds: int,
     execute: bool,
 ) -> None:
-    state = manifest.setdefault("autopilot", {})
+    if not isinstance(manifest.get("autopilot"), dict):
+        manifest["autopilot"] = {}
+    state = manifest["autopilot"]
     state.setdefault("schema", AUTOPILOT_SCHEMA)
     state.setdefault("started_at", round_record["started_at"])
     state["updated_at"] = utc_now()
@@ -600,12 +642,16 @@ def update_autopilot_state(
         "max_rounds": max_rounds,
         "execute": execute,
     }
-    state.setdefault("rounds", []).append(round_record)
+    if not isinstance(state.get("rounds"), list):
+        state["rounds"] = []
+    state["rounds"].append(round_record)
     state["last_round_id"] = round_record["round_id"]
     promoted_dead = _promote_repeated_failures_to_dead_ends(manifest, round_record)
+    raw_actions = round_record.get("actions")
+    action_items = [item for item in raw_actions if isinstance(item, dict)] if isinstance(raw_actions, list) else []
     manifest["next_actions"] = [
         item.get("action", "")
-        for item in round_record.get("actions", [])
+        for item in action_items
         if item.get("action") and str(item.get("action") or "").strip() not in promoted_dead
     ]
     planner_focus = [
@@ -614,11 +660,14 @@ def update_autopilot_state(
             "priority": item.get("priority", ""),
             "reason": item.get("why", ""),
         }
-        for item in round_record.get("actions", [])
-        if (item.get("execution") or {}).get("status") in {"agent_required", "planned", "error"}
+        for item in action_items
+        if (item["execution"] if isinstance(item.get("execution"), dict) else {}).get("status")
+        in {"agent_required", "planned", "error"}
         and str(item.get("action") or "").strip() not in promoted_dead
     ]
-    manifest["next_round_focus"] = merge_focus(manifest.get("next_round_focus") or [], planner_focus)
+    raw_existing_focus = manifest.get("next_round_focus")
+    existing_focus = raw_existing_focus if isinstance(raw_existing_focus, list) else []
+    manifest["next_round_focus"] = merge_focus(existing_focus, planner_focus)
     manifest["loop_status"] = ctf_loop_status.evaluate_manifest(manifest)
 
 

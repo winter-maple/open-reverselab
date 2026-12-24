@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import html.parser
 import json
+import math
 import re
 import ssl
 import sys
@@ -60,10 +61,24 @@ class LinkParser(html.parser.HTMLParser):
             self._current_form = None
 
 
+_WINDOWS_RESERVED_DEVICE_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+
+
 def slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     if not slug:
         raise ValueError("invalid name")
+    if slug.upper() in _WINDOWS_RESERVED_DEVICE_NAMES:
+        return f"case-{slug}"
     return slug
 
 
@@ -100,6 +115,17 @@ class _SameOriginRedirectHandler(SafeRedirectHandler):
         self._origin_url = origin_url
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        if any(ch in newurl for ch in ("\r", "\n", "\x00")):
+            raise urllib.error.URLError("refusing redirect URL containing control characters")
+        raw_scheme = urllib.parse.urlsplit(newurl).scheme.lower()
+        if raw_scheme:
+            if raw_scheme not in {"http", "https"}:
+                raise urllib.error.URLError(
+                    f"refusing redirect to unsupported scheme: {raw_scheme}"
+                )
+            raw_err = validate_http_url(newurl)
+            if raw_err:
+                raise urllib.error.URLError(f"refusing redirect to invalid URL: {raw_err}")
         target = urllib.parse.urljoin(req.full_url, newurl)
         scheme = urllib.parse.urlsplit(target).scheme.lower()
         if scheme not in {"http", "https"}:
@@ -162,6 +188,8 @@ def _resolve_case_dir(raw_case_dir: str, root: Path) -> Path:
 
 
 def fetch(url: str, timeout: float = 10.0) -> dict:
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive number")
     url_err = validate_http_url(url)
     if url_err:
         raise ValueError(url_err)

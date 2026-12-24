@@ -159,3 +159,116 @@ def test_ctf_ai_next_and_loop_status_survive_null_and_wrong_typed_fields():
     status = ctf_loop_status.evaluate_manifest(malformed)
     assert status["status"] == "CONTINUE"
 
+
+def test_batch26_ctf_scripts_validation_and_malformed_state_resilience(tmp_path, monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    import ctf_attack_executor
+    import ctf_autopilot
+    import ctf_intake
+    import cve_lookup
+    import http_probe
+
+    # http_probe rejects non-positive / bool / NaN timeout and CR/LF method
+    for bad_timeout in (0, False, float("nan")):
+        res = http_probe.probe("http://example.invalid/", timeout=bad_timeout)
+        assert res["ok"] is False and "timeout" in res["error"]
+    bad_method = http_probe.probe("http://example.invalid/", method="GET\r\nX-Inject: 1")
+    assert bad_method["ok"] is False and "invalid HTTP method" in bad_method["error"]
+
+    # ctf_intake reserved-name slugging, timeout validation, and pre-urljoin redirect checks
+    assert ctf_intake.slugify("CON") == "case-con"
+    with pytest.raises(ValueError, match="timeout"):
+        ctf_intake.fetch("http://example.invalid/", timeout=0)
+    intake_handler = ctf_intake._SameOriginRedirectHandler("http://example.invalid/")
+    req = urllib.request.Request("http://example.invalid/start")
+    for bad_loc in ("http://", "http://example.invalid/\r\nX: 1"):
+        with pytest.raises(urllib.error.URLError):
+            intake_handler.redirect_request(req, None, 302, "Found", {}, bad_loc)
+
+    # ctf_attack_executor timeout/max_body guards, pre-urljoin redirect checks, negative limit, malformed manifest
+    assert "timeout" in ctf_attack_executor.request_url("http://example.invalid/", timeout=0)["error"]
+    assert "timeout" in ctf_attack_executor.request_url("http://example.invalid/", timeout=False)["error"]
+    assert "max_body" in ctf_attack_executor.request_url("http://example.invalid/", max_body=-1)["error"]
+    assert "max_body" in ctf_attack_executor.request_url("http://example.invalid/", max_body=True)["error"]
+    exec_handler = ctf_attack_executor._SameOriginRedirectHandler("http://example.invalid/")
+    with pytest.raises(urllib.error.URLError):
+        exec_handler.redirect_request(req, None, 302, "Found", {}, "http://")
+
+    manifest_path = tmp_path / "ai_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "case": "bad-state",
+                "target": None,
+                "parsed": "bad",
+                "paths": {"exports": str(tmp_path / "exports")},
+                "evidence": "bad",
+                "next_round_focus": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ctf_attack_executor, "request_url", lambda *a, **kw: pytest.fail("unexpected request"))
+    exec_res = ctf_attack_executor.execute(
+        manifest_path,
+        ["routes", "javascript", "ssrf", "open_redirect", "lfi", "xss"],
+        limit=-1,
+        origin="https://origin.invalid",
+        ssrf_targets=["http://127.0.0.1/"],
+        redirect_host="redirect.invalid",
+        lfi_payloads=["../etc/passwd"],
+        write=False,
+    )
+    assert len(exec_res["results"]) == 6
+
+    # ctf_autopilot repairs malformed manifest shape, rejects bad timeout, survives non-dict autopilot
+    broken = {
+        "target": "bad",
+        "paths": None,
+        "baseline": 123,
+        "parsed": [],
+        "loop_status": "bad",
+        "hypotheses": "bad",
+        "next_actions": {},
+        "next_round_focus": 1,
+        "attack_paths": "bad",
+        "evidence": "bad",
+        "dead_ends": None,
+        "autopilot": "bad",
+    }
+    ctf_autopilot.ensure_manifest_shape(broken, manifest_path)
+    assert isinstance(broken["paths"], dict) and isinstance(broken["evidence"], list)
+    with pytest.raises(ValueError, match="timeout"):
+        ctf_autopilot.run_command([sys.executable, "-c", "pass"], timeout=0)
+    ctf_autopilot.update_autopilot_state(
+        broken,
+        round_record={"round_id": "R-1", "started_at": "2026-01-01T00:00:00Z", "execute": False, "actions": []},
+        max_rounds=1,
+        execute=False,
+    )
+    assert isinstance(broken["autopilot"], dict)
+
+    # cve_lookup survives malformed NVD/EPSS/KEV shapes and rejects non-positive timeout
+    with pytest.raises(ValueError, match="timeout"):
+        cve_lookup.fetch_json("http://example.invalid/", timeout=0)
+    monkeypatch.setattr(cve_lookup, "load_kev_catalog", lambda **kw: {"vulnerabilities": ["bad", None]})
+    assert cve_lookup.kev_lookup("CVE-2026-0001")["count"] == 0
+    summary = cve_lookup.summarize(
+        "CVE-2026-0001",
+        {"vulnerabilities": [{"cve": {"descriptions": ["bad"], "references": "bad", "metrics": []}}]},
+        {"data": ["bad"]},
+        {"count": 0},
+    )
+    assert summary["description"] == "" and summary["references"] == [] and summary["epss"] == {}
+
+
+def test_payment_lost_update_quota_delta_rejects_bool():
+    pytest.importorskip("requests")
+    mod = load_script_module("scripts/ctf-website/payment_lost_update_probe.py", "lost_update_test")
+    assert mod.quota_delta({"quota": True}, {"quota": 10}) is None
+    assert mod.quota_delta({"quota": 10}, {"quota": False}) is None
+    assert mod.quota_delta({"quota": 10}, {"quota": 6}) == -4
+
+

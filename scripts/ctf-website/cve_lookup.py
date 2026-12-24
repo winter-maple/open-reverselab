@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -54,6 +55,8 @@ def fetch_json(
     timeout: float = 20.0,
     extra_headers: dict[str, str] | None = None,
 ) -> dict:
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive number")
     url_err = validate_http_url(url)
     if url_err:
         raise ValueError(url_err)
@@ -66,7 +69,10 @@ def fetch_json(
         raw = resp.read(MAX_JSON_BYTES + 1)
         if len(raw) > MAX_JSON_BYTES:
             raise ValueError(f"response from {url} exceeded {MAX_JSON_BYTES} bytes")
-        return json.loads(raw.decode("utf-8", errors="replace"))
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(parsed, dict):
+            raise ValueError(f"expected JSON object from {url}, got {type(parsed).__name__}")
+        return parsed
 
 
 def nvd_lookup(cve_id: str) -> dict:
@@ -122,21 +128,31 @@ def kev_lookup(
     cache_ttl: float = DEFAULT_KEV_CACHE_TTL_SEC,
 ) -> dict:
     data = load_kev_catalog(cache_path=cache_path, cache_ttl=cache_ttl)
-    vulns = data.get("vulnerabilities", [])
-    matches = [v for v in vulns if v.get("cveID", "").upper() == cve_id.upper()]
+    raw_vulns = data.get("vulnerabilities") if isinstance(data, dict) else None
+    vulns = raw_vulns if isinstance(raw_vulns, list) else []
+    matches = [
+        v
+        for v in vulns
+        if isinstance(v, dict) and str(v.get("cveID") or "").upper() == cve_id.upper()
+    ]
     return {
-        "catalogVersion": data.get("catalogVersion"),
-        "dateReleased": data.get("dateReleased"),
+        "catalogVersion": data.get("catalogVersion") if isinstance(data, dict) else None,
+        "dateReleased": data.get("dateReleased") if isinstance(data, dict) else None,
         "count": len(matches),
         "matches": matches,
     }
 
 
 def summarize(cve_id: str, nvd: dict, epss: dict, kev: dict) -> dict:
+    nvd_dict = nvd if isinstance(nvd, dict) else {}
+    epss_dict = epss if isinstance(epss, dict) else {}
+    kev_dict = kev if isinstance(kev, dict) else {}
     vuln = None
-    vulns = nvd.get("vulnerabilities") or []
-    if vulns:
-        vuln = vulns[0].get("cve", {})
+    raw_vulns = nvd_dict.get("vulnerabilities")
+    vulns = raw_vulns if isinstance(raw_vulns, list) else []
+    if vulns and isinstance(vulns[0], dict):
+        raw_cve = vulns[0].get("cve")
+        vuln = raw_cve if isinstance(raw_cve, dict) else None
 
     descriptions = []
     metrics = {}
@@ -147,19 +163,26 @@ def summarize(cve_id: str, nvd: dict, epss: dict, kev: dict) -> dict:
         published = vuln.get("published")
         last_modified = vuln.get("lastModified")
         status = vuln.get("vulnStatus")
-        descriptions = [d for d in vuln.get("descriptions", []) if d.get("lang") == "en"]
-        metrics = vuln.get("metrics", {})
-        weaknesses = vuln.get("weaknesses", [])
-        raw_refs = vuln.get("references", [])
+        raw_descs = vuln.get("descriptions")
+        descriptions = [
+            d
+            for d in (raw_descs if isinstance(raw_descs, list) else [])
+            if isinstance(d, dict) and d.get("lang") == "en"
+        ]
+        metrics = vuln.get("metrics") if isinstance(vuln.get("metrics"), dict) else {}
+        weaknesses = vuln.get("weaknesses") if isinstance(vuln.get("weaknesses"), list) else []
+        raw_refs = vuln.get("references")
         if isinstance(raw_refs, dict):
-            refs = raw_refs.get("referenceData", [])
+            ref_data = raw_refs.get("referenceData")
+            refs = ref_data if isinstance(ref_data, list) else []
         elif isinstance(raw_refs, list):
             refs = raw_refs
         else:
             refs = []
 
-    epss_rows = epss.get("data", [])
-    epss_top = epss_rows[0] if epss_rows else {}
+    raw_epss_rows = epss_dict.get("data")
+    epss_rows = raw_epss_rows if isinstance(raw_epss_rows, list) else []
+    epss_top = epss_rows[0] if epss_rows and isinstance(epss_rows[0], dict) else {}
 
     return {
         "cve": cve_id,
@@ -171,9 +194,9 @@ def summarize(cve_id: str, nvd: dict, epss: dict, kev: dict) -> dict:
         "weaknesses": weaknesses,
         "references": refs[:20],
         "epss": epss_top,
-        "kev": kev,
+        "kev": kev_dict,
         "triage": {
-            "isKev": bool(kev.get("count")),
+            "isKev": bool(kev_dict.get("count")),
             "epss": epss_top.get("epss"),
             "percentile": epss_top.get("percentile"),
             "referenceCount": len(refs),
@@ -186,7 +209,13 @@ def write_report(out_dir: Path, cve_id: str, summary: dict, raw: dict) -> dict:
     slug = cve_id.upper()
     json_path = out_dir / f"{slug}.json"
     md_path = out_dir / f"{slug}.md"
-    json_path.write_text(json.dumps({"summary": summary, "raw": raw}, ensure_ascii=False, indent=2), encoding="utf-8")
+    json_tmp = json_path.with_name(f".{json_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        json_tmp.write_text(json.dumps({"summary": summary, "raw": raw}, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(json_tmp, json_path)
+    except BaseException:
+        json_tmp.unlink(missing_ok=True)
+        raise
 
     lines = [
         f"# CVE Enrichment: {slug}",
@@ -218,7 +247,13 @@ def write_report(out_dir: Path, cve_id: str, summary: dict, raw: dict) -> dict:
             lines.append(f"- {ref.get('url')}")
         else:
             lines.append(f"- {ref}")
-    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    md_tmp = md_path.with_name(f".{md_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        md_tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(md_tmp, md_path)
+    except BaseException:
+        md_tmp.unlink(missing_ok=True)
+        raise
     return {"json": str(json_path), "markdown": str(md_path)}
 
 

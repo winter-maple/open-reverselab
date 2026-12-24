@@ -378,3 +378,14 @@ def test_envelope_v1_errors_project_cleanly_through_safe_call(
     assert res_timeout["error"]["kind"] == "timeout"
     assert res_timeout["error_detail"]["category"] == "execution_failure"
     assert "smaller capture" in res_timeout["error_detail"]["remediation"]
+
+
+def test_detect_evasion_indicators_colon_macs_valid_ipv4_and_missing_file(tmp_path: Path) -> None:
+    evasion = load_script_module("scripts/windows/detect_evasion_indicators.py", "detect_evasion_b26")
+    blob = (b"00:11:22:33:44:55 " * 8) + (b"999.999.999.999 " * 12) + b"203.0.113.10"
+    res = evasion.scan_bytes(blob)
+    assert res["camouflage_counts"]["mac"] == 8
+    assert res["camouflage_counts"]["uuid"] == 0
+    assert res["camouflage_counts"]["ipv4"] == 1
+    assert evasion.main([str(tmp_path / "missing.bin")]) == 2
+

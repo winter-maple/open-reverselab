@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import ssl
 import sys
 import time
@@ -28,6 +30,19 @@ from reverselab_core.http_safety import (  # noqa: E402
 
 
 def probe(url: str, timeout: float = 8.0, method: str = "GET") -> dict:
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        return {
+            "ok": False,
+            "url": url,
+            "error": f"timeout must be a positive number: {timeout!r}",
+        }
+    norm_method = method.strip().upper() if isinstance(method, str) else ""
+    if not re.fullmatch(r"[A-Z]+", norm_method):
+        return {
+            "ok": False,
+            "url": url,
+            "error": f"invalid HTTP method: {method!r}",
+        }
     url_err = validate_http_url(url)
     if url_err:
         return {
@@ -37,7 +52,7 @@ def probe(url: str, timeout: float = 8.0, method: str = "GET") -> dict:
         }
     req = urllib.request.Request(
         url,
-        method=method,
+        method=norm_method,
         headers={
             "User-Agent": "ReverseLab-CTF-Probe/1.0",
             "Accept": "*/*",
