@@ -227,3 +227,18 @@ def test_env_snapshot_decode_output_and_java_home_fallback(monkeypatch, tmp_path
     assert result == 'openjdk version "21.0.13"'
     assert seen_cmds == [[str(fake_java), "-version"]]
 
+
+def test_env_snapshot_ghidra_java_min_detection(tmp_path):
+    import env_snapshot
+
+    props = tmp_path / "Ghidra" / "application.properties"
+    props.parent.mkdir(parents=True)
+    props.write_text("application.version=12.2\napplication.java.min=25\n", encoding="utf-8")
+
+    assert env_snapshot._read_ghidra_java_min(tmp_path) == "25"
+    assert env_snapshot._read_ghidra_java_min(tmp_path / "missing") == ""
+    assert env_snapshot._parse_java_major('openjdk version "21.0.13.1" 2026-11-17 LTS') == 21
+    assert env_snapshot._parse_java_major('java version "1.8.0_402"') == 8
+    assert env_snapshot._parse_java_major('openjdk version "25"') == 25
+    assert env_snapshot._parse_java_major("未安装") is None
+

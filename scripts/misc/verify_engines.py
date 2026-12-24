@@ -11,7 +11,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,46 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from reverselab_mcp.tools.static_analysis import static_backend_status  # noqa: E402
+
+_JAVA_VERSION_RE = re.compile(r'version\s+"(\d+)(?:\.(\d+))?|openjdk\s+(\d+)', re.I)
+
+
+def _parse_java_major(version_text: str) -> int | None:
+    match = _JAVA_VERSION_RE.search(version_text or "")
+    if not match:
+        return None
+    if match.group(3):
+        return int(match.group(3))
+    major = int(match.group(1))
+    if major == 1 and match.group(2):
+        return int(match.group(2))
+    return major
+
+
+def _detect_java_major() -> int | None:
+    java_exe: str | None = None
+    java_home = os.environ.get("JAVA_HOME", "").strip()
+    if java_home:
+        cand = Path(java_home).expanduser() / "bin" / ("java.exe" if os.name == "nt" else "java")
+        if cand.is_file():
+            java_exe = str(cand)
+    if not java_exe:
+        java_exe = shutil.which("java")
+    if not java_exe:
+        return None
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "capture_output": True,
+        "timeout": 5,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run([java_exe, "-version"], **kwargs)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    combined = ((proc.stdout or b"") + b"\n" + (proc.stderr or b"")).decode("utf-8", errors="replace")
+    return _parse_java_major(combined)
 
 
 def _probe_binary(env_var: str, names: list[str]) -> dict[str, Any]:
@@ -43,9 +85,15 @@ def _probe_binary(env_var: str, names: list[str]) -> dict[str, Any]:
 
 def collect_report() -> dict[str, Any]:
     static = static_backend_status()
+    ghidra_entry = dict(static["ghidra"])
+    java_min_raw = str(ghidra_entry.get("java_min") or "").strip()
+    if ghidra_entry.get("available") and java_min_raw.isdigit():
+        host_java = _detect_java_major()
+        ghidra_entry["host_java_major"] = host_java
+        ghidra_entry["java_compatible"] = (host_java >= int(java_min_raw)) if host_java is not None else None
     engines = {
         "ida": static["ida"],
-        "ghidra": static["ghidra"],
+        "ghidra": ghidra_entry,
         "ilspycmd": _probe_binary("ILSPYCMD_COMMAND", ["ilspycmd", "ilspycmd.exe"]),
         "tshark": _probe_binary("TSHARK_COMMAND", ["tshark", "tshark.exe"]),
         "capinfos": _probe_binary("CAPINFOS_COMMAND", ["capinfos", "capinfos.exe"]),
@@ -76,6 +124,12 @@ def main(argv: list[str] | None = None) -> int:
         for name, info in report["engines"].items():
             mark = "OK  " if info.get("available") else "MISS"
             detail = info.get("executable") or info.get("path") or "(optional, not installed)"
+            if name == "ghidra" and info.get("available") and info.get("java_min"):
+                if info.get("java_compatible") is False:
+                    mark = "WARN"
+                    detail = f"{detail} (requires JDK >= {info['java_min']}, host JDK {info.get('host_java_major')})"
+                elif info.get("java_compatible") is True:
+                    detail = f"{detail} (JDK {info.get('host_java_major')} >= {info['java_min']})"
             print(f"  [{mark}] {name:<14} {detail}")
     return 0
 

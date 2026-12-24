@@ -173,6 +173,36 @@ def _resolve_re_tool(label: str, hints: tuple[str, ...]) -> Path | None:
     return _resolve_local_tool(tuple(path_hints)) if path_hints else None
 
 
+_JAVA_VERSION_RE = re.compile(r'version\s+"(\d+)(?:\.(\d+))?|openjdk\s+(\d+)', re.I)
+
+
+def _read_ghidra_java_min(ghidra_root: Path) -> str:
+    props = ghidra_root / "Ghidra" / "application.properties"
+    try:
+        if not props.is_file():
+            return ""
+        text = props.read_text(encoding="utf-8", errors="replace")[:65536]
+    except OSError:
+        return ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("application.java.min="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def _parse_java_major(java_line: str) -> int | None:
+    match = _JAVA_VERSION_RE.search(java_line or "")
+    if not match:
+        return None
+    if match.group(3):
+        return int(match.group(3))
+    major = int(match.group(1))
+    if major == 1 and match.group(2):
+        return int(match.group(2))
+    return major
+
+
 def _probe_ida() -> str:
     """Detect IDA Pro (`idat`/`idat64`/`ida`/`ida64`) via shared `reverselab_core.toolchain`."""
     cand, source = describe_ida_executable(which_fn=shutil.which)
@@ -333,7 +363,13 @@ def collect_snapshot() -> str:
         adb_future = pool.submit(_probe_adb_devices, adb_exe, DEFAULT_ADB_TIMEOUT) if adb_exe else None
         git_branch = pool.submit(_run_short, ["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"])
 
-        dev_lines = [f"- **{k}**: {f.result()}" for k, f in dev_futures.items()]
+        dev_results = {k: f.result() for k, f in dev_futures.items()}
+        dev_lines = [f"- **{k}**: {v}" for k, v in dev_results.items()]
+        if safe_is_file(ghidra_headless):
+            java_min = _read_ghidra_java_min(ghidra_root)
+            host_java = _parse_java_major(dev_results.get("java", ""))
+            if java_min.isdigit() and host_java is not None and host_java < int(java_min):
+                ghidra_line = f"- **ghidra**: {ghidra_root.name} (需 JDK >= {java_min}，当前 JDK {host_java})"
         re_lines = [
             f"- **ida**: {ida_future.result()}",
             ghidra_line,

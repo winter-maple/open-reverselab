@@ -455,3 +455,47 @@ def test_ghidra_java_min_status_and_actionable_error(
     assert "Ghidra-supported JDK" in envelope["error"]["remedy"]
 
 
+def test_verify_engines_ghidra_jdk_compatibility_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    verify = load_script_module("scripts/misc/verify_engines.py", "verify_engines_jdk_compat")
+
+    assert verify._parse_java_major('java version "1.8.0_392"') == 8
+    assert verify._parse_java_major('openjdk version "21.0.13.1" 2026-11-17 LTS') == 21
+    assert verify._parse_java_major('java version "25"') == 25
+    assert verify._parse_java_major("未安装") is None
+
+    monkeypatch.setattr(
+        verify,
+        "static_backend_status",
+        lambda: {
+            "default_backend": "auto",
+            "auto_order": ["ida", "ghidra"],
+            "ida": {"available": False, "executable": ""},
+            "ghidra": {
+                "available": True,
+                "executable": "/opt/ghidra/support/analyzeHeadless",
+                "java_min": "25",
+            },
+        },
+    )
+    monkeypatch.setattr(verify, "_probe_binary", lambda *_a, **_kw: {"available": False, "path": "", "source": "missing"})
+
+    monkeypatch.setattr(verify, "_detect_java_major", lambda: 21)
+    rep_old = verify.collect_report()
+    assert rep_old["engines"]["ghidra"]["host_java_major"] == 21
+    assert rep_old["engines"]["ghidra"]["java_compatible"] is False
+    assert verify.main([]) == 0
+    out_old = capsys.readouterr().out
+    assert "[WARN]" in out_old and "requires JDK >= 25" in out_old
+
+    monkeypatch.setattr(verify, "_detect_java_major", lambda: 25)
+    rep_ok = verify.collect_report()
+    assert rep_ok["engines"]["ghidra"]["host_java_major"] == 25
+    assert rep_ok["engines"]["ghidra"]["java_compatible"] is True
+    assert verify.main([]) == 0
+    out_ok = capsys.readouterr().out
+    assert "[OK  ]" in out_ok and "JDK 25 >= 25" in out_ok
+
+
