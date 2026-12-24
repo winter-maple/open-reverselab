@@ -174,7 +174,7 @@ def test_cli_inspect_diff_plugins_case_and_bench(tmp_path, capsys):
     # 5. bench --list-tasks --json
     assert cli.main(["bench", "--list-tasks", "--json"]) == 0
     tasks_out = json.loads(capsys.readouterr().out)
-    assert len(tasks_out) == 22
+    assert len(tasks_out) == 24
 
 
 def test_unknown_adapter_and_missing_file_errors(tmp_path):
@@ -206,9 +206,9 @@ def test_cli_profile_command_metadata_facade_and_tool_autodiscovery(tmp_path, ca
     # 2. Unified metadata facade
     consistency = validate_metadata_consistency()
     assert consistency["ok"] is True, consistency
-    assert consistency["tool_count"] == 137
+    assert consistency["tool_count"] == 138
     all_meta = list_all_tool_metadata()
-    assert len(all_meta) == 137
+    assert len(all_meta) == 138
     hash_meta = get_tool_metadata("hash_file")
     assert hash_meta.annotations["readOnlyHint"] is True
     assert "core" in hash_meta.profiles
@@ -231,7 +231,7 @@ def test_cli_profile_command_metadata_facade_and_tool_autodiscovery(tmp_path, ca
     # 4. CLI `profile --list` and `profile --set`
     assert cli.main(["profile", "--list", "--json"]) == 0
     prof_out = json.loads(capsys.readouterr().out)
-    assert prof_out["total_tool_count"] == 137
+    assert prof_out["total_tool_count"] == 138
 
     assert cli.main(["profile", "--set", "pe", "--root", str(tmp_path), "--json"]) == 0
     set_out = json.loads(capsys.readouterr().out)

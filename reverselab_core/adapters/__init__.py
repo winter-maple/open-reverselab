@@ -9,6 +9,14 @@ from .firmware import inspect_firmware_image
 from .go import BUILDINFO_MAGIC, inspect_go_binary
 from .java_jar import JAVA_CLASS_MAGIC, inspect_java_archive, inspect_java_class_bytes, is_java_class_magic
 from .macho import inspect_macho
+from .maldoc import (
+    LNK_HEADER_PREFIX,
+    OLE2_MAGIC,
+    PDF_MAGIC,
+    inspect_delivery_artifact,
+    inspect_delivery_artifact_bytes,
+    is_lnk_magic,
+)
 from .pcap import inspect_pcap, inspect_pcap_bytes
 from .pe import (
     address_to_offset,
@@ -29,8 +37,13 @@ __all__ = [
     "BUILDINFO_MAGIC",
     "ElectronScanner",
     "JAVA_CLASS_MAGIC",
+    "LNK_HEADER_PREFIX",
+    "OLE2_MAGIC",
+    "PDF_MAGIC",
     "address_to_offset",
     "inspect_apk",
+    "inspect_delivery_artifact",
+    "inspect_delivery_artifact_bytes",
     "inspect_dex",
     "inspect_dex_bytes",
     "inspect_dotnet_metadata_bytes",
@@ -50,6 +63,7 @@ __all__ = [
     "inspect_wasm",
     "inspect_wasm_bytes",
     "is_java_class_magic",
+    "is_lnk_magic",
     "pe_info",
     "pe_info_bytes",
     "render_gdb_breakpoint_script",

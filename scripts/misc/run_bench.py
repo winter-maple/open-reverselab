@@ -2,11 +2,11 @@
 """CLI runner for ReverseLab-Bench v1 (offline synthetic RE benchmark & ablation harness).
 
 Usage examples:
-  python scripts/misc/run_bench.py                      # Run full_reverselab (22 tasks)
+  python scripts/misc/run_bench.py                      # Run full_reverselab (24 tasks)
   python scripts/misc/run_bench.py --ablation           # Run 5-preset ablation comparison
   python scripts/misc/run_bench.py --export-tasks out/  # Materialize agent-facing task pack
   python scripts/misc/run_bench.py --grade subs.json    # Grade external agent submissions
-  python scripts/misc/run_bench.py --list-tasks         # List all 22 benchmark tasks
+  python scripts/misc/run_bench.py --list-tasks         # List all 24 benchmark tasks
 """
 
 from __future__ import annotations

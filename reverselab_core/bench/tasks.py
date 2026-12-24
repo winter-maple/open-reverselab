@@ -16,7 +16,9 @@ from .fixtures import (
     build_frida_hmac_trace_fixture,
     build_ioc_summary_fixture,
     build_java_spring_jar_fixture,
+    build_lnk_delivery_fixture,
     build_macho_arm64_fixture,
+    build_ooxml_maldoc_fixture,
     build_patch_diff_summaries,
     build_pcapng_capture_fixture,
     build_pe_delay_nb10_fixture,
@@ -100,6 +102,8 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         "samples/bench_sectionless_x64.elf": build_sectionless_elf64_fixture(),
         "samples/bench_spring_service.jar": build_java_spring_jar_fixture(),
         "samples/bench_delay_nb10.exe": build_pe_delay_nb10_fixture(),
+        "samples/bench_lure.lnk": build_lnk_delivery_fixture(),
+        "samples/bench_invoice.docm": build_ooxml_maldoc_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -383,6 +387,32 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         cats = set(_norm_str_list(ans.get("suspicious_categories")))
         _check("suspicious_categories", all(x in cats for x in gt["required_suspicious_categories"]))
         _check("pdb_path", ans.get("pdb_path") == gt["pdb_path"])
+
+    elif tid == "lnk_tracker_lolbin_triage":
+        _check("format", ans.get("format") == gt["format"])
+        _check("show_command", ans.get("show_command") == gt["show_command"])
+        lols = {x.lower() for x in _norm_str_list(ans.get("lolbins"))}
+        _check("lolbins", all(x.lower() in lols for x in gt["required_lolbins"]))
+        urls = set(_norm_str_list(ans.get("urls")))
+        _check("urls", all(x in urls for x in gt["required_urls"]))
+        _check("tracker_machine_id", ans.get("tracker_machine_id") == gt["tracker_machine_id"])
+        _check("tracker_mac", str(ans.get("tracker_mac") or "").lower() == gt["tracker_mac"])
+        _check("risk_level", ans.get("risk_level") == gt["risk_level"])
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "ooxml_macro_template_injection_audit":
+        _check("format", ans.get("format") == gt["format"])
+        _check("ooxml_kind", ans.get("ooxml_kind") == gt["ooxml_kind"])
+        _check("has_macros", ans.get("has_macros") is gt["has_macros"])
+        ae = set(_norm_str_list(ans.get("vba_autoexec")))
+        _check("vba_autoexec", all(x in ae for x in gt["required_vba_autoexec"]))
+        sv = set(_norm_str_list(ans.get("vba_suspicious_apis")))
+        _check("vba_suspicious_apis", all(x in sv for x in gt["required_vba_suspicious_apis"]))
+        exts = set(_norm_str_list(ans.get("external_targets")))
+        _check("external_targets", all(x in exts for x in gt["required_external_targets"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
 
     passed_checks = sum(1 for c in checks if c["passed"])
     total_checks = len(checks)

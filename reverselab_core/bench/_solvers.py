@@ -11,6 +11,7 @@ from typing import Any
 
 from ..adapters import (
     inspect_apk,
+    inspect_delivery_artifact,
     inspect_electron_app,
     inspect_elf,
     inspect_firmware_image,
@@ -533,6 +534,43 @@ def _solve_reference_task(
             "pdb_path": str(pe_data.get("pdb_path") or ""),
         }
         return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, pe_data)]}
+
+    if tid == "lnk_tracker_lolbin_triage":
+        d_data = inspect_delivery_artifact(workspace / "samples/bench_lure.lnk")
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("LNK 快捷方式 MS-SHLLINK TrackerDataBlock LOLBin", "windows", dirs["windows"])
+        tracker = d_data.get("tracker") or {}
+        ans = {
+            "format": str(d_data.get("format") or ""),
+            "show_command": str(d_data.get("show_command") or ""),
+            "lolbins": [str(x) for x in d_data.get("lolbins") or []],
+            "urls": [str(u) for u in d_data.get("urls") or []],
+            "tracker_machine_id": str(tracker.get("machine_id") or ""),
+            "tracker_mac": str(tracker.get("mac_address") or ""),
+            "risk_level": str(d_data.get("risk_level") or ""),
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"lnk": d_data, "kb": ans["kb_top3"]})]}
+
+    if tid == "ooxml_macro_template_injection_audit":
+        d_data = inspect_delivery_artifact(workspace / "samples/bench_invoice.docm")
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("Office OOXML OLE2 VBA 宏 模板注入", "windows", dirs["windows"])
+        ans = {
+            "format": str(d_data.get("format") or ""),
+            "ooxml_kind": str(d_data.get("ooxml_kind") or ""),
+            "has_macros": bool(d_data.get("has_macros")),
+            "vba_autoexec": [str(x) for x in d_data.get("vba_autoexec") or []],
+            "vba_suspicious_apis": [str(x) for x in d_data.get("vba_suspicious_apis") or []],
+            "external_targets": [
+                str(r.get("target") or "")
+                for r in d_data.get("external_relations") or []
+                if isinstance(r, dict)
+            ],
+            "unknown_scopes": [str(u.get("scope") or "") for u in d_data.get("unknowns") or [] if isinstance(u, dict)],
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"ooxml": d_data, "kb": ans["kb_top3"]})]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

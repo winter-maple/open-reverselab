@@ -53,6 +53,17 @@ GO_QUICK_MARKERS: tuple[bytes, ...] = (
 
 WASM_MAGIC: bytes = b"\x00asm"
 JAVA_CLASS_MAGIC: bytes = b"\xca\xfe\xba\xbe"
+OLE2_MAGIC: bytes = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+LNK_HEADER_PREFIX: bytes = (
+    b"\x4c\x00\x00\x00"
+    b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
+)
+PDF_MAGIC: bytes = b"%PDF-"
+
+
+def is_lnk_magic(data: bytes) -> bool:
+    """Return True if `data` starts with the 20-byte MS-SHLLINK header + CLSID."""
+    return len(data) >= 76 and data[:20] == LNK_HEADER_PREFIX
 
 
 def is_java_class_magic(data: bytes) -> bool:

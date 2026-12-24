@@ -22,14 +22,18 @@ from ._binary import (
     FIRMWARE_HEAD_MAGICS as _FIRMWARE_HEAD_MAGICS,
     GO_BUILDINFO_MAGIC as _GO_BUILDINFO_MAGIC,
     MACHO_MAGICS as _MACHO_MAGICS,
+    OLE2_MAGIC as _OLE2_MAGIC,
     PCAP_MAGICS as _PCAP_MAGICS,
+    PDF_MAGIC as _PDF_MAGIC,
     PYINSTALLER_COOKIE_MAGIC as _PYINSTALLER_COOKIE_MAGIC,
     WASM_MAGIC as _WASM_MAGIC,
     is_java_class_magic as _is_java_class_magic,
+    is_lnk_magic as _is_lnk_magic,
     read_head_and_tail,
 )
 from .adapters import (
     inspect_apk,
+    inspect_delivery_artifact,
     inspect_electron_app,
     inspect_elf,
     inspect_firmware_image,
@@ -188,6 +192,29 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             formats=(".jar", ".war", ".ear", ".class"),
             inspect_fn=inspect_java_archive,
             description="Zero-dependency JVM .class bytecode constant-pool & JAR/WAR/Spring Boot archive static analyzer",
+            version="builtin",
+            source="builtin",
+            priority=60,
+        ),
+        AdapterPlugin(
+            name="maldoc",
+            formats=(
+                ".lnk",
+                ".docx",
+                ".docm",
+                ".xlsx",
+                ".xlsm",
+                ".pptx",
+                ".pptm",
+                ".dotm",
+                ".doc",
+                ".xls",
+                ".ppt",
+                ".msi",
+                ".pdf",
+            ),
+            inspect_fn=inspect_delivery_artifact,
+            description="Zero-dependency Windows LNK, Office OOXML/OLE2/MSI & PDF initial-access delivery analyzer",
             version="builtin",
             source="builtin",
             priority=60,
@@ -364,6 +391,8 @@ def detect_adapter_for_file(
                         return registry["apk"]
                     if any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in znames) and "macho" in registry:
                         return registry["macho"]
+                    if "maldoc" in registry and "[Content_Types].xml" in znames:
+                        return registry["maldoc"]
                     if "java_jar" in registry and (
                         "META-INF/MANIFEST.MF" in znames
                         or any(
@@ -374,6 +403,15 @@ def detect_adapter_for_file(
                         return registry["java_jar"]
             except (zipfile.BadZipFile, OSError):
                 pass
+
+        if _is_lnk_magic(head) and "maldoc" in registry:
+            return registry["maldoc"]
+
+        if len(head) >= 8 and head[:8] == _OLE2_MAGIC and "maldoc" in registry:
+            return registry["maldoc"]
+
+        if _PDF_MAGIC in head[:1024] and "maldoc" in registry:
+            return registry["maldoc"]
 
         if _is_java_class_magic(head) and "java_jar" in registry:
             return registry["java_jar"]

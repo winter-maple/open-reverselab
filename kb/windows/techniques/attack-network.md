@@ -151,5 +151,7 @@ Evidence: 配置原文、注册表导出、进程树截图、文件哈希、时�
 | 持久化（Run/服务/计划任务/WMI） | 已收录 | [`persistence.md`](persistence.md) |
 | COM / DLL / 组件劫持 | 已收录 | [`component-hijack.md`](component-hijack.md) |
 | 浏览器 Native Messaging | 已收录 | [`browser-native-messaging.md`](browser-native-messaging.md) |
+| LNK 快捷方式投递与溯源 | 已收录 | [`lnk-shortcut-delivery.md`](lnk-shortcut-delivery.md) |
+| Office OOXML/OLE2/MSI/PDF 恶意文档 | 已收录 | [`office-ole-ooxml-maldoc.md`](office-ole-ooxml-maldoc.md) |
 
-全部 4 条主路径均已落盘正文并纳入 `kb-index.json`（参见 [板块目录](README.md)）。
+全部 6 条主路径均已落盘正文并纳入 `kb-index.json`（参见 [板块目录](README.md)）。

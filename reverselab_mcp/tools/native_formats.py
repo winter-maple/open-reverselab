@@ -1,6 +1,6 @@
 """Zero-dependency native format adapters and cross-version static summary diff.
 
-All 8 tools emit `reverselab.envelope.v1` structures, record full payloads into
+All 9 tools emit `reverselab.envelope.v1` structures, record full payloads into
 `evidence_ledger` for paginated view slicing (`inspect_analysis_view`), and can be
 attached directly to any Case Investigation Ledger (`case_attach_evidence`).
 """
@@ -15,6 +15,7 @@ from typing import Any
 
 from reverselab_core.adapters import (
     inspect_apk as inspect_apk_core,
+    inspect_delivery_artifact as inspect_delivery_artifact_core,
     inspect_elf as inspect_elf_core,
     inspect_firmware_image as inspect_firmware_image_core,
     inspect_java_archive as inspect_java_archive_core,
@@ -41,6 +42,7 @@ from ..profiles import (
 )
 from ..schemas import (
     DiffStaticSummariesResult,
+    InspectDeliveryArtifactResult,
     InspectFirmwareImageResult,
     InspectJavaArchiveResult,
     InspectPythonBundleResult,
@@ -534,5 +536,64 @@ def inspect_java_archive(path: str) -> InspectJavaArchiveResult:
         "class_count": int(data.get("class_count") or 0),
         "sink_categories": data.get("sink_categories") or [],
         "notable_dependencies": data.get("notable_dependencies") or [],
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
+def inspect_delivery_artifact(path: str) -> InspectDeliveryArtifactResult:
+    """零依赖纯静态分析 Windows LNK、Office OOXML/OLE2/MSI 与 PDF 投递载体，提取 LOLBins、Tracker 溯源、VBA 宏、远程模板注入与 PDF 危险动作并记入证据账本。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_delivery_artifact_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_delivery_artifact",
+        data=data,
+        metadata={
+            "format": data.get("format", "unknown"),
+            "risk_level": data.get("risk_level", "low"),
+            "has_macros": data.get("has_macros", False),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    fmt = str(data.get("format") or "unknown")
+    envelope = ok(
+        "inspect_delivery_artifact",
+        engine="reverselab_core.maldoc_inspect",
+        target={"path": str(resolved), "format": fmt, "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope=f"{fmt} delivery artifact static structure & indicator extraction",
+            complete=bool(data.get("is_delivery_artifact")) and len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='indicators') to inspect findings."},
+    )
+    result: InspectDeliveryArtifactResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_delivery_artifact",
+        "engine": "reverselab_core.maldoc_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "is_delivery_artifact": bool(data.get("is_delivery_artifact")),
+        "format": fmt,
+        "risk_level": str(data.get("risk_level") or "low"),
+        "has_macros": bool(data.get("has_macros")),
+        "lolbins": data.get("lolbins") or [],
+        "urls": data.get("urls") or [],
+        "indicators": data.get("indicators") or [],
     }
     return result

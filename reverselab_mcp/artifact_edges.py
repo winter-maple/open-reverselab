@@ -314,6 +314,16 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "将 JVM .class / JAR / WAR / Spring Boot 静态分析证据挂载至 Case 调查账本",
     ),
     ArtifactEdge(
+        "inspect_delivery_artifact", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览 LNK/OOXML/OLE2/MSI/PDF 投递载体的 indicators、external_relations 与 ole_streams",
+    ),
+    ArtifactEdge(
+        "inspect_delivery_artifact", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 LNK/Office/OLE2/PDF 初始投递载体静态分析证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
         "triage_pe", "markdown_path",
         "workspace_read_text", "path",
         "write_markdown=True 时读取落盘的 PE 初筛 Markdown 报告",

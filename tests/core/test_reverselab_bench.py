@@ -29,14 +29,14 @@ def _live_profile_counts() -> dict[str, int]:
     return {k: int(v["tool_count"]) for k, v in ps["profiles"].items()}
 
 
-def test_full_reverselab_benchmark_passes_all_22_tasks_with_live_profiles():
+def test_full_reverselab_benchmark_passes_all_24_tasks_with_live_profiles():
     counts = _live_profile_counts()
     report = run_benchmark(preset_name="full_reverselab", repo_root=ROOT, profile_counts=counts)
     summary = report["summary"]
 
     assert report["schema"] == "reverselab.bench.run.v1"
-    assert summary["tasks_total"] == len(BENCH_TASKS) == 22
-    assert summary["tasks_passed"] == 22
+    assert summary["tasks_total"] == len(BENCH_TASKS) == 24
+    assert summary["tasks_passed"] == 24
     assert summary["pass_rate"] == 1.0
     assert summary["mean_score"] == 1.0
     assert summary["evidence_grounding_rate"] == 1.0
@@ -48,7 +48,7 @@ def test_full_reverselab_benchmark_passes_all_22_tasks_with_live_profiles():
 
     md = render_run_markdown(report)
     assert "# ReverseLab-Bench v1 Scorecard (`full_reverselab`)" in md
-    assert "22/22" in md
+    assert "24/24" in md
 
 
 def test_ablation_suite_demonstrates_measurable_degradation_across_all_axes():
@@ -95,8 +95,8 @@ def test_ablation_suite_demonstrates_measurable_degradation_across_all_axes():
 def test_external_agent_export_never_leaks_ground_truth_and_grades_submissions(tmp_path):
     pack_dir = tmp_path / "bench_pack"
     meta = export_benchmark_pack(pack_dir)
-    assert meta["task_count"] == 22
-    assert meta["artifact_count"] == 21
+    assert meta["task_count"] == 24
+    assert meta["artifact_count"] == 23
 
     tasks_text = Path(meta["tasks_file"]).read_text(encoding="utf-8")
     assert "ground_truth" not in tasks_text
@@ -157,7 +157,7 @@ def test_run_bench_cli_ablation_and_export_and_grade(tmp_path):
         check=False,
     )
     assert list_proc.returncode == 0
-    assert len(json.loads(list_proc.stdout)) == 22
+    assert len(json.loads(list_proc.stdout)) == 24
 
     # --ablation --json + --write-markdown
     md_out = tmp_path / "ablation.md"

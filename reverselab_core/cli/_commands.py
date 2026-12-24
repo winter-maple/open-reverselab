@@ -22,10 +22,12 @@ from ..bench import (
 )
 from ..boards import KB_BOARDS, resolve_kb_board, resolve_kb_board_dirs
 from ..case_ledger import (
+    attach_evidence,
     ensure_case_ledger,
     normalize_case_slug,
     render_case_report,
     summarize_case_ledger,
+    upsert_claim,
 )
 from ..kb_search import search_board_dir
 from ..manifest import build_base_manifest, load_manifest, save_manifest
@@ -79,6 +81,10 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "is_java",
             "is_spring_boot",
             "is_java_agent",
+            "is_delivery_artifact",
+            "risk_level",
+            "has_macros",
+            "lolbins",
             "main_class",
             "start_class",
             "spring_boot_version",
@@ -268,12 +274,59 @@ def _cmd_case(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
+    mutated = False
+    mutation_detail: dict[str, Any] = {}
+    attach_ev = str(getattr(args, "attach_evidence", "") or "").strip()
+    if attach_ev:
+        try:
+            ev_res = attach_evidence(
+                manifest,
+                evidence_id=attach_ev,
+                summary=str(getattr(args, "summary", "") or ""),
+                operation=str(getattr(args, "operation", "") or "cli_attach"),
+                source=str(getattr(args, "source", "") or "manual"),
+                artifact_path=str(getattr(args, "artifact_path", "") or ""),
+                target=str(getattr(args, "target", "") or ""),
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        mutated = True
+        mutation_detail["attached_evidence"] = ev_res
+
+    add_claim = bool(getattr(args, "add_claim", False))
+    update_claim_id = str(getattr(args, "update_claim", "") or "").strip()
+    if add_claim or update_claim_id:
+        raw_ev_ids = str(getattr(args, "evidence_ids", "") or "")
+        ev_id_list = [x.strip() for x in raw_ev_ids.split(",") if x.strip()]
+        try:
+            claim_res = upsert_claim(
+                manifest,
+                kind=str(getattr(args, "kind", "hypothesis") or "hypothesis"),
+                action="update" if update_claim_id else "add",
+                claim_id=update_claim_id,
+                text=str(getattr(args, "text", "") or ""),
+                status=str(getattr(args, "status", "") or ""),
+                evidence_ids=ev_id_list or None,
+                confidence=str(getattr(args, "confidence", "") or ""),
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        mutated = True
+        mutation_detail["claim"] = claim_res
+        if isinstance(claim_res.get("entry"), dict) and claim_res["entry"].get("id"):
+            mutation_detail["claim_id"] = str(claim_res["entry"]["id"])
+
+    if mutated:
+        save_manifest(manifest_path, manifest)
+
     if args.report:
         print(render_case_report(manifest), end="")
         return 0
     summary = summarize_case_ledger(manifest)
     if args.json:
-        _print_json({"manifest_path": str(manifest_path), **summary})
+        _print_json({"manifest_path": str(manifest_path), **summary, **mutation_detail})
     else:
         print(f"Case: {slug} ({manifest_path})")
         print(f"  counts: {summary['counts']}")

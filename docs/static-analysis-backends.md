@@ -44,5 +44,6 @@ ReverseLab 支持 **IDA Pro (`idat`/`ida`)** 与 **Ghidra (`analyzeHeadless`)** 
 - **`PE` 二进制（纯静态零依赖）**：`reverselab_core.pe_inspect`（PE32/PE32+ 头、缓解标志、Rich Header、节区香农熵与 RWX/壳节识别、IAT/EAT/imphash、TLS Callback、RSDS PDB、Authenticode、Overlay 与 `.NET` CLR `BSJB` 元数据），已作为内置 `pe` 适配器接入 `open-reverselab auto` / `re_autopilot_run`，并在 `triage_pe` 缺少 `diec` 或 `rz-bin` 时自动零依赖回退
 - **固件镜像（纯静态零依赖 binwalk-lite）**：`inspect_firmware_image`（扫描 U-Boot uImage、Android Boot、DTB/FIT、SquashFS/CramFS/UBIFS/RomFS、压缩流与 PEM 证书，并输出分块香农熵图与疑似加密区告警）
 - **Java 字节码与 JAR/WAR/Spring Boot（纯静态零依赖）**：`inspect_java_archive`（解析 JVMS §4 `.class` 常量池/版本/方法/SourceFile、高危 API 调用面（命令执行/反序列化/JNDI/动态类加载/加密/JNI）、`META-INF/MANIFEST.MF` 与 Java Agent、Spring Boot/WAR 嵌套依赖坐标及混淆特征）
+- **初始投递载体与恶意文档（纯静态零依赖）**：`inspect_delivery_artifact`（解析 Windows `.lnk` MS-SHLLINK 命令行/LOLBins/TrackerDataBlock 机器名与 MAC 溯源、Office OOXML 远程模板注入/DDE/`vbaProject.bin` 宏钩子、MS-CFB OLE2/MSI 复合文档目录流与 PDF `/JavaScript`/`/OpenAction`/`/Launch`/`/EmbeddedFile`/`/URI` 动作）
 
 可用 `python scripts/misc/verify_engines.py` 一键查看全部后端与可选引擎可用状态。

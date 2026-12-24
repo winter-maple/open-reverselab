@@ -48,6 +48,18 @@
       "signals": ["native messaging", "browser extension", "chrome extension", "edge extension", "host manifest", "浏览器扩展", "原生消息", "native host", "extension id", "nativeMessagingHosts", "firefox native host", "allowed_origins", "browser bridge"],
       "files": ["browser-native-messaging.md"],
       "priority": 7
+    },
+    {
+      "id": "lnk-shortcut-delivery",
+      "signals": ["lnk", "shortcut", "ms-shllink", "shllink", "trackerdatablock", "machine_id", "sw_showminnoactive", "lolbin", "快捷方式", "LNK 投递", "初始访问", "LNK 取证"],
+      "files": ["lnk-shortcut-delivery.md"],
+      "priority": 9
+    },
+    {
+      "id": "office-ole-ooxml-maldoc",
+      "signals": ["office", "ooxml", "ole2", "vba", "macro", "docm", "xlsm", "docx", "msi", "pdf", "remote template", "template injection", "dde", "ms-msdt", "恶意文档", "宏病毒", "模板注入", "PDF 逆向"],
+      "files": ["office-ole-ooxml-maldoc.md"],
+      "priority": 9
     }
   ]
 }

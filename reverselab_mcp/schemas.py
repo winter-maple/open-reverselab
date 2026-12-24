@@ -365,6 +365,19 @@ class InspectJavaArchiveResult(_EnvelopeV1Result):
     notable_dependencies: NotRequired[list[Any] | None]
 
 
+class InspectDeliveryArtifactResult(_EnvelopeV1Result):
+    """`inspect_delivery_artifact` —— 零依赖纯静态 Windows LNK / Office OOXML / OLE2 / MSI / PDF 投递载体分析结果。"""
+
+    evidence_id: NotRequired[str | None]
+    is_delivery_artifact: NotRequired[bool | None]
+    format: NotRequired[str | None]
+    risk_level: NotRequired[str | None]
+    has_macros: NotRequired[bool | None]
+    lolbins: NotRequired[list[str] | None]
+    urls: NotRequired[list[str] | None]
+    indicators: NotRequired[list[str] | None]
+
+
 class ReAutopilotRunResult(_EnvelopeV1Result):
     """`re_autopilot_run` —— 零依赖通用二进制自治逆向闭环结果。"""
 

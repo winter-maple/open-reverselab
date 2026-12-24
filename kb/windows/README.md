@@ -35,4 +35,9 @@ PE 二进制"分工。
 - [`techniques/component-hijack.md`](techniques/component-hijack.md) — COM CLSID / DLL 搜索顺序 / 未加引号服务路径 / PATH 劫持
 - [`techniques/browser-native-messaging.md`](techniques/browser-native-messaging.md) — 浏览器扩展与本地程序的 Native Messaging 桥接
 
+### 初始投递与恶意文档
+
+- [`techniques/lnk-shortcut-delivery.md`](techniques/lnk-shortcut-delivery.md) — Windows LNK 快捷方式投递载体与 Tracker 溯源逆向
+- [`techniques/office-ole-ooxml-maldoc.md`](techniques/office-ole-ooxml-maldoc.md) — Office OOXML/OLE2 恶意文档、MSI 与 PDF 静态逆向初筛
+
 完整攻击图见 [`techniques/attack-network.md`](techniques/attack-network.md)。

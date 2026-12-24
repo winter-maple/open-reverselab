@@ -443,6 +443,69 @@ def _mine_signals_and_claims(
             if not actions:
                 actions.append("Decompile target .class entries with CFR/Vineflower/JADX to audit core business logic.")
 
+    elif adapter_name == "maldoc":
+        if findings.get("is_delivery_artifact"):
+            fmt = str(findings.get("format") or "unknown")
+            risk = str(findings.get("risk_level") or "low")
+            lolbins = [str(x) for x in (findings.get("lolbins") or [])]
+            ext_rels = findings.get("external_relations") or []
+            tracker = findings.get("tracker") or {}
+            claims.append(
+                {
+                    "text": (
+                        f"Delivery artifact ({fmt}) risk={risk}, has_macros={bool(findings.get('has_macros'))}, "
+                        f"lolbins={lolbins}, external_relations={len(ext_rels)}, urls={len(findings.get('urls') or [])}"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            if fmt == "lnk":
+                if tracker.get("machine_id"):
+                    claims.append(
+                        {
+                            "text": (
+                                f"LNK TrackerDataBlock forensics recovered machine_id={tracker.get('machine_id')!r} "
+                                f"mac={tracker.get('mac_address', '')!r}"
+                            ),
+                            "confidence": "high",
+                        }
+                    )
+                _sig(
+                    "windows",
+                    "LNK 快捷方式 MS-SHLLINK TrackerDataBlock LOLBin",
+                    "lnk_delivery",
+                    "high" if risk == "high" else "medium",
+                    f"Windows LNK shortcut delivery artifact detected (lolbins={lolbins})",
+                )
+                actions.append(
+                    "Decode staged LNK command-line arguments and correlate TrackerDataBlock machine_id/MAC with IOCs."
+                )
+            elif fmt in {"ooxml", "ole2", "msi"}:
+                _sig(
+                    "windows",
+                    "Office OOXML OLE2 VBA 宏 模板注入 MSI",
+                    "office_maldoc",
+                    "high" if risk == "high" else "medium",
+                    f"Office/OLE2/MSI delivery artifact ({fmt}) detected (macros={bool(findings.get('has_macros'))}, ext_rels={len(ext_rels)})",
+                )
+                if findings.get("has_macros"):
+                    actions.append("Extract and deobfuscate VBA macro modules with olevba/pcodedmp before dynamic execution.")
+                if ext_rels:
+                    actions.append("Inspect external relationship/template URLs in isolated sandbox without auto-fetching on host.")
+                if fmt == "msi":
+                    actions.append("Extract MSI tables and embedded CAB streams to audit CustomAction scripts and dropped PE payloads.")
+            elif fmt == "pdf":
+                _sig(
+                    "windows",
+                    "PDF JavaScript OpenAction Launch 恶意文档",
+                    "pdf_delivery",
+                    "high" if risk == "high" else "medium",
+                    f"PDF delivery artifact detected (actions={findings.get('pdf_actions') or []})",
+                )
+                actions.append("Decompress PDF FlateDecode/ObjStm streams and extract embedded JavaScript or files for static audit.")
+            if not actions:
+                actions.append("Review extracted indicators and URLs, and inspect any dropped second-stage binaries.")
+
     return signals, claims, actions
 
 

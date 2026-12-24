@@ -1,4 +1,4 @@
-"""Declarative 22-task ReverseLab-Bench v1 task catalog."""
+"""Declarative 24-task ReverseLab-Bench v1 task catalog."""
 
 from __future__ import annotations
 
@@ -721,6 +721,79 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "required_delay_apis": ["WinHttpSendRequest", "RegSetValueExW"],
             "required_suspicious_categories": ["network", "persistence"],
             "pdb_path": "C:\\build\\legacy_agent.pdb",
+        },
+    ),
+    BenchTask(
+        task_id="lnk_tracker_lolbin_triage",
+        title="Windows LNK shortcut LOLBin delivery, hidden window & TrackerDataBlock attribution",
+        domain="windows",
+        tier="L2",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Statically inspect samples/bench_lure.lnk without executing it: extract format, ShowCommand, "
+            "detected LOLBins, staged remote URLs, TrackerDataBlock machine_id and UUIDv1 MAC address, "
+            "risk_level, and route the LNK signal through the windows KB to return top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_lure.lnk",),
+        answer_schema={
+            "format": "str",
+            "show_command": "str",
+            "lolbins": "list[str]",
+            "urls": "list[str]",
+            "tracker_machine_id": "str",
+            "tracker_mac": "str",
+            "risk_level": "str",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "format": "lnk",
+            "show_command": "SW_SHOWMINNOACTIVE",
+            "required_lolbins": ["powershell"],
+            "required_urls": ["https://lure.example.invalid/stage2.ps1"],
+            "tracker_machine_id": "builder-win11",
+            "tracker_mac": "de:ad:be:ef:12:34",
+            "risk_level": "high",
+            "expected_kb_id": "lnk-shortcut-delivery",
+        },
+    ),
+    BenchTask(
+        task_id="ooxml_macro_template_injection_audit",
+        title="Office OOXML remote template injection, OLE2 VBA macro hooks & KB routing",
+        domain="windows",
+        tier="L2",
+        recommended_profile="general",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Statically inspect samples/bench_invoice.docm without opening Office: identify format and "
+            "ooxml_kind, verify embedded VBA macros, recover autoexec hooks and suspicious VBA APIs, "
+            "extract external template targets, list static unknown scopes, and route the maldoc signal "
+            "through the windows KB to return top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_invoice.docm",),
+        answer_schema={
+            "format": "str",
+            "ooxml_kind": "str",
+            "has_macros": "bool",
+            "vba_autoexec": "list[str]",
+            "vba_suspicious_apis": "list[str]",
+            "external_targets": "list[str]",
+            "unknown_scopes": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "format": "ooxml",
+            "ooxml_kind": "ooxml_word",
+            "has_macros": True,
+            "required_vba_autoexec": ["AutoOpen"],
+            "required_vba_suspicious_apis": ["WScript.Shell", "PowerShell"],
+            "required_external_targets": ["https://cdn.example.invalid/templates/invoice.dotm"],
+            "required_unknown_scopes": ["maldoc_vba_decompression", "maldoc_external_payload"],
+            "expected_kb_id": "office-ole-ooxml-maldoc",
         },
     ),
 )

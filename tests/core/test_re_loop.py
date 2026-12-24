@@ -310,6 +310,16 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
             "notable_dependencies": [{"name": "fastjson", "version": "1.2.80"}],
             "native_libs": ["BOOT-INF/lib/native/libdemo.so"],
         },
+        "maldoc": {
+            "is_delivery_artifact": True,
+            "format": "lnk",
+            "risk_level": "high",
+            "has_macros": False,
+            "lolbins": ["powershell"],
+            "external_relations": [],
+            "urls": ["https://lure.example.invalid/stage2.ps1"],
+            "tracker": {"machine_id": "builder-win11", "mac_address": "de:ad:be:ef:12:34"},
+        },
     }
 
     from reverselab_core.plugins import get_builtin_adapters

@@ -285,10 +285,10 @@ Python 脚本应具备：
 
 ### MCP 服务器分工
 
-项目默认以自研 **`reverse_lab_tools`**（137 个工具，支持按 Profile 裁剪）作为唯一主 MCP 服务器，独立覆盖全链路分析；完整说明见 `tools/skills/mcp/README.md`：
+项目默认以自研 **`reverse_lab_tools`**（138 个工具，支持按 Profile 裁剪）作为唯一主 MCP 服务器，独立覆盖全链路分析；完整说明见 `tools/skills/mcp/README.md`：
 
-- **通用二进制自治逆向闭环**：直接调用 `re_autopilot_run`（或 CLI `open-reverselab auto <sample>`）自动识别容器与多层工具链（APK/XAPK/ELF/Mach-O/IPA/Java/JAR/Rust/Go/Python/Electron/Firmware/PE/WASM/PCAP）、路由 4 板块 KB 攻击网、写入 `evidence_ledger` 与 Case 证据账本，并输出下一步分析计划与 Markdown 溯源报告。
-- **零依赖原生格式分析与差分**：直接调用 `triage_apk` / `triage_elf` / `triage_macho` / `inspect_java_archive` / `inspect_python_bundle` / `inspect_rust_binary` / `inspect_firmware_image` / `inspect_go_binary` / `analyze_electron_app` / `diff_static_summaries`，结果自动写入 `evidence_ledger`，用 `inspect_analysis_view` 分页切片查看。
+- **通用二进制自治逆向闭环**：直接调用 `re_autopilot_run`（或 CLI `open-reverselab auto <sample>`）自动识别容器与多层工具链（APK/XAPK/ELF/Mach-O/IPA/Java/JAR/LNK/OOXML/OLE2/PDF/Rust/Go/Python/Electron/Firmware/PE/WASM/PCAP）、路由多板块 KB 攻击网、写入 `evidence_ledger` 与 Case 证据账本，并输出下一步分析计划与 Markdown 溯源报告。
+- **零依赖原生格式分析与差分**：直接调用 `triage_apk` / `triage_elf` / `triage_macho` / `inspect_java_archive` / `inspect_delivery_artifact` / `inspect_python_bundle` / `inspect_rust_binary` / `inspect_firmware_image` / `inspect_go_binary` / `analyze_electron_app` / `diff_static_summaries`，结果自动写入 `evidence_ledger`，用 `inspect_analysis_view` 分页切片查看。
 - **跨会话调查账本（反幻觉）**：使用 `case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report` 维护证据、假设与未知项，确保所有 `confirmed`/`resolved` 结论绑定已登记 `evidence_id`。
 - **重型静态分析后端（IDA / Ghidra）**：批处理与同构 JSON 摘要统一走 `static_headless_analyze`（IDA 优先、缺失或失败自动回落 Ghidra）+ `ghidra_summary_*`；`.NET` / `PCAP` / `WASM` 走 `dotnet_*` / `pcap_*` / `wasm_info`。
 - **动态与工作流**：样本入库/哈希/隔离、副本 patch、Procmon、IOC/YARA/Sigma、CTF 工作流、KB 路由、Android recipe 与 MuMu 操作均由 `reverse_lab_tools` 统一驱动。

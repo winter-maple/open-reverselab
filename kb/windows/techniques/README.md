@@ -20,3 +20,8 @@ PE/二进制样本的逆向分析（壳、脱壳、VMP、Hook、patch）见
 
 - [`component-hijack.md`](component-hijack.md) — COM CLSID / DLL 搜索顺序 / 未加引号服务路径 / PATH 劫持
 - [`browser-native-messaging.md`](browser-native-messaging.md) — 浏览器扩展与本地程序的 Native Messaging 桥接
+
+### 初始投递与恶意文档
+
+- [`lnk-shortcut-delivery.md`](lnk-shortcut-delivery.md) — Windows LNK 快捷方式（MS-SHLLINK）投递载体与 TrackerDataBlock 溯源逆向
+- [`office-ole-ooxml-maldoc.md`](office-ole-ooxml-maldoc.md) — Office OOXML/OLE2 恶意文档、MSI 与 PDF 静态逆向初筛
