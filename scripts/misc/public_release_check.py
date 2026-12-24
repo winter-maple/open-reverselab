@@ -414,6 +414,36 @@ def tracked_files(staged: bool = False) -> list[Path]:
     return [ROOT / line for line in out.splitlines() if line and (ROOT / line).is_file()]
 
 
+def _split_private_roots(raw_env: str) -> list[str]:
+    """Split REVERSELAB_PRIVATE_ROOTS on ';' and POSIX ':' without breaking Windows drive prefixes."""
+    entries: list[str] = []
+    for semi_part in raw_env.split(";"):
+        if os.pathsep != ":":
+            item = semi_part.strip()
+            if item:
+                entries.append(item)
+            continue
+        buf: list[str] = []
+        n = len(semi_part)
+        for idx, ch in enumerate(semi_part):
+            if ch == ":":
+                cur = "".join(buf).lstrip()
+                next_ch = semi_part[idx + 1] if idx + 1 < n else ""
+                if len(cur) == 1 and cur.isalpha() and next_ch in ("/", "\\"):
+                    buf.append(ch)
+                    continue
+                item = "".join(buf).strip()
+                if item:
+                    entries.append(item)
+                buf = []
+            else:
+                buf.append(ch)
+        tail = "".join(buf).strip()
+        if tail:
+            entries.append(tail)
+    return entries
+
+
 def main() -> int:
     global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
@@ -441,7 +471,12 @@ def main() -> int:
     staged_deletions: list[str] = []
     if args.paths_from:
         files = []
-        for raw_line in args.paths_from.read_text(encoding="utf-8").splitlines():
+        try:
+            paths_lines = args.paths_from.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            failures.append(f"failed to read --paths-from {args.paths_from}: {exc}")
+            paths_lines = []
+        for raw_line in paths_lines:
             entry = raw_line.strip()
             if not entry:
                 continue
@@ -462,7 +497,7 @@ def main() -> int:
     scoped = args.staged or args.paths_from is not None
     if scoped and not files and not staged_deletions and not failures:
         failures.append("release candidate is empty")
-    private_roots = [x for x in os.environ.get("REVERSELAB_PRIVATE_ROOTS", "").split(os.pathsep) if x]
+    private_roots = _split_private_roots(os.environ.get("REVERSELAB_PRIVATE_ROOTS", ""))
     scanned_texts: dict[str, str] = {}
     scanned_raw: dict[str, bytes] = {}
     for path in files:
@@ -573,12 +608,20 @@ def main() -> int:
                 if not isinstance(mcp, dict):
                     failures.append("invalid .mcp.json: root must be a JSON object")
                 else:
-                    for name, entry in (mcp.get("mcpServers") or {}).items():
-                        if not isinstance(entry, dict):
-                            continue
-                        for arg in entry.get("args", []):
-                            if isinstance(arg, str) and arg.endswith((".py", ".js")) and not (ROOT / arg).is_file():
-                                failures.append(f"MCP {name} missing local entry: {arg}")
+                    mcp_servers = mcp.get("mcpServers")
+                    if mcp_servers is not None and not isinstance(mcp_servers, dict):
+                        failures.append("invalid .mcp.json: mcpServers must be a JSON object")
+                    else:
+                        for name, entry in (mcp_servers or {}).items():
+                            if not isinstance(entry, dict):
+                                continue
+                            raw_args = entry.get("args", [])
+                            if raw_args is not None and not isinstance(raw_args, list):
+                                failures.append(f"invalid .mcp.json: MCP {name} args must be a JSON array")
+                                continue
+                            for arg in raw_args or []:
+                                if isinstance(arg, str) and arg.endswith((".py", ".js")) and not (ROOT / arg).is_file():
+                                    failures.append(f"MCP {name} missing local entry: {arg}")
 
     failures.extend(private_case_name_failures(files, text_by_rel=scanned_texts))
 

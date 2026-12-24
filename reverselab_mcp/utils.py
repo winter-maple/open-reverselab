@@ -63,6 +63,8 @@ def read_text(path: Path, max_chars: int = 12000) -> str:
     if not path.exists():
         return ""
     text = path.read_text(encoding="utf-8", errors="replace")
+    if max_chars <= 0:
+        return "... truncated ...\n" if text else ""
     if len(text) <= max_chars:
         return text
     return "... truncated ...\n" + text[-max_chars:]
@@ -135,18 +137,19 @@ def clip_response(value: Any, limit: int = MAX_RESPONSE_CHARS) -> Any:
     `complete_response_path` —— 截断只影响 agent 上下文，不影响磁盘上的数据。
     agent 需要被截掉的细节时直接 workspace_read_text 读那个文件，或按 offset 分段读。
     """
+    safe_limit = max(0, limit)
     size = _encoded_size(value)
-    if size < 0 or size <= limit:
+    if size < 0 or size <= safe_limit:
         return value
 
     # 完整内容先落盘。截断是有损的，但损失只应发生在传输层，不该发生在磁盘上。
     spill_path = _spill_oversized(value)
 
     strings = _count_strings(value)
-    per_string = max(256, (limit // max(1, strings)) // 2)
+    per_string = max(256, (safe_limit // max(1, strings)) // 2)
     clipped = _clip_strings(value, per_string)
     clipped_size = _encoded_size(clipped)
-    if 0 <= clipped_size <= limit:
+    if 0 <= clipped_size <= safe_limit:
         if spill_path:
             if isinstance(clipped, dict):
                 clipped["complete_response_path"] = spill_path
@@ -166,8 +169,8 @@ def clip_response(value: Any, limit: int = MAX_RESPONSE_CHARS) -> Any:
     envelope = {
         "truncated": True,
         "original_chars": size,
-        "reason": f"response exceeded {limit} chars; collapsed to keep the MCP stdio pipe responsive",
-        "preview": json.dumps(clipped, ensure_ascii=False, default=str)[: limit // 2],
+        "reason": f"response exceeded {safe_limit} chars; collapsed to keep the MCP stdio pipe responsive",
+        "preview": json.dumps(clipped, ensure_ascii=False, default=str)[: safe_limit // 2],
     }
     if spill_path:
         envelope["complete_response_path"] = spill_path

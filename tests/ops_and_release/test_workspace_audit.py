@@ -170,3 +170,20 @@ def test_render_text_separates_migration_and_compatibility_aliases():
     assert "Ignored root local files: session.log" in output
     assert "notes/apk-reverse -> notes/android" in output
     assert "exports/apk-reverse -> exports/android" in output
+
+
+def test_render_text_clamps_negative_limit():
+    report = {
+        "overall": "WARN",
+        "directory_usage": [{"path": "exports", "mib": 1.0, "files": 2}],
+        "untracked": {"count": 0, "by_top_level": {}},
+        "root_local_files": ["scratch.js", "other.js"],
+        "ignored_root_local_files": ["session.log"],
+        "legacy_board_aliases": [],
+        "git_errors": [],
+    }
+    output = workspace_audit.render_text(report, limit=-1)
+    assert "exports" not in output
+    assert "scratch.js" not in output
+    assert "session.log" not in output
+

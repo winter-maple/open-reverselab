@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -360,7 +361,13 @@ def _cmd_profile(args: argparse.Namespace) -> int:
             print(f"error: unknown profile {args.set_profile!r}; valid: {valid_list}", file=sys.stderr)
             return 2
         profile_file.parent.mkdir(parents=True, exist_ok=True)
-        profile_file.write_text(canonical + "\n", encoding="utf-8")
+        tmp = profile_file.with_name(f".{profile_file.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(canonical + "\n", encoding="utf-8")
+            os.replace(tmp, profile_file)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         payload = {"active_profile": canonical, "profile_file": str(profile_file), "updated": True}
         if args.json:
             _print_json(payload)
@@ -371,15 +378,21 @@ def _cmd_profile(args: argparse.Namespace) -> int:
     prior_env_root = os.environ.get("REVERSELAB_ROOT")
     temp_ctx: tempfile.TemporaryDirectory[str] | None = None
     try:
+        explicit_profile: str | None = None
         if args.root and args.root != ".":
             os.environ["REVERSELAB_ROOT"] = str(root)
+            if not os.environ.get("REVERSELAB_MCP_PROFILE", "").strip():
+                if profile_file.is_file():
+                    explicit_profile = profile_file.read_text(encoding="utf-8", errors="replace").strip() or "all"
+                else:
+                    explicit_profile = "all"
         elif not prior_env_root and not has_workspace_markers(Path.cwd().resolve()):
             temp_ctx = tempfile.TemporaryDirectory(prefix="reverselab-profiles-")
             os.environ["REVERSELAB_ROOT"] = temp_ctx.name
 
         from reverselab_mcp.registry import profile_summary
 
-        summary = profile_summary()
+        summary = profile_summary(profile=explicit_profile)
     finally:
         if temp_ctx is not None:
             temp_ctx.cleanup()

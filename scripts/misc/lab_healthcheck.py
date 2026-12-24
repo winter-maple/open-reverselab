@@ -199,9 +199,12 @@ def main() -> int:
 
     for rel in [".mcp.json", "tools/ai-tool-registry.json", "tools/ai-tool-playbook.json"]:
         try:
-            json.loads((ROOT / rel).read_text(encoding="utf-8"))
+            parsed = json.loads((ROOT / rel).read_text(encoding="utf-8"))
         except Exception as exc:
             failures.append(f"json parse: {rel}: {exc}")
+        else:
+            if not isinstance(parsed, dict):
+                failures.append(f"json root must be object: {rel}")
 
     tool_result = None
     if args.strict_tools:
@@ -241,17 +244,18 @@ def main() -> int:
                 timeout=900,
             )
             report = json.loads(proc.stdout)
-            if report.get("overall") == "SCAN-FAILED":
-                advisories.append(
-                    f"AV deletion watch scan failed: {report.get('error', 'target unreachable')}. "
-                    "Junctions or external storage may be offline."
-                )
-            elif report.get("missing_count"):
-                advisories.append(
-                    f"{report['missing_count']} file(s) disappeared from gitignored dirs "
-                    f"(AV real-time scan is the known cause; git will not report these). "
-                    f"Run scripts/misc/av_deletion_watch.py --check for the list."
-                )
+            if isinstance(report, dict):
+                if report.get("overall") == "SCAN-FAILED":
+                    advisories.append(
+                        f"AV deletion watch scan failed: {report.get('error', 'target unreachable')}. "
+                        "Junctions or external storage may be offline."
+                    )
+                elif report.get("missing_count"):
+                    advisories.append(
+                        f"{report['missing_count']} file(s) disappeared from gitignored dirs "
+                        f"(AV real-time scan is the known cause; git will not report these). "
+                        f"Run scripts/misc/av_deletion_watch.py --check for the list."
+                    )
         except Exception:
             # 健康检查不该因为这个可选检查而失败
             pass

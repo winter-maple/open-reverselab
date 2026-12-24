@@ -219,6 +219,7 @@ def has_actionable_findings(report: dict[str, Any]) -> bool:
 
 
 def render_text(report: dict[str, Any], limit: int) -> str:
+    limit = max(0, limit)
     lines = [f"Workspace audit: {report['overall']}"]
     usage = report["directory_usage"][:limit]
     if usage:

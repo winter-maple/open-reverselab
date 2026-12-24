@@ -81,3 +81,22 @@ def test_resolve_registry_path_supports_version_agnostic_globs(tmp_path: Path) -
 
     missing = resolve_registry_path("tools/windows/DoesNotExist-*/app.exe", tmp_path)
     assert not missing.exists()
+
+
+def test_runner_validates_args_timeout_and_max_output_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(*_args, **_kwargs):
+        pytest.fail("subprocess.Popen must not be called for invalid runner arguments")
+
+    monkeypatch.setattr(runner.subprocess, "Popen", _boom)
+
+    with pytest.raises(ToolError, match="must not be empty"):
+        runner.run([])
+    with pytest.raises(ToolError, match="must not be empty"):
+        runner.spawn([])
+    for bad_timeout in (0, -1, False):
+        with pytest.raises(ToolError, match="timeout"):
+            runner.run([sys.executable, "-c", "pass"], timeout=bad_timeout)
+    for bad_limit in (-1, True):
+        with pytest.raises(ToolError, match="max_output_bytes"):
+            runner.run([sys.executable, "-c", "pass"], max_output_bytes=bad_limit)
+

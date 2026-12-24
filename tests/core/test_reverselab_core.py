@@ -428,3 +428,26 @@ def test_kb_index_sync_handles_scalar_signals_and_malformed_index(tmp_path: Path
     assert sync_board("general", root=tmp_path, check=True) == 0
 
 
+def test_cli_profile_respects_per_root_profile_file_in_same_process(tmp_path: Path, monkeypatch, capsys) -> None:
+    from reverselab_core import cli
+
+    monkeypatch.delenv("REVERSELAB_MCP_PROFILE", raising=False)
+    root_a = tmp_path / "ws_a"
+    root_b = tmp_path / "ws_b"
+    root_a.mkdir()
+    root_b.mkdir()
+
+    assert cli.main(["profile", "--set", "pe", "--root", str(root_a), "--json"]) == 0
+    set_out = json.loads(capsys.readouterr().out)
+    assert set_out["active_profile"] == "pe"
+
+    assert cli.main(["profile", "--root", str(root_a), "--json"]) == 0
+    info_a = json.loads(capsys.readouterr().out)
+    assert info_a["active_profile"] == "pe"
+
+    assert cli.main(["profile", "--root", str(root_b), "--json"]) == 0
+    info_b = json.loads(capsys.readouterr().out)
+    assert info_b["active_profile"] == "all"
+
+
+

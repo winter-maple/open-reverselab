@@ -323,3 +323,49 @@ def test_p1_site_config_scripts_and_components(tmp_path: Path) -> None:
     stub_text = (site_dir / "en" / "kb" / "bom-test.md").read_text(encoding="utf-8")
     assert 'title: "BOM Title"' in stub_text
     assert 'description: "Line one Line two"' in stub_text
+
+
+def test_kb_doc_audit_handles_whitespace_links_query_strings_and_scalar_fm_lists(tmp_path: Path) -> None:
+    target = tmp_path / "target.md"
+    target.write_text("# Target\n", encoding="utf-8")
+    doc = tmp_path / "doc.md"
+    assert kb_doc_audit.local_link_errors(doc, "[blank](   )\n[qs](target.md?v=1)\n") == []
+
+    body_padding = "Reverse engineering evidence line.\n" * 40
+    doc.write_text(
+        (
+            "---\n"
+            'id: "general/scalar"\n'
+            'title: "标量测试"\n'
+            'title_en: "Scalar Test"\n'
+            'summary: "摘要"\n'
+            'summary_en: "Summary"\n'
+            'board: "general"\n'
+            'category: "methodology"\n'
+            'signals: ["scalar"]\n'
+            'keywords: ["scalar"]\n'
+            'difficulty: "beginner"\n'
+            'tags: ["scalar"]\n'
+            'language: "zh-CN"\n'
+            'last_updated: "2026-12-24"\n'
+            'related_articles: "general/other"\n'
+            'mcp_tools: "kb_router"\n'
+            "---\n\n"
+            "# 标题\n\n"
+            "## 攻击链\n\n"
+            "```python\nprint('ok')\n```\n\n"
+            f"{body_padding}\n"
+            "## 证据与验证闭环\n\n"
+            "- 验证输出。\n\n"
+            "## MCP 工具映射\n\n"
+            "| 步骤 | MCP 工具 | 说明 |\n"
+            "|---|---|---|\n"
+            "| 路由 | `kb_router` | 检索 |\n"
+        ),
+        encoding="utf-8",
+    )
+    registered = kb_doc_audit._load_registered_mcp_tools()
+    failures = kb_doc_audit.audit(doc, known_ids=frozenset({"general/scalar"}), registered_mcp=registered)
+    assert "fm-invalid-type:related_articles" in failures
+    assert "fm-invalid-type:mcp_tools" in failures
+

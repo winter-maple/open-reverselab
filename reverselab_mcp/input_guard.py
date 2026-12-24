@@ -72,7 +72,7 @@ def _describe_validation_error(
 
     # 参数名误用提示
     hints: list[str] = []
-    provided = set(raw_arguments)
+    provided = set(raw_arguments) if isinstance(raw_arguments, dict) else set()
     missing_set = set(missing)
     for wrong, right in _PARAM_ALIAS_HINTS:
         if wrong in provided and right in missing_set:
@@ -183,5 +183,5 @@ def _is_validation_failure(exc: BaseException) -> bool:
         return False
     return any(
         marker in message
-        for marker in ("Field required", "Input should be", "Extra inputs are not permitted")
+        for marker in ("Field required", "Input should be", "Extra inputs are not permitted", "[type=")
     )

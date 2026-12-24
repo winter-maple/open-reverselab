@@ -293,3 +293,26 @@ def test_spill_cleanup_failure_does_not_block_response(tmp_path, monkeypatch):
         monkeypatch.setattr(Path, "unlink", original_unlink)
 
     assert "truncated" in result["stdout"]
+
+
+def test_read_text_and_clip_response_handle_non_positive_limits(tmp_path, monkeypatch):
+    from reverselab_mcp import config as cfg
+    from reverselab_mcp import utils
+
+    monkeypatch.setattr(cfg, "REVERSE_ROOT", tmp_path, raising=False)
+
+    non_empty = tmp_path / "sample.txt"
+    non_empty.write_text("hello world", encoding="utf-8")
+    empty = tmp_path / "empty.txt"
+    empty.write_text("", encoding="utf-8")
+
+    assert utils.read_text(non_empty, max_chars=0) == "... truncated ...\n"
+    assert utils.read_text(non_empty, max_chars=-5) == "... truncated ...\n"
+    assert utils.read_text(empty, max_chars=0) == ""
+
+    for bad_limit in (0, -10):
+        clipped = utils.clip_response({"a": "hello"}, limit=bad_limit)
+        assert isinstance(clipped, dict)
+        assert clipped["truncated"] is True
+        assert clipped["preview"] == ""
+

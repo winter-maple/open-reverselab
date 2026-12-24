@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import uuid
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -118,13 +120,20 @@ def local_link_errors(path: Path, text: str) -> list[str]:
     prose = re.sub(r"```.*?```", "", text, flags=re.S)
     prose = re.sub(r"`[^`\n]+`", "", prose)
     for raw in LINK_RE.findall(prose):
-        target = raw.strip().split(maxsplit=1)[0].strip("<>")
+        parts = raw.strip().split(maxsplit=1)
+        if not parts:
+            continue
+        target = parts[0].strip("<>")
         if not target or target.startswith(("#", "http://", "https://", "mailto:", "data:")):
             continue
-        target = target.split("#", 1)[0]
-        if any(marker in target for marker in ("<", ">", "{", "}")):
+        target = target.split("#", 1)[0].split("?", 1)[0]
+        if not target or any(marker in target for marker in ("<", ">", "{", "}")):
             continue
-        resolved = (path.parent / target).resolve()
+        try:
+            resolved = (path.parent / target).resolve()
+        except (OSError, ValueError):
+            errors.append(f"broken-link:{target}")
+            continue
         if not resolved.exists():
             errors.append(f"broken-link:{target}")
     return errors
@@ -259,12 +268,21 @@ def audit(
 
     if fm is not None:
         if known_ids is not None:
-            for rel_id in fm.get("related_articles") or []:
-                if isinstance(rel_id, str) and rel_id not in known_ids:
-                    failures.append(f"broken-related-id:{rel_id}")
+            raw_related = fm.get("related_articles")
+            if raw_related is not None and not isinstance(raw_related, list):
+                failures.append("fm-invalid-type:related_articles")
+            else:
+                for rel_id in raw_related or []:
+                    if isinstance(rel_id, str) and rel_id not in known_ids:
+                        failures.append(f"broken-related-id:{rel_id}")
         if registered_mcp:
             known_mcp = registered_mcp | OPTIONAL_EXTERNAL_MCP_TOOLS
-            fm_tools = [str(t) for t in (fm.get("mcp_tools") or []) if isinstance(t, str)]
+            raw_mcp_tools = fm.get("mcp_tools")
+            if raw_mcp_tools is not None and not isinstance(raw_mcp_tools, list):
+                failures.append("fm-invalid-type:mcp_tools")
+                fm_tools: list[str] = []
+            else:
+                fm_tools = [str(t) for t in (raw_mcp_tools or []) if isinstance(t, str)]
             fm_tool_set = set(fm_tools)
             for tool in fm_tools:
                 if tool not in known_mcp:
@@ -369,7 +387,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_path:
         out = Path(args.json_path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, out)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     return 1 if failures else 0
 
 

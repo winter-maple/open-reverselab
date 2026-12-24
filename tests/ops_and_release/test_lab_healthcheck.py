@@ -135,3 +135,24 @@ def test_mcp_venv_accepts_posix_site_packages_layout(tmp_path, monkeypatch):
     mcp_dir.rmdir()
     failures = lab_healthcheck.check_mcp_venv()
     assert len(failures) == 1 and "site-packages/mcp" in failures[0]
+
+
+def test_lab_healthcheck_flags_non_object_json_root(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+
+    for d in lab_healthcheck.REQUIRED_DIRS:
+        (tmp_path / d).mkdir(parents=True, exist_ok=True)
+    for f in lab_healthcheck.CORE_FILES:
+        p = tmp_path / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("{}" if p.suffix == ".json" else "", encoding="utf-8")
+    (tmp_path / ".mcp.json").write_text("[]", encoding="utf-8")
+
+    monkeypatch.setattr(lab_healthcheck, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["lab_healthcheck.py"])
+    rc = lab_healthcheck.main()
+    assert rc == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert "json root must be object: .mcp.json" in payload["failures"]
+

@@ -207,8 +207,13 @@ def run(
     input_text: str | None = None,
     max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> tuple[int, str, str]:
-    if args:
-        _check_windows_cmd_safety(args, env=env, cwd=REVERSE_ROOT, verb="run")
+    if not args:
+        raise ToolError("command args must not be empty")
+    if isinstance(timeout, bool) or timeout <= 0:
+        raise ToolError("timeout must be a positive number")
+    if isinstance(max_output_bytes, bool) or max_output_bytes < 0:
+        raise ToolError("max_output_bytes must be a non-negative integer")
+    _check_windows_cmd_safety(args, env=env, cwd=REVERSE_ROOT, verb="run")
 
     startupinfo = None
     creationflags = 0
@@ -397,9 +402,10 @@ def spawn(
     close_fds: bool = True,
     start_new_session: bool = False,
 ) -> subprocess.Popen[bytes]:
+    if not args:
+        raise ToolError("command args must not be empty")
     effective_cwd = cwd or REVERSE_ROOT
-    if args:
-        _check_windows_cmd_safety(args, cwd=effective_cwd, verb="launch")
+    _check_windows_cmd_safety(args, cwd=effective_cwd, verb="launch")
 
     startupinfo = None
     creationflags = 0

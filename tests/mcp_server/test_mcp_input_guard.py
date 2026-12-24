@@ -130,3 +130,18 @@ def test_factory_produces_a_tool_manager_subclass():
     assert set(inspect.signature(ToolManager.call_tool).parameters) == set(
         inspect.signature(manager_cls.call_tool).parameters
     ), "覆盖的签名必须与父类一致，否则 SDK 调用会 TypeError"
+
+
+def test_input_guard_handles_non_dict_arguments_and_pydantic_type_markers():
+    detail = _describe_validation_error("hash_file", None, Exception(MISSING_PARAM))  # type: ignore[arg-type]
+    assert detail["category"] == "invalid_input"
+    assert detail["missing_parameters"] == ["path"]
+
+    short_err = (
+        "Error executing tool demo: 1 validation error for demoArguments\n"
+        "query\n"
+        "  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]"
+    )
+    assert _is_validation_failure(Exception(short_err))
+    assert _describe_validation_error("demo", {"query": ""}, Exception(short_err))["wrong_type_parameters"] == ["query"]
+

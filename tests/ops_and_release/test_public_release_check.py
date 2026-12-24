@@ -765,3 +765,65 @@ def test_staged_pure_deletion_commit_passes_while_empty_staging_fails(tmp_path):
     assert paths_proc.returncode == 1, paths_proc.stdout
     paths_report = json.loads(paths_proc.stdout)
     assert any("release candidate is empty" in f for f in paths_report["failures"]), paths_report
+
+
+def test_private_root_split_and_malformed_mcp_json_and_missing_paths_from(tmp_path, monkeypatch):
+    monkeypatch.setattr(public_release_check.os, "pathsep", ":")
+    assert public_release_check._split_private_roots(r"D:\SecretLabRoot") == [r"D:\SecretLabRoot"]
+    assert public_release_check._split_private_roots("D:/Lab:D:/Lab/Secret:/opt/secret") == [
+        "D:/Lab",
+        "D:/Lab/Secret",
+        "/opt/secret",
+    ]
+
+    # Missing --paths-from fails cleanly instead of raising FileNotFoundError
+    missing_paths = tmp_path / "does_not_exist.txt"
+    proc = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(tmp_path), "--paths-from", str(missing_paths)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert proc.returncode == 1
+    report = json.loads(proc.stdout)
+    assert any("failed to read --paths-from" in f for f in report["failures"]), report
+
+    # Non-object mcpServers and non-list args in .mcp.json report clean FAIL items
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "noreply@example.invalid")
+    _git(repo, "config", "user.name", "tester")
+    (repo / ".mcp.json").write_text('{"mcpServers": []}', encoding="utf-8")
+    _git(repo, "add", ".mcp.json")
+    _git(repo, "commit", "-qm", "init")
+    p1 = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(repo)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert p1.returncode == 1
+    r1 = json.loads(p1.stdout)
+    assert any("mcpServers must be a JSON object" in f for f in r1["failures"]), r1
+
+    (repo / ".mcp.json").write_text('{"mcpServers": {"demo": {"args": "bad"}}}', encoding="utf-8")
+    p2 = subprocess.run(
+        [sys.executable, str(GATE), "--root", str(repo)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert p2.returncode == 1
+    r2 = json.loads(p2.stdout)
+    assert any("args must be a JSON array" in f for f in r2["failures"]), r2
+

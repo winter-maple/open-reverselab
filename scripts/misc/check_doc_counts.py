@@ -22,8 +22,10 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,10 +94,11 @@ def real_counts() -> dict:
         else json.loads(REGISTRY.read_text(encoding="utf-8"))
     )
     mcp_tools = _count_mcp_tools(MCP_TOOLS_DIR)
+    raw_tools = registry.get("tools") if isinstance(registry, dict) else None
     return {
         "per_board": per_board,
         "articles": sum(v["articles"] for v in per_board.values()),
-        "registry_tools": len(registry.get("tools") or []),
+        "registry_tools": len(raw_tools) if isinstance(raw_tools, list) else 0,
         "mcp_tools": mcp_tools,
         "profiles": _count_mcp_profiles(),
     }
@@ -111,8 +114,16 @@ def _read_raw(rel: str) -> str:
 
 
 def _write_raw(rel: str, text: str) -> None:
-    with (ROOT / rel).open("w", encoding="utf-8", newline="") as fh:
-        fh.write(text)
+    target = ROOT / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _replace_groups(text: str, pattern: str, replacements: dict[int, int]) -> str:
