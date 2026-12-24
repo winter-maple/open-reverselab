@@ -34,14 +34,14 @@ ReverseLab 是一份「观点鲜明、可直接跑」的逆向工程攻击知识
 
 实验室是用来「跑」的，不是用来「翻」的。如果某一步不能被执行，它就不该进 KB。
 
-## v3.7 核心架构与实测基准
+## v3.8 核心架构与实测基准
 
 Open-ReverseLab 采用 **「零重依赖原生引擎（开箱完成 80% 核心初筛与分析）+ 重型引擎（IDA / Ghidra / Frida / MuMu）渐进增强」** 架构，围绕四项核心能力构建：
 
 1. **通用二进制自治逆向闭环（Autonomous RE Loop）** —— 通过 MCP 工具 `re_autopilot_run` 或 CLI `open-reverselab auto <sample>` 一键串联容器与多层工具链识别（`ELF + Rust`、`APK/XAPK`、`Mach-O/IPA`、`Java/JAR/Spring Boot`、`Windows LNK/OOXML/OLE2/PDF`、`Firmware`、`Electron`、`Python`、`Go`、`PE/.NET`）、确定性信号挖掘、多板块 KB 攻击网路由、Evidence Ledger / Case 账本落盘、断点续跑（`DONE | CONTINUE`）与 Markdown 溯源报告导出。
-2. **Case Investigation Ledger（跨会话反幻觉调查账本）** —— 在 `ai_manifest.json` 中统一管理证据、假设与未知项（`case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report`，及完整 CLI `open-reverselab case --attach-evidence/--add-claim/--update-claim`），硬性约束 `confirmed` 假设与 `resolved` 未知项必须绑定已登记的 `evidence_id`，直接输出带证据溯源表的 Markdown 报告。
+2. **Case Investigation Ledger（跨会话反幻觉调查账本）** —— 在 `ai_manifest.json` 中统一管理证据、假设与未知项（`case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report`，及支持结构化 `--json` 错误与 `--report --json` 的完整 CLI `open-reverselab case --attach-evidence/--add-claim/--update-claim`），硬性约束 `confirmed` 假设与 `resolved` 未知项必须绑定已登记的 `evidence_id`，直接输出带证据溯源表的 Markdown 报告。
 3. **零依赖原生格式适配器与跨版本补丁差分** —— 13 个纯 Python 静态引擎覆盖 PE/.NET（含延迟加载导入表与 NB10 PDB）、ELF32/64（`checksec` + 无节表 `PT_DYNAMIC` 回退 + GDB 脚本）、Mach-O / Universal Fat / iOS IPA（FairPlay + CodeDirectory 签名标志 + XML/DER Entitlements）、Rust（`rustc`/crate/panic 路径）、固件 binwalk-lite（U-Boot / SquashFS / DTB / 分块熵图）、Android APK/XAPK/AXML/DEX/JNI、Java `.class`/JAR/WAR/Spring Boot（JVMS 常量池危险调用/Java Agent/依赖坐标）、Windows LNK/OOXML/OLE2/MSI/PDF 初始投递载体（TrackerDataBlock 溯源/远程模板注入/VBA 宏钩子/PDF 危险动作）、不执行字节码的 `.pyc` / PyInstaller CArchive+PYZ、Electron ASAR、Go、PCAP、WASM，以及跨后端 IDA/Ghidra 静态摘要安全补丁差分（见 [docs/static-analysis-backends.md](docs/static-analysis-backends.md)）。
-4. **零克隆 `uvx` CLI、`entry_points` 插件体系与交互式接线图** —— 支持 `uvx` 免克隆运行 `open-reverselab auto|inspect|diff|bench|plugins|case|kb|profile|mcp`，通过 Python `reverselab.adapters`（与显式 opt-in 的 `reverselab.mcp_tools`）零改源码接入第三方适配器（见 [docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)），重构后的分层结构与开发者工作流见 [docs/architecture.md](docs/architecture.md)，并在文档站点提供 47 节点 / 98 边的交互式 MCP 工具接线图。
+4. **零克隆全链路 CLI、四类版本化产物契约与插件体系** —— 支持 `uvx` 免克隆运行全部 11 个子命令（`open-reverselab auto|inspect|diff|ioc|patch|case|kb|bench|plugins|profile|mcp`），零重依赖覆盖静态初筛、IOC/YARA/Sigma 生成、PE RVA/VA/偏移副本 Patch 与 `diff --case` 账本入库；全套 4 类结构化 MCP 产物（静态摘要 / IOC / 工作流 Manifest / Frida 加解密结果）统一实现 `export_schema` fail-closed 契约校验；通过 `reverselab.adapters` / `reverselab.mcp_tools` 免改源码扩展插件（见 [docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)），架构说明见 [docs/architecture.md](docs/architecture.md)，文档站点提供 47 节点 / 98 边交互式工具接线图。
 
 ### ReverseLab-Bench v1 消融实测（`python scripts/misc/run_bench.py --ablation`）
 

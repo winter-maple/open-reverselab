@@ -2,6 +2,22 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.8.0] - 2026-12-25
+
+四类结构化 MCP 产物版本契约全面收口与零克隆全链路 CLI 闭环版本：为 IOC 产物（`reverselab-ioc-v1` / `reverselab-ioc-refined-v1`）、工作流总控 Manifest（`reverselab-workup-manifest-v1`）与 Frida 加解密结果（`reverselab-frida-crypto-v1`）补齐显式 `export_schema` 与 fail-closed 消费校验，并在 `validate_metadata_consistency()` 中强制校验产物边格式自洽；新增纯 Python 零依赖 IOC/YARA/Sigma 引擎（`reverselab_core/ioc.py`）与 Copy-on-Write 二进制/PE 补丁引擎（`reverselab_core/patch.py`），将 `open-reverselab` CLI 扩充至 11 个子命令（新增 `ioc` / `patch`，增强 `diff --case` 确定性 `ev_diff_*` 入账与 `case` 结构化 `--json` 错误及 `--report --json`），并消除 Windows 实时防病毒对合成 LNK 夹具的误报阻断。
+
+### Added — Versioned Non-Ghidra Artifact Contracts & Edge Format Validation
+
+- `feat(mcp)`：在 [reverselab_mcp/artifact_edges.py](reverselab_mcp/artifact_edges.py) 新增 `IOC_SCHEMA_V1`、`IOC_REFINED_SCHEMA_V1`、`IOC_ACCEPTED_FORMATS`、`WORKUP_MANIFEST_SCHEMA_V1`、`WORKUP_MANIFEST_ACCEPTED_FORMATS`、`FRIDA_CRYPTO_RESULT_SCHEMA_V1`、`FRIDA_CRYPTO_ACCEPTED_FORMATS` 并标注全部 IOC、Workup 与 Frida Crypto 产物边；在 [reverselab_mcp/contracts/metadata.py](reverselab_mcp/contracts/metadata.py) `validate_metadata_consistency()` 中新增 `incompatible_edge_formats` 契约一致性检查；在 `ioc_extract.py`、`yara_stub.py`、`sigma_stub.py`、`workflow/_workup.py`、`workflow/_autopilot.py`、`android_mumu/_frida_runtime.py`、`android_mumu/_recipes.py` 与 `unpack_intake/_common.py` 中实现 `export_schema` 写入、向后兼容 `"legacy"` 与未知未来 schema 的 fail-closed `ToolError` 拦截，并更新 [docs/mcp-metadata-layer.md](docs/mcp-metadata-layer.md)（commit `e3ebb2e`）
+
+### Added — Zero-Dependency IOC/YARA/Sigma, Copy-on-Write Patch & Complete 11-Subcommand CLI Loop
+
+- `feat(core,cli)`：新增纯 Python 零依赖核心模块 [reverselab_core/ioc.py](reverselab_core/ioc.py)（输出 `reverselab-ioc-v1` JSON + 确定性 `ev_ioc_*` + YARA/Sigma 规则草案渲染，兼容 RFC 5737 合成测试地址）与 [reverselab_core/patch.py](reverselab_core/patch.py)（严格 Copy-on-Write 副本补丁引擎，支持 `--offset`/`--rva`/`--va`、`--verify-orig` 原始字节验真、`--dry-run` 流式哈希预览、原子替换写入、拒绝原地覆盖并复核 `original_untouched=True` 与确定性 `ev_patch_*`）；扩展 [reverselab_core/cli/](reverselab_core/cli/__init__.py) 新增 `open-reverselab ioc` 与 `open-reverselab patch` 子命令（共 11 个子命令），为 `open-reverselab diff` 增加确定性 `ev_diff_*` 与 `--case`/`--root` 直接入账能力（commit `e3ebb2e`）
+
+### Fixed — Case CLI JSON UX & Windows AV-Safe Synthetic LNK Fixture
+
+- `fix(cli,core)`：改进 `open-reverselab case` CLI：传入 `--json` 时校验/反幻觉错误统一输出结构化 `{"error": ...}` JSON（退出码 2），支持 `--report --json` 返回含 `report_markdown` 与 `counts` 的完整 JSON，并在 [reverselab_core/case_ledger.py](reverselab_core/case_ledger.py) 未登记 `evidence_id` 提示中同时列出 `case_attach_evidence` 与 `'open-reverselab case --attach-evidence'`；将 [reverselab_core/bench/_fixtures_bundles.py](reverselab_core/bench/_fixtures_bundles.py) `build_lnk_delivery_fixture()` 参数改为无害合成 RFC 2606 命令行，消除 Windows 实时防病毒在 `%TEMP%` 拦截测试夹具导致的 `Errno 22` 失败（commit `e3ebb2e`）
+
 ## [3.7.0] - 2026-12-25
 
 零依赖初始投递载体与恶意文档引擎（第 13 个内置适配器 `maldoc`：覆盖 Windows LNK、Office OOXML、MS-CFB OLE2/MSI 与 PDF）、138 个 MCP 工具（47 节点 / 98 条产物边）、完整 `open-reverselab case` 命令行反幻觉账本闭环、213 篇可执行知识库与 24 题离线基准（含 3 题纯 CLI 隔离盲测 100% 验证与摩擦修复）版本。
