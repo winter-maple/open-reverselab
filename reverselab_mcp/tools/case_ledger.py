@@ -24,6 +24,7 @@ from reverselab_core.case_ledger import (
 )
 from reverselab_core.manifest import build_base_manifest, load_manifest, save_manifest
 from reverselab_core.re_loop import run_autonomous_re_loop
+from reverselab_core.winlinks import is_reparse_point
 
 from .. import config as mcp_config
 from .. import evidence_ledger
@@ -98,16 +99,13 @@ def _resolve_optional_artifact(raw_path: str) -> str:
     if not cleaned:
         return ""
     anchored = anchor_path(cleaned)
-    root = mcp_config.REVERSE_ROOT.resolve()
-    allowed = [
-        root / "cases",
-        root / "exports",
-        root / "notes",
-        root / "patches",
-        root / "projects",
-        root / "reports",
-        root / "samples",
-    ]
+    subdirs = ("cases", "exports", "notes", "patches", "projects", "reports", "samples")
+    roots = [mcp_config.REVERSE_ROOT.resolve()]
+    if mcp_config.DATA_ROOT is not None:
+        data_root = mcp_config.DATA_ROOT.resolve()
+        if data_root not in roots:
+            roots.append(data_root)
+    allowed = [base / name for base in roots for name in subdirs]
     resolved = ensure_under(anchored, allowed, "artifact_path")
     return str(resolved)
 
@@ -387,6 +385,8 @@ def case_export_report(
     cases_root = root / "cases"
     if (output_path or "").strip():
         candidate = anchor_path(output_path)
+        if is_junction_path(candidate) or is_reparse_point(candidate):
+            raise ToolError(f"refusing to overwrite junction or symlink: {candidate}")
         dest = ensure_under(candidate, [reports_root, cases_root], "output_path")
         if is_root_itself(dest, [reports_root, cases_root]):
             raise ToolError(f"refusing to write report to root directory itself: {dest}")

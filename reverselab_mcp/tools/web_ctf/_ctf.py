@@ -121,6 +121,8 @@ def ctf_autopilot_round(
     """读取 Web CTF ai_manifest.json，执行一轮带 checkpoint 的 autopilot 计划/allowlist 动作。"""
     if not _pkg().CTF_AUTOPILOT.exists():
         return {"error": f"ctf_autopilot.py not found: {_pkg().CTF_AUTOPILOT}"}
+    if isinstance(max_actions, bool) or isinstance(timeout, bool):
+        return {"error": "max_actions and timeout must be integers"}
     try:
         resolved = _resolve_manifest_file(manifest_path)
     except Exception as e:
@@ -321,6 +323,8 @@ stdout/stderr 原样返回，可能很大（受全局响应上限裁剪）。"""
     if tool not in _CTF_TOOL_MAP:
         available = ", ".join(_CTF_TOOL_MAP)
         return {"error": f"unknown tool: {tool}. Available: {available}"}
+    if isinstance(timeout, bool) or timeout <= 0:
+        return {"tool": tool, "args": args, "error": "timeout must be a positive integer"}
 
     try:
         arg_list = _split_args(args)
@@ -336,10 +340,10 @@ def ctf_tool_status() -> dict[str, Any]:
     status = {}
     for name, entry in _CTF_TOOL_MAP.items():
         status[name] = {
-            "script": str(entry["script"].relative_to(_pkg().REVERSE_ROOT)),
-            "wrapper": str(entry["wrapper"].relative_to(_pkg().REVERSE_ROOT)),
+            "script": _display_path(entry["script"]),
+            "wrapper": _display_path(entry["wrapper"]),
             "wrapper_candidates": [
-                str(candidate.relative_to(_pkg().REVERSE_ROOT))
+                _display_path(candidate)
                 for candidate in _pkg()._wrapper_candidates(entry["wrapper"])
             ],
             "installed": entry["script"].exists(),
@@ -350,8 +354,10 @@ def ctf_tool_status() -> dict[str, Any]:
 
 
 def _safe_case_name(case_name: str) -> str:
-    safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in (case_name or "default"))
-    return safe.strip("._") or "default"
+    cleaned = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in (case_name or "")).strip("._")
+    if not cleaned:
+        return "default"
+    return slug(cleaned)
 
 
 @_tool(
@@ -374,7 +380,8 @@ def ctf_save_request(raw_request: str, case_name: str = "default", filename: str
     except Exception as e:
         return {"error": str(e)}
     request_dir.mkdir(parents=True, exist_ok=True)
-    request_path.write_text(raw_request.replace("\r\n", "\n").replace("\n", "\r\n"), encoding="utf-8")
+    normalized_req = raw_request.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+    request_path.write_text(normalized_req, encoding="utf-8", newline="")
     return {
         "path": _display_path(request_path),
         "sqlmap_args": f'-r "{request_path}" --batch',
@@ -389,6 +396,8 @@ def ctf_save_request(raw_request: str, case_name: str = "default", filename: str
 )
 def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: int = 300) -> dict[str, Any]:
     """用 sqlmap -r 运行已保存的 raw HTTP request。"""
+    if isinstance(timeout, bool) or timeout <= 0:
+        return {"error": "timeout must be a positive integer"}
     try:
         anchored = anchor_path(request_path)
         _pkg().ensure_under(anchored, _pkg().ALLOWED_ROOTS, "request path")
@@ -396,6 +405,8 @@ def run_sqlmap_request(request_path: str, extra_args: str = "--batch", timeout: 
         _pkg().ensure_under(resolved, _pkg().ALLOWED_ROOTS, "request path")
     except Exception as e:
         return {"error": str(e)}
+    if not resolved.is_file():
+        return {"error": f"request path is not a file: {resolved}"}
     try:
         extra_arg_list = _split_args(extra_args)
     except ValueError as e:

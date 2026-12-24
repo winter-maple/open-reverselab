@@ -1212,3 +1212,120 @@ def test_rizin_write_atomic_rollback_and_assemble_flag_guards(
     ):
         with pytest.raises(ToolError):
             rizin_write.rizin_assemble_bytes("nop", **bad_kwargs)
+
+
+def test_mutations_patch_bytes_atomic_and_dir_and_bool_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    dirs = _patch_sample_env(tmp_path, monkeypatch)
+    sample = dirs["samples"] / "demo.bin"
+    sample.write_bytes(b"\xAA\xBB\xCC\xDD")
+
+    with pytest.raises(ToolError, match="non-negative integer"):
+        mutations.patch_bytes(str(sample), offset=True, new_bytes_hex="90")
+    with pytest.raises(ToolError, match="non-negative integer"):
+        mutations.search_pattern(str(sample), pattern="AA", start_offset=True)
+    with pytest.raises(ToolError, match="non-negative integer"):
+        mutations.patch_pattern(str(sample), pattern="AA", new_bytes_hex="90", occurrence=True)
+
+    existing_dir = dirs["patches"] / "some_dir"
+    existing_dir.mkdir(parents=True)
+    with pytest.raises(ToolError, match="destination must be a file path"):
+        mutations.patch_bytes(
+            str(sample), offset=0, new_bytes_hex="90", output_path=str(existing_dir), overwrite=True
+        )
+
+    dest = dirs["patches"] / "atomic" / "demo.patched.bin"
+    dest.parent.mkdir(parents=True)
+    sentinel = b"KEEP_ME_INTACT"
+    dest.write_bytes(sentinel)
+
+    def _boom_replace(_src: Any, _dst: Any) -> None:
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", _boom_replace)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        mutations.patch_bytes(
+            str(sample), offset=0, new_bytes_hex="90", output_path=str(dest), overwrite=True
+        )
+    assert dest.read_bytes() == sentinel
+    assert not list(dest.parent.glob("*.tmp.*"))
+
+
+def test_workflow_battleplan_marks_skipped_detection_drafts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import analysis_notes, debug_scripts, ioc_extract, procmon_filters, triage
+
+    samples_dir = tmp_path / "samples"
+    reports_dir = tmp_path / "reports"
+    exports_dir = tmp_path / "exports"
+    notes_dir = tmp_path / "notes"
+    for d in (samples_dir, reports_dir, exports_dir, notes_dir):
+        d.mkdir(parents=True)
+    sample = samples_dir / "skipdemo.exe"
+    sample.write_bytes(_compact_pe32_bytes())
+
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(workflow, "REPORTS_DIR", reports_dir)
+    monkeypatch.setattr(
+        triage,
+        "triage_pe",
+        lambda path, write_markdown=False: {
+            "hashes": {"sha256": "0" * 64},
+            "die": {"returncode": 0, "stdout": {}},
+            "rizin_info": {"returncode": 0, "stdout": {"info": {"arch": "x86", "bits": 32, "bintype": "pe"}}},
+            "sections": {"returncode": 0, "stdout": {"sections": []}},
+            "imports": {"returncode": 0, "stdout": {"imports": []}},
+            "strings": {"returncode": 0, "stdout": {"strings": []}},
+        },
+    )
+    monkeypatch.setattr(analysis_notes, "triage_to_notes", lambda *_a, **_kw: {"output_path": str(notes_dir / "n.md")})
+    monkeypatch.setattr(debug_scripts, "make_x64dbg_breakpoint_script", lambda *_a, **_kw: {"output_path": str(exports_dir / "d.txt")})
+    monkeypatch.setattr(procmon_filters, "make_procmon_filters", lambda *_a, **_kw: {"output_path": str(exports_dir / "p.json")})
+    monkeypatch.setattr(ioc_extract, "extract_iocs_from_summary", lambda *_a, **_kw: {"json_path": ""})
+
+    workup = workflow.sample_full_workup(
+        sample_path=str(sample),
+        run_ghidra=False,
+        generate_rules=False,
+    )
+    bp_text = Path(workup["battleplan_path"]).read_text(encoding="utf-8")
+    assert "## 5. Detection Drafts" in bp_text
+    assert "`yara_stub`: skipped" in bp_text
+    assert "`sigma_stub`: skipped" in bp_text
+    assert "`ioc_refine`: skipped" in bp_text
+
+
+def test_case_export_report_rejects_symlink_before_resolve_and_supports_data_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import case_ledger
+
+    ws = tmp_path / "ws"
+    data_root = tmp_path / "data"
+    (ws / "cases").mkdir(parents=True)
+    (ws / "reports").mkdir(parents=True)
+    (data_root / "exports").mkdir(parents=True)
+    artifact = data_root / "exports" / "ev.json"
+    artifact.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", ws)
+    monkeypatch.setattr(mcp_config, "DATA_ROOT", data_root)
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", ws)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", data_root)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [ws, data_root])
+
+    # _resolve_optional_artifact accepts files under DATA_ROOT/exports
+    assert case_ledger._resolve_optional_artifact(str(artifact)) == str(artifact.resolve())
+
+    # case_export_report rejects unresolved reparse point / symlink BEFORE ensure_under resolves it
+    case_ledger.case_state("symcase", board="general", create=True)
+    bad_out = ws / "reports" / "link.md"
+    monkeypatch.setattr(case_ledger, "is_reparse_point", lambda p: Path(p) == bad_out)
+    with pytest.raises(ToolError, match="junction or symlink"):
+        case_ledger.case_export_report("symcase", output_path=str(bad_out))

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,16 @@ from ._steps import (
 
 def _pkg() -> Any:
     return sys.modules[__package__ or ""]
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def _write_battleplan_report(
     sample_path: str,
@@ -115,10 +127,13 @@ def _write_battleplan_report(
     lines.extend(["", "## 5. Detection Drafts", ""])
     for step_name in ["ioc_extract", "ioc_refine", "yara_stub", "sigma_stub"]:
         step = steps.get(step_name, {})
-        if step.get("status") == "ok":
+        status = step.get("status")
+        if status == "ok":
             lines.append(f"- `{step_name}`: ok")
             for artifact in _artifact_paths(step):
                 lines.append(f"  - `{artifact}`")
+        elif status == "skipped":
+            lines.append(f"- `{step_name}`: skipped (`{step.get('reason', '')}`)")
         else:
             lines.append(f"- `{step_name}`: error `{step.get('error', '')}`")
 
@@ -139,7 +154,7 @@ def _write_battleplan_report(
         elif status != "ok":
             lines.append(f"  - error: `{result.get('error', '')}`")
 
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _atomic_write_text(path, "\n".join(lines) + "\n")
     return path
 
 
@@ -285,7 +300,7 @@ overwrite_note=True（默认）会**覆盖同名的既有分析笔记** —— �
         "artifact_paths": artifact_paths,
         "steps": steps,
     }
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_text(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2))
 
     return {
         "sample_path": sample,

@@ -24,13 +24,16 @@ def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
             "url": url,
             "error": url_err,
         }
+    if isinstance(timeout, bool) or timeout <= 0:
+        return {"url": url, "error": "timeout must be a positive integer"}
+    effective_timeout = min(timeout, 120)
     try:
         req = urllib.request.Request(url, headers={
             "User-Agent": "ReverseLab/1.0",
             "Accept": "text/html,application/json,*/*",
         })
         opener = urllib.request.build_opener(_SafeRedirectHandler())
-        with opener.open(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=effective_timeout) as resp:
             body = resp.read(8192).decode("utf-8", errors="replace")
             headers = dict(resp.headers.items())
             set_cookies = resp.headers.get_all("Set-Cookie") or []
@@ -50,11 +53,17 @@ def http_probe(url: str, timeout: int = 15) -> dict[str, Any]:
             body_preview = e.read(8192).decode("utf-8", errors="replace")[:2048]
         finally:
             e.close()
+        headers = dict(e.headers.items()) if e.headers else {}
+        set_cookies = (e.headers.get_all("Set-Cookie") or []) if e.headers else []
         return {
             "url": url,
             "status": e.code,
-            "headers": dict(e.headers.items()) if e.headers else {},
+            "headers": headers,
             "body_preview": body_preview,
+            "server": e.headers.get("Server", "") if e.headers else "",
+            "content_type": e.headers.get("Content-Type", "") if e.headers else "",
+            "cookies": "; ".join(set_cookies),
+            "set_cookies": set_cookies,
             "error": str(e),
         }
     except Exception as e:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point, saf
 from ..audit import append_audit, audit_log_path, read_audit_tail
 from ..config import DATA_ROOT, GENERATED_ROOTS, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, REVERSE_ROOT
 from ..errors import ToolError
-from ..paths import anchor_path, is_junction_path, resolve_file, resolve_generated_artifact, resolve_patch_output
+from ..paths import anchor_path, ensure_under, is_junction_path, resolve_file, resolve_generated_artifact, resolve_patch_output
 from ..pe import address_to_offset
 from ..utils import slug
 from .triage import hashes
@@ -30,13 +31,16 @@ def _hash_or_none(path: Path) -> dict[str, Any] | None:
 def _case_dir(source: Path, case_name: str = "") -> Path:
     source_hash = hashes(source)["sha256"][:12]
     name = slug(case_name) if case_name else f"{slug(source.stem)}_{source_hash}"
-    return PATCHES_DIR / name
+    return ensure_under(PATCHES_DIR / name, [PATCHES_DIR], "patch case dir")
 
 
 def _copy_file(source: Path, destination: Path, overwrite: bool) -> None:
+    if destination.exists():
+        if destination.is_dir():
+            raise ToolError(f"destination must be a file path: {destination}")
+        if not overwrite:
+            raise ToolError(f"destination already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists() and not overwrite:
-        raise ToolError(f"destination already exists: {destination}")
     shutil.copy2(source, destination)
 
 
@@ -89,8 +93,8 @@ offset 是文件偏移（不是 RVA/VA），越界即报错。new_bytes_hex 是�
 副本名可复现，重复调用会按 overwrite 决定是否覆盖既有副本。
 改动写入 mutation audit log，可用 generate_patch_report 汇总。"""
     source = resolve_file(path)
-    if offset < 0:
-        raise ToolError("offset must be >= 0")
+    if isinstance(offset, bool) or offset < 0:
+        raise ToolError("offset must be a non-negative integer")
 
     compact_hex = "".join(new_bytes_hex.split())
     if not compact_hex or len(compact_hex) % 2 != 0:
@@ -112,13 +116,23 @@ offset 是文件偏移（不是 RVA/VA），越界即报错。new_bytes_hex 是�
 
     if source.resolve() == destination.resolve():
         raise ToolError(f"source and destination are identical: {destination}")
-    _copy_file(source, destination, overwrite=overwrite)
-
-    with destination.open("r+b") as f:
-        f.seek(offset)
-        old_bytes = f.read(len(new_bytes))
-        f.seek(offset)
-        f.write(new_bytes)
+    if destination.exists():
+        if destination.is_dir():
+            raise ToolError(f"destination must be a file path: {destination}")
+        if not overwrite:
+            raise ToolError(f"destination already exists: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staged = destination.parent / f".{destination.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    shutil.copy2(source, staged)
+    try:
+        with staged.open("r+b") as f:
+            f.seek(offset)
+            old_bytes = f.read(len(new_bytes))
+            f.seek(offset)
+            f.write(new_bytes)
+        os.replace(staged, destination)
+    finally:
+        staged.unlink(missing_ok=True)
 
     source_hashes = hashes(source)
     patched_hashes = hashes(destination)
@@ -194,8 +208,8 @@ def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: 
     import mmap
 
     source = resolve_file(path)
-    if start_offset < 0:
-        raise ToolError("start_offset must be >= 0")
+    if isinstance(start_offset, bool) or start_offset < 0:
+        raise ToolError("start_offset must be a non-negative integer")
     values, masks = _parse_pattern(pattern)
     pattern_len = len(values)
     pattern_re = _compile_pattern_regex(values, masks)
@@ -250,8 +264,10 @@ def patch_pattern(
     new_bytes = _parse_hex_bytes(new_bytes_hex)
     if len(new_bytes) != len(values):
         raise ToolError(f"new bytes length ({len(new_bytes)}) must equal pattern length ({len(values)})")
-    if occurrence < 0:
-        raise ToolError("occurrence must be >= 0")
+    if isinstance(occurrence, bool) or occurrence < 0:
+        raise ToolError("occurrence must be a non-negative integer")
+    if isinstance(start_offset, bool) or start_offset < 0:
+        raise ToolError("start_offset must be a non-negative integer")
 
     if require_unique:
         if occurrence != 0:

@@ -211,3 +211,78 @@ def test_burp_launch_validates_extra_args_and_path_boundaries(tmp_path, monkeypa
     ):
         res = web_ctf.burp_launch(extra_args=bad_args, launch=False)
         assert "error" in res, f"expected rejection for burp extra_args={bad_args!r}"
+
+
+def test_ctf_save_request_exact_crlf_and_windows_reserved_case_name(tmp_path, monkeypatch):
+    exports_dir = (tmp_path / "exports" / "ctf-website").resolve()
+    monkeypatch.setattr(web_ctf, "CTF_EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(web_ctf, "REVERSE_ROOT", tmp_path)
+
+    result = web_ctf.ctf_save_request(
+        "GET / HTTP/1.1\nHost: a.invalid\n\n",
+        case_name="CON",
+        filename="req.txt",
+    )
+    assert "error" not in result
+    written = (tmp_path / result["path"]).resolve()
+    raw = written.read_bytes()
+    assert b"\r\r\n" not in raw
+    assert raw == b"GET / HTTP/1.1\r\nHost: a.invalid\r\n\r\n"
+    assert "safe_CON" in str(written.parts)
+    assert web_ctf._ctf._safe_case_name("...") == "default"
+
+
+def test_http_probe_validates_timeout_and_preserves_http_error_headers(monkeypatch):
+    import email.message
+    import io
+    import urllib.error
+    import urllib.request
+
+    for bad_timeout in (0, -5, True):
+        res = web_ctf.http_probe("http://example.invalid/", timeout=bad_timeout)
+        assert "error" in res
+        assert "positive integer" in res["error"]
+
+    headers = email.message.Message()
+    headers.add_header("Server", "nginx/1.0")
+    headers.add_header("Content-Type", "text/html")
+    headers.add_header("Set-Cookie", "sid=abc; HttpOnly")
+
+    class _ErrOpener:
+        def open(self, req, timeout=15):
+            raise urllib.error.HTTPError(
+                req.full_url, 403, "Forbidden", headers, io.BytesIO(b"denied")
+            )
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a, **kw: _ErrOpener())
+    err_res = web_ctf.http_probe("http://example.invalid/admin", timeout=5)
+    assert err_res["status"] == 403
+    assert err_res["server"] == "nginx/1.0"
+    assert err_res["content_type"] == "text/html"
+    assert err_res["cookies"] == "sid=abc; HttpOnly"
+    assert err_res["set_cookies"] == ["sid=abc; HttpOnly"]
+
+
+def test_run_sqlmap_request_rejects_dir_and_bad_timeout_and_status_handles_root(tmp_path, monkeypatch):
+    from reverselab_mcp import paths as mcp_paths
+
+    req_dir = tmp_path / "reqdir"
+    req_dir.mkdir()
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(web_ctf, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(web_ctf, "ALLOWED_ROOTS", [tmp_path])
+
+    assert "not a file" in web_ctf.run_sqlmap_request(str(req_dir))["error"]
+    assert "positive integer" in web_ctf.run_sqlmap_request(str(req_dir), timeout=0)["error"]
+    assert "positive integer" in web_ctf.run_sqlmap_request(str(req_dir), timeout=True)["error"]
+    assert "positive integer" in web_ctf.run_ctf_tool("sqlmap", "--version", timeout=0)["error"]
+
+    fake_autopilot = tmp_path / "ctf_autopilot.py"
+    fake_autopilot.write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(web_ctf, "CTF_AUTOPILOT", fake_autopilot)
+    assert "integers" in web_ctf.ctf_autopilot_round(str(tmp_path / "ai_manifest.json"), max_actions=True)["error"]
+
+    status = web_ctf.ctf_tool_status()
+    assert "sqlmap" in status["tools"]
