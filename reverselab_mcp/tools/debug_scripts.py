@@ -5,6 +5,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.adapters.pe import inspect_pe as inspect_pe_core
+
 from ..config import DEBUG_SCRIPTS_DIR
 from ..errors import ToolError
 from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file, resolve_summary
@@ -47,11 +49,28 @@ def _import_name_set(sample_path: str, summary_path: str) -> tuple[set[str], str
         sources.append(str(path))
 
     if sample_path:
-        result = triage.rizin_imports(sample_path, limit=5000)
-        stdout = result.get("stdout", {})
-        items = stdout.get("imports", []) if isinstance(stdout, dict) else []
-        names.update(str(item.get("name", "")).strip().lower() for item in items if isinstance(item, dict) and item.get("name"))
-        sources.append("rizin_imports")
+        resolved_sample = resolve_file(sample_path)
+        try:
+            result = triage.rizin_imports(str(resolved_sample), limit=5000)
+            stdout = result.get("stdout", {})
+            items = stdout.get("imports", []) if isinstance(stdout, dict) else []
+            names.update(str(item.get("name", "")).strip().lower() for item in items if isinstance(item, dict) and item.get("name"))
+            sources.append("rizin_imports")
+        except (FileNotFoundError, ToolError) as exc:
+            if isinstance(exc, ToolError) and "not found" not in str(exc).lower():
+                raise
+            pe_data = inspect_pe_core(resolved_sample)
+            for imp in pe_data.get("imports_flat") or []:
+                if isinstance(imp, dict) and imp.get("name"):
+                    names.add(str(imp["name"]).strip().lower())
+            delay_imports = pe_data.get("delay_imports")
+            if isinstance(delay_imports, dict):
+                for funcs in delay_imports.values():
+                    if isinstance(funcs, list):
+                        for fn in funcs:
+                            if fn:
+                                names.add(str(fn).strip().lower())
+            sources.append("pe_inspect_fallback")
 
     return names, ", ".join(sources)
 

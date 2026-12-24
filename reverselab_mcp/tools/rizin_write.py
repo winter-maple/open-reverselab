@@ -57,6 +57,8 @@ def _resolve_write_destination(source: Path, output_path: str, case_name: str, o
     destination = resolve_patch_output(output_path) if output_path else _case_output(source, case_name, suffix)
     if source.resolve() == destination.resolve():
         raise ToolError(f"source and destination resolve to the same file: {destination}")
+    if destination.exists() and destination.is_dir():
+        raise ToolError(f"destination must be a file path: {destination}")
     if destination.exists() and not overwrite:
         raise ToolError(f"destination already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -91,6 +93,8 @@ def _run_rizin_write(path: Path, offset: int, command: str, timeout: int) -> dic
     check_tool(rizin, "rizin")
     if isinstance(offset, bool) or offset < 0:
         raise ToolError("offset must be a non-negative integer")
+    if isinstance(timeout, bool) or timeout <= 0:
+        raise ToolError("timeout must be a positive integer")
     args = [str(rizin), "-n", "-q", "-w", "-c", f"s {offset}; {command}", str(path)]
     code, stdout, stderr = run(args, timeout=max(5, timeout))
     if code != 0 or "ERROR:" in stderr.upper():
@@ -117,6 +121,8 @@ def rizin_write_bytes(
     source = resolve_file(path)
     if isinstance(offset, bool) or offset < 0:
         raise ToolError("offset must be a non-negative integer")
+    if isinstance(timeout, bool) or timeout <= 0:
+        raise ToolError("timeout must be a positive integer")
     compact = _normalize_hex_bytes(new_bytes_hex)
     write_len = len(compact) // 2
     size = source.stat().st_size
@@ -223,6 +229,10 @@ def rizin_assemble_patch(
     timeout: int = 30,
 ) -> dict[str, Any]:
     """先用 rz-asm 汇编，再对 patches 副本做 patch。"""
+    if isinstance(offset, bool) or offset < 0:
+        raise ToolError("offset must be a non-negative integer")
+    if isinstance(timeout, bool) or timeout <= 0:
+        raise ToolError("timeout must be a positive integer")
     assembled = rizin_assemble_bytes(assembly=assembly, arch=arch, bits=bits, cpu=cpu, syntax=syntax)
     result = rizin_write_bytes(
         path=path,

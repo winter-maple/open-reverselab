@@ -68,8 +68,9 @@ def _load_import_names(sample_path: str = "", summary_path: str = "") -> tuple[s
         sources.append(str(path))
 
     if sample_path:
+        resolved_sample = resolve_file(sample_path)
         try:
-            result = triage.rizin_imports(sample_path, limit=5000)
+            result = triage.rizin_imports(str(resolved_sample), limit=5000)
             stdout = result.get("stdout", {})
             items = stdout.get("imports", []) if isinstance(stdout, dict) else []
             names.update(str(item.get("name", "")).strip().lower() for item in items if isinstance(item, dict) and item.get("name"))
@@ -77,10 +78,17 @@ def _load_import_names(sample_path: str = "", summary_path: str = "") -> tuple[s
         except (FileNotFoundError, ToolError) as exc:
             if isinstance(exc, ToolError) and "not found" not in str(exc).lower():
                 raise
-            pe_data = inspect_pe_core(Path(sample_path))
+            pe_data = inspect_pe_core(resolved_sample)
             for imp in pe_data.get("imports_flat") or []:
                 if isinstance(imp, dict) and imp.get("name"):
                     names.add(str(imp["name"]).strip().lower())
+            delay_imports = pe_data.get("delay_imports")
+            if isinstance(delay_imports, dict):
+                for funcs in delay_imports.values():
+                    if isinstance(funcs, list):
+                        for fn in funcs:
+                            if fn:
+                                names.add(str(fn).strip().lower())
             sources.append("pe_inspect_fallback")
 
     return names, ", ".join(sources)

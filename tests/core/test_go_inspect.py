@@ -158,9 +158,27 @@ def test_go_decoy_buildinfo_strict_pclntab_pad_wasm_format_and_stdlib_filter(tmp
     assert names == []
     assert meta is None
 
-    # 4. Runtime/stdlib filter removes asm helpers and math/*
+    # 4. Runtime/stdlib filter removes asm helpers, math/*, runtime/*, _.*, crypto/fips140*
     user_funcs, runtime_funcs = go_inspect.classify_functions(
-        ["countbody", "indexbytebody", "math/bits.TrailingZeros", "main.DecryptConfig"]
+        [
+            "countbody",
+            "indexbytebody",
+            "math/bits.TrailingZeros",
+            "runtime/trace.runtime_traceClockUnitsPerSecond",
+            "runtime/debug.modinfo",
+            "_.goready.func1",
+            "crypto/fips140.setBypass",
+            "crypto/aes.NewCipher",
+            "main.DecryptConfig",
+        ]
     )
-    assert user_funcs == ["main.DecryptConfig"]
-    assert set(runtime_funcs) == {"countbody", "indexbytebody", "math/bits.TrailingZeros"}
+    assert user_funcs == ["crypto/aes.NewCipher", "main.DecryptConfig"]
+    assert set(runtime_funcs) == {
+        "countbody",
+        "indexbytebody",
+        "math/bits.TrailingZeros",
+        "runtime/trace.runtime_traceClockUnitsPerSecond",
+        "runtime/debug.modinfo",
+        "_.goready.func1",
+        "crypto/fips140.setBypass",
+    }

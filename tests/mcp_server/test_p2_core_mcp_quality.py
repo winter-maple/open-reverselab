@@ -2234,3 +2234,153 @@ def test_phase22_unpack_buffers_cap_and_gcm_nonce_parser(
     # 4. parse_android_crypto_unpack_result captures GCMParameterSpec in key_iv
     parsed = _parser.parse_android_crypto_unpack_result(str(jsonl_file))
     assert any(item.get("event") == "GCMParameterSpec" for item in parsed["key_iv"])
+
+
+def test_phase23_pe_fallback_delay_imports_notes_cross_schema_and_rizin_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import (
+        analysis_notes,
+        crypto_unpack,
+        debug_scripts,
+        procmon_filters,
+        rizin_write,
+        triage,
+    )
+
+    samples_dir = tmp_path / "samples"
+    ghidra_dir = tmp_path / "exports" / "windows" / "ghidra"
+    pm_dir = tmp_path / "scripts" / "windows" / "procmon"
+    dbg_dir = tmp_path / "scripts" / "windows" / "debug"
+    notes_dir = tmp_path / "notes"
+    patches_dir = tmp_path / "patches"
+    for d in (samples_dir, ghidra_dir, pm_dir, dbg_dir, notes_dir, patches_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    sample = samples_dir / "delay_demo.exe"
+    sample.write_bytes(b"MZ" + b"\x00" * 64)
+
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+    monkeypatch.setattr(mcp_paths, "PATCHES_DIR", patches_dir)
+    monkeypatch.setattr(ghidra_summary, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+    monkeypatch.setattr(triage, "RZ_BIN_EXE", tmp_path / "missing-rz-bin.exe")
+    monkeypatch.setattr(procmon_filters, "PROCMON_FILTERS_DIR", pm_dir)
+    monkeypatch.setattr(debug_scripts, "DEBUG_SCRIPTS_DIR", dbg_dir)
+    monkeypatch.setattr(crypto_unpack, "DEBUG_SCRIPTS_DIR", dbg_dir)
+    monkeypatch.setattr(crypto_unpack, "EXPORTS_ROOT", tmp_path / "exports")
+    monkeypatch.setattr(crypto_unpack, "SCRIPTS_DIR", tmp_path / "scripts")
+    monkeypatch.setattr(analysis_notes, "NOTES_DIR", notes_dir)
+    monkeypatch.setattr(rizin_write, "PATCHES_DIR", patches_dir)
+
+    fake_pe = {
+        "is_pe": True,
+        "bits": 64,
+        "arch": "x64",
+        "imports_flat": [],
+        "delay_imports": {
+            "winhttp.dll": ["WinHttpSendRequest"],
+            "bcrypt.dll": ["BCryptDecrypt"],
+        },
+        "sections": [
+            {
+                "name": ".text|raw",
+                "raw_offset_hex": "0x400",
+                "virtual_address_hex": "0x1000",
+                "raw_size": 512,
+                "virtual_size": 512,
+                "perm": "r-x",
+                "flags": ["CODE"],
+                "entropy": 5.5,
+            }
+        ],
+        "strings": ["https://c2.example.invalid"],
+    }
+    monkeypatch.setattr(debug_scripts, "inspect_pe_core", lambda _p: fake_pe)
+    monkeypatch.setattr(procmon_filters, "inspect_pe_core", lambda _p: fake_pe)
+    monkeypatch.setattr(crypto_unpack, "inspect_pe_core", lambda _p: fake_pe)
+    monkeypatch.setattr(triage, "inspect_pe_core", lambda _p: fake_pe)
+
+    # 1. debug_scripts falls back to inspect_pe_core and includes delay_imports
+    dbg_res = debug_scripts.make_x64dbg_breakpoint_script(
+        sample_path=str(sample), presets="network"
+    )
+    assert "pe_inspect_fallback" in dbg_res["import_source"]
+    assert any(bp["api"] == "WinHttpSendRequest" for bp in dbg_res["api_breakpoints"])
+
+    # 2. procmon_filters infers network preset from delay_imports via pe_inspect_fallback
+    pm_res = procmon_filters.make_procmon_filters(sample_path=str(sample))
+    assert "pe_inspect_fallback" in pm_res["import_source"]
+    assert "network" in pm_res["effective_presets"]
+
+    # 3. crypto_unpack discovers BCryptDecrypt from delay_imports via pe_inspect_fallback
+    cu_res = crypto_unpack.make_pe_crypto_unpack_plan(
+        sample_path=str(sample), mode="crypto", include_frida=False
+    )
+    assert "pe_inspect_fallback" in cu_res["import_source"]
+    assert "BCryptDecrypt" in cu_res["imported_crypto_apis"]
+
+    # 4. analysis_notes bool guards, cross-schema counts/address/size, libname=None, MD escaping
+    with pytest.raises(ToolError, match="integers"):
+        analysis_notes.triage_to_notes(str(sample), max_functions=True)
+    with pytest.raises(ToolError, match="integers"):
+        analysis_notes.triage_to_notes(str(sample), max_imports=True)
+    with pytest.raises(ToolError, match="integers"):
+        analysis_notes.triage_to_notes(str(sample), max_strings=True)
+
+    summary_file = ghidra_dir / "notes-ghidra-summary.json"
+    summary_file.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v2",
+                "program": {"name": "delay_demo.exe", "image_base": "0x140000000"},
+                "counts": {"functions": 7, "imports": 3, "strings": 4},
+                "functions": [
+                    {
+                        "name": "fn|a`b\nc",
+                        "address": "0x140001234",
+                        "size": 88,
+                    }
+                ],
+                "imports": [
+                    {"libname": None, "namespace": "KERNEL32.DLL", "name": "VirtualAlloc"}
+                ],
+                "strings": [{"value": "hello_world"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(triage, "DIEC_EXE", tmp_path / "missing-diec.exe")
+    note_res = analysis_notes.triage_to_notes(
+        str(sample), summary_path=str(summary_file), overwrite=True
+    )
+    note_text = Path(note_res["note_path"]).read_text(encoding="utf-8")
+    assert "Ghidra functions total: `7`" in note_text
+    assert "Ghidra imports total: `3`" in note_text
+    assert "Ghidra strings total: `4`" in note_text
+    assert "Body Size: `88`" in note_text
+    assert "`0x140001234`" in note_text
+    assert r".text\|raw" in note_text
+    assert r"fn\|a'b c" in note_text
+    assert "None!" not in note_text
+
+    # 5. rizin_write timeout/offset guards and directory destination rejection
+    with pytest.raises(ToolError, match="positive integer"):
+        rizin_write.rizin_write_bytes(str(sample), offset=0, new_bytes_hex="90", timeout=True)
+    with pytest.raises(ToolError, match="positive integer"):
+        rizin_write.rizin_write_bytes(str(sample), offset=0, new_bytes_hex="90", timeout=0)
+
+    asm_called = []
+    monkeypatch.setattr(rizin_write, "rizin_assemble_bytes", lambda **_kw: asm_called.append(1) or {})
+    with pytest.raises(ToolError, match="non-negative integer"):
+        rizin_write.rizin_assemble_patch(str(sample), offset=True, assembly="nop")
+    with pytest.raises(ToolError, match="positive integer"):
+        rizin_write.rizin_assemble_patch(str(sample), offset=0, assembly="nop", timeout=True)
+    assert asm_called == []
+
+    dest_dir = patches_dir / "existing_dir"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(ToolError, match="destination must be a file path"):
+        rizin_write._resolve_write_destination(sample, str(dest_dir), "", overwrite=True)

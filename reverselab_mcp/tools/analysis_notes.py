@@ -34,6 +34,35 @@ def _resolve_output_path(output_path: str, sample_name: str, overwrite: bool) ->
     return path
 
 
+def _md_cell(value: Any) -> str:
+    return (
+        str(value)
+        .replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("`", "'")
+        .replace("|", r"\|")
+    )
+
+
+def _func_entry(fn: dict[str, Any]) -> Any:
+    return fn.get("entry") if fn.get("entry") is not None else fn.get("address", "")
+
+
+def _func_size(fn: dict[str, Any]) -> Any:
+    return fn.get("body_size") if fn.get("body_size") is not None else fn.get("size", "")
+
+
+def _summary_total(summary_data: dict[str, Any], total_key: str, count_key: str, fallback: int) -> int:
+    counts = summary_data.get("counts") if isinstance(summary_data.get("counts"), dict) else {}
+    raw = summary_data.get(total_key)
+    if raw is None or isinstance(raw, bool):
+        raw = counts.get(count_key)
+    if raw is None or isinstance(raw, bool):
+        return fallback
+    return int(raw)
+
+
 def _fmt_hex(value: Any) -> str:
     if isinstance(value, bool):
         return ""
@@ -155,6 +184,8 @@ def triage_to_notes(
     max_strings: int = 20,
 ) -> dict[str, Any]:
     """根据 triage 和可选的 Ghidra summary 生成分析笔记骨架，写入 notes\\*.md。"""
+    if isinstance(max_functions, bool) or isinstance(max_imports, bool) or isinstance(max_strings, bool):
+        raise ToolError("max_functions, max_imports, and max_strings must be integers")
     resolved_sample = resolve_file(sample_path)
     triage_result = triage.triage_pe(str(resolved_sample), write_markdown=False)
 
@@ -223,9 +254,9 @@ def triage_to_notes(
         f"- Entropy total: `{die_entropy.get('total', '')}`",
         f"- Imports total: `{((triage_result.get('imports', {}) or {}).get('stdout', {}) or {}).get('imports_total', len(triage_imports))}`",
         f"- Strings total: `{((triage_result.get('strings', {}) or {}).get('stdout', {}) or {}).get('strings_total', len(triage_strings))}`",
-        f"- Ghidra functions total: `{summary_data.get('functions_total', 0)}`" if summary_data else "- Ghidra functions total: ``",
-        f"- Ghidra imports total: `{summary_data.get('imports_total', 0)}`" if summary_data else "- Ghidra imports total: ``",
-        f"- Ghidra strings total: `{summary_data.get('strings_total', 0)}`" if summary_data else "- Ghidra strings total: ``",
+        f"- Ghidra functions total: `{_summary_total(summary_data, 'functions_total', 'functions', len(functions))}`" if summary_data else "- Ghidra functions total: ``",
+        f"- Ghidra imports total: `{_summary_total(summary_data, 'imports_total', 'imports', len(summary_imports))}`" if summary_data else "- Ghidra imports total: ``",
+        f"- Ghidra strings total: `{_summary_total(summary_data, 'strings_total', 'strings', len(summary_strings))}`" if summary_data else "- Ghidra strings total: ``",
         f"- Suggested behavior focus: `{', '.join(focuses)}`" if focuses else "- Suggested behavior focus: `review manually`",
         "",
         "## 3. Strings",
@@ -248,7 +279,7 @@ def triage_to_notes(
     if top_imports:
         for item in top_imports:
             if isinstance(item, dict):
-                lib = item.get("libname", item.get("namespace", ""))
+                lib = item.get("libname") or item.get("namespace") or item.get("library") or ""
                 name = item.get("name", "")
                 addr = item.get("plt", item.get("address", ""))
                 addr_text = _fmt_hex(addr)
@@ -271,8 +302,9 @@ def triage_to_notes(
             continue
         flags = ", ".join(sec.get("flags", [])) if isinstance(sec.get("flags"), list) else str(sec.get("flags", ""))
         lines.append(
-            f"| `{sec.get('name', '')}` | `{_fmt_hex(sec.get('paddr', ''))}` | `{_fmt_hex(sec.get('vaddr', ''))}` | "
-            f"`{sec.get('size', '')}` | `{sec.get('vsize', '')}` | `{sec.get('perm', '')}` | `{flags}` |"
+            f"| `{_md_cell(sec.get('name', ''))}` | `{_md_cell(_fmt_hex(sec.get('paddr', '')))}` | "
+            f"`{_md_cell(_fmt_hex(sec.get('vaddr', '')))}` | `{_md_cell(sec.get('size', ''))}` | "
+            f"`{_md_cell(sec.get('vsize', ''))}` | `{_md_cell(sec.get('perm', ''))}` | `{_md_cell(flags)}` |"
         )
 
     lines.extend(
@@ -290,8 +322,9 @@ def triage_to_notes(
         if not isinstance(function, dict):
             continue
         lines.append(
-            f"| `{_fmt_hex(function.get('entry', ''))}` | `{function.get('name', '')}` | `{_proposed_function_name(function)}` | "
-            f"`{_function_evidence_cue(function)}` | `Low` | `Needs review` |"
+            f"| `{_md_cell(_fmt_hex(_func_entry(function)))}` | `{_md_cell(function.get('name', ''))}` | "
+            f"`{_md_cell(_proposed_function_name(function))}` | "
+            f"`{_md_cell(_function_evidence_cue(function))}` | `Low` | `Needs review` |"
         )
 
     lines.extend(
@@ -318,10 +351,10 @@ def triage_to_notes(
                 continue
             lines.extend(
                 [
-                    f"#### `{function.get('name', '')}` @ `{_fmt_hex(function.get('entry', ''))}`",
+                    f"#### `{function.get('name', '')}` @ `{_fmt_hex(_func_entry(function))}`",
                     "",
                     f"- Signature: `{function.get('signature', '')}`",
-                    f"- Body Size: `{function.get('body_size', '')}`",
+                    f"- Body Size: `{_func_size(function)}`",
                     f"- Parameter Count: `{function.get('parameter_count', '')}`",
                     "- Purpose: 待结合 xrefs / decompile 补充。",
                     "- Inputs: 待确认。",

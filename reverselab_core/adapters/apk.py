@@ -534,7 +534,7 @@ def _inspect_xapk_bundle(
 
     if not primary_manifest.get("parsed") and xapk_manifest:
         raw_perms = xapk_manifest.get("permissions")
-        perms = sorted({str(p).strip() for p in raw_perms if isinstance(p, str) and p.strip()}) if isinstance(raw_perms, list) else []
+        perms = sorted({p.strip() for p in raw_perms if isinstance(p, str) and p.strip()}) if isinstance(raw_perms, list) else []
         pkg = str(xapk_manifest.get("package_name") or "").strip()
         primary_manifest = {
             "parsed": bool(pkg),

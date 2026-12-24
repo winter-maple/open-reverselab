@@ -101,8 +101,9 @@ def _load_import_names(sample_path: str, summary_path: str) -> tuple[set[str], l
                 imports.append(item)
         sources.append(str(path))
     if sample_path.strip():
+        resolved_sample = resolve_file(sample_path)
         try:
-            result = triage.rizin_imports(sample_path, limit=5000)
+            result = triage.rizin_imports(str(resolved_sample), limit=5000)
             stdout = result.get("stdout", {})
             for item in stdout.get("imports", []) if isinstance(stdout, dict) and isinstance(stdout.get("imports"), list) else []:
                 if isinstance(item, dict) and item.get("name"):
@@ -112,11 +113,31 @@ def _load_import_names(sample_path: str, summary_path: str) -> tuple[set[str], l
         except (FileNotFoundError, ToolError) as exc:
             if isinstance(exc, ToolError) and "not found" not in str(exc).lower():
                 raise
-            pe_data = inspect_pe_core(Path(sample_path))
+            pe_data = inspect_pe_core(resolved_sample)
+            seen_pairs: set[tuple[str, str]] = set()
             for imp in pe_data.get("imports_flat") or []:
                 if isinstance(imp, dict) and imp.get("name"):
-                    names.add(str(imp["name"]).lower())
-                    imports.append({"libname": str(imp.get("dll") or ""), "name": str(imp["name"])})
+                    dll = str(imp.get("dll") or "")
+                    fn = str(imp["name"])
+                    names.add(fn.lower())
+                    seen_pairs.add((dll.lower(), fn.lower()))
+                    imports.append({"libname": dll, "name": fn})
+            delay_imports = pe_data.get("delay_imports")
+            if isinstance(delay_imports, dict):
+                for dll, funcs in delay_imports.items():
+                    if not isinstance(funcs, list):
+                        continue
+                    for fn in funcs:
+                        if not fn:
+                            continue
+                        dll_s = str(dll)
+                        fn_s = str(fn)
+                        pair = (dll_s.lower(), fn_s.lower())
+                        if pair in seen_pairs:
+                            continue
+                        seen_pairs.add(pair)
+                        names.add(fn_s.lower())
+                        imports.append({"libname": dll_s, "name": fn_s, "delay_load": True})
             sources.append("pe_inspect_fallback")
     return names, imports, ", ".join(sources)
 

@@ -360,6 +360,10 @@ def classify_functions(all_funcs: list[str]) -> tuple[list[str], list[str]]:
     runtime_funcs: list[str] = []
     runtime_prefixes = (
         "runtime.",
+        "runtime/",
+        "_.",
+        "crypto/internal/",
+        "crypto/fips140",
         "internal/",
         "go:",
         "sync.",
