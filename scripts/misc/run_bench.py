@@ -2,18 +2,20 @@
 """CLI runner for ReverseLab-Bench v1 (offline synthetic RE benchmark & ablation harness).
 
 Usage examples:
-  python scripts/misc/run_bench.py                      # Run full_reverselab (12 tasks)
+  python scripts/misc/run_bench.py                      # Run full_reverselab (18 tasks)
   python scripts/misc/run_bench.py --ablation           # Run 5-preset ablation comparison
   python scripts/misc/run_bench.py --export-tasks out/  # Materialize agent-facing task pack
   python scripts/misc/run_bench.py --grade subs.json    # Grade external agent submissions
-  python scripts/misc/run_bench.py --list-tasks         # List all 12 benchmark tasks
+  python scripts/misc/run_bench.py --list-tasks         # List all 18 benchmark tasks
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,12 +42,27 @@ def _discover_live_profile_counts() -> dict[str, int]:
 
         ps = profile_summary()
         profiles = ps.get("profiles") or {}
-        counts = {name: int(meta["tool_count"]) for name, meta in profiles.items() if isinstance(meta, dict)}
+        counts = {
+            name: int(meta["tool_count"])
+            for name, meta in profiles.items()
+            if isinstance(meta, dict) and "tool_count" in meta
+        }
         if counts.get("all"):
             return counts
     except Exception:
         pass
     return dict(DEFAULT_PROFILE_COUNTS)
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _parse_csv(raw: str) -> list[str] | None:
@@ -98,8 +115,12 @@ def main(argv: list[str] | None = None) -> int:
     profile_counts = _discover_live_profile_counts()
 
     if args.grade is not None:
-        raw_sub = json.loads(args.grade.read_text(encoding="utf-8"))
-        report = grade_submissions(raw_sub, task_ids=task_ids, profile_counts=profile_counts)
+        try:
+            raw_sub = json.loads(args.grade.read_text(encoding="utf-8"))
+            report = grade_submissions(raw_sub, task_ids=task_ids, profile_counts=profile_counts)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         md = render_run_markdown(report)
         exit_code = 0 if report["summary"]["pass_rate"] == 1.0 else 1
     elif args.ablation:
@@ -124,11 +145,9 @@ def main(argv: list[str] | None = None) -> int:
         exit_code = 0 if report["summary"]["pass_rate"] == 1.0 else 1
 
     if args.write_report is not None:
-        args.write_report.parent.mkdir(parents=True, exist_ok=True)
-        args.write_report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(args.write_report, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     if args.write_markdown is not None:
-        args.write_markdown.parent.mkdir(parents=True, exist_ok=True)
-        args.write_markdown.write_text(md, encoding="utf-8")
+        _atomic_write_text(args.write_markdown, md)
 
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

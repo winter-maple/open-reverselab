@@ -96,3 +96,41 @@ def test_sync_generated_docs_check_and_fix_orchestration(tmp_path, monkeypatch, 
     assert any(name == "gen_vitepress_sidebar" for name, _ in calls)
     assert any("--fix" in cmd for name, cmd in calls if name == "check_doc_counts")
 
+
+def test_add_frontmatter_guards_scalar_list_fields_and_applies_atomically(tmp_path):
+    af_mod = load_script_module("scripts/misc/add_frontmatter.py", "add_frontmatter_b29_test")
+    fm = af_mod.format_frontmatter({"id": "demo", "signals": "jwt", "tags": 123, "keywords": ["a", "b"]})
+    assert 'signals: ["jwt"]' in fm
+    assert "tags: []" in fm
+    assert 'keywords: ["a", "b"]' in fm
+
+    doc = tmp_path / "note.md"
+    doc.write_text("# Demo\n\nBody.\n", encoding="utf-8")
+    assert af_mod.apply_frontmatter(doc, fm) is True
+    assert doc.read_text(encoding="utf-8").startswith("---\n")
+    assert af_mod.apply_frontmatter(doc, fm) is False
+
+
+def test_sync_generated_docs_sidebar_check_handles_generator_errors_and_missing_outputs(tmp_path):
+    sync_mod = load_script_module("scripts/misc/sync_generated_docs.py", "sync_gen_docs_b29_test")
+    fake_root = tmp_path / "repo"
+    script_dir = fake_root / "scripts" / "misc"
+    script_dir.mkdir(parents=True)
+    (fake_root / "site" / ".vitepress").mkdir(parents=True)
+
+    (script_dir / "gen_vitepress_sidebar.py").write_text(
+        "OUT_DIR = None\ndef main():\n    raise RuntimeError('boom')\n",
+        encoding="utf-8",
+    )
+    res_err = sync_mod._check_sidebar_outputs(root=fake_root)
+    assert res_err["ok"] is False
+    assert "boom" in res_err["stderr"]
+
+    (script_dir / "gen_vitepress_sidebar.py").write_text(
+        "OUT_DIR = None\ndef main():\n    return 0\n",
+        encoding="utf-8",
+    )
+    res_missing = sync_mod._check_sidebar_outputs(root=fake_root)
+    assert res_missing["ok"] is False
+    assert "MISSING_GENERATED:" in res_missing["stdout"]
+

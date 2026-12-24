@@ -135,3 +135,44 @@ def test_gen_mcp_tool_catalog_guards_malformed_configs_and_server_traversal(tmp_
     with pytest.raises(ValueError, match="unsafe MCP server name"):
         cat_mod._write_server("../escape", [], check=False)
 
+
+def test_mcp_smoke_check_guards_malformed_config_and_tool_results(tmp_path, monkeypatch):
+    import types
+
+    smoke_mod = load_script_module("scripts/misc/mcp_smoke_check.py", "mcp_smoke_b29_test")
+    fake_mcp = types.ModuleType("mcp")
+
+    class _FakeParams:
+        def __init__(self, command, args, env):
+            self.command = command
+            self.args = args
+            self.env = env
+
+    fake_mcp.StdioServerParameters = _FakeParams  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mcp", fake_mcp)
+
+    cfg = tmp_path / ".mcp.json"
+    monkeypatch.setattr(smoke_mod, "MCP_CONFIG", cfg)
+
+    for payload, expected in (
+        ("[]", "root must be a JSON object"),
+        ('{"mcpServers": []}', "mcpServers must be a JSON object"),
+        ('{"mcpServers": {"reverse_lab_tools": {"command": 123, "args": []}}}', "must define command and args"),
+    ):
+        cfg.write_text(payload, encoding="utf-8")
+        params, err = smoke_mod._load_server_config()
+        assert params is None
+        assert expected in err
+
+    bad_json_res = types.SimpleNamespace(
+        isError=False,
+        content=[types.SimpleNamespace(text="{not-json")],
+    )
+    assert "error" in smoke_mod._json_from_tool_result(bad_json_res)
+
+    array_json_res = types.SimpleNamespace(
+        isError=False,
+        content=[types.SimpleNamespace(text="[1, 2, 3]")],
+    )
+    assert "error" in smoke_mod._json_from_tool_result(array_json_res)
+

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 import threading
 from pathlib import Path
@@ -101,7 +102,8 @@ def score_entry(query_lower: str, entry: dict[str, Any]) -> int:
 
     seen_signals: set[str] = set()
     unique_signals: list[str] = []
-    for sig in entry.get("signals") or []:
+    raw_signals = entry.get("signals")
+    for sig in raw_signals if isinstance(raw_signals, list) else ():
         if not isinstance(sig, str):
             continue
         sig_low = sig.strip().lower()
@@ -115,8 +117,11 @@ def score_entry(query_lower: str, entry: dict[str, Any]) -> int:
             score += SCORE_SIGNAL
             matched_signals.add(sig_low)
 
+    raw_files = entry.get("files")
     files_low = [
-        f.lower() for f in (entry.get("files") or []) if isinstance(f, str) and f
+        f.lower()
+        for f in (raw_files if isinstance(raw_files, list) else ())
+        if isinstance(f, str) and f
     ]
     for f_low in files_low:
         if query_lower in f_low:
@@ -195,10 +200,18 @@ def search_entries(
             continue
         score = score_entry(query_lower, entry)
         if score > 0:
+            raw_prio = entry.get("priority", 0)
+            prio = (
+                raw_prio
+                if isinstance(raw_prio, (int, float))
+                and not isinstance(raw_prio, bool)
+                and math.isfinite(raw_prio)
+                else 0
+            )
             results.append(
                 {
                     "score": score,
-                    "priority": entry.get("priority", 0) or 0,
+                    "priority": prio,
                     "entry": entry,
                     "board": board,
                 }
@@ -226,10 +239,22 @@ def search_board_dir(
             "priority": item["priority"],
             "score": item["score"],
             "status": item["entry"].get("status", ""),
-            "signals": [s for s in (item["entry"].get("signals") or []) if isinstance(s, str)][:8],
+            "signals": [
+                s
+                for s in (
+                    item["entry"].get("signals")
+                    if isinstance(item["entry"].get("signals"), list)
+                    else ()
+                )
+                if isinstance(s, str)
+            ][:8],
             "files": [
                 (techniques_dir / f).as_posix()
-                for f in item["entry"].get("files") or []
+                for f in (
+                    item["entry"].get("files")
+                    if isinstance(item["entry"].get("files"), list)
+                    else ()
+                )
                 if isinstance(f, str)
             ],
         }

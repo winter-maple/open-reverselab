@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -203,8 +205,14 @@ def format_frontmatter(meta: dict) -> str:
     # 列表字段
     for field in ["signals", "mcp_tools", "keywords", "tags", "related_articles"]:
         val = meta.get(field, [])
-        if val:
-            items = ", ".join(json.dumps(str(v), ensure_ascii=False) for v in val)
+        if isinstance(val, str):
+            norm_list = [val.strip()] if val.strip() else []
+        elif isinstance(val, (list, tuple, set)):
+            norm_list = list(val)
+        else:
+            norm_list = []
+        if norm_list:
+            items = ", ".join(json.dumps(str(v), ensure_ascii=False) for v in norm_list)
             lines.append(f"{field}: [{items}]")
         else:
             lines.append(f"{field}: []")
@@ -220,7 +228,13 @@ def apply_frontmatter(path: Path, frontmatter: str, dry_run: bool = False) -> bo
         return False  # 已有 frontmatter，跳过
     new_text = frontmatter + "\n" + text
     if not dry_run:
-        path.write_text(new_text, encoding="utf-8")
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(new_text, encoding="utf-8")
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     return True
 
 
@@ -264,7 +278,8 @@ def main() -> int:
     if args.board:
         files = [(b, p) for b, p in files if b == args.board]
     if args.file:
-        files = [(b, p) for b, p in files if args.file in str(p.relative_to(BOARDS[b]))]
+        target_rel = args.file.replace("\\", "/")
+        files = [(b, p) for b, p in files if target_rel in p.relative_to(BOARDS[b]).as_posix()]
 
     count = 0
     for board, path in files:

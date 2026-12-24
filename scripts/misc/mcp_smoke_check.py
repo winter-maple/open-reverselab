@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import os
+import uuid
 from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,12 @@ def _load_server_config() -> tuple[Any | None, str]:
     except Exception as exc:
         return None, f"cannot parse .mcp.json: {exc}"
 
-    server = config.get("mcpServers", {}).get(SERVER_NAME)
+    if not isinstance(config, dict):
+        return None, ".mcp.json root must be a JSON object"
+    servers = config.get("mcpServers")
+    if not isinstance(servers, dict):
+        return None, ".mcp.json mcpServers must be a JSON object"
+    server = servers.get(SERVER_NAME)
     if not isinstance(server, dict):
         return None, f"{SERVER_NAME} is missing from .mcp.json"
 
@@ -42,7 +48,7 @@ def _load_server_config() -> tuple[Any | None, str]:
     if isinstance(server.get("env"), dict):
         merged_env.update({str(k): str(v) for k, v in server["env"].items()})
     merged_env["REVERSELAB_MCP_PROFILE"] = "all"
-    if not command or not isinstance(args, list):
+    if not isinstance(command, str) or not command.strip() or not isinstance(args, list):
         return None, f"{SERVER_NAME} must define command and args"
     return StdioServerParameters(command=command, args=[str(arg) for arg in args], env=merged_env), ""
 
@@ -55,7 +61,13 @@ def _json_from_tool_result(result: Any) -> dict[str, Any]:
     text = getattr(result.content[0], "text", "")
     if not text:
         return {}
-    return json.loads(text)
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return {"error": f"invalid JSON from tool result: {exc}"}
+    if not isinstance(parsed, dict):
+        return {"error": f"expected JSON object from tool result, got {type(parsed).__name__}"}
+    return parsed
 
 
 async def run_smoke() -> dict[str, Any]:
@@ -116,26 +128,42 @@ async def run_smoke() -> dict[str, Any]:
 
             router_result = await session.call_tool("kb_router", {"query": "JWT", "board": "ctf-website"})
             router_payload = _json_from_tool_result(router_result)
-            router_ok = router_payload.get("total", 0) > 0 and bool(router_payload.get("top"))
+            total = router_payload.get("total")
+            top = router_payload.get("top")
+            router_ok = (
+                isinstance(total, int)
+                and not isinstance(total, bool)
+                and total > 0
+                and isinstance(top, list)
+                and bool(top)
+            )
             checks.append(
                 {
                     "name": "kb_router",
                     "level": "PASS" if router_ok else "FAIL",
-                    "detail": f"matches={router_payload.get('total', 0)}",
+                    "detail": f"matches={total if isinstance(total, int) and not isinstance(total, bool) else 0}",
                 }
             )
 
             read_ok = False
             read_path = ""
-            if router_ok:
-                first_file = router_payload["top"][0]["files"][0]
-                read_result = await session.call_tool(
-                    "kb_read_file",
-                    {"technique_path": first_file, "board": "ctf-website"},
-                )
-                read_payload = _json_from_tool_result(read_result)
-                read_ok = not read_payload.get("error") and read_payload.get("size", 0) > 0
-                read_path = read_payload.get("path", first_file)
+            if router_ok and isinstance(top, list) and isinstance(top[0], dict):
+                files = top[0].get("files")
+                first_file = files[0] if isinstance(files, list) and files and isinstance(files[0], str) else ""
+                if first_file:
+                    read_result = await session.call_tool(
+                        "kb_read_file",
+                        {"technique_path": first_file, "board": "ctf-website"},
+                    )
+                    read_payload = _json_from_tool_result(read_result)
+                    size = read_payload.get("size")
+                    read_ok = (
+                        not read_payload.get("error")
+                        and isinstance(size, int)
+                        and not isinstance(size, bool)
+                        and size > 0
+                    )
+                    read_path = read_payload.get("path", first_file)
             checks.append(
                 {
                     "name": "kb_read_file",
@@ -180,7 +208,13 @@ async def run_smoke() -> dict[str, Any]:
 
 def write_report(payload: dict[str, Any], report_path: Path = DEFAULT_REPORT) -> Path:
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp = report_path.with_name(f".{report_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, report_path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return report_path
 
 

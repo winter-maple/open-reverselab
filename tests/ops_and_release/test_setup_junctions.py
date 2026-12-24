@@ -302,3 +302,41 @@ def test_tools_skeleton_has_no_nested_relative_junctions():
             assert not any(
                 link.startswith(parent + "/") for parent in links if parent != link
             ), f"nested relative junction inside another junction: {entry}"
+
+
+def test_setup_junctions_rejects_non_list_skeleton_and_malformed_entries(tmp_path, monkeypatch):
+    bad_skeleton = tmp_path / "bad.json"
+    bad_skeleton.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON array"):
+        setup_junctions.load_skeleton(bad_skeleton)
+
+    mixed_skeleton = tmp_path / "mixed.json"
+    mixed_skeleton.write_text(
+        json.dumps(["bad", 123, {"link": "tools/a", "base": "tools", "target_rel": "a"}]),
+        encoding="utf-8",
+    )
+    assert setup_junctions.load_skeleton(mixed_skeleton) == [
+        {"link": "tools/a", "base": "tools", "target_rel": "a"}
+    ]
+
+    repo = tmp_path / "repo"
+    tools_root = tmp_path / "tools"
+    data_root = tmp_path / "data"
+    repo.mkdir()
+    tools_root.mkdir()
+    data_root.mkdir()
+    monkeypatch.setattr(setup_junctions, "ROOT", repo)
+
+    malformed = [
+        {"link": "tools/missing_keys"},
+        {"base": "tools", "target_rel": "no_link"},
+        "not-a-dict",  # type: ignore[list-item]
+    ]
+    chk = setup_junctions.check_junctions(malformed, tools_root, data_root)
+    assert chk["wrong_target_count"] == 3
+    crt = setup_junctions.create_junctions(malformed, tools_root, data_root)
+    assert crt["failed_count"] == 3
+
+    nested_out = tmp_path / "sub" / "junctions_manifest.json"
+    setup_junctions.write_local_manifest([], nested_out)
+    assert nested_out.is_file()

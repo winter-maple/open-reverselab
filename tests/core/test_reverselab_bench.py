@@ -224,3 +224,46 @@ def test_bench_grader_rejects_bool_for_integer_checks_and_non_dict_payload():
             check_name = "unknowns_surfaced" if key == "unknown_count" else key
             assert checks[check_name] is False, f"{task_id}.{check_name} must reject bool"
 
+
+def test_run_bench_cli_handles_invalid_grade_inputs_and_atomic_writes(tmp_path: Path, capsys):
+    import importlib.util
+
+    script = ROOT / "scripts" / "misc" / "run_bench.py"
+    spec = importlib.util.spec_from_file_location("run_bench_b29_test", script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    missing = tmp_path / "missing.json"
+    assert mod.main(["--grade", str(missing)]) == 2
+    assert "error:" in capsys.readouterr().err
+
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{corrupt", encoding="utf-8")
+    assert mod.main(["--grade", str(bad_json)]) == 2
+    assert "error:" in capsys.readouterr().err
+
+    non_obj = tmp_path / "array.json"
+    non_obj.write_text("[]", encoding="utf-8")
+    assert mod.main(["--grade", str(non_obj)]) == 2
+    assert "error:" in capsys.readouterr().err
+
+    empty_sub = tmp_path / "empty.json"
+    empty_sub.write_text(json.dumps({"submissions": {}}), encoding="utf-8")
+    report_path = tmp_path / "out" / "report.json"
+    md_path = tmp_path / "out" / "report.md"
+    rc = mod.main([
+        "--grade",
+        str(empty_sub),
+        "--tasks",
+        "wasm_sections_imports_exports",
+        "--write-report",
+        str(report_path),
+        "--write-markdown",
+        str(md_path),
+        "--json",
+    ])
+    assert rc == 1
+    assert json.loads(report_path.read_text(encoding="utf-8"))["summary"]["tasks_passed"] == 0
+    assert md_path.is_file()
+

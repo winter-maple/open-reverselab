@@ -26,6 +26,7 @@ import argparse
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -164,7 +165,9 @@ def load_skeleton(path: Path = TOOLS_MANIFEST_PATH) -> list[dict[str, str]]:
     if not path.is_file():
         raise FileNotFoundError(f"Junctions manifest not found: {path}")
     entries = json.loads(path.read_text(encoding="utf-8"))
-    return [entry for entry in entries if entry.get("base") != "data"]
+    if not isinstance(entries, list):
+        raise ValueError(f"Junctions manifest must be a JSON array: {path}")
+    return [entry for entry in entries if isinstance(entry, dict) and entry.get("base") != "data"]
 
 
 def synthesize_data_entries(
@@ -232,7 +235,14 @@ def write_local_manifest(manifest: list[dict[str, str]], path: Path | None = Non
     that wants the complete junction list without rescanning the data root.
     """
     target = LOCAL_MANIFEST_PATH if path is None else path
-    target.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return target
 
 
@@ -257,9 +267,13 @@ def _resolve_manifest_entry(
     tools_root: Path,
     data_root: Path,
 ) -> tuple[Path, Path]:
-    rel_link = item["link"]
-    base = item["base"]
-    rel_target = item["target_rel"]
+    if not isinstance(item, dict):
+        raise ValueError(f"junction entry must be an object: {item!r}")
+    rel_link = item.get("link")
+    base = item.get("base")
+    rel_target = item.get("target_rel")
+    if not isinstance(rel_link, str) or not isinstance(base, str) or not isinstance(rel_target, str):
+        raise ValueError(f"junction entry must define string link, base, and target_rel: {item!r}")
     link_path = _resolve_contained_rel(ROOT, rel_link, "junction link")
     if base == "tools":
         target_base = tools_root
@@ -284,7 +298,7 @@ def check_junctions(
     wrong_target: list[dict[str, str]] = []
 
     for item in manifest:
-        rel_link = item["link"]
+        rel_link = str(item.get("link", "")) if isinstance(item, dict) else ""
         try:
             link_path, target_path = _resolve_manifest_entry(item, tools_root, data_root)
         except ValueError as exc:
@@ -356,13 +370,13 @@ def create_junctions(
     failed: list[dict[str, str]] = []
 
     for item in manifest:
-        rel_link = item["link"]
+        rel_link = str(item.get("link", "")) if isinstance(item, dict) else ""
         try:
             link_path, target_path = _resolve_manifest_entry(item, tools_root, data_root)
         except ValueError as exc:
             failed.append({
                 "link": rel_link,
-                "target": str(item.get("target_rel", "")),
+                "target": str(item.get("target_rel", "")) if isinstance(item, dict) else "",
                 "error": str(exc),
             })
             continue

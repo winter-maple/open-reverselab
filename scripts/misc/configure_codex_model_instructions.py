@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import tomllib
+import uuid
 from pathlib import Path
 
 
@@ -38,12 +41,28 @@ def upsert_model_instructions(text: str) -> str:
     return MODEL_INSTRUCTIONS_LINE + text
 
 
+def _atomic_write_text(path: Path, content: str) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def read_current_value(path: Path) -> str | None:
     if not path.exists():
         return None
     for line in path.read_text(encoding="utf-8").splitlines():
         if LINE_RE.match(line):
-            return line.split("=", 1)[1].strip().strip('"').strip("'")
+            try:
+                parsed = tomllib.loads(line)
+                val = parsed.get("model_instructions_file")
+                return val if isinstance(val, str) else str(val)
+            except tomllib.TOMLDecodeError:
+                raw = line.split("=", 1)[1].split("#", 1)[0].strip()
+                return raw.strip('"').strip("'")
     return None
 
 
@@ -56,11 +75,11 @@ def configure_file(path: Path, overwrite_key: bool) -> str:
         text = path.read_text(encoding="utf-8")
         if current is not None and current != MODEL_INSTRUCTIONS_VALUE and not overwrite_key:
             # Still update to the repo standard; flag as replaced.
-            path.write_text(upsert_model_instructions(text), encoding="utf-8")
+            _atomic_write_text(path, upsert_model_instructions(text))
             return f"replaced:{current}->{MODEL_INSTRUCTIONS_VALUE}"
-        path.write_text(upsert_model_instructions(text), encoding="utf-8")
+        _atomic_write_text(path, upsert_model_instructions(text))
         return "updated" if current else "inserted"
-    path.write_text(MODEL_INSTRUCTIONS_LINE, encoding="utf-8")
+    _atomic_write_text(path, MODEL_INSTRUCTIONS_LINE)
     return "created"
 
 

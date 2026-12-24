@@ -374,6 +374,13 @@ def test_configure_codex_model_instructions_produces_valid_toml():
     assert parsed["approval_policy"] == "never"
 
 
+def test_configure_codex_model_instructions_strips_inline_comment(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('model_instructions_file = "../CODEX.md" # standard\n', encoding="utf-8")
+    assert configure_codex_model_instructions.read_current_value(cfg) == "../CODEX.md"
+    assert configure_codex_model_instructions.configure_file(cfg, overwrite_key=False) == "unchanged"
+
+
 def test_setup_unattended_ctf_runner_handles_scalar_permission_fields(tmp_path):
     settings_path = tmp_path / ".claude" / "settings.local.json"
     settings_path.parent.mkdir(parents=True, exist_ok=True)

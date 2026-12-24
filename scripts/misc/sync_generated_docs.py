@@ -85,13 +85,33 @@ def _check_sidebar_outputs(root: Path = ROOT) -> dict[str, Any]:
         try:
             module.OUT_DIR = tmp_path
             with contextlib.redirect_stdout(captured_out):
-                module.main()
+                rc = module.main()
+        except Exception as exc:
+            return {
+                "name": "gen_vitepress_sidebar",
+                "ok": False,
+                "returncode": 1,
+                "stdout": captured_out.getvalue().strip(),
+                "stderr": str(exc),
+            }
         finally:
             module.OUT_DIR = old_out
+
+        if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
+            return {
+                "name": "gen_vitepress_sidebar",
+                "ok": False,
+                "returncode": rc,
+                "stdout": captured_out.getvalue().strip(),
+                "stderr": f"gen_vitepress_sidebar exited with {rc}",
+            }
 
         for fname in SIDEBAR_OUTPUT_FILES:
             expected_file = tmp_path / fname
             actual_file = out_dir / fname
+            if not expected_file.is_file():
+                stale.append(f"MISSING_GENERATED: {fname}")
+                continue
             if not actual_file.is_file():
                 stale.append(f"MISSING: site/.vitepress/{fname}")
                 continue

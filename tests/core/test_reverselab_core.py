@@ -461,5 +461,43 @@ def test_resolve_manifest_path_rejects_empty_nul_and_directory(tmp_path: Path) -
         resolve_manifest_path(str(dir_manifest), tmp_path)
 
 
+def test_kb_search_guards_scalar_signals_files_and_bad_priority(tmp_path: Path) -> None:
+    from reverselab_core.kb_search import score_entry, search_board_dir, search_entries
+
+    scalar_entry = {"id": "e1", "signals": "jwt", "files": "a.md", "priority": "high"}
+    assert score_entry("jw", scalar_entry) == 0
+    assert score_entry("a.", scalar_entry) == 0
+
+    entries = [
+        {"id": "jwt_str_prio", "signals": ["jwt"], "files": ["a.md"], "priority": "high"},
+        {"id": "jwt_bool_prio", "signals": ["jwt"], "files": ["b.md"], "priority": True},
+        {"id": "jwt_nan_prio", "signals": ["jwt"], "files": ["c.md"], "priority": float("nan")},
+        {"id": "jwt_real_prio", "signals": ["jwt"], "files": ["d.md"], "priority": 5},
+    ]
+    results = search_entries("jwt", entries, board="ctf-website")
+    assert results[0]["entry"]["id"] == "jwt_real_prio"
+    assert all(r["priority"] == 0 for r in results[1:])
+
+    tech_dir = tmp_path / "techniques"
+    tech_dir.mkdir()
+    (tech_dir / "kb-index.json").write_text(
+        json.dumps(
+            {
+                "version": "1",
+                "entries": [
+                    {"id": "jwt_ok", "signals": "jwt", "files": "jwt.md", "priority": "bad"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    hits, err = search_board_dir("jwt", "ctf-website", tech_dir)
+    assert err == ""
+    assert len(hits) == 1
+    assert hits[0]["signals"] == []
+    assert hits[0]["files"] == []
+    assert hits[0]["priority"] == 0
+
+
 
 
