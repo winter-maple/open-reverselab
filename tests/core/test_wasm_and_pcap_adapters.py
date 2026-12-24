@@ -402,3 +402,42 @@ def test_pcap_ipv6_extension_headers_and_non_initial_fragment() -> None:
     assert res["protocols"]["ipv6"] == 3
     assert res["dns_queries"] == ["ext.ipv6.invalid"]
     assert res["tls_sni"] == ["ext.tls.invalid"]
+
+
+def test_wasm_excludes_dwarf_debug_sections_from_high_entropy_alerts() -> None:
+    import random
+
+    def _leb128(n: int) -> bytes:
+        out = bytearray()
+        while True:
+            b = n & 0x7F
+            n >>= 7
+            if n:
+                out.append(b | 0x80)
+            else:
+                out.append(b)
+                break
+        return bytes(out)
+
+    def _custom_section(name: str, body: bytes) -> bytes:
+        nb = name.encode("utf-8")
+        payload = _leb128(len(nb)) + nb + body
+        return b"\x00" + _leb128(len(payload)) + payload
+
+    rng = random.Random(7)
+    blob_dbg = (
+        b"\x00asm\x01\x00\x00\x00"
+        + _custom_section(".debug_info", rng.randbytes(4096))
+        + _custom_section(".zdebug_line", rng.randbytes(2048))
+    )
+    res_dbg = inspect_wasm_bytes(blob_dbg, name="dwarf.wasm")
+    assert res_dbg["has_debug_info"] is True
+    assert res_dbg["high_entropy_sections"] == []
+    assert all(u["scope"] != "wasm_high_entropy" for u in res_dbg["unknowns"])
+    dbg_sec = next(s for s in res_dbg["sections"] if s.get("custom_name") == ".debug_info")
+    assert dbg_sec["entropy"] >= 7.0
+
+    blob_enc = blob_dbg + _custom_section("enc_payload", rng.randbytes(2048))
+    res_enc = inspect_wasm_bytes(blob_enc, name="enc.wasm")
+    assert res_enc["high_entropy_sections"] == ["custom:enc_payload"]
+    assert any(u["scope"] == "wasm_high_entropy" for u in res_enc["unknowns"])

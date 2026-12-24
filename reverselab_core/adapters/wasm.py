@@ -319,8 +319,8 @@ def inspect_wasm_bytes(data: bytes, name: str = "") -> dict[str, Any]:
             "entropy": entropy,
         }
 
+        custom_name = ""
         if sec_id == 0:
-            custom_name = ""
             try:
                 custom_name, body_pos = _read_name(payload, 0, len(payload))
             except ValueError:
@@ -328,7 +328,7 @@ def inspect_wasm_bytes(data: bytes, name: str = "") -> dict[str, Any]:
             entry["custom_name"] = custom_name
             if custom_name:
                 custom_sections.append(custom_name)
-                if custom_name == "name" or custom_name.startswith(".debug_"):
+                if custom_name == "name" or custom_name.startswith((".debug_", ".zdebug_")):
                     has_debug_info = True
             _extract_strings(payload[body_pos:], strings, seen_strings)
             label = f"custom:{custom_name}" if custom_name else "custom"
@@ -355,7 +355,8 @@ def inspect_wasm_bytes(data: bytes, name: str = "") -> dict[str, Any]:
             except ValueError:
                 pass
 
-        if entropy >= 7.0 and len(payload) >= 256:
+        is_dwarf_debug = sec_id == 0 and custom_name.startswith((".debug_", ".zdebug_"))
+        if entropy >= 7.0 and len(payload) >= 256 and not is_dwarf_debug:
             high_entropy_sections.append(label)
 
         sections.append(entry)

@@ -34,6 +34,8 @@ This document summarizes the modular layout, design invariants, and developer wo
 4. **Workspace isolation & Junction safety**:
    - Always scope searches to tracked source directories or `git ls-files`; never traverse unfiltered across `tools/`, `samples/`, `exports/`, `projects/`, `patches/`, or `work/`.
    - Local `tests/mcp_server/` intentionally avoids naming the directory `tests/mcp/` so it cannot shadow the PyPI `mcp` SDK under `pytest.ini`'s `pythonpath = . tests`.
+5. **MCP SDK `1.x` compatibility pin (`mcp>=1.2.0,<2`)**:
+   - All three manifests intentionally pin `mcp>=1.2.0,<2`. An isolated audit against `mcp 2.4.1` confirmed `mcp.server.fastmcp` and `ToolManager` were removed in `mcp 2.x` in favor of `mcp.server.mcpserver.MCPServer`, whereas `ToolAnnotations`, `ClientSession`, `StdioServerParameters`, and `stdio_client` remain compatible. Upgrading to `mcp 2.x` requires coordinated migration of `reverselab_mcp/registry.py`, `reverselab_mcp/input_guard.py`, and `ExaPoolMCP`.
 
 ## 3. Developer Workflow
 
