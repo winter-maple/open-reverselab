@@ -52,13 +52,25 @@ def validate_metadata_consistency(tools_dir: Path | None = None) -> dict[str, An
     missing_profiles = sorted(registered - profile_keys)
     extra_profiles = sorted(profile_keys - registered)
     dangling_edges: list[str] = []
+    incompatible_edge_formats: list[str] = []
     for edge in ARTIFACT_EDGES:
         if edge.from_tool not in registered:
             dangling_edges.append(f"from:{edge.from_tool}->{edge.to_tool}")
         if edge.to_tool not in registered:
             dangling_edges.append(f"to:{edge.from_tool}->{edge.to_tool}")
+        if edge.format and edge.accepted_formats and edge.format not in edge.accepted_formats:
+            incompatible_edge_formats.append(
+                f"{edge.from_tool}->{edge.to_tool}: {edge.format!r} not in {sorted(edge.accepted_formats)}"
+            )
 
-    ok = not (missing_effects or extra_effects or missing_profiles or extra_profiles or dangling_edges)
+    ok = not (
+        missing_effects
+        or extra_effects
+        or missing_profiles
+        or extra_profiles
+        or dangling_edges
+        or incompatible_edge_formats
+    )
     return {
         "ok": ok,
         "tool_count": len(registered),
@@ -67,4 +79,5 @@ def validate_metadata_consistency(tools_dir: Path | None = None) -> dict[str, An
         "missing_profiles": missing_profiles,
         "extra_profiles": extra_profiles,
         "dangling_edges": dangling_edges,
+        "incompatible_edge_formats": incompatible_edge_formats,
     }

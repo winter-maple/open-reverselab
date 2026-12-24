@@ -11,8 +11,10 @@ from ._commands import (
     _cmd_case,
     _cmd_diff,
     _cmd_inspect,
+    _cmd_ioc,
     _cmd_kb,
     _cmd_mcp,
+    _cmd_patch,
     _cmd_plugins,
     _cmd_profile,
     _print_json,
@@ -22,7 +24,7 @@ from ._commands import (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="open-reverselab",
-        description="Open-ReverseLab zero-clone CLI: native binary adapters, static diff, bench, case ledger & MCP.",
+        description="Open-ReverseLab zero-clone CLI: native binary adapters, static diff, IOC/rules, CoW patch, bench, case ledger & MCP.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -37,8 +39,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument("before", help="baseline static summary JSON")
     p_diff.add_argument("after", help="updated/patched static summary JSON")
     p_diff.add_argument("--max-items", type=int, default=100, help="maximum entries per category")
+    p_diff.add_argument("--case", default="", help="optional case slug to attach diff evidence_id")
+    p_diff.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
     p_diff.add_argument("--json", action="store_true", help="emit JSON output")
     p_diff.set_defaults(func=_cmd_diff)
+
+    p_ioc = sub.add_parser("ioc", help="extract IOCs and optional YARA/Sigma stubs from an IDA/Ghidra summary JSON")
+    p_ioc.add_argument("summary_json", help="path to static summary JSON file")
+    p_ioc.add_argument("--sample-name", dest="sample_name", default="", help="optional sample name override")
+    p_ioc.add_argument("-o", "--output", default="", help="optional path to write reverselab-ioc-v1 JSON")
+    p_ioc.add_argument("--yara", default="", help="optional output path for YARA detection stub (.yar)")
+    p_ioc.add_argument("--sigma", default="", help="optional output path for Sigma YAML stub (.yml)")
+    p_ioc.add_argument("--case", default="", help="optional case slug to attach IOC evidence_id")
+    p_ioc.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
+    p_ioc.add_argument("--json", action="store_true", help="emit JSON output")
+    p_ioc.set_defaults(func=_cmd_ioc)
+
+    p_patch = sub.add_parser("patch", help="apply Copy-on-Write (CoW) byte patch to a binary/PE without modifying original")
+    p_patch.add_argument("sample", help="path to input binary or PE sample (never modified in place)")
+    addr_grp = p_patch.add_mutually_exclusive_group(required=True)
+    addr_grp.add_argument("--offset", default=None, help="file offset (decimal or 0x hex)")
+    addr_grp.add_argument("--rva", default=None, help="PE RVA (decimal or 0x hex)")
+    addr_grp.add_argument("--va", default=None, help="PE virtual address (decimal or 0x hex)")
+    p_patch.add_argument("--hex", dest="patch_hex", required=True, help="replacement hex bytes (e.g. 9090)")
+    p_patch.add_argument("-o", "--output", default="", help="destination copy path (required unless --dry-run)")
+    p_patch.add_argument("--verify-orig", dest="verify_orig", default="", help="expected original bytes hex (fail-closed guard)")
+    p_patch.add_argument("--overwrite", action="store_true", help="allow replacing an existing distinct output file")
+    p_patch.add_argument("--dry-run", dest="dry_run", action="store_true", help="preview patch & simulated sha256 without writing")
+    p_patch.add_argument("--case", default="", help="optional case slug to attach patch evidence_id")
+    p_patch.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
+    p_patch.add_argument("--json", action="store_true", help="emit JSON output")
+    p_patch.set_defaults(func=_cmd_patch)
 
     p_plg = sub.add_parser("plugins", help="list built-in and entry_points-discovered plugins")
     p_plg.add_argument("--json", action="store_true", help="emit JSON output")
@@ -127,8 +158,10 @@ __all__ = [
     "_cmd_case",
     "_cmd_diff",
     "_cmd_inspect",
+    "_cmd_ioc",
     "_cmd_kb",
     "_cmd_mcp",
+    "_cmd_patch",
     "_cmd_plugins",
     "_cmd_profile",
     "_print_json",

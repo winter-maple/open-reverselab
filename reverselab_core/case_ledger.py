@@ -121,7 +121,8 @@ def _normalize_evidence_ids(
         ev_id = _validate_id_token(raw, "evidence_id")
         if ev_id not in registered_ids:
             raise ValueError(
-                f"evidence_id {ev_id!r} is not attached to this case; attach it first via case_attach_evidence"
+                f"evidence_id {ev_id!r} is not attached to this case; attach it first via "
+                "case_attach_evidence or 'open-reverselab case --attach-evidence'"
             )
         if ev_id not in seen:
             seen.add(ev_id)

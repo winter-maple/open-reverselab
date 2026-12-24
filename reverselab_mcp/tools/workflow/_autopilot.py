@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ...artifact_edges import WORKUP_MANIFEST_ACCEPTED_FORMATS
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_under
 from ...registry import _tool
@@ -67,6 +68,13 @@ def _load_manifest(manifest_path: str = "") -> tuple[Path, dict[str, Any]]:
         raise ToolError(f"invalid battleplan manifest JSON in {path.name}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"manifest root is not an object: {path}")
+    raw_schema = data.get("export_schema")
+    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
+    if schema not in WORKUP_MANIFEST_ACCEPTED_FORMATS:
+        raise ToolError(
+            f"unknown battleplan manifest export schema {schema!r} in {path.name}; "
+            f"expected one of {sorted(WORKUP_MANIFEST_ACCEPTED_FORMATS)}"
+        )
     return path, data
 
 

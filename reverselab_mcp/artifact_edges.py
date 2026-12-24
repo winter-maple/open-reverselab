@@ -21,9 +21,14 @@ producer 真的返回那个键、consumer 真的有那个参数、参数真的�
   accepted_formats       consumer 接受的格式集合；空集表示不做格式校验
 
 `format` 与 `accepted_formats` 的关系：producer 声明的 format 必须落在
-consumer 的 accepted_formats 里，否则测试失败。Ghidra summary 是唯一有真实
-版本约束的产物 —— Java 导出器写 `export_schema`，`load_summary()` 据此拒绝
-未知格式。其余产物是普通路径（JSON 文本、脚本、笔记），无版本语义。
+consumer 的 accepted_formats 里，否则测试与 `validate_metadata_consistency()`
+均会拦截。四类结构化产物带有显式 `export_schema` 版本契约（均向后兼容缺失字段的
+`"legacy"`）：
+- 静态分析摘要：`reverselab-ghidra-summary-v1/v2`、`reverselab-ida-summary-v1`
+- IOC 产物：`reverselab-ioc-v1`、`reverselab-ioc-refined-v1`
+- 工作流总控 Manifest：`reverselab-workup-manifest-v1`
+- Frida 加解密/脱壳运行结果：`reverselab-frida-crypto-v1`
+其余产物是普通路径（文本、脚本、笔记、evidence_id），无版本语义。
 """
 
 from __future__ import annotations
@@ -48,6 +53,32 @@ SUMMARY_ACCEPTED_FORMATS: frozenset[str] = frozenset(
         "reverselab-ghidra-summary-v1",
         "reverselab-ghidra-summary-v2",
         "reverselab-ida-summary-v1",
+        "legacy",
+    }
+)
+
+IOC_SCHEMA_V1 = "reverselab-ioc-v1"
+IOC_REFINED_SCHEMA_V1 = "reverselab-ioc-refined-v1"
+IOC_ACCEPTED_FORMATS: frozenset[str] = frozenset(
+    {
+        IOC_SCHEMA_V1,
+        IOC_REFINED_SCHEMA_V1,
+        "legacy",
+    }
+)
+
+WORKUP_MANIFEST_SCHEMA_V1 = "reverselab-workup-manifest-v1"
+WORKUP_MANIFEST_ACCEPTED_FORMATS: frozenset[str] = frozenset(
+    {
+        WORKUP_MANIFEST_SCHEMA_V1,
+        "legacy",
+    }
+)
+
+FRIDA_CRYPTO_RESULT_SCHEMA_V1 = "reverselab-frida-crypto-v1"
+FRIDA_CRYPTO_ACCEPTED_FORMATS: frozenset[str] = frozenset(
+    {
+        FRIDA_CRYPTO_RESULT_SCHEMA_V1,
         "legacy",
     }
 )
@@ -339,14 +370,20 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "extract_iocs_from_summary", "json_path",
         "refine_ioc_sources", "ioc_json_path",
         "IOC 提取 → 按 static_confirmed/mixed/note_only 分层",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "extract_iocs_from_summary", "json_path",
         "make_yara_stub", "ioc_json_path",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "extract_iocs_from_summary", "json_path",
         "make_sigma_stub", "ioc_json_path",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "triage_to_notes", "note_path",
@@ -357,10 +394,14 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "refine_ioc_sources", "json_path",
         "make_yara_stub", "ioc_json_path",
         "分层后的 IOC 比原始更精确，优先用这个",
+        format=IOC_REFINED_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "refine_ioc_sources", "json_path",
         "make_sigma_stub", "ioc_json_path",
+        format=IOC_REFINED_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
     ),
 
     # ── Frida / crypto 线 ──
@@ -368,33 +409,47 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "android_frida_run_script", "output_path",
         "parse_android_crypto_unpack_result", "result_json_path",
         "Frida 运行结果 → 解析 key/iv/crypto op",
+        format=FRIDA_CRYPTO_RESULT_SCHEMA_V1,
+        accepted_formats=FRIDA_CRYPTO_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "android_frida_run_script", "output_path",
         "extract_frida_buffers", "result_json_path",
         "Frida 运行结果 → 提取 data_hex 缓冲区",
+        format=FRIDA_CRYPTO_RESULT_SCHEMA_V1,
+        accepted_formats=FRIDA_CRYPTO_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "android_frida_run_script", "output_path",
         "solve_crypto_from_evidence", "result_json_path",
+        format=FRIDA_CRYPTO_RESULT_SCHEMA_V1,
+        accepted_formats=FRIDA_CRYPTO_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "android_frida_run_script", "output_path",
         "make_crypto_replay_scaffold", "result_json_path",
+        format=FRIDA_CRYPTO_RESULT_SCHEMA_V1,
+        accepted_formats=FRIDA_CRYPTO_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "android_frida_run_script", "output_path",
         "postprocess_frida_crypto_result", "result_json_path",
         "一步跑完 parse/solve/replay/carve",
+        format=FRIDA_CRYPTO_RESULT_SCHEMA_V1,
+        accepted_formats=FRIDA_CRYPTO_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "android_crypto_unpack_recipe", "output_path",
         "parse_android_crypto_unpack_result", "result_json_path",
         "recipe 已内置 frida 运行，output_path 就是可解析的结果 JSON",
+        format=FRIDA_CRYPTO_RESULT_SCHEMA_V1,
+        accepted_formats=FRIDA_CRYPTO_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "android_crypto_unpack_recipe", "output_path",
         "postprocess_frida_crypto_result", "result_json_path",
+        format=FRIDA_CRYPTO_RESULT_SCHEMA_V1,
+        accepted_formats=FRIDA_CRYPTO_ACCEPTED_FORMATS,
     ),
 
     # ── 工作流编排线 ──
@@ -402,6 +457,8 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "sample_full_workup", "manifest_path",
         "sample_autopilot_round", "manifest_path",
         "总控 manifest 同样可作为轮次输入",
+        format=WORKUP_MANIFEST_SCHEMA_V1,
+        accepted_formats=WORKUP_MANIFEST_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
         "sample_full_workup", "summary_path",

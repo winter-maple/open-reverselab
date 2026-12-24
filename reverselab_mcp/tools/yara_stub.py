@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..artifact_edges import IOC_ACCEPTED_FORMATS
 from ..config import IOC_EXPORTS_DIR, YARA_EXPORTS_DIR
 from ..effects import WRITES_ARTIFACT_WITH_PROCESS
 from ..errors import ToolError
@@ -98,6 +99,12 @@ def _load_ioc_data(ioc_json_path: str) -> tuple[str, dict[str, Any]]:
         raise ToolError(f"invalid IOC JSON in {resolved}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"IOC JSON root is not an object: {resolved}")
+    raw_schema = data.get("export_schema")
+    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
+    if schema not in IOC_ACCEPTED_FORMATS:
+        raise ToolError(
+            f"unknown IOC export schema {schema!r} in {resolved}; expected one of {sorted(IOC_ACCEPTED_FORMATS)}"
+        )
     return resolved, data
 
 

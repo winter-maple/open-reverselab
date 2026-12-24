@@ -12,6 +12,7 @@ import time  # noqa: F401 - shared module attribute for tests monkeypatching _fr
 from pathlib import Path
 from typing import Any
 
+from ...artifact_edges import FRIDA_CRYPTO_RESULT_SCHEMA_V1
 from ...audit import append_audit, audit_log_path  # noqa: F401
 from ... import config as _config
 from ...config import IS_WINDOWS, REVERSE_ROOT  # noqa: F401
@@ -417,6 +418,7 @@ try:
         pass
     with msg_lock:
         output_payload = {{
+            "export_schema": {json.dumps(FRIDA_CRYPTO_RESULT_SCHEMA_V1)},
             "device": {{"id": dev.id, "name": dev.name, "type": dev.type}},
             "target": target,
             "mode": mode,
@@ -504,7 +506,8 @@ except BaseException:
             _cleanup_new_orphans()
             raise ToolError(f"failed to load Frida output written to {destination}: {exc}") from exc
     else:
-        result = helper_result
+        result = dict(helper_result)
+        result.setdefault("export_schema", FRIDA_CRYPTO_RESULT_SCHEMA_V1)
         destination.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     audit_record = append_audit(
         {

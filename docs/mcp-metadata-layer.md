@@ -171,24 +171,25 @@ def test_every_tool_schema_declares_error_detail():
 
 ### 格式契约
 
-有版本语义的产物额外声明 `format` / `accepted_formats`：
+四类结构化产物声明了显式 `export_schema` 版本与 `format` / `accepted_formats` 契约（均兼容缺失字段的 `"legacy"`，并对未知未来 schema **fail-closed 拒绝**）：
+
+| 产物类型 | Producer 写入的 `export_schema` | Consumer 接受集 | 门禁位置 |
+|---|---|---|---|
+| 静态分析摘要 | `reverselab-ghidra-summary-v2` / `reverselab-ida-summary-v1` | `SUMMARY_ACCEPTED_FORMATS` | `ghidra_summary.load_summary()` |
+| IOC 产物 | `reverselab-ioc-v1` / `reverselab-ioc-refined-v1` | `IOC_ACCEPTED_FORMATS` | `refine_ioc_sources()` / `yara_stub._load_ioc_data()` / `sigma_stub._load_ioc_data()` |
+| 工作流总控 Manifest | `reverselab-workup-manifest-v1` | `WORKUP_MANIFEST_ACCEPTED_FORMATS` | `workflow._autopilot._load_manifest()` |
+| Frida 加解密结果 | `reverselab-frida-crypto-v1` | `FRIDA_CRYPTO_ACCEPTED_FORMATS` | `unpack_intake._common._load_json()` |
 
 ```python
 ArtifactEdge(
-    "ghidra_headless_analyze", "summary_path",
-    "ghidra_summary_overview", "summary_path",
-    format="reverselab-ghidra-summary-v2",
-    accepted_formats=frozenset({"reverselab-ghidra-summary-v1",
-                                "reverselab-ghidra-summary-v2", "legacy"}),
+    "extract_iocs_from_summary", "json_path",
+    "refine_ioc_sources", "ioc_json_path",
+    format=IOC_SCHEMA_V1,
+    accepted_formats=IOC_ACCEPTED_FORMATS,
 )
 ```
 
-配套的门禁在 `ghidra_summary.load_summary()`：**拒绝未知 `export_schema` 而不是
-尽力解析** —— 用 v2 的读法解析 v3 的文件最可能静默返回错数据。这是行为变更：
-此前任何 JSON 都能读。
-
-测试会去读 Java 导出器的源码，正则抓出它实际写的 schema 字面量做比对，
-格式声明不会因 Java 侧改动而漂移。
+`validate_metadata_consistency()` 与 `tests/mcp_server/test_mcp_artifact_edges.py` 强制校验每条声明 `format` 的边必须满足 `edge.format in edge.accepted_formats`（`incompatible_edge_formats == []`）；测试同时校验 Java 导出器源码里的 `export_schema` 字面量与接线图一致，防止文档与实现漂移。
 
 ---
 
@@ -352,7 +353,7 @@ Full CI public_release_check / lab_healthcheck / kb_doc_audit / sync_kb_index_si
    APK 分析产出的而下游期望 PE 的」。
 3. **路径扫描器是函数级不是数据流级** —— 局部变量穿透、函数级放行、
    只拦 `BinOp(Div)`。详见 `tests/mcp_server/test_mcp_path_join_boundaries.py` 头部。
-4. **非 Ghidra 产物无格式版本** —— IOC json、battleplan manifest 等没有版本语义。
+4. **非结构化路径边无格式版本** —— 静态摘要、IOC JSON、battleplan manifest 与 Frida 加解密结果四类结构化 JSON 均已具备 `export_schema` 版本契约与 fail-closed 消费校验；其余纯文本笔记、调试脚本与原始 HTTP 请求仍按普通路径传递。
 5. **第三方 MCP server 无接线图** —— github/gmail/git 等是外部 server。
 6. **`spill` 淘汰是有损的** —— 见 §6。
 7. **`mcp_tool_graph()` 返回静态接线声明**（47 个接线节点 / 98 条边，支持按 `tool` 或 `profile` / `"active"` 过滤）—— 不反映目标主机上外部二进制的运行时可用性。

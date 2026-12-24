@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ...artifact_edges import FRIDA_CRYPTO_ACCEPTED_FORMATS
 from ...config import EXPORTS_ROOT, SAMPLES_DIR, SCRIPTS_DIR
 from ...errors import ToolError
 from ...paths import resolve_file
@@ -103,6 +104,13 @@ def _load_json(path: str, *, max_bytes: int | None = None) -> tuple[Path, dict[s
         raise orig_exc
     if not isinstance(data, dict):
         raise ValueError(f"JSON root is not an object: {source}")
+    raw_schema = data.get("export_schema")
+    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
+    if schema not in FRIDA_CRYPTO_ACCEPTED_FORMATS:
+        raise ToolError(
+            f"unknown Frida crypto result export schema {schema!r} in {source}; "
+            f"expected one of {sorted(FRIDA_CRYPTO_ACCEPTED_FORMATS)}"
+        )
     return source, data
 
 

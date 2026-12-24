@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ...artifact_edges import FRIDA_CRYPTO_RESULT_SCHEMA_V1
 from ...audit import append_audit, audit_log_path
 from ...errors import ToolError
 from ...registry import _tool
@@ -530,6 +531,7 @@ def android_http_observation_recipe(
     frida_message_summary = _frida_message_event_summary(frida_result.get("messages", [])) if isinstance(frida_result, dict) else {"event_counts": {}, "errors": [], "preview_messages": []}
 
     summary = {
+        "export_schema": FRIDA_CRYPTO_RESULT_SCHEMA_V1,
         "serial": target,
         "package_name": package_name.strip(),
         "target_process": target_process.strip(),

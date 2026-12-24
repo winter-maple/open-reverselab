@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ...artifact_edges import WORKUP_MANIFEST_SCHEMA_V1
 from ...errors import ToolError
 from ...paths import anchor_path, ensure_under, is_root_itself, resolve_file
 from ...registry import _tool
@@ -290,6 +291,7 @@ overwrite_note=True（默认）会**覆盖同名的既有分析笔记** —— �
         else battleplan.with_suffix(".json")
     )
     manifest = {
+        "export_schema": WORKUP_MANIFEST_SCHEMA_V1,
         "sample_path": sample,
         "summary_path": effective_summary,
         "battleplan_path": str(battleplan),

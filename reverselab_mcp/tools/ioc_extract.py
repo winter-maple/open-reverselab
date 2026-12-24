@@ -5,6 +5,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..artifact_edges import (
+    IOC_ACCEPTED_FORMATS,
+    IOC_REFINED_SCHEMA_V1,
+    IOC_SCHEMA_V1,
+)
 from ..config import IOC_EXPORTS_DIR, NOTES_DIR
 from ..effects import WRITES_ARTIFACT, WRITES_ARTIFACT_WITH_PROCESS
 from ..errors import ToolError
@@ -152,6 +157,7 @@ def extract_iocs_from_summary(
     counts["text_sources"] = len(text_sources)
 
     payload = {
+        "export_schema": IOC_SCHEMA_V1,
         "sample_name": sample_name,
         "sample_path": resolved_sample,
         "summary_path": resolved_summary,
@@ -187,6 +193,12 @@ def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, A
         raise ToolError(f"invalid IOC JSON in {source_path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"ioc json root is not an object: {source_path}")
+    raw_schema = data.get("export_schema")
+    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
+    if schema not in IOC_ACCEPTED_FORMATS:
+        raise ToolError(
+            f"unknown IOC export schema {schema!r} in {source_path}; expected one of {sorted(IOC_ACCEPTED_FORMATS)}"
+        )
 
     json_path, md_path = _resolve_output_pair(
         output_path,
@@ -224,6 +236,7 @@ def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, A
         refined_categories[category] = refined_items
 
     payload = {
+        "export_schema": IOC_REFINED_SCHEMA_V1,
         "sample_name": data.get("sample_name", "sample"),
         "ioc_json_path": str(source_path),
         "summary_path": data.get("summary_path", ""),

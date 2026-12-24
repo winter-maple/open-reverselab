@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -29,8 +30,14 @@ from ..case_ledger import (
     summarize_case_ledger,
     upsert_claim,
 )
+from ..ioc import (
+    extract_iocs_from_summary_file,
+    render_sigma_stub,
+    render_yara_stub,
+)
 from ..kb_search import search_board_dir
 from ..manifest import build_base_manifest, load_manifest, save_manifest
+from ..patch import apply_cow_patch
 from ..plugins import (
     discover_adapter_plugins,
     discover_mcp_tool_plugins,
@@ -43,6 +50,72 @@ from ..workspace import has_workspace_markers
 
 def _print_json(data: Any) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _emit_error(args: argparse.Namespace, message: str, *, code: int = 2) -> int:
+    if bool(getattr(args, "json", False)):
+        _print_json({"error": message})
+    else:
+        print(f"error: {message}", file=sys.stderr)
+    return code
+
+
+def _atomic_write_text(path: Path, text: str) -> Path:
+    resolved = path.expanduser().resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    tmp = resolved.with_name(f".{resolved.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, resolved)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return resolved
+
+
+def _attach_cli_evidence_to_case(
+    *,
+    case_slug: str,
+    root: Path,
+    board: str,
+    target: str,
+    evidence_id: str,
+    operation: str,
+    summary: str,
+    artifact_path: str = "",
+    unknowns: list[Any] | None = None,
+) -> dict[str, Any]:
+    slug = normalize_case_slug(case_slug)
+    manifest_path = root / "cases" / slug / "ai_manifest.json"
+    if manifest_path.is_file():
+        manifest = load_manifest(manifest_path)
+        ensure_case_ledger(manifest)
+    else:
+        manifest = build_base_manifest(
+            board=board,
+            case=slug,
+            name=slug,
+            slug=slug,
+            paths={"case_dir": f"cases/{slug}", "manifest": f"cases/{slug}/ai_manifest.json"},
+            target={"sample": target},
+        )
+    ev_res = attach_evidence(
+        manifest,
+        evidence_id=evidence_id,
+        summary=summary,
+        operation=operation,
+        source="reverselab",
+        artifact_path=artifact_path,
+        target=target,
+        unknowns=unknowns,
+    )
+    save_manifest(manifest_path, manifest)
+    return {
+        "case": slug,
+        "manifest_path": str(manifest_path),
+        "evidence_id": evidence_id,
+        "created": bool(ev_res["created"]),
+    }
 
 
 def _cmd_inspect(args: argparse.Namespace) -> int:
@@ -121,8 +194,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     before_path = Path(args.before).expanduser().resolve()
     after_path = Path(args.after).expanduser().resolve()
     if not before_path.is_file() or not after_path.is_file():
-        print("error: both before and after summary JSON files must exist", file=sys.stderr)
-        return 2
+        return _emit_error(args, "both before and after summary JSON files must exist")
     try:
         before = json.loads(before_path.read_text(encoding="utf-8"))
         after = json.loads(after_path.read_text(encoding="utf-8"))
@@ -130,21 +202,178 @@ def _cmd_diff(args: argparse.Namespace) -> int:
             raise ValueError("summary JSON root must be an object")
         diff = diff_static_summaries(before, after, max_items=args.max_items)
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return _emit_error(args, str(exc))
+
+    fp_blob = json.dumps(
+        {
+            "before": diff.get("before_meta", {}),
+            "after": diff.get("after_meta", {}),
+            "counts": diff.get("counts", {}),
+            "modified": [m.get("name", "") for m in (diff.get("modified_functions") or [])[:20]],
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    ).encode("utf-8")
+    evidence_id = f"ev_diff_{hashlib.sha256(fp_blob).hexdigest()[:16]}"
+    diff["evidence_id"] = evidence_id
+
+    case_slug = str(getattr(args, "case", "") or "").strip()
+    if case_slug:
+        counts = diff["counts"]
+        top_mod = ", ".join(m["name"] for m in (diff.get("modified_functions") or [])[:3])
+        summary_text = (
+            f"Static diff {before_path.name} vs {after_path.name}: "
+            f"+{counts['added_functions']}/-{counts['removed_functions']}/~{counts['modified_functions']} funcs"
+            + (f" (top: {top_mod})" if top_mod else "")
+        )
+        try:
+            diff["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="general",
+                target=f"{before_path.name} -> {after_path.name}",
+                evidence_id=evidence_id,
+                operation="diff_static_summaries",
+                summary=summary_text,
+                artifact_path=str(after_path),
+                unknowns=diff.get("unknowns") if isinstance(diff.get("unknowns"), list) else None,
+            )
+        except (ValueError, OSError) as exc:
+            return _emit_error(args, str(exc))
+
     if args.json:
         _print_json(diff)
         return 0
 
     counts = diff["counts"]
     print(
-        f"Static Summary Diff: +{counts['added_functions']} added, "
+        f"Static Summary Diff [{evidence_id}]: +{counts['added_functions']} added, "
         f"-{counts['removed_functions']} removed, "
         f"~{counts['modified_functions']} modified, "
         f"={counts['unchanged_functions']} unchanged"
     )
     for mod in (diff.get("modified_functions") or [])[:10]:
         print(f"  [score={mod.get('relevance_score', 0)}] {mod['name']} ({', '.join(mod.get('reasons') or [])})")
+    if "case_attachment" in diff:
+        print(f"  Attached to case: {diff['case_attachment']['case']} ({diff['case_attachment']['manifest_path']})")
+    return 0
+
+
+def _cmd_ioc(args: argparse.Namespace) -> int:
+    try:
+        payload = extract_iocs_from_summary_file(
+            args.summary_json,
+            sample_name=str(getattr(args, "sample_name", "") or ""),
+        )
+        written: dict[str, str] = {}
+        out_json = str(getattr(args, "output", "") or "").strip()
+        if out_json:
+            saved_json = _atomic_write_text(Path(out_json), json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+            written["json_path"] = str(saved_json)
+        out_yara = str(getattr(args, "yara", "") or "").strip()
+        if out_yara:
+            yara_text = render_yara_stub(payload)
+            saved_yara = _atomic_write_text(Path(out_yara), yara_text)
+            written["yara_path"] = str(saved_yara)
+        out_sigma = str(getattr(args, "sigma", "") or "").strip()
+        if out_sigma:
+            sigma_text = render_sigma_stub(payload)
+            saved_sigma = _atomic_write_text(Path(out_sigma), sigma_text)
+            written["sigma_path"] = str(saved_sigma)
+        if written:
+            payload["artifacts"] = written
+
+        case_slug = str(getattr(args, "case", "") or "").strip()
+        if case_slug:
+            tags_str = ", ".join(payload.get("behavior_tags") or []) or "none"
+            summary_text = (
+                f"IOC extraction on {payload['sample_name']}: "
+                f"{payload['counts'].get('total_iocs', 0)} IOCs, behaviors=[{tags_str}]"
+            )
+            payload["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="pe-reverse",
+                target=str(payload["sample_name"]),
+                evidence_id=str(payload["evidence_id"]),
+                operation="extract_iocs",
+                summary=summary_text,
+                artifact_path=written.get("json_path") or str(payload.get("summary_path") or ""),
+            )
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
+        return _emit_error(args, str(exc))
+
+    if args.json:
+        _print_json(payload)
+        return 0
+
+    print(
+        f"IOC Extraction [{payload['evidence_id']}] sample={payload['sample_name']} "
+        f"schema={payload['export_schema']} total_iocs={payload['counts'].get('total_iocs', 0)}"
+    )
+    if payload.get("behavior_tags"):
+        print(f"  behavior_tags: {', '.join(payload['behavior_tags'])}")
+    for cat, items in (payload.get("categories") or {}).items():
+        if items:
+            preview = ", ".join(str(it["value"]) for it in items[:5])
+            print(f"  {cat} ({len(items)}): {preview}")
+    for label, path_str in (payload.get("artifacts") or {}).items():
+        print(f"  wrote {label}: {path_str}")
+    if "case_attachment" in payload:
+        print(f"  attached to case: {payload['case_attachment']['case']} ({payload['case_attachment']['manifest_path']})")
+    return 0
+
+
+def _cmd_patch(args: argparse.Namespace) -> int:
+    try:
+        result = apply_cow_patch(
+            args.sample,
+            args.output or None,
+            offset=args.offset,
+            rva=args.rva,
+            va=args.va,
+            patch_hex=args.patch_hex,
+            expected_orig_hex=str(getattr(args, "verify_orig", "") or ""),
+            overwrite=bool(getattr(args, "overwrite", False)),
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+        case_slug = str(getattr(args, "case", "") or "").strip()
+        if case_slug:
+            mode_lbl = "dry-run CoW patch" if result["dry_run"] else "CoW patch"
+            loc_lbl = result.get("rva_hex") or result["file_offset_hex"]
+            summary_text = (
+                f"{mode_lbl} at {result['address_type']}={loc_lbl} "
+                f"(file {result['file_offset_hex']}): {result['before_hex']} -> {result['after_hex']} "
+                f"(original_untouched={result['original_untouched']})"
+            )
+            result["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="pe-reverse",
+                target=Path(result["sample_path"]).name,
+                evidence_id=str(result["evidence_id"]),
+                operation="cow_patch",
+                summary=summary_text,
+                artifact_path=str(result.get("output_path") or result["sample_path"]),
+            )
+    except (FileNotFoundError, FileExistsError, ValueError, OSError) as exc:
+        return _emit_error(args, str(exc))
+
+    if args.json:
+        _print_json(result)
+        return 0
+
+    tag = "DRY-RUN" if result["dry_run"] else "PATCHED"
+    print(
+        f"Copy-on-Write Patch [{tag} | {result['evidence_id']}]: "
+        f"{result['before_hex']} -> {result['after_hex']} @ {result['file_offset_hex']}"
+        + (f" (section={result['section']})" if result.get("section") else "")
+    )
+    print(f"  source:  {result['sample_path']} (sha256={result['orig_sha256'][:16]}..., untouched={result['original_untouched']})")
+    if result.get("output_path"):
+        print(f"  output:  {result['output_path']} (sha256={result['patched_sha256'][:16]}...)")
+    if "case_attachment" in result:
+        print(f"  case:    {result['case_attachment']['case']} ({result['case_attachment']['manifest_path']})")
     return 0
 
 
@@ -249,14 +478,12 @@ def _cmd_case(args: argparse.Namespace) -> int:
     try:
         slug = normalize_case_slug(args.slug)
     except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return _emit_error(args, str(exc))
     root = Path(args.root).expanduser().resolve()
     manifest_path = root / "cases" / slug / "ai_manifest.json"
     if not manifest_path.is_file():
         if not args.create:
-            print(f"error: case manifest not found: {manifest_path} (pass --create to initialize)", file=sys.stderr)
-            return 2
+            return _emit_error(args, f"case manifest not found: {manifest_path} (pass --create to initialize)")
         manifest = build_base_manifest(
             board=args.board,
             case=slug,
@@ -271,8 +498,7 @@ def _cmd_case(args: argparse.Namespace) -> int:
             manifest = load_manifest(manifest_path)
             ensure_case_ledger(manifest)
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+            return _emit_error(args, str(exc))
 
     mutated = False
     mutation_detail: dict[str, Any] = {}
@@ -289,8 +515,7 @@ def _cmd_case(args: argparse.Namespace) -> int:
                 target=str(getattr(args, "target", "") or ""),
             )
         except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+            return _emit_error(args, str(exc))
         mutated = True
         mutation_detail["attached_evidence"] = ev_res
 
@@ -332,8 +557,7 @@ def _cmd_case(args: argparse.Namespace) -> int:
                 confidence=str(getattr(args, "confidence", "") or ""),
             )
         except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+            return _emit_error(args, str(exc))
         mutated = True
         mutation_detail["claim"] = claim_res
         if isinstance(claim_res.get("entry"), dict) and claim_res["entry"].get("id"):
@@ -342,10 +566,14 @@ def _cmd_case(args: argparse.Namespace) -> int:
     if mutated:
         save_manifest(manifest_path, manifest)
 
-    if args.report:
-        print(render_case_report(manifest), end="")
-        return 0
     summary = summarize_case_ledger(manifest)
+    if args.report:
+        report_md = render_case_report(manifest)
+        if args.json:
+            _print_json({"manifest_path": str(manifest_path), **summary, **mutation_detail, "report_markdown": report_md})
+        else:
+            print(report_md, end="")
+        return 0
     if args.json:
         _print_json({"manifest_path": str(manifest_path), **summary, **mutation_detail})
     else:

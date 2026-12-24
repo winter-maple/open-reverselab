@@ -414,3 +414,140 @@ def test_static_and_ida_summary_edges_cover_shared_consumers_and_ida_format():
             f"{edge.from_tool}->{edge.to_tool} 缺少 reverselab-ida-summary-v1 接受格式"
         )
         assert edge.accepted_formats == SUMMARY_ACCEPTED_FORMATS
+
+
+def test_non_ghidra_versioned_edges_and_metadata_format_validation():
+    """IOC、Workup Manifest、Frida Crypto 三类非 Ghidra 产物边必须声明一致的 format 与 accepted_formats。"""
+    from reverselab_mcp.artifact_edges import (
+        FRIDA_CRYPTO_ACCEPTED_FORMATS,
+        FRIDA_CRYPTO_RESULT_SCHEMA_V1,
+        IOC_ACCEPTED_FORMATS,
+        IOC_REFINED_SCHEMA_V1,
+        IOC_SCHEMA_V1,
+        WORKUP_MANIFEST_ACCEPTED_FORMATS,
+        WORKUP_MANIFEST_SCHEMA_V1,
+    )
+    from reverselab_mcp.contracts import validate_metadata_consistency
+
+    report = validate_metadata_consistency()
+    assert report["ok"] is True, report
+    assert report["incompatible_edge_formats"] == []
+
+    ioc_raw_edges = [e for e in edges_from("extract_iocs_from_summary") if e.from_key == "json_path"]
+    assert ioc_raw_edges
+    for edge in ioc_raw_edges:
+        assert edge.format == IOC_SCHEMA_V1
+        assert edge.accepted_formats == IOC_ACCEPTED_FORMATS
+
+    ioc_refined_edges = [e for e in edges_from("refine_ioc_sources") if e.from_key == "json_path"]
+    assert ioc_refined_edges
+    for edge in ioc_refined_edges:
+        assert edge.format == IOC_REFINED_SCHEMA_V1
+        assert edge.accepted_formats == IOC_ACCEPTED_FORMATS
+
+    workup_edges = [e for e in edges_from("sample_full_workup") if e.from_key == "manifest_path"]
+    assert workup_edges
+    for edge in workup_edges:
+        assert edge.format == WORKUP_MANIFEST_SCHEMA_V1
+        assert edge.accepted_formats == WORKUP_MANIFEST_ACCEPTED_FORMATS
+
+    frida_edges = [
+        e
+        for prod in ("android_frida_run_script", "android_crypto_unpack_recipe")
+        for e in edges_from(prod)
+        if e.from_key == "output_path"
+    ]
+    assert frida_edges
+    for edge in frida_edges:
+        assert edge.format == FRIDA_CRYPTO_RESULT_SCHEMA_V1
+        assert edge.accepted_formats == FRIDA_CRYPTO_ACCEPTED_FORMATS
+
+
+def test_ioc_workup_and_frida_consumers_enforce_export_schema(tmp_path, monkeypatch):
+    """IOC、Workup Manifest、Frida Crypto 消费者必须接受 v1/legacy 并 fail-closed 拒绝未知未来 schema。"""
+    import importlib
+    import json
+
+    errors_mod = importlib.import_module("reverselab_mcp.errors")
+    ioc_mod = importlib.import_module("reverselab_mcp.tools.ioc_extract")
+    yara_mod = importlib.import_module("reverselab_mcp.tools.yara_stub")
+    sigma_mod = importlib.import_module("reverselab_mcp.tools.sigma_stub")
+    autopilot_mod = importlib.import_module("reverselab_mcp.tools.workflow._autopilot")
+    workflow_pkg = importlib.import_module("reverselab_mcp.tools.workflow")
+    unpack_common = importlib.import_module("reverselab_mcp.tools.unpack_intake._common")
+
+    # 1. IOC consumers (refine_ioc_sources, yara_stub._load_ioc_data, sigma_stub._load_ioc_data)
+    ioc_dir = tmp_path / "iocs"
+    ioc_dir.mkdir()
+    monkeypatch.setattr(ioc_mod, "IOC_EXPORTS_DIR", ioc_dir)
+    monkeypatch.setattr(yara_mod, "IOC_EXPORTS_DIR", ioc_dir)
+    monkeypatch.setattr(sigma_mod, "IOC_EXPORTS_DIR", ioc_dir)
+
+    legacy_ioc = ioc_dir / "legacy.json"
+    legacy_ioc.write_text(
+        json.dumps({"sample_name": "legacy.exe", "categories": {}, "behavior_tags": []}),
+        encoding="utf-8",
+    )
+    bad_ioc = ioc_dir / "future.json"
+    bad_ioc.write_text(
+        json.dumps({"export_schema": "reverselab-ioc-v99", "sample_name": "x.exe", "categories": {}}),
+        encoding="utf-8",
+    )
+
+    refined = ioc_mod.refine_ioc_sources(str(legacy_ioc), str(ioc_dir / "legacy-refined.json"))
+    refined_doc = json.loads(Path(refined["json_path"]).read_text(encoding="utf-8"))
+    assert refined_doc["export_schema"] == "reverselab-ioc-refined-v1"
+
+    assert yara_mod._load_ioc_data(str(legacy_ioc))[1]["sample_name"] == "legacy.exe"
+    assert sigma_mod._load_ioc_data(str(refined["json_path"]))[1]["export_schema"] == "reverselab-ioc-refined-v1"
+
+    with pytest.raises(errors_mod.ToolError, match="unknown IOC export schema"):
+        ioc_mod.refine_ioc_sources(str(bad_ioc))
+    with pytest.raises(errors_mod.ToolError, match="unknown IOC export schema"):
+        yara_mod._load_ioc_data(str(bad_ioc))
+    with pytest.raises(errors_mod.ToolError, match="unknown IOC export schema"):
+        sigma_mod._load_ioc_data(str(bad_ioc))
+
+    # 2. Workup battleplan manifest consumer
+    reports_dir = tmp_path / "reports"
+    reports_dir.mkdir()
+    monkeypatch.setattr(workflow_pkg, "REPORTS_DIR", reports_dir)
+
+    valid_manifest = reports_dir / "ok-battleplan-1.json"
+    valid_manifest.write_text(
+        json.dumps({"export_schema": "reverselab-workup-manifest-v1", "sample_path": "", "steps": {}}),
+        encoding="utf-8",
+    )
+    legacy_manifest = reports_dir / "legacy-battleplan-1.json"
+    legacy_manifest.write_text(json.dumps({"sample_path": "", "steps": {}}), encoding="utf-8")
+    bad_manifest = reports_dir / "future-battleplan-1.json"
+    bad_manifest.write_text(
+        json.dumps({"export_schema": "reverselab-workup-manifest-v99", "sample_path": "", "steps": {}}),
+        encoding="utf-8",
+    )
+
+    assert autopilot_mod._load_manifest(str(valid_manifest))[1]["export_schema"] == "reverselab-workup-manifest-v1"
+    assert autopilot_mod._load_manifest(str(legacy_manifest))[1]["sample_path"] == ""
+    with pytest.raises(errors_mod.ToolError, match="unknown battleplan manifest export schema"):
+        autopilot_mod._load_manifest(str(bad_manifest))
+
+    # 3. Frida crypto result consumer
+    monkeypatch.setattr(unpack_common, "resolve_file", lambda p: Path(p).resolve())
+    valid_frida = tmp_path / "frida-ok.json"
+    valid_frida.write_text(
+        json.dumps({"export_schema": "reverselab-frida-crypto-v1", "messages": []}),
+        encoding="utf-8",
+    )
+    legacy_frida = tmp_path / "frida-legacy.json"
+    legacy_frida.write_text(json.dumps({"messages": []}), encoding="utf-8")
+    bad_frida = tmp_path / "frida-future.json"
+    bad_frida.write_text(
+        json.dumps({"export_schema": "reverselab-frida-crypto-v99", "messages": []}),
+        encoding="utf-8",
+    )
+
+    assert unpack_common._load_json(str(valid_frida))[1]["export_schema"] == "reverselab-frida-crypto-v1"
+    assert unpack_common._load_json(str(legacy_frida))[1]["messages"] == []
+    with pytest.raises(errors_mod.ToolError, match="unknown Frida crypto result export schema"):
+        unpack_common._load_json(str(bad_frida))
+
