@@ -4,6 +4,10 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+### Fixed — ELF DWARF Debug Section Entropy False Positive
+
+- `fix(core)`：修复 [reverselab_core/adapters/elf.py](reverselab_core/adapters/elf.py) 将高熵 DWARF 调试节（`.debug_*` / `.zdebug_*`）误列入 `high_entropy_sections` 并误报加壳告警的问题（经 `go 1.27.4` 跨平台编译的真实 `linux/amd64` 与 `linux/386` ELF 实测发现；`sections[]` 仍保留精确熵值）
+
 ## [3.3.1] - 2026-12-24
 
 真实宿主机多引擎端到端联调与 `ReverseLab-Bench v1` 盲测外部 AI Agent 评估驱动的补丁版本：修复无 Cargo 依赖 `rustc 1.100.1` PE 识别、`rva_to_file_offset()` 字典兼容、`.pyc` 复数/`TYPE_NULL`/PyInstaller 误判，为 `unpack_intake` 新增原生 JSONL Frida 轨迹解析，补充 Ghidra JDK 版本不兼容告警，并修正 `apk-reverse` SSL Pinning 检索路由。

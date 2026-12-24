@@ -277,7 +277,11 @@ def inspect_elf(path: str | Path) -> dict[str, Any]:
         if s["size"] > 0 and s["offset"] + s["size"] <= len(data) and s["type"] != 8:  # skip SHT_NOBITS
             sample = data[s["offset"] : s["offset"] + min(s["size"], 2 * 1024 * 1024)]
             entropy = _shannon_entropy(sample)
-            if entropy >= 7.2 and s["size"] >= 1024:
+            if (
+                entropy >= 7.2
+                and s["size"] >= 1024
+                and not sname.startswith((".debug_", ".zdebug_"))
+            ):
                 high_entropy_sections.append(sname or f"sec@{hex(s['offset'])}")
         sections.append(
             {

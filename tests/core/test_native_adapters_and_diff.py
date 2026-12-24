@@ -431,6 +431,59 @@ def test_pyc_complex_none_dict_key_and_embedded_pyinstaller_cookie(tmp_path):
     assert len(res["pyc"]["code_objects"]) >= 2
 
 
+def test_elf_ignores_high_entropy_dwarf_debug_sections_for_packer_flag(tmp_path):
+    from reverselab_core.adapters.elf import inspect_elf
+
+    import random
+
+    rng = random.Random(42)
+    high_ent = rng.randbytes(2048)
+
+    shstrtab = b"\x00.shstrtab\x00.debug_info\x00.enc\x00"
+    off_shstr = 64
+    off_dbg = off_shstr + len(shstrtab)
+    off_enc = off_dbg + len(high_ent)
+    shoff = (off_enc + len(high_ent) + 7) & ~7
+
+    # 1. ELF with ONLY high-entropy .debug_info -> NOT flagged as packed
+    def _make_elf(include_enc: bool) -> bytes:
+        secs = [
+            (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),  # NULL
+            (1, 3, 0, 0, off_shstr, len(shstrtab), 0, 0, 1, 0),  # .shstrtab
+            (11, 1, 0, 0, off_dbg, len(high_ent), 0, 0, 1, 0),  # .debug_info
+        ]
+        if include_enc:
+            secs.append((23, 1, 6, 0, off_enc, len(high_ent), 0, 0, 1, 0))  # .enc
+        buf = bytearray(shoff + len(secs) * 64)
+        buf[0:4] = b"\x7fELF"
+        buf[4] = 2  # 64-bit
+        buf[5] = 1  # LE
+        buf[6] = 1
+        struct.pack_into("<HHIQQQIHHHHHH", buf, 16, 2, 62, 1, 0, 0, shoff, 0, 64, 0, 0, 64, len(secs), 1)
+        buf[off_shstr : off_shstr + len(shstrtab)] = shstrtab
+        buf[off_dbg : off_dbg + len(high_ent)] = high_ent
+        if include_enc:
+            buf[off_enc : off_enc + len(high_ent)] = high_ent
+        for i, sec in enumerate(secs):
+            struct.pack_into("<IIQQQQIIQQ", buf, shoff + i * 64, *sec)
+        return bytes(buf)
+
+    dbg_only = tmp_path / "dwarf_only.elf"
+    dbg_only.write_bytes(_make_elf(include_enc=False))
+    r_dbg = inspect_elf(dbg_only)
+    assert r_dbg["high_entropy_sections"] == []
+    assert all(u["scope"] != "packer" for u in r_dbg["unknowns"])
+    dbg_sec = next(s for s in r_dbg["sections"] if s["name"] == ".debug_info")
+    assert dbg_sec["entropy"] >= 7.2
+
+    with_enc = tmp_path / "with_enc.elf"
+    with_enc.write_bytes(_make_elf(include_enc=True))
+    r_enc = inspect_elf(with_enc)
+    assert ".enc" in r_enc["high_entropy_sections"]
+    assert ".debug_info" not in r_enc["high_entropy_sections"]
+    assert any(u["scope"] == "packer" for u in r_enc["unknowns"])
+
+
 def test_diff_static_summaries_scores_security_patch_and_integrates_with_case_ledger(tmp_path, monkeypatch):
     _isolate_workspace(tmp_path, monkeypatch)
     (tmp_path / "exports" / "windows" / "ida").mkdir(parents=True)
