@@ -185,8 +185,8 @@ FRIDA_TEMPLATE_LIBRARY: dict[str, dict[str, Any]] = {
 }); }""",
     },
     "crypto_key_iv": {
-        "title": "Hook SecretKeySpec / IvParameterSpec",
-        "description": "记录 Java crypto key、algorithm、IV 构造证据，适合还原 AES/DES/RC4 参数。",
+        "title": "Hook SecretKeySpec / IvParameterSpec / GCMParameterSpec",
+        "description": "记录 Java crypto key、algorithm、IV 与 AES-GCM nonce 构造证据，适合还原 AES/AES-GCM/DES/RC4 参数。",
         "placeholders": [],
         "script": """if (typeof Java === 'undefined' || !Java.available) {
   send({event: 'crypto_key_iv', error: 'Java unavailable'});
@@ -250,6 +250,23 @@ FRIDA_TEMPLATE_LIBRARY: dict[str, dict[str, Any]] = {
       return overload.apply(this, arguments);
     };
   });
+  try {
+    var GCMParameterSpec = Java.use('javax.crypto.spec.GCMParameterSpec');
+    GCMParameterSpec.$init.overloads.forEach(function (overload) {
+      overload.implementation = function () {
+        var tLen = arguments.length > 0 ? Number(arguments[0]) : 0;
+        var nonce = arguments.length > 1 ? arguments[1] : null;
+        var offset = arguments.length >= 4 && typeof arguments[2] === 'number' && typeof arguments[3] === 'number' ? arguments[2] : 0;
+        var nonceLen = arguments.length >= 4 && typeof arguments[2] === 'number' && typeof arguments[3] === 'number' ? arguments[3] : (nonce ? nonce.length : 0);
+        var nonceDump = byteArrayData(nonce, 4096, offset, nonceLen);
+        send({event: 'GCMParameterSpec.init', overload: overload.toString(), tlen: tLen, nonce_len: nonceLen, nonce_offset: offset, nonce_hex_preview: hexPreview(nonce, 64)});
+        if (nonce && nonceDump) {
+          send({event: 'GCMParameterSpec.nonce', buffer_role: 'crypto_nonce', tlen: tLen, size: nonceLen, offset: offset, dumped: Math.min(nonceLen, 4096)}, nonceDump);
+        }
+        return overload.apply(this, arguments);
+      };
+    });
+  } catch (e) {}
 }); }""",
     },
     "crypto_digest_mac": {
@@ -780,6 +797,56 @@ if (addr) {
   });
 } else {
   send({event: 'native_export', error: 'export not found', library: libraryName, export: exportName});
+}""",
+    },
+    "flutter_boringssl_unpin": {
+        "title": "Flutter libflutter.so BoringSSL Unpin & MethodChannel Trace",
+        "description": "扫描 libflutter.so ARM64 BoringSSL 证书校验函数替换返回值为通过，并记录 MethodChannel 调用。",
+        "placeholders": [],
+        "script": """function __rlHookFlutterBoringSSL() {
+  var mod = Process.findModuleByName('libflutter.so');
+  if (!mod) return false;
+  var patterns = [
+    'FF 03 05 D1 FC 6F 0F A9 F8 5F 10 A9 F6 57 11 A9 F4 4F 12 A9 FD 7B 13 A9 FD C3 04 91',
+    'FF 83 01 D1 FA 67 01 A9 F8 5F 02 A9 F6 57 03 A9 F4 4F 04 A9 FD 7B 05 A9 FD 43 01 91'
+  ];
+  for (var i = 0; i < patterns.length; i++) {
+    var matches = [];
+    try {
+      matches = Memory.scanSync(mod.base, mod.size, patterns[i]);
+    } catch (e) {}
+    if (matches.length > 0) {
+      matches.forEach(function (m) {
+        Interceptor.attach(m.address, {
+          onLeave: function (retval) {
+            retval.replace(0x1);
+          }
+        });
+        send({event: 'flutter.boringssl.hooked', target: 'ssl_verify_peer_cert', address: String(m.address), module_base: String(mod.base)});
+      });
+      return true;
+    }
+  }
+  send({event: 'flutter.boringssl.pattern_miss', module: 'libflutter.so', module_base: String(mod.base), size: mod.size});
+  return true;
+}
+var __rlFlutterTimer = setInterval(function () {
+  if (__rlHookFlutterBoringSSL()) clearInterval(__rlFlutterTimer);
+}, 500);
+if (typeof Java !== 'undefined' && Java.available) {
+  Java.perform(function () {
+    try {
+      var MethodChannel = Java.use('io.flutter.plugin.common.MethodChannel');
+      MethodChannel.invokeMethod.overload(
+        'java.lang.String',
+        'java.lang.Object',
+        'io.flutter.plugin.common.MethodChannel$Result'
+      ).implementation = function (method, args, result) {
+        send({event: 'flutter.method_channel', method: String(method), args: String(args)});
+        return this.invokeMethod(method, args, result);
+      };
+    } catch (e) {}
+  });
 }""",
     },
 }

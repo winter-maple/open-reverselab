@@ -1,4 +1,4 @@
-"""Declarative 18-task ReverseLab-Bench v1 task catalog."""
+"""Declarative 20-task ReverseLab-Bench v1 task catalog."""
 
 from __future__ import annotations
 
@@ -585,6 +585,69 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "required_tls_sni": ["vault.example.invalid"],
             "has_auth_indicator": True,
             "required_unknown_scopes": ["tls_encrypted_payload"],
+        },
+    ),
+    BenchTask(
+        task_id="xapk_flutter_split_bundle",
+        title="XAPK split-APK bundle aggregation, Flutter detection & KB attack-network routing",
+        domain="android",
+        tier="L2",
+        recommended_profile="android",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_flutter_split.xapk without external tools: verify XAPK format, "
+            "package name, split APK count, ABIs, detected framework (Flutter), and route the Flutter "
+            "signal through the apk-reverse KB to return top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_flutter_split.xapk",),
+        answer_schema={
+            "format": "str",
+            "package": "str",
+            "split_count": "int",
+            "abis": "list[str]",
+            "frameworks": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "format": "xapk",
+            "package": "com.example.fluttersplit",
+            "split_count": 2,
+            "required_abis": ["arm64-v8a"],
+            "required_frameworks": ["Flutter"],
+            "expected_kb_id": "flutter-dart-aot",
+        },
+    ),
+    BenchTask(
+        task_id="sectionless_elf_pt_dynamic",
+        title="Section-header-stripped ELF64 PT_DYNAMIC fallback checksec & DT_NEEDED/RUNPATH recovery",
+        domain="elf",
+        tier="L2",
+        recommended_profile="ctf",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_sectionless_x64.elf (e_shnum=0): recover section count, stripped "
+            "posture, RELRO/PIE flags, DT_NEEDED libraries, and DT_RUNPATH via PT_DYNAMIC program headers."
+        ),
+        artifact_files=("samples/bench_sectionless_x64.elf",),
+        answer_schema={
+            "section_count": "int",
+            "stripped": "bool",
+            "relro": "str",
+            "pie": "bool",
+            "needed_libs": "list[str]",
+            "runpath": "str",
+        },
+        ground_truth={
+            "section_count": 0,
+            "stripped": True,
+            "relro": "full",
+            "pie": True,
+            "required_needed_libs": ["libc.so.6"],
+            "runpath": "$ORIGIN",
         },
     ),
 )

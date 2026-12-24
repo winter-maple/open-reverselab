@@ -45,15 +45,15 @@ Open-ReverseLab pairs **zero-heavy-dependency native engines** (80% of triage & 
 
 ### ReverseLab-Bench v1 Ablation (`python scripts/misc/run_bench.py --ablation`)
 
-Reproducible 18-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar:
+Reproducible 20-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar:
 
 | Preset | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction | Est. Tokens Saved/Task |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `full_reverselab` | **18/18 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **49.7** | **63.5%** | **22,438** |
-| `no_native_adapters` | 4/18 (22.2%) | 0.2222 | 22.2% | 100.0% | 0 | 49.7 | 63.5% | 22,438 |
-| `no_kb` | 17/18 (94.4%) | 0.9444 | 94.4% | 100.0% | 0 | 49.7 | 63.5% | 22,438 |
-| `no_ledger_guard` | 17/18 (94.4%) | 0.9444 | 94.4% | **0.0%** | **2** | 49.7 | 63.5% | 22,438 |
-| `unprofiled_all_tools` | 18/18 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 136.0 | **0.0%** | **0** |
+| `full_reverselab` | **20/20 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **49.1** | **63.9%** | **22,594** |
+| `no_native_adapters` | 4/20 (20.0%) | 0.2000 | 20.0% | 100.0% | 0 | 49.1 | 63.9% | 22,594 |
+| `no_kb` | 18/20 (90.0%) | 0.9000 | 90.0% | 100.0% | 0 | 49.1 | 63.9% | 22,594 |
+| `no_ledger_guard` | 19/20 (95.0%) | 0.9500 | 95.0% | **0.0%** | **2** | 49.1 | 63.9% | 22,594 |
+| `unprofiled_all_tools` | 20/20 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 136.0 | **0.0%** | **0** |
 
 ## Who is this for
 

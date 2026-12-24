@@ -331,3 +331,38 @@ def test_install_status_rejects_unknown_job():
         assert "unknown job_id" in str(exc)
     else:
         raise AssertionError("unknown job_id must raise")
+
+
+def test_gcm_and_flutter_frida_templates_and_recipe_bool_guards():
+    catalog = android_mumu.android_frida_template_library()
+    ids = {item["template_id"] for item in catalog["templates"]}
+    assert "flutter_boringssl_unpin" in ids
+
+    crypto_js = android_mumu.android_frida_render_template("crypto_key_iv")["script_source"]
+    assert "GCMParameterSpec" in crypto_js
+    assert "crypto_nonce" in crypto_js
+    assert "nonce_hex_preview" in crypto_js
+
+    flutter_js = android_mumu.android_frida_render_template("flutter_boringssl_unpin")["script_source"]
+    assert "libflutter.so" in flutter_js
+    assert "ssl_verify_peer_cert" in flutter_js
+    assert "MethodChannel" in flutter_js
+
+    calls = [
+        lambda: android_mumu.android_app_baseline(package_name="com.example.app", logcat_lines=True),
+        lambda: android_mumu.android_pull_artifact_recipe("com.example.app", max_logcat_lines=True),
+        lambda: android_mumu.android_package_fs_recipe("com.example.app", max_depth=True),
+        lambda: android_mumu.android_package_fs_recipe("com.example.app", max_entries=True),
+        lambda: android_mumu.android_runtime_file_watch_recipe("com.example.app", observe_seconds=True),
+        lambda: android_mumu.android_runtime_file_watch_recipe("com.example.app", max_depth=True),
+        lambda: android_mumu.android_runtime_file_watch_recipe("com.example.app", max_entries=True),
+        lambda: android_mumu.android_http_observation_recipe("com.example.app", observe_seconds=True),
+        lambda: android_mumu.android_http_observation_recipe("com.example.app", logcat_lines=True),
+    ]
+    for fn in calls:
+        try:
+            fn()
+        except ToolError as exc:
+            assert "must be an integer" in str(exc)
+        else:
+            raise AssertionError("boolean integer argument must raise ToolError")

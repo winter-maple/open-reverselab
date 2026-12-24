@@ -1,6 +1,6 @@
 # Open-ReverseLab Architecture Guide
 
-This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2`, expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an 18-task benchmark suite, and hardened in `v3.4` with XAPK split-APK bundles, AXML resource-map fallback, PE delay-load imports/NB10 PDB, Mach-O CodeDirectory signing metadata, and sectionless ELF `PT_DYNAMIC` fallback.
+This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2`, expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an expanded benchmark suite, hardened in `v3.4` with XAPK split-APK bundles, AXML resource-map fallback, PE delay-load imports/NB10 PDB, Mach-O CodeDirectory signing metadata, and sectionless ELF `PT_DYNAMIC` fallback, and extended with a 20-task benchmark catalog.
 
 ## 1. Layered Module Layout
 
@@ -10,7 +10,7 @@ This document summarizes the modular layout, design invariants, and developer wo
 | **Native format adapters (11)** | [reverselab_core/adapters/](../reverselab_core/adapters/__init__.py) | `apk`, `elf`, `pe` (`address`/`tables`/`inspector`), `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`, `wasm`, `pcap` |
 | **Autonomous RE loop** | [reverselab_core/re_loop/](../reverselab_core/re_loop/__init__.py) | Target planner (`_planner.py`), deterministic signal mining + KB routing (`_signals.py`), checkpointed runner (`_runner.py`) |
 | **Workspace & helpers** | [reverselab_core/workspace.py](../reverselab_core/workspace.py) | `WorkspacePaths`, `discover_workspace_root`, `is_linked_worktree`; paired with `stdio.py`, `http_safety.py`, `kb_index_sync.py`, `boards.py` |
-| **Offline benchmark** | [reverselab_core/bench/](../reverselab_core/bench/__init__.py) | 18-task deterministic synthetic benchmark & 5-preset ablation harness (`_fixtures_binary`, `_fixtures_bundles`, `_task_catalog`, `_solvers`, `_render`) |
+| **Offline benchmark** | [reverselab_core/bench/](../reverselab_core/bench/__init__.py) | 20-task deterministic synthetic benchmark & 5-preset ablation harness (`_fixtures_binary`, `_fixtures_bundles`, `_task_catalog`, `_solvers`, `_render`) |
 | **CLI (`open-reverselab`)** | [reverselab_core/cli/](../reverselab_core/cli/__init__.py) | `auto`, `inspect`, `diff`, `bench`, `plugins`, `case`, `kb`, `profile`, `mcp` |
 | **MCP server (top-level)** | [reverselab_mcp/](../reverselab_mcp/__init__.py) | `server.py`, `registry.py`, `effects.py`, `profiles.py`, `artifact_edges.py`, `contracts/metadata.py` unified facade |
 | **MCP tool modules** | [reverselab_mcp/tools/](../reverselab_mcp/tools/__init__.py) | Auto-discovered via `pkgutil.iter_modules` (`load_all_tools()`), modular subpackages: `android_mumu/`, `toolbox/`, `unpack_intake/`, `web_ctf/`, `workflow/`, plus `evidence_views.py` |
@@ -49,7 +49,7 @@ python scripts/misc/prepush_check.py
 # Inspect MCP profiles and tool counts from the CLI
 open-reverselab profile --list
 
-# Run the 18-task offline ReverseLab-Bench ablation study
+# Run the 20-task offline ReverseLab-Bench ablation study
 python scripts/misc/run_bench.py --ablation
 
 # Check and sync generated KB/site docs (llms.txt, sidebar, mcp-server-tools.json, counts)
@@ -60,6 +60,6 @@ python scripts/misc/sync_generated_docs.py --check
 ## 4. Related Docs
 
 - [plugins-and-distribution.md](plugins-and-distribution.md) — `entry_points` plugins, zero-clone CLI (`uvx`), and PyPI OIDC publishing
-- [reverselab-bench.md](reverselab-bench.md) — 18-task benchmark catalog and ablation protocol
+- [reverselab-bench.md](reverselab-bench.md) — 20-task benchmark catalog and ablation protocol
 - [static-analysis-backends.md](static-analysis-backends.md) — IDA-first + Ghidra fallback static summary contract
 - [mcp-metadata-layer.md](mcp-metadata-layer.md) — MCP effect annotations, output schemas, and artifact edge graph

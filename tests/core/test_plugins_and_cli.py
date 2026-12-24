@@ -174,7 +174,7 @@ def test_cli_inspect_diff_plugins_case_and_bench(tmp_path, capsys):
     # 5. bench --list-tasks --json
     assert cli.main(["bench", "--list-tasks", "--json"]) == 0
     tasks_out = json.loads(capsys.readouterr().out)
-    assert len(tasks_out) == 18
+    assert len(tasks_out) == 20
 
 
 def test_unknown_adapter_and_missing_file_errors(tmp_path):

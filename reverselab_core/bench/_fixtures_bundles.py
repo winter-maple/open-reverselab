@@ -394,3 +394,46 @@ def build_frida_hmac_trace_fixture() -> str:
     return "\n".join(json.dumps(ev, separators=(",", ":")) for ev in events) + "\n"
 
 
+def build_xapk_flutter_fixture() -> bytes:
+    """Build a deterministic synthetic XAPK split-APK bundle carrying Flutter native libs."""
+    base_buf = BytesIO()
+    with zipfile.ZipFile(base_buf, "w", compression=zipfile.ZIP_STORED) as bz:
+        bz.writestr(
+            "AndroidManifest.xml",
+            _build_minimal_axml(
+                "com.example.fluttersplit",
+                "android.permission.INTERNET",
+                ".MainActivity",
+            ),
+        )
+        bz.writestr("classes.dex", _build_minimal_dex())
+        bz.writestr("META-INF/CERT.RSA", b"reverselab-bench-xapk-cert")
+
+    arm64_so = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 183) + b"\x00" * 44
+    split_buf = BytesIO()
+    with zipfile.ZipFile(split_buf, "w", compression=zipfile.ZIP_STORED) as sz:
+        sz.writestr("lib/arm64-v8a/libflutter.so", arm64_so)
+        sz.writestr("lib/arm64-v8a/libapp.so", arm64_so)
+
+    manifest_json = json.dumps(
+        {
+            "xapk_version": 2,
+            "package_name": "com.example.fluttersplit",
+            "version_name": "2.4.0",
+            "version_code": "24",
+            "split_apks": [
+                {"file": "base.apk", "id": "base"},
+                {"file": "config.arm64_v8a.apk", "id": "config.arm64_v8a"},
+            ],
+        },
+        indent=2,
+    ).encode("utf-8")
+
+    xapk_buf = BytesIO()
+    with zipfile.ZipFile(xapk_buf, "w", compression=zipfile.ZIP_STORED) as xz:
+        xz.writestr("manifest.json", manifest_json)
+        xz.writestr("base.apk", base_buf.getvalue())
+        xz.writestr("config.arm64_v8a.apk", split_buf.getvalue())
+    return xapk_buf.getvalue()
+
+

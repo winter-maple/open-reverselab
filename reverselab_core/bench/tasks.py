@@ -23,7 +23,9 @@ from .fixtures import (
     build_pyc_fixture,
     build_pyinstaller_fixture,
     build_rust_binary_fixture,
+    build_sectionless_elf64_fixture,
     build_wasm_module_fixture,
+    build_xapk_flutter_fixture,
 )
 
 def select_tasks(task_ids: list[str] | None = None) -> list[BenchTask]:
@@ -92,6 +94,8 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         "samples/bench_packed.dll": build_pe_rich_packed_fixture(),
         "samples/bench_module.wasm": build_wasm_module_fixture(),
         "samples/bench_capture.pcapng": build_pcapng_capture_fixture(),
+        "samples/bench_flutter_split.xapk": build_xapk_flutter_fixture(),
+        "samples/bench_sectionless_x64.elf": build_sectionless_elf64_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -326,6 +330,25 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("has_auth_indicator", ans.get("has_auth_indicator") is gt["has_auth_indicator"])
         scopes = set(_norm_str_list(ans.get("unknown_scopes")))
         _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+
+    elif tid == "xapk_flutter_split_bundle":
+        _check("format", ans.get("format") == gt["format"])
+        _check("package", ans.get("package") == gt["package"])
+        _check("split_count", _is_int(ans.get("split_count")) and ans.get("split_count") == gt["split_count"])
+        abis = set(_norm_str_list(ans.get("abis")))
+        _check("abis", all(x in abis for x in gt["required_abis"]))
+        fws = set(_norm_str_list(ans.get("frameworks")))
+        _check("frameworks", all(x in fws for x in gt["required_frameworks"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "sectionless_elf_pt_dynamic":
+        _check("section_count", _is_int(ans.get("section_count")) and ans.get("section_count") == gt["section_count"])
+        _check("stripped", ans.get("stripped") is gt["stripped"])
+        _check("relro", ans.get("relro") == gt["relro"])
+        _check("pie", ans.get("pie") is gt["pie"])
+        libs = set(_norm_str_list(ans.get("needed_libs")))
+        _check("needed_libs", all(x in libs for x in gt["required_needed_libs"]))
+        _check("runpath", ans.get("runpath") == gt["runpath"])
 
     passed_checks = sum(1 for c in checks if c["passed"])
     total_checks = len(checks)

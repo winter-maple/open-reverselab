@@ -571,3 +571,37 @@ def build_pcapng_capture_fixture() -> bytes:
     idb = _block(0x00000001, struct.pack("<HHI", 1, 0, 65535))
     epbs = b"".join(_block(0x00000006, struct.pack("<IIIII", 0, 0, i * 1000, len(f), len(f)) + f) for i, f in enumerate(frames))
     return shb + idb + epbs
+
+
+def build_sectionless_elf64_fixture() -> bytes:
+    """Build a deterministic stripped ELF64 LE ET_DYN x86_64 binary with e_shnum=0 and PT_DYNAMIC."""
+    dynstr = b"\x00libc.so.6\x00$ORIGIN\x00"
+    strtab_off = 0x400
+    dyn_off = 0x300
+    dyn_entries = [
+        (5, strtab_off),                  # DT_STRTAB (vaddr == fileoff under PT_LOAD)
+        (10, len(dynstr)),                # DT_STRSZ
+        (1, 1),                           # DT_NEEDED -> libc.so.6
+        (29, 11),                         # DT_RUNPATH -> $ORIGIN
+        (0x6FFFFFFB, 0x1 | 0x08000000),   # DT_FLAGS_1 -> DF_1_NOW | DF_1_PIE
+        (0, 0),                           # DT_NULL
+    ]
+    dyn_bytes = b"".join(struct.pack("<qQ", t, v) for t, v in dyn_entries)
+
+    buf = bytearray(0x600)
+    buf[:16] = b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+    struct.pack_into(
+        "<HHIQQQIHHHHHH",
+        buf,
+        16,
+        3, 62, 1, 0, 64, 0, 0, 64, 56, 3, 64, 0, 0,
+    )
+    # PT_LOAD
+    struct.pack_into("<IIQQQQQQ", buf, 64, 1, 5, 0, 0, 0, len(buf), len(buf), 0x1000)
+    # PT_DYNAMIC
+    struct.pack_into("<IIQQQQQQ", buf, 64 + 56, 2, 6, dyn_off, dyn_off, dyn_off, len(dyn_bytes), len(dyn_bytes), 8)
+    # PT_GNU_RELRO
+    struct.pack_into("<IIQQQQQQ", buf, 64 + 112, 0x6474E552, 4, dyn_off, dyn_off, dyn_off, len(dyn_bytes), len(dyn_bytes), 1)
+    buf[dyn_off : dyn_off + len(dyn_bytes)] = dyn_bytes
+    buf[strtab_off : strtab_off + len(dynstr)] = dynstr
+    return bytes(buf)

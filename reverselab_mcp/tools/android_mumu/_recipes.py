@@ -53,6 +53,12 @@ from ._transfer import (
 )
 
 
+def _require_int(value: Any, name: str) -> int:
+    if isinstance(value, bool):
+        raise ToolError(f"{name} must be an integer")
+    return int(value)
+
+
 def _list_third_party_packages(serial: str) -> list[str]:
     dump = _shell("pm list packages -3", serial=serial, timeout=60)
     return [
@@ -78,6 +84,7 @@ def android_app_baseline(
     output_path: str = "",
 ) -> dict[str, Any]:
     """安装/启动 APK 或已装包，收集 Activity、APK 路径、package info、logcat、Frida 进程基线。"""
+    logcat_lines = _require_int(logcat_lines, "logcat_lines")
     target = _serial(serial)
     if not package_name.strip() and not apk_path.strip():
         raise ToolError("package_name or apk_path is required")
@@ -198,6 +205,7 @@ def android_pull_artifact_recipe(
     output_path: str = "",
 ) -> dict[str, Any]:
     """按包名回拉 APK、截图、包信息、logcat，并写出一份 artifact manifest。"""
+    max_logcat_lines = _require_int(max_logcat_lines, "max_logcat_lines")
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -266,10 +274,12 @@ def android_package_fs_recipe(
     output_path: str = "",
 ) -> dict[str, Any]:
     """按包名取证私有目录，列结构并按需回拉 shared_prefs/databases/files 归档。"""
+    max_depth = _require_int(max_depth, "max_depth")
+    max_entries = _require_int(max_entries, "max_entries")
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
-    package_root = _package_output_dir(package_name.strip()) / f"fs-recipe-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    package_root = _package_output_dir(package_name.strip()) / f"fs-recipe-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
     package_root.mkdir(parents=True, exist_ok=True)
     subdirs = _validate_subdirs([item.strip() for item in subdirs_csv.split(",") if item.strip()])
     private_dirs = _package_private_dirs(package_name.strip(), target)
@@ -352,6 +362,9 @@ def android_runtime_file_watch_recipe(
     output_path: str = "",
 ) -> dict[str, Any]:
     """对包目录做运行前后快照，输出 shared_prefs/databases/files 的差异清单。"""
+    observe_seconds = _require_int(observe_seconds, "observe_seconds")
+    max_depth = _require_int(max_depth, "max_depth")
+    max_entries = _require_int(max_entries, "max_entries")
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)
@@ -415,6 +428,8 @@ def android_http_observation_recipe(
     output_path: str = "",
 ) -> dict[str, Any]:
     """对已登录/已安装 Android 包做 HTTP/WebView/OkHttp 运行时观察，输出 Frida + logcat 证据汇总。"""
+    observe_seconds = _require_int(observe_seconds, "observe_seconds")
+    logcat_lines = _require_int(logcat_lines, "logcat_lines")
     if not package_name.strip():
         raise ToolError("package_name is required")
     target = _serial(serial)

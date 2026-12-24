@@ -470,6 +470,33 @@ def _solve_reference_task(
         }
         return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, p_data)]}
 
+    if tid == "xapk_flutter_split_bundle":
+        apk_data = inspect_apk(workspace / "samples/bench_flutter_split.xapk")
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("Flutter Dart blutter libapp.so", "apk-reverse", dirs["apk-reverse"])
+        ans = {
+            "format": str(apk_data.get("format") or ""),
+            "package": str((apk_data.get("manifest") or {}).get("package") or ""),
+            "split_count": len(apk_data.get("split_apks") or []),
+            "abis": [str(a) for a in apk_data.get("abis") or []],
+            "frameworks": [str(fw.get("name") or "") for fw in apk_data.get("frameworks") or [] if isinstance(fw, dict)],
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"apk": apk_data, "kb": ans["kb_top3"]})]}
+
+    if tid == "sectionless_elf_pt_dynamic":
+        e_data = inspect_elf(workspace / "samples/bench_sectionless_x64.elf")
+        cs = e_data.get("checksec") or {}
+        ans = {
+            "section_count": len(e_data.get("sections") or []),
+            "stripped": bool(cs.get("stripped")),
+            "relro": str(cs.get("relro") or ""),
+            "pie": bool(cs.get("pie")),
+            "needed_libs": [str(lib) for lib in e_data.get("needed_libs") or []],
+            "runpath": str(cs.get("runpath") or ""),
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, e_data)]}
+
     raise ValueError(f"unhandled task_id: {tid}")
 
 

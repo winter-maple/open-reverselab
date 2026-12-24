@@ -15,6 +15,7 @@ from ._fixtures_binary import (
     build_pe_dotnet_fixture,
     build_pe_rich_packed_fixture,
     build_rust_binary_fixture,
+    build_sectionless_elf64_fixture,
     build_wasm_module_fixture,
 )
 from ._fixtures_bundles import (
@@ -30,6 +31,7 @@ from ._fixtures_bundles import (
     build_patch_diff_summaries,
     build_pyc_fixture,
     build_pyinstaller_fixture,
+    build_xapk_flutter_fixture,
 )
 
 __all__ = [
@@ -57,5 +59,7 @@ __all__ = [
     "build_pyc_fixture",
     "build_pyinstaller_fixture",
     "build_rust_binary_fixture",
+    "build_sectionless_elf64_fixture",
     "build_wasm_module_fixture",
+    "build_xapk_flutter_fixture",
 ]
