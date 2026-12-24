@@ -186,7 +186,7 @@ def _host_frida_json(source: str) -> dict[str, Any]:
 def android_frida_status(serial: str = "") -> dict[str, Any]:
     """检查 frida-server 进程和桌面端 Frida 是否能枚举该设备。"""
     target = _serial(serial)
-    ps_result = _shell("ps -A | grep frida-server", serial=target, as_root=True, timeout=20, check=False)
+    ps_result = _shell("ps -A | grep '[f]rida-server'", serial=target, as_root=True, timeout=20, check=False)
     script = f"""
 import frida, json
 serial = {json.dumps(target, ensure_ascii=False)}
@@ -211,11 +211,17 @@ print(json.dumps({{"devices": devices, "matched_device": matched}}, ensure_ascii
 def android_frida_processes(serial: str = "", query: str = "", limit: int = 50) -> dict[str, Any]:
     """通过桌面端 Frida 枚举 Android 设备进程。"""
     target = _serial(serial)
+    if isinstance(limit, bool):
+        raise ToolError("limit must be an integer")
+    try:
+        safe_limit = max(0, int(limit))
+    except (TypeError, ValueError) as exc:
+        raise ToolError(f"invalid limit: {limit!r}") from exc
     script = f"""
 import frida, json
 serial = {json.dumps(target, ensure_ascii=False)}
 query = {json.dumps(query, ensure_ascii=False)}.lower()
-limit = {limit}
+limit = {safe_limit}
 mgr = frida.get_device_manager()
 dev = next((d for d in mgr.enumerate_devices() if d.id == serial), None)
 if dev is None:
@@ -257,16 +263,19 @@ def android_frida_run_script(
 已运行进程，mode="spawn" 先启动再附着（后者需要目标包可启动）。
 duration_seconds 上限 120；到时自动 detach 并写结果 JSON 到 exports/android。
 需要设备侧 frida-server 已就绪（见 android_frida_ensure_server）。"""
-    if not target.strip():
+    clean_target = target.strip()
+    if not clean_target:
         raise ToolError("target is required")
     if not script_source.strip():
         raise ToolError("script_source is required")
     normalized_mode = mode.strip().lower() or "attach"
     if normalized_mode not in {"attach", "spawn"}:
         raise ToolError("mode must be one of: attach, spawn")
+    if isinstance(duration_seconds, bool):
+        raise ToolError("duration_seconds must be an integer")
     target_serial = _serial(serial)
-    duration = max(1, min(duration_seconds, 120))
-    destination = _android_output_path(output_path, f"frida-run-{slug(target)}", ".json")
+    duration = max(1, min(int(duration_seconds), 120))
+    destination = _android_output_path(output_path, f"frida-run-{slug(clean_target)}", ".json")
     # render_template already returns a self-contained script; only prepend when
     # the caller supplied a bare script.
     prelude = "" if _FRIDA_PRELUDE_MARKER in script_source else (_frida_bridge_prelude() + _frida_export_helper_js())
@@ -275,7 +284,7 @@ duration_seconds 上限 120；到时自动 detach 并写结果 JSON 到 exports/
 import frida, json, os, threading, time, uuid
 from pathlib import Path
 serial = {json.dumps(target_serial, ensure_ascii=False)}
-target = {json.dumps(target, ensure_ascii=False)}
+target = {json.dumps(clean_target, ensure_ascii=False)}
 source = {json.dumps(combined_source, ensure_ascii=False)}
 mode = {json.dumps(normalized_mode, ensure_ascii=False)}
 duration = {duration}
@@ -502,7 +511,7 @@ except BaseException:
             "action": "android_frida_run_script",
             "status": "ok",
             "serial": target_serial,
-            "target": target,
+            "target": clean_target,
             "mode": normalized_mode,
             "duration_seconds": duration,
             "output_path": str(destination),
@@ -513,7 +522,7 @@ except BaseException:
     return {
         "operation_id": audit_record["operation_id"],
         "serial": target_serial,
-        "target": target,
+        "target": clean_target,
         "mode": normalized_mode,
         "duration_seconds": duration,
         "output_path": str(destination),

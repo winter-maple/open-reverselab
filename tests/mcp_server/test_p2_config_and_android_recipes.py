@@ -578,3 +578,117 @@ def test_env_example_documents_core_vars_and_passes_public_release_check(tmp_pat
     )
     assert proc.returncode == 0, f".env.example failed public_release_check: {proc.stdout}\n{proc.stderr}"
     assert json.loads(proc.stdout)["overall"] == "PASS"
+
+
+def test_android_frida_input_guards_and_clean_target(tmp_path, monkeypatch):
+    from reverselab_mcp.tools.android_mumu import _frida_runtime
+
+    exports_dir = (tmp_path / "android_exports").resolve()
+    exports_dir.mkdir()
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", exports_dir)
+    patch_android_everywhere(monkeypatch, "_serial", lambda s="": s or "127.0.0.1:16384")
+
+    with pytest.raises(ToolError, match="integer"):
+        _frida_runtime.android_frida_processes(limit=True)
+    with pytest.raises(ToolError, match="invalid limit"):
+        _frida_runtime.android_frida_processes(limit="1; import os")  # type: ignore[arg-type]
+    with pytest.raises(ToolError, match="integer"):
+        _frida_runtime.android_frida_run_script(" 1234 ", "send(1)", duration_seconds=True)
+
+    captured_scripts: list[str] = []
+
+    def _fake_host_frida(source: str):
+        captured_scripts.append(source)
+        if "enumerate_processes" in source:
+            return {"processes": [], "processes_returned": 0}
+        return {"device": {"id": "127.0.0.1:16384"}, "message_count": 0, "messages_dropped": 0, "messages": []}
+
+    monkeypatch.setattr(_frida_runtime, "_host_frida_json", _fake_host_frida)
+    _frida_runtime.android_frida_processes(limit=5)
+    assert "limit = 5" in captured_scripts[-1]
+
+    run_res = _frida_runtime.android_frida_run_script("  com.demo.app  ", "send(1)", duration_seconds=1)
+    assert run_res["target"] == "com.demo.app"
+    assert _read_audit_entries()[-1]["target"] == "com.demo.app"
+
+    seen_cmds: list[str] = []
+    monkeypatch.setattr(
+        _frida_runtime,
+        "_shell",
+        lambda cmd, **_kw: seen_cmds.append(cmd) or {"stdout": ""},
+    )
+    monkeypatch.setattr(_frida_runtime, "_host_frida_json", lambda _src: {"devices": [], "matched_device": None})
+    _frida_runtime.android_frida_status()
+    assert seen_cmds == ["ps -A | grep '[f]rida-server'"]
+
+
+def test_android_pull_package_apk_sanitizes_and_dedupes_and_package_validation(tmp_path, monkeypatch):
+    from reverselab_mcp.tools.android_mumu import _apps
+
+    exports_dir = (tmp_path / "android_exports").resolve()
+    exports_dir.mkdir()
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", exports_dir)
+    patch_android_everywhere(monkeypatch, "_serial", lambda s="": s or "127.0.0.1:16384")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            _apps,
+            "android_package_paths",
+            lambda pkg, serial="": {
+                "paths": ["/data/app/a/base.apk", "/data/app/b/base.apk", "/data/app/c/CON.apk"]
+            },
+        )
+
+        def _fake_pull(args, **_kw):
+            Path(args[2]).write_bytes(b"apk")
+            return 0, "ok", ""
+
+        mp.setattr(_apps, "_adb", _fake_pull)
+        pulled = _apps.android_pull_package_apk("com.demo.app")
+        names = [Path(item["destination_path"]).name for item in pulled["pulled"]]
+        assert names == ["base.apk", "1_base.apk", "safe_CON.apk"]
+        out_dir = Path(pulled["output_dir"]).resolve()
+        for item in pulled["pulled"]:
+            assert Path(item["destination_path"]).resolve().is_relative_to(out_dir)
+
+    with pytest.raises(ToolError, match="invalid Android package_name"):
+        _apps.android_start_package("../evil")
+    with pytest.raises(ToolError, match="invalid Android package_name"):
+        _apps.android_force_stop("a;id")
+    with pytest.raises(ToolError, match="invalid Android package_name"):
+        _apps.android_package_paths("bad pkg")
+    with pytest.raises(ToolError, match="invalid Android package_name"):
+        _apps.android_package_info("bad/pkg")
+    with pytest.raises(ToolError, match="integer"):
+        _apps.android_list_packages(limit=True)
+    with pytest.raises(ToolError, match="integer"):
+        _apps.android_logcat_dump(max_lines=True)
+
+
+def test_android_pull_file_safe_suffix_and_snapshot_single_probe(tmp_path, monkeypatch):
+    exports_dir = (tmp_path / "android_exports").resolve()
+    exports_dir.mkdir()
+    patch_android_everywhere(monkeypatch, "ANDROID_EXPORTS_DIR", exports_dir)
+    patch_android_everywhere(monkeypatch, "_serial", lambda s="": s or "127.0.0.1:16384")
+
+    def _fake_pull(args, **_kw):
+        Path(args[2]).write_bytes(b"data")
+        return 0, "ok", ""
+
+    patch_android_everywhere(monkeypatch, "_adb", _fake_pull)
+    pulled = _transfer.android_pull_file("/data/local/tmp/weird.a:b")
+    dest_name = Path(pulled["destination_path"]).name
+    assert dest_name.endswith(".bin")
+    assert ":" not in dest_name
+
+    probe_calls: list[str] = []
+
+    def _fake_exists(path: str, **_kw) -> bool:
+        probe_calls.append(path)
+        return path == "/data/user/0/com.demo.app"
+
+    monkeypatch.setattr(_transfer, "_package_private_dirs", lambda _pkg, _ser: ["/data/user/0/com.demo.app"])
+    monkeypatch.setattr(_transfer, "_remote_dir_exists", _fake_exists)
+    _transfer._snapshot_package_subdirs("com.demo.app", subdirs=["files", "databases"])
+    assert probe_calls.count("/data/user/0/com.demo.app/files") == 1
+    assert probe_calls.count("/data/user/0/com.demo.app/databases") == 1

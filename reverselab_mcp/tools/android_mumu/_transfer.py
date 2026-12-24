@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import base64
 import posixpath
+import re
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,14 @@ from ._serial import _is_default_mumu_serial, _serial
 
 
 _RUNNER_TRUNCATION_MARKER = "[truncated by runner:"
+_SAFE_SUFFIX_RE = re.compile(r"^\.[A-Za-z0-9_-]{1,16}$")
+
+
+def _safe_file_suffix(remote_path: str) -> str:
+    raw_ext = Path(remote_path.strip()).suffix
+    if raw_ext and _SAFE_SUFFIX_RE.fullmatch(raw_ext):
+        return raw_ext
+    return ".bin"
 
 
 def _pull_via_mumu_shell(remote_path: str, destination: Path, timeout: int = 300) -> None:
@@ -159,7 +169,7 @@ def _archive_remote_dir(remote_dir: str, local_destination: Path, serial: str = 
     if not leaf:
         raise ToolError(f"refusing to archive remote root directory: {remote_dir!r}")
     parent = posixpath.dirname(normalized_remote) or "/"
-    archive_name = f"reverselab-{slug(leaf)}.tgz"
+    archive_name = f"reverselab-{slug(leaf)}-{uuid.uuid4().hex[:8]}.tgz"
     remote_archive = f"/sdcard/Download/{archive_name}"
     _shell(f"rm -f {_sh_quote(remote_archive)}", serial=serial, as_root=True, timeout=30)
     try:
@@ -208,12 +218,13 @@ def _snapshot_package_subdirs(
         if root_item["exists"]:
             for subdir_name in normalized_subdirs:
                 candidate = f"{root_dir.rstrip('/')}/{subdir_name}"
-                listing = _list_remote_tree(candidate, serial=serial, max_depth=max_depth, max_entries=max_entries) if _remote_dir_exists(candidate, serial=serial, as_root=True) else []
+                exists = _remote_dir_exists(candidate, serial=serial, as_root=True)
+                listing = _list_remote_tree(candidate, serial=serial, max_depth=max_depth, max_entries=max_entries) if exists else []
                 root_item["selected_subdirs"].append(
                     {
                         "path": candidate,
                         "name": subdir_name,
-                        "exists": bool(listing) or _remote_dir_exists(candidate, serial=serial, as_root=True),
+                        "exists": exists,
                         "listing": listing,
                     }
                 )
@@ -302,7 +313,7 @@ def android_pull_file(remote_path: str, serial: str = "", output_path: str = "")
             raise ToolError(f"refusing to write android pull output to exports root itself: {destination}")
         destination.parent.mkdir(parents=True, exist_ok=True)
     else:
-        destination = _android_output_path("", f"pull-{slug(Path(remote_path).name or 'artifact')}", Path(remote_path).suffix or ".bin")
+        destination = _android_output_path("", f"pull-{slug(Path(remote_path).name or 'artifact')}", _safe_file_suffix(remote_path))
     try:
         code, stdout, stderr = _adb(["pull", remote_path.strip(), str(destination)], serial=target, timeout=300, check=True)
     except Exception:

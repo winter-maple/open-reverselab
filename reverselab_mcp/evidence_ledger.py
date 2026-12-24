@@ -137,16 +137,20 @@ def get_evidence(evidence_id: str) -> dict[str, Any] | None:
         return None
 
     try:
-        return json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        parsed = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        return parsed if isinstance(parsed, dict) else None
     except Exception:
         return None
 
 
 def list_evidence(limit: int = 30) -> list[dict[str, Any]]:
     """Lists recent evidence ledger records without loading oversized data payloads."""
-    if not EVIDENCE_DIR.exists():
+    if isinstance(limit, bool):
+        raise ToolError("limit must be an integer")
+    safe_limit = max(0, limit)
+    if safe_limit == 0 or not EVIDENCE_DIR.exists():
         return []
-    records = []
+    records: list[dict[str, Any]] = []
     try:
         candidates = [
             p for p in EVIDENCE_DIR.glob("ev_*.json") if not p.name.endswith(".meta.json")
@@ -158,11 +162,15 @@ def list_evidence(limit: int = 30) -> list[dict[str, Any]]:
         key=lambda p: (_safe_mtime_ns(p), p.name),
         reverse=True,
     )
-    for p in files[: max(1, limit)]:
+    for p in files:
+        if len(records) >= safe_limit:
+            break
         meta_path = p.with_name(f"{p.stem}.meta.json")
         read_target = meta_path if meta_path.is_file() else p
         try:
             raw = json.loads(read_target.read_text(encoding="utf-8", errors="replace"))
+            if not isinstance(raw, dict):
+                continue
             records.append({
                 "evidence_id": raw.get("evidence_id", p.stem),
                 "created_at": raw.get("created_at"),
@@ -185,7 +193,7 @@ def _load_source_data(source_ref: str) -> tuple[str, dict[str, Any]]:
     if is_bare_id:
         rec = get_evidence(cleaned)
         if rec and "data" in rec:
-            return rec["evidence_id"], rec["data"]
+            return str(rec.get("evidence_id") or cleaned), rec["data"]
 
     try:
         summary_candidate = resolve_summary(cleaned)
@@ -216,6 +224,8 @@ def inspect_analysis_view(
     if not isinstance(payload, dict):
         raise ToolError(f"Evidence {evidence_id} payload is not an object (got {type(payload).__name__})")
 
+    if isinstance(offset, bool) or isinstance(limit, bool):
+        raise ToolError("offset and limit must be integers")
     if offset < 0:
         offset = 0
     limit = max(1, min(200, limit))
@@ -255,7 +265,7 @@ def inspect_analysis_view(
     if filter_query:
         q = filter_query.lower()
         filtered_items = [
-            item for item in all_items if q in json.dumps(item, ensure_ascii=False).lower()
+            item for item in all_items if q in json.dumps(item, ensure_ascii=False, default=str).lower()
         ]
     else:
         filtered_items = all_items

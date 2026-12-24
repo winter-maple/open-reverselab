@@ -12,7 +12,7 @@ from typing import Any
 from ...audit import append_audit, audit_log_path
 from ...config import ANDROID_EXPORTS_DIR
 from ...errors import ToolError
-from ...paths import anchor_path, ensure_under, is_root_itself, resolve_file
+from ...paths import anchor_path, ensure_child_path, ensure_under, is_root_itself, resolve_file
 from ...registry import _tool
 from ...effects import (
     MUTATES_DEVICE,
@@ -109,6 +109,8 @@ def android_device_info(serial: str = "") -> AndroidDeviceInfoResult:
 @_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_FULL_ONLY)
 def android_list_packages(serial: str = "", query: str = "", limit: int = 200) -> AndroidListPackagesResult:
     """列出 Android 包名，可按 query 过滤。"""
+    if isinstance(limit, bool):
+        raise ToolError("limit must be an integer")
     target = _serial(serial)
     output = _shell("pm list packages", serial=target, timeout=30)
     packages = []
@@ -219,36 +221,35 @@ keep_data=True 保留 /data/data/<pkg> 下的数据。包不存在时 adb 报错
 )
 def android_start_package(package_name: str, activity: str = "", serial: str = "") -> dict[str, Any]:
     """启动 Android app；未指定 activity 时走 monkey 启动默认入口。"""
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    pkg = _validate_package_name(package_name)
     target = _serial(serial)
     try:
         if activity.strip():
             output = _shell(
-                f"am start -n {_sh_quote(f'{package_name.strip()}/{activity.strip()}')}",
+                f"am start -n {_sh_quote(f'{pkg}/{activity.strip()}')}",
                 serial=target,
                 timeout=60,
             )
         else:
-            output = _shell(f"monkey -p {_sh_quote(package_name.strip())} -c android.intent.category.LAUNCHER 1", serial=target, timeout=60)
+            output = _shell(f"monkey -p {_sh_quote(pkg)} -c android.intent.category.LAUNCHER 1", serial=target, timeout=60)
     except Exception:
         if activity.strip() or not _is_default_mumu_serial(serial):
             raise
-        code, stdout, stderr = _mumu_cli(["control", "--vmindex", _mumu_vmindex(), "app", "launch", "--package", package_name.strip()], timeout=60, check=True)
-        output = {"command": f"launch {package_name.strip()}", "as_root": True, "returncode": code, "stdout": stdout, "stderr": stderr}
+        code, stdout, stderr = _mumu_cli(["control", "--vmindex", _mumu_vmindex(), "app", "launch", "--package", pkg], timeout=60, check=True)
+        output = {"command": f"launch {pkg}", "as_root": True, "returncode": code, "stdout": stdout, "stderr": stderr}
     audit_record = append_audit(
         {
             "action": "android_start_package",
             "status": "ok",
             "serial": target,
-            "package_name": package_name.strip(),
+            "package_name": pkg,
             "activity": activity.strip(),
         }
     )
     return {
         "operation_id": audit_record["operation_id"],
         "serial": target,
-        "package_name": package_name.strip(),
+        "package_name": pkg,
         "activity": activity.strip(),
         **output,
         "audit_log": str(audit_log_path()),
@@ -262,28 +263,27 @@ def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
 等价于 `am force-stop`：终止该包的所有进程，等同于用户在设置里点"强行停止"。
 未保存的应用内状态丢失；不会卸载、不清数据、不影响其他包。
 包未在运行时静默成功（幂等）。"""
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    pkg = _validate_package_name(package_name)
     target = _serial(serial)
     try:
-        output = _shell(f"am force-stop {_sh_quote(package_name.strip())}", serial=target, timeout=30)
+        output = _shell(f"am force-stop {_sh_quote(pkg)}", serial=target, timeout=30)
     except Exception:
         if not _is_default_mumu_serial(serial):
             raise
-        code, stdout, stderr = _mumu_cli(["control", "--vmindex", _mumu_vmindex(), "app", "close", "--package", package_name.strip()], timeout=30, check=True)
-        output = {"command": f"close {package_name.strip()}", "as_root": True, "returncode": code, "stdout": stdout, "stderr": stderr}
+        code, stdout, stderr = _mumu_cli(["control", "--vmindex", _mumu_vmindex(), "app", "close", "--package", pkg], timeout=30, check=True)
+        output = {"command": f"close {pkg}", "as_root": True, "returncode": code, "stdout": stdout, "stderr": stderr}
     audit_record = append_audit(
         {
             "action": "android_force_stop",
             "status": "ok",
             "serial": target,
-            "package_name": package_name.strip(),
+            "package_name": pkg,
         }
     )
     return {
         "operation_id": audit_record["operation_id"],
         "serial": target,
-        "package_name": package_name.strip(),
+        "package_name": pkg,
         **output,
         "audit_log": str(audit_log_path()),
     }
@@ -296,6 +296,8 @@ def android_force_stop(package_name: str, serial: str = "") -> dict[str, Any]:
 )
 def android_logcat_dump(serial: str = "", output_path: str = "", clear_before: bool = False, max_lines: int = 2000) -> dict[str, Any]:
     """导出当前设备 logcat 到 exports\\android。"""
+    if isinstance(max_lines, bool):
+        raise ToolError("max_lines must be an integer")
     target = _serial(serial)
     if clear_before:
         try:
@@ -381,10 +383,9 @@ def android_current_activity(serial: str = "") -> dict[str, Any]:
 @_tool(effects=READS_WITH_PROCESS, profiles=ANDROID_FULL_ONLY)
 def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]:
     """读取包对应的 base.apk / split APK 路径。"""
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    pkg = _validate_package_name(package_name)
     target = _serial(serial)
-    output = _shell(f"pm path {_sh_quote(package_name.strip())}", serial=target, timeout=30)
+    output = _shell(f"pm path {_sh_quote(pkg)}", serial=target, timeout=30)
     paths = []
     for line in output["stdout"].splitlines():
         line = line.strip()
@@ -392,7 +393,7 @@ def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]
             paths.append(line.split(":", 1)[1])
     return {
         "serial": target,
-        "package_name": package_name.strip(),
+        "package_name": pkg,
         "paths": paths,
         "paths_returned": len(paths),
     }
@@ -401,13 +402,18 @@ def android_package_paths(package_name: str, serial: str = "") -> dict[str, Any]
 @_tool(effects=READS_DEVICE_TO_ARTIFACT, profiles=ANDROID_CORE)
 def android_pull_package_apk(package_name: str, serial: str = "") -> dict[str, Any]:
     """把设备上的包 APK 拉回 exports\\android\\packages。"""
-    paths_result = android_package_paths(package_name, serial)
+    pkg = _validate_package_name(package_name)
+    paths_result = android_package_paths(pkg, serial)
     target = _serial(serial)
     pulled = []
-    output_dir = _package_output_dir(package_name.strip())
+    output_dir = _package_output_dir(pkg)
+    used_names: set[str] = set()
     for index, remote_path in enumerate(paths_result["paths"]):
-        suffix = Path(remote_path).name or f"split_{index}.apk"
-        destination = output_dir / suffix
+        safe_name = slug(Path(remote_path).name or f"split_{index}.apk")
+        if safe_name in used_names:
+            safe_name = f"{index}_{safe_name}"
+        used_names.add(safe_name)
+        destination = ensure_child_path(output_dir, safe_name, label="pulled apk")
         try:
             code, stdout, stderr = _adb(["pull", remote_path, str(destination)], serial=target, timeout=300, check=True)
         except Exception:
@@ -483,15 +489,14 @@ def android_capture_screenshot(serial: str = "", output_path: str = "") -> dict[
 @_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=ANDROID_FULL_ONLY)
 def android_package_info(package_name: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
     """导出 dumpsys package 结果，便于分析权限、组件和安装状态。"""
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    pkg = _validate_package_name(package_name)
     target = _serial(serial)
-    output = _shell(f"dumpsys package {_sh_quote(package_name.strip())}", serial=target, timeout=90)
-    destination = _android_output_path(output_path, f"package-info-{slug(package_name)}", ".txt")
+    output = _shell(f"dumpsys package {_sh_quote(pkg)}", serial=target, timeout=90)
+    destination = _android_output_path(output_path, f"package-info-{slug(pkg)}", ".txt")
     destination.write_text(output["stdout"], encoding="utf-8", errors="replace")
     return {
         "serial": target,
-        "package_name": package_name.strip(),
+        "package_name": pkg,
         "output_path": str(destination),
         "chars_written": len(output["stdout"]),
     }

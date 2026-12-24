@@ -172,3 +172,44 @@ def test_load_source_data_reraises_out_of_bounds_and_preserves_missing_id(tmp_pa
     assert get_evidence(ev_id) is not None
     assert get_evidence(f"../../{ev_id}") is None
     assert get_evidence(f"../{ev_id}") is None
+
+
+def test_evidence_ledger_limit_zero_corrupt_skip_bool_guards_and_default_str_filter(tmp_path, monkeypatch):
+    import os
+    from reverselab_mcp import evidence_ledger
+
+    ev_dir = tmp_path / "exports" / "evidence"
+    ev_dir.mkdir(parents=True)
+    monkeypatch.setattr(evidence_ledger, "EVIDENCE_DIR", ev_dir)
+
+    id1 = evidence_ledger.record_evidence("a.bin", "scan", {"items": [1]})
+    id2 = evidence_ledger.record_evidence("b.bin", "scan", {"items": [2]})
+    corrupt = ev_dir / "ev_corrupt_999.json"
+    corrupt.write_text("{bad-json", encoding="utf-8")
+    non_dict = ev_dir / "ev_list_999.json"
+    non_dict.write_text("[]", encoding="utf-8")
+
+    # Make corrupt & non-dict newer so naive slicing before parsing would drop valid records
+    future_ts = 1_900_000_000
+    os.utime(corrupt, (future_ts, future_ts))
+    os.utime(non_dict, (future_ts + 10, future_ts + 10))
+
+    assert evidence_ledger.list_evidence(limit=0) == []
+    listed = evidence_ledger.list_evidence(limit=2)
+    assert {item["evidence_id"] for item in listed} == {id1, id2}
+    assert evidence_ledger.get_evidence("ev_list_999") is None
+
+    with pytest.raises(ToolError, match="integer"):
+        evidence_ledger.list_evidence(limit=True)
+    with pytest.raises(ToolError, match="integers"):
+        evidence_ledger.inspect_analysis_view(id1, offset=True)
+    with pytest.raises(ToolError, match="integers"):
+        evidence_ledger.inspect_analysis_view(id1, limit=True)
+
+    monkeypatch.setattr(
+        evidence_ledger,
+        "_load_source_data",
+        lambda _ref: ("ev_fake", {"items": [{"p": Path("foo/bar")}]}),
+    )
+    filtered = evidence_ledger.inspect_analysis_view("ev_fake", facet="items", filter_query="foo")
+    assert filtered["total_filtered"] == 1
