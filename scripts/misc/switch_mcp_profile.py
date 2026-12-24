@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,12 +43,33 @@ def _load_profile_summary() -> dict:
     return profile_summary()
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _configured_mcp_json_profile() -> str:
     if not MCP_JSON.is_file():
         return ""
     try:
         data = json.loads(MCP_JSON.read_text(encoding="utf-8"))
-        env = data.get("mcpServers", {}).get("reverse_lab_tools", {}).get("env", {})
+        if not isinstance(data, dict):
+            return ""
+        mcp_servers = data.get("mcpServers")
+        if not isinstance(mcp_servers, dict):
+            return ""
+        srv = mcp_servers.get("reverse_lab_tools")
+        if not isinstance(srv, dict):
+            return ""
+        env = srv.get("env")
+        if not isinstance(env, dict):
+            return ""
         return str(env.get("REVERSELAB_MCP_PROFILE", "")).strip().lower()
     except Exception:
         return ""
@@ -57,13 +80,20 @@ def _clear_mcp_json_profile_env() -> bool:
     if not MCP_JSON.is_file():
         return False
     data = json.loads(MCP_JSON.read_text(encoding="utf-8"))
-    srv = data.get("mcpServers", {}).get("reverse_lab_tools", {})
+    if not isinstance(data, dict):
+        return False
+    mcp_servers = data.get("mcpServers")
+    if not isinstance(mcp_servers, dict):
+        return False
+    srv = mcp_servers.get("reverse_lab_tools")
+    if not isinstance(srv, dict):
+        return False
     env = srv.get("env")
     if isinstance(env, dict) and "REVERSELAB_MCP_PROFILE" in env:
         env.pop("REVERSELAB_MCP_PROFILE", None)
         if not env:
             srv.pop("env", None)
-        MCP_JSON.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(MCP_JSON, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         return True
     return False
 
@@ -132,8 +162,7 @@ def main() -> int:
     if profile == "all":
         LOCAL_PROFILE_FILE.unlink(missing_ok=True)
     else:
-        LOCAL_PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        LOCAL_PROFILE_FILE.write_text(profile + "\n", encoding="utf-8")
+        _atomic_write_text(LOCAL_PROFILE_FILE, profile + "\n")
 
     result: dict[str, object] = {
         "ok": True,
@@ -146,13 +175,27 @@ def main() -> int:
 
     if args.write_mcp_json and MCP_JSON.is_file():
         data = json.loads(MCP_JSON.read_text(encoding="utf-8"))
-        srv = data.setdefault("mcpServers", {}).setdefault("reverse_lab_tools", {})
-        env = srv.setdefault("env", {})
+        if not isinstance(data, dict):
+            data = {}
+        mcp_servers = data.get("mcpServers")
+        if not isinstance(mcp_servers, dict):
+            mcp_servers = {}
+            data["mcpServers"] = mcp_servers
+        srv = mcp_servers.get("reverse_lab_tools")
+        if not isinstance(srv, dict):
+            srv = {}
+            mcp_servers["reverse_lab_tools"] = srv
+        env = srv.get("env")
+        if not isinstance(env, dict):
+            env = {}
+            srv["env"] = env
         if profile == "all":
             env.pop("REVERSELAB_MCP_PROFILE", None)
+            if not env:
+                srv.pop("env", None)
         else:
             env["REVERSELAB_MCP_PROFILE"] = profile
-        MCP_JSON.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(MCP_JSON, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         result["mcp_json"] = str(MCP_JSON.relative_to(ROOT)).replace("\\", "/")
     else:
         shadow_prof = _configured_mcp_json_profile()

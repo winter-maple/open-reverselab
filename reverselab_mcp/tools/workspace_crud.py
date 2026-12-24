@@ -80,12 +80,16 @@ MAX_WORKSPACE_TEXT_BYTES = 32 * 1024 * 1024  # 32 MiB cap before loading text in
 def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
     if not path:
         raise ToolError("path is required")
+    if "\x00" in path:
+        raise ToolError("path must not contain NUL bytes")
     anchored = anchor_path(path)
     ensure_under(anchored, TEXT_ROOTS, "workspace text path")
     try:
         resolved = anchored.resolve(strict=must_exist)
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
+    except (PermissionError, RuntimeError, OSError, ValueError) as exc:
+        raise ToolError(f"cannot resolve path {path}: {exc}") from exc
     resolved = ensure_under(resolved, TEXT_ROOTS, "workspace text path")
     if resolved.suffix.lower() not in TEXT_EXTENSIONS:
         allowed = ", ".join(sorted(TEXT_EXTENSIONS))
@@ -98,6 +102,8 @@ def _resolve_text_target(path: str, must_exist: bool = False) -> Path:
 def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
     if not path:
         raise ToolError("path is required")
+    if "\x00" in path:
+        raise ToolError("path must not contain NUL bytes")
     anchored = anchor_path(path)
     preliminary = ensure_under(anchored, ARTIFACT_ROOTS, "workspace artifact path")
     if is_root_itself(preliminary, ARTIFACT_ROOTS):
@@ -106,6 +112,8 @@ def _resolve_artifact_target(path: str, must_exist: bool = False) -> Path:
         resolved = anchored.resolve(strict=must_exist)
     except FileNotFoundError as exc:
         raise ToolError(f"path does not exist: {path}") from exc
+    except (PermissionError, RuntimeError, OSError, ValueError) as exc:
+        raise ToolError(f"cannot resolve path {path}: {exc}") from exc
     resolved = ensure_under(resolved, ARTIFACT_ROOTS, "workspace artifact path")
     if is_root_itself(resolved, ARTIFACT_ROOTS):
         raise ToolError(f"refusing to operate on artifact root itself: {resolved}")
@@ -187,6 +195,8 @@ def workspace_read_text(path: str, max_chars: int = 12000, offset: int = 0) -> d
     读到底时为 null。这主要是给 clip_response 溢出落盘的完整响应用的
     （exports/misc/spill/response-*.json，常有几百 KB）。
     路径必须落在白名单目录内，扩展名必须是文本类，越界或二进制拒绝。"""
+    if isinstance(max_chars, bool) or isinstance(offset, bool):
+        raise ToolError("max_chars and offset must be integers")
     target = _resolve_text_target(path, must_exist=True)
     stat = target.stat()
     if stat.st_size > MAX_WORKSPACE_TEXT_BYTES:

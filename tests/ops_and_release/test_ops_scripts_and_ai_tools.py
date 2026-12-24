@@ -396,3 +396,64 @@ def test_ai_finding_and_ai_tool_guards_and_atomic_writes(tmp_path, monkeypatch, 
     with pytest.raises(SystemExit, match="timeout"):
         ai_tool.main(["run", "--timeout", "0", "windows.diec"])
 
+
+def test_ai_context_and_switch_mcp_profile_edge_cases(tmp_path, monkeypatch, capsys):
+    ai_context = load_script_module("scripts/misc/ai_context.py", "ai_context_b21_test")
+    switch_mod = load_script_module("scripts/misc/switch_mcp_profile.py", "switch_mcp_b21_test")
+
+    # ai_context clamps negative limit and renders non-string list entries safely
+    ctx = ai_context.build_context("pe unpack", limit=-3)
+    assert ctx["matched_rules"] == []
+    assert ctx["related_findings"] == []
+
+    md = ai_context.render_md(
+        {
+            "time": "2026-01-01",
+            "task": "demo",
+            "matched_rules": [
+                {
+                    "id": "r1",
+                    "score": 1,
+                    "when": "w",
+                    "tools": ["windows.diec", 42, None],
+                    "scripts": ["s.py", None],
+                    "method": "m",
+                    "evidence": "e",
+                }
+            ],
+            "related_findings": [
+                {
+                    "title": "t1",
+                    "score": 1,
+                    "tools": ["t", 7, None],
+                    "keywords": ["k", 9, None],
+                }
+            ],
+            "suggested_tools": [],
+            "callable_tools_in_scope": [],
+            "finding_record_template": "cmd",
+        }
+    )
+    assert "windows.diec, 42" in md
+    assert "k, 9" in md
+
+    # switch_mcp_profile handles non-dict .mcp.json cleanly and writes atomically
+    mcp_json = tmp_path / ".mcp.json"
+    local_profile = tmp_path / ".reverselab-local" / "mcp-profile"
+    mcp_json.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(switch_mod, "ROOT", tmp_path)
+    monkeypatch.setattr(switch_mod, "MCP_JSON", mcp_json)
+    monkeypatch.setattr(switch_mod, "LOCAL_PROFILE_FILE", local_profile)
+
+    assert switch_mod._configured_mcp_json_profile() == ""
+    assert switch_mod._clear_mcp_json_profile_env() is False
+
+    monkeypatch.setattr(sys, "argv", ["switch_mcp_profile.py", "--profile", "pe", "--write-mcp-json"])
+    assert switch_mod.main() == 0
+    capsys.readouterr()
+    assert local_profile.read_text(encoding="utf-8").strip() == "pe"
+    updated_mcp = json.loads(mcp_json.read_text(encoding="utf-8"))
+    assert updated_mcp["mcpServers"]["reverse_lab_tools"]["env"]["REVERSELAB_MCP_PROFILE"] == "pe"
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert list(local_profile.parent.glob("*.tmp")) == []
+

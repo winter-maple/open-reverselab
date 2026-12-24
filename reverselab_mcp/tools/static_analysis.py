@@ -87,6 +87,15 @@ def static_headless_analyze(
     import_limit: int = 300,
 ) -> dict[str, Any]:
     """统一无头静态分析入口（默认 auto：优先 IDA Pro，不可用时显式回落 Ghidra），校验 run_id 与目标 SHA-256。"""
+    for _name, _val in (
+        ("analysis_timeout_seconds", analysis_timeout_seconds),
+        ("process_timeout_seconds", process_timeout_seconds),
+        ("function_limit", function_limit),
+        ("string_limit", string_limit),
+        ("import_limit", import_limit),
+    ):
+        if isinstance(_val, bool):
+            raise ToolError(f"{_name} must be an integer")
     requested = _resolve_requested_backend(backend)
     if requested not in {"auto", "ida", "ghidra"}:
         raise ToolError("backend must be auto, ida or ghidra")

@@ -48,6 +48,8 @@ def _resolve_sample_path(path: str) -> Path:
 
 
 def _validate_name_component(raw: str, label: str) -> str:
+    if "\x00" in raw:
+        raise ToolError(f"invalid {label}: must not contain NUL bytes")
     cleaned = raw.strip()
     if not cleaned:
         raise ToolError(f"{label} must not be empty")
@@ -63,6 +65,8 @@ def _validate_name_component(raw: str, label: str) -> str:
 
 
 def _validate_subdir_segments(subdir: str, label: str = "sample subdir") -> list[str]:
+    if "\x00" in subdir:
+        raise ToolError(f"invalid {label}: must not contain NUL bytes")
     safe_parts: list[str] = []
     raw_subdir = subdir.strip()
     if not raw_subdir:
@@ -241,6 +245,8 @@ def _relative_to_samples(target: Path) -> Path:
 @_tool(effects=READ_ONLY, profiles=COMMON)
 def list_samples(limit: int = 200, subdir: str = "") -> ListSamplesResult:
     """列出 samples 下样本，可按子目录过滤。"""
+    if isinstance(limit, bool):
+        raise ToolError("limit must be an integer")
     base = SAMPLES_DIR
     safe_parts = _validate_subdir_segments(subdir, "samples subdir")
     if safe_parts:

@@ -33,6 +33,15 @@ def ida_headless_analyze(
 ) -> dict[str, Any]:
     """在隔离数据库内调用 IDA Pro (idat/ida) 无头分析样本并导出与 Ghidra 同构的 JSON 摘要；不执行样本。"""
     del overwrite  # Each run always gets an isolated database directory to preserve history.
+    for _name, _val in (
+        ("analysis_timeout_seconds", analysis_timeout_seconds),
+        ("process_timeout_seconds", process_timeout_seconds),
+        ("function_limit", function_limit),
+        ("string_limit", string_limit),
+        ("import_limit", import_limit),
+    ):
+        if isinstance(_val, bool):
+            raise ToolError(f"{_name} must be an integer")
     target = resolve_file(path)
     executable = find_ida_executable()
     if executable is None or not executable.is_file():
@@ -101,10 +110,15 @@ def ida_headless_analyze(
     if private_output.is_file():
         try:
             candidate = json.loads(private_output.read_text(encoding="utf-8"))
+            actual_sha256 = (
+                str(candidate.get("summary_sha256") or candidate.get("target_sha256") or "").lower()
+                if isinstance(candidate, dict)
+                else ""
+            )
             if (
                 isinstance(candidate, dict)
                 and candidate.get("run_id") == run_id
-                and candidate.get("summary_sha256") == target_sha256
+                and actual_sha256 == target_sha256.lower()
             ):
                 summary = candidate
         except (OSError, ValueError) as exc:
@@ -118,10 +132,15 @@ def ida_headless_analyze(
         except (OSError, ValueError):
             stderr += "\nIDA export failed; inspect the headless log"
 
+    summary_sha256 = (
+        str(summary.get("summary_sha256") or summary.get("target_sha256") or "").lower()
+        if isinstance(summary, dict)
+        else ""
+    )
     valid = (
         isinstance(summary, dict)
         and summary.get("run_id") == run_id
-        and summary.get("summary_sha256") == target_sha256
+        and summary_sha256 == target_sha256.lower()
         and isinstance(summary.get("program"), dict)
         and all(isinstance(summary.get(key), list) for key in ("functions", "imports", "strings"))
         and not summary.get("error")
@@ -129,9 +148,16 @@ def ida_headless_analyze(
     published = False
     if code == 0 and valid and not timed_out:
         IDA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        temporary = output.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporary, output)
+        temporary = output.with_name(f".{output.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}")
+        try:
+            temporary.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temporary, output)
+        except BaseException:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         published = True
 
     result: dict[str, Any] = {

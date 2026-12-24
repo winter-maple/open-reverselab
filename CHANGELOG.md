@@ -63,6 +63,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `fix(mcp)`：修复 [reverselab_mcp/tools/ghidra_summary.py](reverselab_mcp/tools/ghidra_summary.py) 与 `_ghidra_scoring.py` 跨 IDA/Ghidra 摘要字段兼容（`counts.*` 总数回退、`entry`/`address`、`body_size`/`size`、`namespace`/`libname`/`library` 与缺省字符串长度计算）；在 `triage_macho` 聚合 Universal Fat 全切片 `dangerous_entitlements`，并为 `pcap_summary` / `pcap_extract_http` / `wasm_info` / `diff_static_summaries` / `audit` 补齐 `bool`/范围与控制字符防护
 - `fix(core,tools,ctf)`：在 [reverselab_core/toolchain/](reverselab_core/toolchain/_common.py) 为 Ghidra / Cutter / Rizin / IDA 发现与等时间戳注册表通配解析引入自然版本号排序（修复 `v9 > v10` 字典序错选）并容错损坏/非对象 `ai-tool-registry.json`；加固 [tools/proxy_pool/](tools/proxy_pool/_pool_models.py) 显式端口边界/控制字符校验与 API/状态文件畸形条目容错、[tools/mitmproxy_capture/](tools/mitmproxy_capture/_mitm_http.py) 裸 IPv6 括号化与负 `max_body` 截断、以及 `cve_graph.py` / `cve_chain_planner.py` 字符串引用兼容与 Mermaid 标签转义
 
+### Hardened — URL/Path Safety, Atomic Script Writes & MCP Tool Input Guards
+
+- `fix(core,mcp,scripts)`：加固 [reverselab_core/http_safety.py](reverselab_core/http_safety.py) 控制字符与非法端口校验（含 `SafeRedirectHandler` 跳转前原始 URL 校验）；在 [reverselab_mcp/paths.py](reverselab_mcp/paths.py) `ensure_child_path()` 拒绝 NUL 字节、冒号（盘符/ADS）与 Windows 保留设备名；为 `ai_finding.py` / `ai_tool.py` / `new_task.py` / `triage_target.py` / `repair_dex_header.py` 补齐原子落盘、负 `--limit` 截断、HTTP 4xx/5xx 指纹头保留、空目标与保留名/预检防护以及严格 `dex\nNNN\x00` 魔数校验
+- `fix(mcp,scripts)`：为 `kb_read_file` / `kb_catalog` / `sample_crud` / `workspace_crud` / `static_headless_analyze` / `ghidra_headless_analyze` / `ida_headless_analyze` 补齐 `bool`/NUL 字节/损坏索引项防护与异常包装，统一 `ida_headless_analyze` 大小写无关 `summary_sha256`/`target_sha256` 校验与唯一临时文件清理；加固 `ai_context.py` 负 `limit` 切片与非字符串渲染、以及 `switch_mcp_profile.py` 原子更新 `.mcp.json` 与非对象 JSON 容错
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

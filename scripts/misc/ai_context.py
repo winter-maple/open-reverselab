@@ -77,6 +77,7 @@ def score_text(hay: str, terms: list[str]) -> int:
 
 
 def build_context(task: str, board: str = "", limit: int = 6) -> dict[str, Any]:
+    safe_limit = max(0, int(limit))
     registry = (
         load_tool_registry(ROOT)
         if REGISTRY == ROOT / "tools" / "ai-tool-registry.json"
@@ -111,9 +112,9 @@ def build_context(task: str, board: str = "", limit: int = 6) -> dict[str, Any]:
     finding_hits.sort(key=lambda x: (x[0], x[1].get("time", "")), reverse=True)
 
     suggested_tool_ids: set[str] = set()
-    for _, rule in rule_hits[:limit]:
+    for _, rule in rule_hits[:safe_limit]:
         suggested_tool_ids.update(rule.get("tools") or [])
-    for _, finding in finding_hits[:limit]:
+    for _, finding in finding_hits[:safe_limit]:
         suggested_tool_ids.update(finding.get("tools") or [])
 
     tools_by_id = {t.get("id"): t for t in registry.get("tools", [])}
@@ -141,7 +142,7 @@ def build_context(task: str, board: str = "", limit: int = 6) -> dict[str, Any]:
                 "method": rule.get("method"),
                 "evidence": rule.get("evidence"),
             }
-            for score, rule in rule_hits[:limit]
+            for score, rule in rule_hits[:safe_limit]
         ],
         "related_findings": [
             {
@@ -156,7 +157,7 @@ def build_context(task: str, board: str = "", limit: int = 6) -> dict[str, Any]:
                 "tools": item.get("tools"),
                 "keywords": item.get("keywords"),
             }
-            for score, item in finding_hits[:limit]
+            for score, item in finding_hits[:safe_limit]
         ],
         "suggested_tools": [
             {
@@ -206,8 +207,8 @@ def render_md(ctx: dict[str, Any]) -> str:
             f"### {r['id']} (score {r['score']})",
             "",
             f"- When: {r.get('when')}",
-            f"- Tools: {', '.join(r.get('tools') or [])}",
-            f"- Scripts: {', '.join(r.get('scripts') or [])}",
+            f"- Tools: {', '.join(str(x) for x in (r.get('tools') or []) if x is not None)}",
+            f"- Scripts: {', '.join(str(x) for x in (r.get('scripts') or []) if x is not None)}",
             f"- Method: {r.get('method')}",
             f"- Evidence: {r.get('evidence')}",
             "",
@@ -224,8 +225,8 @@ def render_md(ctx: dict[str, Any]) -> str:
             f"- Trigger: {f.get('trigger')}",
             f"- Finding: {f.get('finding')}",
             f"- Reuse: {f.get('reuse')}",
-            f"- Tools: {', '.join(f.get('tools') or [])}",
-            f"- Keywords: {', '.join(f.get('keywords') or [])}",
+            f"- Tools: {', '.join(str(x) for x in (f.get('tools') or []) if x is not None)}",
+            f"- Keywords: {', '.join(str(x) for x in (f.get('keywords') or []) if x is not None)}",
             "",
         ]
 

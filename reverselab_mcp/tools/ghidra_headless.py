@@ -54,6 +54,15 @@ def ghidra_headless_analyze(
     import_limit: int = 300,
 ) -> dict[str, Any]:
     """调用 Ghidra analyzeHeadless 导入并自动分析样本，导出 JSON 摘要；不执行样本。"""
+    for _name, _val in (
+        ("analysis_timeout_seconds", analysis_timeout_seconds),
+        ("process_timeout_seconds", process_timeout_seconds),
+        ("function_limit", function_limit),
+        ("string_limit", string_limit),
+        ("import_limit", import_limit),
+    ):
+        if isinstance(_val, bool):
+            raise ToolError(f"{_name} must be an integer")
     target = resolve_file(path)
     target_sha256 = _sha256_file(target)
     run_id = uuid.uuid4().hex

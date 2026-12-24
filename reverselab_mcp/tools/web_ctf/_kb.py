@@ -92,6 +92,10 @@ def kb_read_file(
     max_chars: int = 16384,
 ) -> dict[str, Any]:
     """读取知识库技术文件内容（支持 offset/max_chars 分段续读，截断时自动附带文末 MCP 工具映射表）。自动检测板块或通过 board 参数指定；也支持读取板块根下 README.md / checklists/ / payloads/。"""
+    if isinstance(offset, bool) or isinstance(max_chars, bool):
+        raise ToolError("offset and max_chars must be integers")
+    if "\x00" in technique_path:
+        raise ToolError("technique_path must not contain NUL bytes")
     norm = technique_path.replace("\\", "/").strip()
     board_level_rel = ""
     if norm.startswith("kb/"):
@@ -191,12 +195,16 @@ def kb_catalog(board: str = "") -> dict[str, Any]:
         planned: list[str] = []
         article_files: set[str] = set()
         for entry in entries:
-            files = [f for f in entry.get("files", []) if isinstance(f, str)]
+            if not isinstance(entry, dict):
+                continue
+            entry_id = str(entry.get("id") or "")
+            raw_files = entry.get("files")
+            files = [f for f in raw_files if isinstance(f, str)] if isinstance(raw_files, list) else []
             if not files:
                 # A planned entry (topic registered, article not written yet)
                 # has no path to derive a category from. Listing it under a
                 # fake category would be worse than naming the gap.
-                planned.append(entry.get("id", ""))
+                planned.append(entry_id)
                 continue
             for f_path in files:
                 # Top-level articles (windows board) have no category
@@ -208,8 +216,8 @@ def kb_catalog(board: str = "") -> dict[str, Any]:
                 cat = f_path.split("/")[0] if "/" in f_path else ROOT_CATEGORY
                 categories.setdefault(cat, {"files": set(), "entry_ids": []})
                 categories[cat]["files"].add(f_path)
-                if entry["id"] not in categories[cat]["entry_ids"]:
-                    categories[cat]["entry_ids"].append(entry["id"])
+                if entry_id not in categories[cat]["entry_ids"]:
+                    categories[cat]["entry_ids"].append(entry_id)
 
         all_catalogs[b] = {
             "version": version,

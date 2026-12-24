@@ -1566,3 +1566,114 @@ def test_pcap_wasm_native_formats_guards_and_fat_entitlements(
     )
     tri = native_formats.triage_macho(str(sample))
     assert tri["dangerous_entitlements"] == ["com.apple.security.get-task-allow"]
+
+
+def test_kb_crud_and_headless_bool_nul_and_schema_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    from reverselab_mcp.tools import ghidra_headless, ida_headless, sample_crud, static_analysis, workspace_crud
+
+    # 1. kb_read_file bool/NUL guards & kb_catalog malformed-entry resilience
+    with pytest.raises(ToolError, match="integers"):
+        web_ctf.kb_read_file("a.md", offset=True)
+    with pytest.raises(ToolError, match="integers"):
+        web_ctf.kb_read_file("a.md", max_chars=False)
+    with pytest.raises(ToolError, match="NUL"):
+        web_ctf.kb_read_file("a\x00b.md")
+
+    kb_dir = tmp_path / "kb" / "demo" / "techniques"
+    kb_dir.mkdir(parents=True)
+    (kb_dir / "kb-index.json").write_text(
+        json.dumps(
+            {
+                "version": "1",
+                "entries": [
+                    "non-dict-entry",
+                    {"id": "planned-null", "files": None},
+                    {"files": ["cat/article.md"]},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(web_ctf, "KB_ROOTS", {"demo": kb_dir})
+    cat = web_ctf.kb_catalog("demo")["boards"]["demo"]
+    assert cat["planned_entries"] == ["planned-null"]
+    assert cat["total_files"] == 1
+    assert cat["categories"]["cat"]["entries"] == [""]
+
+    # 2. sample_crud & workspace_crud guards
+    with pytest.raises(ToolError, match="integer"):
+        sample_crud.list_samples(limit=True)
+    with pytest.raises(ToolError, match="NUL"):
+        sample_crud._validate_name_component("a\x00b", "name")
+    with pytest.raises(ToolError, match="NUL"):
+        sample_crud._validate_subdir_segments("a\x00b")
+
+    with pytest.raises(ToolError, match="integers"):
+        workspace_crud.workspace_read_text("notes/a.md", max_chars=True)
+    with pytest.raises(ToolError, match="integers"):
+        workspace_crud.workspace_read_text("notes/a.md", offset=True)
+    with pytest.raises(ToolError, match="NUL"):
+        workspace_crud.workspace_read_text("notes/a\x00b.md")
+
+    # 3. Headless static analysis bool guards
+    with pytest.raises(ToolError, match="integer"):
+        static_analysis.static_headless_analyze("sample.exe", function_limit=True)
+    with pytest.raises(ToolError, match="integer"):
+        ghidra_headless.ghidra_headless_analyze("sample.exe", process_timeout_seconds=True)
+    with pytest.raises(ToolError, match="integer"):
+        ida_headless.ida_headless_analyze("sample.exe", function_limit=True)
+
+    # 4. ida_headless_analyze accepts uppercase target_sha256 fallback and leaves no .tmp.* files
+    samples_dir = tmp_path / "samples"
+    ida_proj = tmp_path / "projects" / "ida"
+    ida_exp = tmp_path / "exports" / "windows" / "ida"
+    samples_dir.mkdir(parents=True)
+    ida_proj.mkdir(parents=True)
+    ida_exp.mkdir(parents=True)
+    sample = samples_dir / "demo.exe"
+    sample_bytes = b"MZ" + b"\x00" * 64
+    sample.write_bytes(sample_bytes)
+    expected_sha = hashlib.sha256(sample_bytes).hexdigest().upper()
+
+    fake_ida = tmp_path / "idat64.exe"
+    fake_ida.write_bytes(b"MZ")
+    fake_script = tmp_path / "export_summary.py"
+    fake_script.write_text("# stub\n", encoding="utf-8")
+
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(ida_headless, "IDA_PROJECTS_DIR", ida_proj)
+    monkeypatch.setattr(ida_headless, "IDA_EXPORTS_DIR", ida_exp)
+    monkeypatch.setattr(ida_headless, "IDA_SCRIPT", fake_script)
+    monkeypatch.setattr(ida_headless, "find_ida_executable", lambda: fake_ida)
+
+    def _fake_ida_run(args: list[str], timeout: int = 1800) -> tuple[int, str, str]:
+        script_arg = next(a for a in args if a.startswith("-S"))
+        options_path = Path(script_arg.split('"')[3])
+        opts = json.loads(options_path.read_text(encoding="utf-8"))
+        out_path = Path(opts["output"])
+        out_path.write_text(
+            json.dumps(
+                {
+                    "run_id": opts["run_id"],
+                    "target_sha256": expected_sha,
+                    "program": {"name": "demo.exe"},
+                    "functions": [],
+                    "imports": [],
+                    "strings": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(ida_headless, "run", _fake_ida_run)
+    res = ida_headless.ida_headless_analyze(str(sample))
+    assert res["status"] == "ok"
+    assert Path(res["summary_path"]).is_file()
+    assert list(ida_exp.glob("*.tmp.*")) == []
