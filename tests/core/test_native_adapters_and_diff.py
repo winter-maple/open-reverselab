@@ -887,3 +887,73 @@ def test_firmware_entropy_scans_past_4mib_and_rust_dot_cargo_and_java_class(tmp_
     class_path.write_bytes(struct.pack(">IHH", 0xCAFEBABE, 0, 61) + b"\x00" * 32)
     assert inspect_rust_binary(class_path)["container"] == "unknown"
 
+
+def test_rust_custom_cargo_home_and_panic_unwind_posture(tmp_path) -> None:
+    from reverselab_core.adapters.rust import inspect_rust_binary
+
+    commit = b"0123456789abcdef0123456789abcdef01234567"
+    unwind_pe = tmp_path / "unwind.exe"
+    unwind_pe.write_bytes(
+        b"MZ"
+        + b"\x00" * 64
+        + b"RUST_BACKTRACE\x00fatal runtime error:\x00"
+        + b"D:\\dev-tools\\cargo-home\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\tokio-1.44.0\\src\\lib.rs\x00"
+        + b"/build/deps/registry/src/index.crates.io-6f17d22bba15001f/serde-1.0.219/src/lib.rs\x00"
+        + b"/opt/cargo-home/git/checkouts/mycrate-0123456789abcdef/src/main.rs\x00"
+        + b"/rustc/" + commit + b"/library/panic_unwind/src/lib.rs\x00"
+    )
+    unwind = inspect_rust_binary(unwind_pe)
+    assert unwind["is_rust"] is True
+    assert unwind["container"] == "pe"
+    crate_names = {c["name"] for c in unwind["crates"]}
+    assert {"tokio", "serde", "mycrate"} <= crate_names
+    assert "panic_unwind" in unwind["stdlib_components"]
+    assert unwind["strip_posture"] == "panic_and_crate_paths_present"
+
+    abort_pe = tmp_path / "abort.exe"
+    abort_pe.write_bytes(
+        b"MZ"
+        + b"\x00" * 64
+        + b"RUST_BACKTRACE\x00fatal runtime error:\x00"
+        + b"D:\\dev-tools\\cargo-home\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\clap-4.5.0\\src\\lib.rs\x00"
+        + b"/rustc/" + commit + b"/library/panic_abort/src/lib.rs\x00"
+    )
+    abort = inspect_rust_binary(abort_pe)
+    assert abort["is_rust"] is True
+    assert "panic_abort" in abort["stdlib_components"]
+    assert abort["strip_posture"] == "paths_only_likely_panic_abort"
+
+
+def test_firmware_squashfs_span_covers_high_entropy_body_only(tmp_path) -> None:
+    import random
+
+    from reverselab_core.adapters.firmware import inspect_firmware_image
+
+    rng = random.Random(42)
+    sq_size = 262_144
+    sq_hdr = (
+        b"hsqs"
+        + struct.pack("<IIIHHHHHHH", 42, 0, 131_072, 0, 4, 17, 0, 0, 4, 0)
+        + b"\x00" * 10
+        + struct.pack("<Q", sq_size)
+        + b"\x00" * 48
+    )
+    sq_body = rng.randbytes(sq_size - 96)
+    enc_tail = rng.randbytes(131_072)
+
+    covered_only = tmp_path / "covered.bin"
+    covered_only.write_bytes(b"\x00" * 4096 + sq_hdr + sq_body)
+    res_cov = inspect_firmware_image(covered_only)
+    assert res_cov["unexplained_high_entropy_count"] == 0
+
+    with_tail = tmp_path / "with_enc_tail.bin"
+    with_tail.write_bytes(b"\x00" * 4096 + sq_hdr + sq_body + b"\x00" * 16_384 + enc_tail)
+    res_tail = inspect_firmware_image(with_tail)
+    assert res_tail["unexplained_high_entropy_count"] >= 1
+    assert all(
+        "first at 0x" in u["detail"] for u in res_tail["unknowns"] if u["scope"] == "firmware_high_entropy"
+    )
+    # Every unexplained block starts after the SquashFS declared span ends
+    sq_end = 4096 + sq_size
+    assert any(b["offset"] >= sq_end and b["entropy"] >= 7.2 for b in res_tail["entropy_blocks"])
+

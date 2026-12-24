@@ -353,3 +353,52 @@ def test_dotnet_metadata_delegates_to_canonical_pe_adapter() -> None:
 
     with pytest.raises(ValueError):
         inspect_dotnet_metadata_bytes(b"not-a-pe")
+
+
+def test_pcap_ipv6_extension_headers_and_non_initial_fragment() -> None:
+    import socket
+
+    def _eth_v6(nxt: int, body: bytes) -> bytes:
+        src = socket.inet_pton(socket.AF_INET6, "2001:db8::1")
+        dst = socket.inet_pton(socket.AF_INET6, "2001:db8::2")
+        v6 = struct.pack(">IHBB16s16s", 0x60000000, len(body), nxt, 64, src, dst) + body
+        return b"\x00\x11\x22\x33\x44\x55\x66\x77\x88\x99\xaa\xbb\x86\xdd" + v6
+
+    # Hop-by-Hop (0) -> UDP DNS query
+    dns_q = (
+        struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0)
+        + b"\x03ext\x04ipv6\x07invalid\x00"
+        + struct.pack(">HH", 1, 1)
+    )
+    udp_dns = struct.pack(">HHHH", 53000, 53, 8 + len(dns_q), 0) + dns_q
+    hbh = struct.pack(">BB6s", 17, 0, b"\x00" * 6)
+    f_dns = _eth_v6(0, hbh + udp_dns)
+
+    # Destination Options (60) -> TCP TLS ClientHello SNI
+    sni = b"ext.tls.invalid"
+    sni_item = struct.pack(">BH", 0, len(sni)) + sni
+    sni_ext = struct.pack(">HHH", 0x0000, len(sni_item) + 2, len(sni_item)) + sni_item
+    body = (
+        struct.pack(">H", 0x0303)
+        + b"\xaa" * 32
+        + b"\x00"
+        + struct.pack(">HH", 2, 0x1301)
+        + b"\x01\x00"
+        + struct.pack(">H", len(sni_ext))
+        + sni_ext
+    )
+    hs = b"\x01" + struct.pack(">I", len(body))[1:] + body
+    tls = b"\x16\x03\x01" + struct.pack(">H", len(hs)) + hs
+    tcp_tls = struct.pack(">HHIIBBHHH", 50001, 443, 1, 1, 0x50, 0x18, 8192, 0, 0) + tls
+    dstopt = struct.pack(">BB6s", 6, 0, b"\x00" * 6)
+    f_tls = _eth_v6(60, dstopt + tcp_tls)
+
+    # Non-initial IPv6 fragment (next_hdr=44, frag_off > 0) must not crash or misparse L4
+    frag_hdr = struct.pack(">BBHI", 17, 0, (128 << 3) | 0, 0xDEADBEEF)
+    f_frag = _eth_v6(44, frag_hdr + b"\x00" * 32)
+
+    res = inspect_pcap_bytes(_wrap_pcap([f_dns, f_tls, f_frag]))
+    assert res["packet_count"] == 3
+    assert res["protocols"]["ipv6"] == 3
+    assert res["dns_queries"] == ["ext.ipv6.invalid"]
+    assert res["tls_sni"] == ["ext.tls.invalid"]

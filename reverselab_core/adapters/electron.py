@@ -267,8 +267,11 @@ class ElectronScanner:
 
         for pref_key, risky_val, severity, description in self.SECURITY_PREFS:
             seen_lines: set[int] = set()
-            for m in re.finditer(rf"\b{pref_key}\s*:\s*(true|false)\b", content):
-                val = m.group(1) == "true"
+            for m in re.finditer(
+                rf"\b{pref_key}\s*:\s*(true\b|false\b|!0(?![0-9A-Za-z_$])|!1(?![0-9A-Za-z_$]))",
+                content,
+            ):
+                val = m.group(1) in ("true", "!0")
                 if val != risky_val:
                     continue
                 line_no = content.count("\n", 0, m.start()) + 1
@@ -324,7 +327,7 @@ def inspect_electron_app(
             if scanned_count >= max_files:
                 break
             if any(rel.endswith(ext) for ext in (".js", ".cjs", ".mjs", ".ts", ".html")):
-                if "node_modules" in rel:
+                if "node_modules" in rel.split("/"):
                     continue
                 if asar.files[rel][1] > MAX_SCAN_FILE_BYTES:
                     continue

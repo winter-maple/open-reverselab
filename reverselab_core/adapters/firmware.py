@@ -255,13 +255,24 @@ def inspect_firmware_image(path: str | Path) -> dict[str, Any]:
     ]
     embedded_hints = [label for label, marker in _EMBEDDED_HINTS if marker in data]
 
-    # Detect unexplained high-entropy blocks (no known compression/filesystem header nearby)
-    sig_offsets = [s["offset"] for s in signatures if s["kind"] in ("compression", "filesystem", "archive")]
+    # Detect unexplained high-entropy blocks (no known compression/filesystem/bootloader span covering them)
+    sig_spans: list[tuple[int, int]] = []
+    for s in signatures:
+        if s["kind"] not in ("compression", "filesystem", "archive", "bootloader"):
+            continue
+        so = int(s["offset"])
+        sz = int(s.get("size") or 0)
+        sig_spans.append((so, so + sz if sz > 0 else so))
     unexplained_high_entropy: list[dict[str, Any]] = []
     for reg in high_entropy_regions:
         start = reg["offset"]
         end = start + reg["size"]
-        covered = any(start - 4096 <= so <= end for so in sig_offsets)
+        covered = any(
+            (start < span_end and end >= max(0, span_start - 4096))
+            if span_end > span_start
+            else (start - 4096 <= span_start <= end)
+            for span_start, span_end in sig_spans
+        )
         if not covered:
             unexplained_high_entropy.append(reg)
 

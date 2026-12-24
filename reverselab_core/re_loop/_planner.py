@@ -8,6 +8,7 @@ from .._binary import (
     GO_QUICK_MARKERS,
     PYINSTALLER_COOKIE_MAGIC,
     RUST_QUICK_MARKERS,
+    probe_toolchain_markers,
     read_head_and_tail,
 )
 from ..plugins import AdapterPlugin, detect_adapter_for_file
@@ -51,24 +52,39 @@ def _plan_adapters(
     if primary is not None:
         planned.append(primary.name)
 
-    # Probe cheap content markers for layered binary toolchains (Rust / Go / PyInstaller / PE)
-    head, tail, _size = read_head_and_tail(target, head_size=2 * 1024 * 1024, tail_size=65536)
-    sample_bytes = head + tail if head or tail else b""
+    # Probe content markers for layered binary toolchains (Rust / Go / PyInstaller / PE)
+    head, tail, size = read_head_and_tail(target, head_size=2 * 1024 * 1024, tail_size=65536)
 
-    if not planned and "pe" in plugins and sample_bytes.startswith(b"MZ"):
+    if not planned and "pe" in plugins and head.startswith(b"MZ"):
         planned.append("pe")
 
-    if "rust" in plugins and "rust" not in planned:
-        if sum(1 for m in RUST_QUICK_MARKERS if m in sample_bytes) >= 2:
-            planned.append("rust")
+    want_rust = "rust" in plugins and "rust" not in planned
+    want_go = "go" in plugins and "go" not in planned
+    want_pyi = "python_bundle" in plugins and "python_bundle" not in planned
+    should_deep_scan = not planned or planned[0] in {"pe", "elf", "macho"}
 
-    if "go" in plugins and "go" not in planned:
-        if any(m in sample_bytes for m in GO_QUICK_MARKERS):
-            planned.append("go")
+    if should_deep_scan:
+        has_rust, has_go, has_pyi = probe_toolchain_markers(
+            target,
+            head=head,
+            tail=tail,
+            file_size=size,
+            check_rust=want_rust,
+            check_go=want_go,
+            check_pyinstaller=want_pyi,
+        )
+    else:
+        sample_bytes = head + tail if head or tail else b""
+        has_rust = want_rust and sum(1 for m in RUST_QUICK_MARKERS if m in sample_bytes) >= 2
+        has_go = want_go and any(m in sample_bytes for m in GO_QUICK_MARKERS)
+        has_pyi = want_pyi and PYINSTALLER_COOKIE_MAGIC in sample_bytes
 
-    if "python_bundle" in plugins and "python_bundle" not in planned:
-        if PYINSTALLER_COOKIE_MAGIC in sample_bytes:
-            planned.append("python_bundle")
+    if has_rust:
+        planned.append("rust")
+    if has_go:
+        planned.append("go")
+    if has_pyi:
+        planned.append("python_bundle")
 
     if not planned and "firmware" in plugins and target.is_file():
         planned.append("firmware")

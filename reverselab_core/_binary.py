@@ -155,3 +155,83 @@ def read_head_and_tail(
         return head, tail, size
     except OSError:
         return b"", b"", 0
+
+
+def probe_toolchain_markers(
+    path: Path,
+    *,
+    head: bytes,
+    tail: bytes,
+    file_size: int,
+    check_rust: bool = True,
+    check_go: bool = True,
+    check_pyinstaller: bool = True,
+    max_scan_bytes: int = 64 * 1024 * 1024,
+    chunk_size: int = 4 * 1024 * 1024,
+) -> tuple[bool, bool, bool]:
+    """Stream-scan a binary with bounded reads to detect Rust, Go, and PyInstaller markers.
+
+    Checks `head` and `tail` first (zero extra I/O when satisfied or when the file fits
+    inside `head + tail`), then streams the unread middle region in `chunk_size` chunks
+    with a 256-byte sliding overlap up to `max_scan_bytes`.
+    """
+    rust_hits: set[bytes] = set()
+    has_go = False
+    has_pyi = False
+
+    def _scan_buf(buf: bytes) -> None:
+        nonlocal has_go, has_pyi
+        if check_rust and len(rust_hits) < 2:
+            for m in RUST_QUICK_MARKERS:
+                if m not in rust_hits and m in buf:
+                    rust_hits.add(m)
+                    if len(rust_hits) >= 2:
+                        break
+        if check_go and not has_go:
+            for m in GO_QUICK_MARKERS:
+                if m in buf:
+                    has_go = True
+                    break
+        if check_pyinstaller and not has_pyi and PYINSTALLER_COOKIE_MAGIC in buf:
+            has_pyi = True
+
+    def _done() -> bool:
+        rust_done = (not check_rust) or len(rust_hits) >= 2
+        go_done = (not check_go) or has_go
+        pyi_done = (not check_pyinstaller) or has_pyi
+        return rust_done and go_done and pyi_done
+
+    if head:
+        _scan_buf(head)
+    if tail and not _done():
+        _scan_buf(tail)
+
+    middle_start = len(head)
+    middle_end = min(file_size - len(tail), max_scan_bytes)
+    if not _done() and middle_end > middle_start and path.is_file():
+        overlap = 256
+        prev_tail = head[-overlap:] if head else b""
+        contiguous_tail = middle_end == file_size - len(tail) and bool(tail)
+        try:
+            with path.open("rb") as fh:
+                fh.seek(middle_start)
+                pos = middle_start
+                while pos < middle_end and not _done():
+                    to_read = min(chunk_size, middle_end - pos)
+                    chunk = fh.read(to_read)
+                    if not chunk:
+                        break
+                    pos += len(chunk)
+                    buf = prev_tail + chunk
+                    if contiguous_tail and pos >= middle_end:
+                        buf += tail[:overlap]
+                    _scan_buf(buf)
+                    prev_tail = chunk[-overlap:]
+        except OSError:
+            pass
+
+    return (
+        check_rust and len(rust_hits) >= 2,
+        check_go and has_go,
+        check_pyinstaller and has_pyi,
+    )

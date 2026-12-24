@@ -167,3 +167,29 @@ def test_asar_extract_all_blocks_root_overwrite_and_disk_bomb(tmp_path):
     assert extracted == 4
     assert dest_ok.is_dir()
     assert not (tmp_path / "escape.js").exists()
+
+
+def test_inspect_electron_minified_prefs_and_node_modules_filename(tmp_path):
+    files = {
+        "package.json": json.dumps({"name": "min-app", "main": "main.js"}),
+        "main.js": (
+            "new BrowserWindow({webPreferences:{"
+            "nodeIntegration:!0,contextIsolation:!1,webSecurity:false}});"
+        ),
+        "src/check_node_modules.js": "ipcMain.on('audit-channel', () => {});",
+        "node_modules/pkg/index.js": "ipcMain.on('ignored-vendor-channel', () => {});",
+    }
+    asar_file = tmp_path / "minified.asar"
+    asar_file.write_bytes(create_test_asar(files))
+
+    report = inspect_electron_app(str(asar_file))
+    assert report["is_electron"] is True
+    findings = {f["setting"]: f["value"] for f in report["security_findings"]}
+    assert findings == {
+        "nodeIntegration": True,
+        "contextIsolation": False,
+        "webSecurity": False,
+    }
+    channels = {c["channel"] for c in report["ipc_channels"]}
+    assert "audit-channel" in channels
+    assert "ignored-vendor-channel" not in channels

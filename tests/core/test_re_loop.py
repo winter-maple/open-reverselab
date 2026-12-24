@@ -445,3 +445,23 @@ def test_re_loop_routes_go_kb_for_go_wasm_hint(tmp_path: Path):
     routed = _route_kb_signals(signals, ROOT)
     assert any(h["id"] == "go-binary" for h in routed)
 
+
+def test_plan_adapters_deep_scans_past_2mib_for_rust_and_go(tmp_path: Path) -> None:
+    from reverselab_core.plugins import get_builtin_adapters
+    from reverselab_core.re_loop._planner import _plan_adapters
+
+    plugins = {p.name: p for p in get_builtin_adapters()}
+    pad = b"\x00" * (2 * 1024 * 1024 + 128 * 1024)
+
+    rust_pe = tmp_path / "large_rust.exe"
+    rust_pe.write_bytes(
+        b"MZ" + pad + b"RUST_BACKTRACE\x00fatal runtime error:\x00" + b"\x00" * (128 * 1024)
+    )
+    assert _plan_adapters(rust_pe, plugins) == ["pe", "rust"]
+
+    go_pe = tmp_path / "large_go.exe"
+    go_pe.write_bytes(
+        b"MZ" + pad + b"\xff Go buildinf:\x08\x02" + b"\x00" * (128 * 1024)
+    )
+    assert _plan_adapters(go_pe, plugins) == ["pe", "go"]
+

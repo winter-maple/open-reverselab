@@ -68,7 +68,42 @@ def _decode_l3(ethertype: int, payload: bytes) -> tuple[str, str, str, int, byte
     if ethertype == 0x86DD and len(payload) >= 40:
         src = socket.inet_ntop(socket.AF_INET6, payload[8:24])
         dst = socket.inet_ntop(socket.AF_INET6, payload[24:40])
-        return "ipv6", src, dst, payload[6], payload[40:]
+        payload_len = u16_be(payload, 4)
+        body = (
+            payload[40 : 40 + payload_len]
+            if payload_len > 0 and 40 + payload_len <= len(payload)
+            else payload[40:]
+        )
+        next_hdr = payload[6]
+        pos = 0
+        for _ in range(8):
+            if next_hdr in (0, 43, 60):  # Hop-by-Hop, Routing, Destination Options
+                if pos + 2 > len(body):
+                    break
+                ext_len = (body[pos + 1] + 1) * 8
+                if pos + ext_len > len(body):
+                    break
+                next_hdr = body[pos]
+                pos += ext_len
+            elif next_hdr == 51:  # Authentication Header
+                if pos + 2 > len(body):
+                    break
+                ext_len = (body[pos + 1] + 2) * 4
+                if pos + ext_len > len(body):
+                    break
+                next_hdr = body[pos]
+                pos += ext_len
+            elif next_hdr == 44:  # Fragment Header
+                if pos + 8 > len(body):
+                    break
+                frag_off = (u16_be(body, pos + 2) >> 3) & 0x1FFF
+                if frag_off != 0:
+                    return "ipv6", src, dst, 44, body[pos:]
+                next_hdr = body[pos]
+                pos += 8
+            else:
+                break
+        return "ipv6", src, dst, next_hdr, body[pos:]
     if ethertype == 0x0806:
         return "arp", "", "", 0, b""
     return "", "", "", 0, b""

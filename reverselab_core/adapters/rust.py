@@ -20,12 +20,15 @@ _MAX_FILE_BYTES = 128 * 1024 * 1024
 _RUSTC_VER_RE = re.compile(rb"rustc\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)(?:\s+\(([0-9a-f]{7,40}))?")
 _RUSTC_PATH_RE = re.compile(rb"[/\\]rustc[/\\]([0-9a-f]{40})[/\\]library[/\\]([A-Za-z0-9_-]+)")
 _CARGO_REGISTRY_RE = re.compile(
-    rb"(?:[/\\]\.?cargo[/\\]registry[/\\]src[/\\][^/\\\x00\r\n]+[/\\])"
+    rb"(?:[/\\][^/\\\x00\r\n]{0,64}[Cc]argo[^/\\\x00\r\n]{0,64}[/\\]registry[/\\]src[/\\][^/\\\x00\r\n]+[/\\]"
+    rb"|[/\\]registry[/\\]src[/\\](?:index\.crates\.io|github\.com)-[0-9a-f]{8,24}[/\\])"
     rb"([A-Za-z0-9_][A-Za-z0-9_-]{0,63})-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.+]+)?)"
     rb"[/\\]"
 )
 _CARGO_GIT_RE = re.compile(
-    rb"(?:[/\\]\.?cargo[/\\]git[/\\]checkouts[/\\])([A-Za-z0-9_][A-Za-z0-9_-]{0,63})-[0-9a-f]{8,16}[/\\]"
+    rb"(?:[/\\][^/\\\x00\r\n]{0,64}[Cc]argo[^/\\\x00\r\n]{0,64}[/\\]git[/\\]checkouts[/\\]"
+    rb"([A-Za-z0-9_][A-Za-z0-9_-]{0,63})-[0-9a-f]{8,16}[/\\]"
+    rb"|[/\\]git[/\\]checkouts[/\\]([A-Za-z0-9_][A-Za-z0-9_-]{0,63})-[0-9a-f]{16}[/\\])"
 )
 _LOCAL_RS_PATH_RE = re.compile(rb"\b(?:src|crates[/\\][A-Za-z0-9_-]+[/\\]src)[/\\][A-Za-z0-9_./\\-]{1,120}\.rs\b")
 
@@ -126,7 +129,10 @@ def inspect_rust_binary(path: str | Path) -> dict[str, Any]:
         if len(crates_map) >= 300:
             break
     for m in _CARGO_GIT_RE.finditer(data):
-        cname = m.group(1).decode("utf-8", errors="replace")
+        raw_name = m.group(1) or m.group(2)
+        if not raw_name:
+            continue
+        cname = raw_name.decode("utf-8", errors="replace")
         crates_map.setdefault((cname, "git"), "cargo_git")
         if len(crates_map) >= 320:
             break
@@ -154,7 +160,11 @@ def inspect_rust_binary(path: str | Path) -> dict[str, Any]:
     is_rust = evidence_signals >= 2
     confidence = "high" if evidence_signals >= 4 else ("medium" if is_rust else "low")
 
-    has_unwind = "rust_begin_unwind" in markers_hit or "rust_eh_personality" in markers_hit
+    has_unwind = (
+        "rust_begin_unwind" in markers_hit
+        or "rust_eh_personality" in markers_hit
+        or "panic_unwind" in stdlib_libs
+    )
     if not is_rust:
         strip_posture = "not_rust"
     elif has_unwind and (crates or local_sources):
