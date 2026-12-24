@@ -1156,3 +1156,103 @@ def test_xapk_split_bundle_inspect_detect_re_loop_and_mcp_triage(
     assert mcp_res["target"]["format"] == "xapk"
     assert "xapk" in mcp_res["coverage"]["scope"]
 
+
+def test_macho_codedirectory_and_upward_lazy_dylibs(tmp_path: Path) -> None:
+    from reverselab_core.adapters.macho import inspect_macho
+
+    def _dylib_cmd(cmd_id: int, path: str) -> bytes:
+        pb = path.encode("ascii") + b"\x00"
+        pad = (8 - ((24 + len(pb)) % 8)) % 8
+        cmdsize = 24 + len(pb) + pad
+        return struct.pack("<IIIIII", cmd_id, cmdsize, 24, 0, 0, 0) + pb + b"\x00" * pad
+
+    upward = _dylib_cmd(0x80000023, "/usr/lib/libSystem.B.dylib")
+    lazy = _dylib_cmd(0x20, "/usr/lib/liblazy.dylib")
+
+    # Build CS SuperBlob with CodeDirectory (0xFADE0C02) + XML entitlements + DER entitlements slot
+    ident = b"com.example.macapp\x00"
+    cd_body = struct.pack(">IIII", 0x20400, 0x00010002, 0, 24) + ident  # CS_RUNTIME | CS_ADHOC
+    cd_blob = struct.pack(">II", 0xFADE0C02, 8 + len(cd_body)) + cd_body
+    xml_ent = b'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>'
+    ent_blob = struct.pack(">II", 0xFADE7171, 8 + len(xml_ent)) + xml_ent
+    der_blob = struct.pack(">II", 0xFADE7172, 12) + b"\x30\x02\x05\x00"
+
+    sb_hdr_size = 12 + 3 * 8
+    off_cd = sb_hdr_size
+    off_ent = off_cd + len(cd_blob)
+    off_der = off_ent + len(ent_blob)
+    total_sb = off_der + len(der_blob)
+    superblob = (
+        struct.pack(">III", 0xFADE0CC0, total_sb, 3)
+        + struct.pack(">II", 0, off_cd)
+        + struct.pack(">II", 5, off_ent)
+        + struct.pack(">II", 7, off_der)
+        + cd_blob
+        + ent_blob
+        + der_blob
+    )
+
+    cs_off = 32 + len(upward) + len(lazy) + 16
+    lc_cs = struct.pack("<IIII", 0x1D, 16, cs_off, len(superblob))
+    sizeofcmds = len(upward) + len(lazy) + len(lc_cs)
+    hdr = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 3, sizeofcmds, 0x00200000, 0)
+
+    macho_path = tmp_path / "signed_app.macho"
+    macho_path.write_bytes(hdr + upward + lazy + lc_cs + superblob)
+    res = inspect_macho(macho_path)
+    prim = res["primary"]
+    assert "/usr/lib/libSystem.B.dylib" in prim["dylibs"]
+    assert "/usr/lib/liblazy.dylib" in prim["dylibs"]
+    assert prim["hardening"]["adhoc_signed"] is True
+    assert prim["hardening"]["hardened_runtime"] is True
+    cs = prim["code_signature"]
+    assert cs["signing_id"] == "com.example.macapp"
+    assert cs["adhoc_signed"] is True
+    assert cs["hardened_runtime"] is True
+    assert cs["has_der_entitlements"] is True
+    assert "com.apple.security.get-task-allow" in prim["dangerous_entitlements"]
+
+
+def test_elf_sectionless_pt_dynamic_fallback(tmp_path: Path) -> None:
+    from reverselab_core.adapters.elf import inspect_elf
+
+    dynstr = b"\x00libc.so.6\x00$ORIGIN\x00"
+    strtab_off = 0x400
+    dyn_off = 0x300
+    dyn_entries = [
+        (5, strtab_off),       # DT_STRTAB (vaddr == fileoff in PT_LOAD)
+        (10, len(dynstr)),     # DT_STRSZ
+        (1, 1),                # DT_NEEDED -> libc.so.6
+        (29, 11),              # DT_RUNPATH -> $ORIGIN
+        (0x6FFFFFFB, 0x1 | 0x08000000),  # DT_FLAGS_1 -> DF_1_NOW | DF_1_PIE
+        (0, 0),                # DT_NULL
+    ]
+    dyn_bytes = b"".join(struct.pack("<qQ", t, v) for t, v in dyn_entries)
+
+    buf = bytearray(0x600)
+    # ELF64 LE ET_DYN x86_64 with e_shoff=0, e_shnum=0, e_phnum=3
+    buf[:16] = b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+    struct.pack_into(
+        "<HHIQQQIHHHHHH",
+        buf,
+        16,
+        3, 62, 1, 0, 64, 0, 0, 64, 56, 3, 64, 0, 0,
+    )
+    # PT_LOAD covering [0, 0x600) -> vaddr == fileoff
+    struct.pack_into("<IIQQQQQQ", buf, 64, 1, 5, 0, 0, 0, len(buf), len(buf), 0x1000)
+    # PT_DYNAMIC
+    struct.pack_into("<IIQQQQQQ", buf, 64 + 56, 2, 6, dyn_off, dyn_off, dyn_off, len(dyn_bytes), len(dyn_bytes), 8)
+    # PT_GNU_RELRO
+    struct.pack_into("<IIQQQQQQ", buf, 64 + 112, 0x6474E552, 4, dyn_off, dyn_off, dyn_off, len(dyn_bytes), len(dyn_bytes), 1)
+    buf[dyn_off : dyn_off + len(dyn_bytes)] = dyn_bytes
+    buf[strtab_off : strtab_off + len(dynstr)] = dynstr
+
+    elf_path = tmp_path / "stripped_shdr.elf"
+    elf_path.write_bytes(bytes(buf))
+    res = inspect_elf(elf_path)
+    assert res["needed_libs"] == ["libc.so.6"]
+    assert res["checksec"]["relro"] == "full"
+    assert res["checksec"]["pie"] is True
+    assert res["checksec"]["runpath"] == "$ORIGIN"
+    assert res["checksec"]["stripped"] is True
+

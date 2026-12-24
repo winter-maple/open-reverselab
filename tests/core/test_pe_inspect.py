@@ -400,3 +400,53 @@ def test_pe_resolves_coff_long_section_names_and_ignores_dwarf_packer_flag():
     assert dbg_sec["is_high_entropy"] is False
     assert ".debug_info" not in res["high_entropy_sections"]
     assert ".enc" in res["high_entropy_sections"]
+
+
+def test_pe_delay_load_imports_and_nb10_pdb() -> None:
+    buf = bytearray(0x800)
+    pe_off = 0x80
+    opt_size = 0xF0
+    sec_off = pe_off + 24 + opt_size
+    buf[:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, pe_off)
+    buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 1, 0, 0, 0, opt_size, 0x0022)
+    opt = pe_off + 24
+    struct.pack_into("<H", buf, opt, 0x20B)
+    struct.pack_into("<Q", buf, opt + 24, 0x140000000)
+    struct.pack_into("<I", buf, opt + 56, 0x2000)
+    struct.pack_into("<I", buf, opt + 60, 0x400)
+    struct.pack_into("<I", buf, opt + 108, 16)
+
+    # DataDirectory[6] Debug (NB10 CodeView) & DataDirectory[13] Delay Import
+    dbg_rva = 0x1000
+    delay_rva = 0x1060
+    struct.pack_into("<II", buf, opt + 112 + 6 * 8, dbg_rva, 28)
+    struct.pack_into("<II", buf, opt + 112 + 13 * 8, delay_rva, 64)
+
+    # .rdata section mapping RVA 0x1000 -> raw 0x400 (size 0x400)
+    buf[sec_off : sec_off + 8] = b".rdata\x00\x00"
+    struct.pack_into("<IIIIIIHHI", buf, sec_off + 8, 0x400, 0x1000, 0x400, 0x400, 0, 0, 0, 0, 0x40000040)
+
+    # Debug directory at raw 0x400 pointing to NB10 record at raw 0x420
+    nb10_raw = 0x420
+    nb10_data = b"NB10" + struct.pack("<III", 0, 0x12345678, 1) + b"C:\\old\\legacy.pdb\x00"
+    struct.pack_into("<IIHHIIII", buf, 0x400, 0, 0, 0, 0, 2, len(nb10_data), 0x1020, nb10_raw)
+    buf[nb10_raw : nb10_raw + len(nb10_data)] = nb10_data
+
+    # Delay-load descriptor at raw 0x460 (RVA 0x1060), grAttrs=1 (RVA-based)
+    dll_rva = 0x10A0
+    int_rva = 0x10C0
+    hint_rva = 0x10E0
+    struct.pack_into("<IIIIIIII", buf, 0x460, 1, dll_rva, 0, 0, int_rva, 0, 0, 0)
+    buf[0x4A0 : 0x4A0 + 12] = b"winhttp.dll\x00"
+    struct.pack_into("<QQ", buf, 0x4C0, hint_rva, 0)
+    buf[0x4E0 : 0x4E0 + 20] = b"\x00\x00WinHttpSendRequest\x00"
+
+    res = inspect_pe_bytes(bytes(buf), name="delay_nb10.exe")
+    assert res["pdb_path"] == "C:\\old\\legacy.pdb"
+    assert res["import_count"] == 0
+    assert res["imphash"] == ""
+    assert res["delay_import_count"] == 1
+    assert res["delay_imports"] == {"winhttp.dll": ["WinHttpSendRequest"]}
+    assert "WinHttpSendRequest" in res["suspicious_imports"].get("network", [])

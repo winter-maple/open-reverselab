@@ -218,6 +218,92 @@ def _parse_imports(
     return imports, imports_flat, total_imports, imphash, suspicious
 
 
+def _parse_delay_imports(
+    data: bytes,
+    dd_rva: int,
+    dd_size: int,
+    sections: list[dict[str, Any]],
+    size_of_headers: int,
+    image_base: int,
+    *,
+    is_64: bool,
+) -> tuple[dict[str, list[str]], int, dict[str, list[str]]]:
+    """Parse PE DataDirectory[13] Delay-Load Import Table (`ImgDelayDescr`).
+
+    Supports both modern RVA-based descriptors (`grAttrs & 1`) and legacy VA-based
+    descriptors (`grAttrs == 0`). Does not affect standard IAT `imphash`.
+    """
+    delay_imports: dict[str, list[str]] = {}
+    suspicious: dict[str, list[str]] = {}
+    total_delay_imports = 0
+    if dd_rva == 0 or dd_size < 32:
+        return delay_imports, 0, suspicious
+
+    desc_off = _rva_to_offset(dd_rva, sections, size_of_headers)
+    if desc_off is None:
+        return delay_imports, 0, suspicious
+
+    thunk_size = 8 if is_64 else 4
+    ord_flag = (1 << 63) if is_64 else (1 << 31)
+
+    for idx in range(128):
+        pos = desc_off + idx * 32
+        if pos + 32 > len(data):
+            break
+        gr_attrs, dll_name_ptr, _mod_handle, iat_ptr, int_ptr, _bound_iat, _unload_iat, _ts = (
+            struct.unpack_from("<IIIIIIII", data, pos)
+        )
+        if not any((gr_attrs, dll_name_ptr, iat_ptr, int_ptr)):
+            break
+
+        def _to_rva(val: int, *, _is_rva: bool = bool(gr_attrs & 1)) -> int:
+            if val == 0:
+                return 0
+            if _is_rva:
+                return val
+            return val - image_base if val >= image_base else 0
+
+        name_rva = _to_rva(dll_name_ptr)
+        name_off = _rva_to_offset(name_rva, sections, size_of_headers) if name_rva else None
+        dll_name = read_cstr(data, name_off, max_len=128) if name_off is not None else ""
+        if not dll_name:
+            continue
+
+        thunk_rva = _to_rva(int_ptr) or _to_rva(iat_ptr)
+        thunk_off = _rva_to_offset(thunk_rva, sections, size_of_headers) if thunk_rva else None
+        dll_funcs = delay_imports.setdefault(dll_name, [])
+        if thunk_off is None:
+            continue
+
+        for t_idx in range(2048):
+            t_pos = thunk_off + t_idx * thunk_size
+            if t_pos + thunk_size > len(data):
+                break
+            val = u64_le(data, t_pos) if is_64 else u32_le(data, t_pos)
+            if val == 0:
+                break
+            if val & ord_flag:
+                func_name = f"ord{val & 0xFFFF}"
+            else:
+                hint_rva = _to_rva(val & 0x7FFFFFFF)
+                hint_off = _rva_to_offset(hint_rva, sections, size_of_headers) if hint_rva else None
+                if hint_off is None or hint_off + 2 >= len(data):
+                    continue
+                func_name = read_cstr(data, hint_off + 2, max_len=160)
+                if not func_name:
+                    continue
+            total_delay_imports += 1
+            dll_funcs.append(func_name)
+            fn_low = func_name.lower()
+            for group, api_set in _SUSPICIOUS_API_GROUPS.items():
+                if fn_low in api_set:
+                    bucket = suspicious.setdefault(group, [])
+                    if func_name not in bucket:
+                        bucket.append(func_name)
+
+    return delay_imports, total_delay_imports, suspicious
+
+
 def _parse_exports(
     data: bytes,
     dd_rva: int,
@@ -355,10 +441,13 @@ def _parse_pdb_path(
             "<IIHHIIII", data, pos
         )
         # IMAGE_DEBUG_TYPE_CODEVIEW == 2
-        if dbg_type == 2 and raw_size >= 24 and 0 < ptr_raw < len(data):
+        if dbg_type == 2 and raw_size >= 16 and 0 < ptr_raw < len(data):
             cv_end = min(len(data), ptr_raw + min(raw_size, 512))
-            if data[ptr_raw : ptr_raw + 4] == b"RSDS" and ptr_raw + 24 < cv_end:
+            sig = data[ptr_raw : ptr_raw + 4]
+            if sig == b"RSDS" and raw_size >= 24 and ptr_raw + 24 < cv_end:
                 return read_cstr(data, ptr_raw + 24, max_len=cv_end - (ptr_raw + 24))
+            if sig == b"NB10" and ptr_raw + 16 < cv_end:
+                return read_cstr(data, ptr_raw + 16, max_len=cv_end - (ptr_raw + 16))
     return ""
 
 

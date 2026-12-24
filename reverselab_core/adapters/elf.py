@@ -49,6 +49,8 @@ _SHT_DYNSYM = 11
 # Dynamic tags
 _DT_NULL = 0
 _DT_NEEDED = 1
+_DT_STRTAB = 5
+_DT_STRSZ = 10
 _DT_RPATH = 15
 _DT_BIND_NOW = 24
 _DT_RUNPATH = 29
@@ -158,6 +160,64 @@ def render_gdb_breakpoint_script(triage: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _vaddr_to_offset(vaddr: int, load_segments: list[tuple[int, int, int]]) -> int | None:
+    for p_vaddr, p_offset, p_filesz in load_segments:
+        if p_vaddr <= vaddr < p_vaddr + p_filesz:
+            return p_offset + (vaddr - p_vaddr)
+    return None
+
+
+def _parse_dynamic_entries(
+    data: bytes,
+    off: int,
+    size: int,
+    dynstr: bytes,
+    *,
+    is_64: bool,
+    endian: str,
+    entsize: int = 0,
+) -> tuple[list[str], str, str, bool, bool]:
+    needed_libs: list[str] = []
+    rpath = ""
+    runpath = ""
+    bind_now = False
+    is_pie_flag = False
+    min_entsize = 16 if is_64 else 8
+    step = entsize or min_entsize
+    if step < min_entsize or off < 0 or off >= len(data):
+        return needed_libs, rpath, runpath, bind_now, is_pie_flag
+    end = min(len(data), off + size)
+    p = off
+    entries_read = 0
+    while p + step <= end and entries_read < 4096:
+        entries_read += 1
+        if is_64:
+            d_tag, d_val = struct.unpack_from(f"{endian}qQ", data, p)
+        else:
+            d_tag, d_val = struct.unpack_from(f"{endian}iI", data, p)
+        p += step
+        if d_tag == _DT_NULL:
+            break
+        if d_tag == _DT_NEEDED:
+            lib = _cstr(dynstr, d_val)
+            if lib:
+                needed_libs.append(lib)
+        elif d_tag == _DT_RPATH:
+            rpath = _cstr(dynstr, d_val)
+        elif d_tag == _DT_RUNPATH:
+            runpath = _cstr(dynstr, d_val)
+        elif d_tag == _DT_BIND_NOW:
+            bind_now = True
+        elif d_tag == _DT_FLAGS and (d_val & _DF_BIND_NOW):
+            bind_now = True
+        elif d_tag == _DT_FLAGS_1:
+            if d_val & _DF_1_NOW:
+                bind_now = True
+            if d_val & _DF_1_PIE:
+                is_pie_flag = True
+    return needed_libs, rpath, runpath, bind_now, is_pie_flag
+
+
 def inspect_elf(path: str | Path) -> dict[str, Any]:
     """Pure-Python static analysis and `checksec` inspection for ELF32/ELF64 binaries."""
     target = Path(path)
@@ -207,23 +267,29 @@ def inspect_elf(path: str | Path) -> dict[str, Any]:
     interpreter = ""
     has_dynamic_phdr = False
     load_segments = 0
+    load_segments_map: list[tuple[int, int, int]] = []
+    pt_dynamic_range: tuple[int, int] | None = None
 
     for i in range(min(e_phnum, 256)):
         p = e_phoff + i * e_phentsize
         if e_phentsize < (56 if is_64 else 32) or p + e_phentsize > len(data):
             break
         if is_64:
-            p_type, p_flags, p_offset, _p_vaddr, _p_paddr, p_filesz, _p_memsz, _p_align = struct.unpack_from(
+            p_type, p_flags, p_offset, p_vaddr, _p_paddr, p_filesz, _p_memsz, _p_align = struct.unpack_from(
                 f"{endian}IIQQQQQQ", data, p
             )
         else:
-            p_type, p_offset, _p_vaddr, _p_paddr, p_filesz, _p_memsz, p_flags, _p_align = struct.unpack_from(
+            p_type, p_offset, p_vaddr, _p_paddr, p_filesz, _p_memsz, p_flags, _p_align = struct.unpack_from(
                 f"{endian}IIIIIIII", data, p
             )
         if p_type == _PT_LOAD:
             load_segments += 1
+            if p_filesz > 0:
+                load_segments_map.append((p_vaddr, p_offset, p_filesz))
         elif p_type == _PT_DYNAMIC:
             has_dynamic_phdr = True
+            if p_filesz > 0 and p_offset < len(data):
+                pt_dynamic_range = (p_offset, p_filesz)
         elif p_type == _PT_GNU_RELRO:
             has_gnu_relro = True
         elif p_type == _PT_GNU_STACK:
@@ -299,48 +365,69 @@ def inspect_elf(path: str | Path) -> dict[str, Any]:
     runpath = ""
     bind_now = False
     is_pie_flag = False
+    found_sht_dynamic = False
     for s in raw_sections:
         if s["type"] != _SHT_DYNAMIC:
             continue
+        found_sht_dynamic = True
         dynstr = b""
         if 0 <= s["link"] < len(raw_sections):
             ls = raw_sections[s["link"]]
             if ls["offset"] + ls["size"] <= len(data):
                 dynstr = data[ls["offset"] : ls["offset"] + ls["size"]]
-        min_entsize = 16 if is_64 else 8
-        entsize = s["entsize"] or min_entsize
-        if entsize < min_entsize:
-            continue
-        off = s["offset"]
-        end = min(len(data), off + s["size"])
-        p = off
+        s_needed, s_rpath, s_runpath, s_bind, s_pie = _parse_dynamic_entries(
+            data,
+            s["offset"],
+            s["size"],
+            dynstr,
+            is_64=is_64,
+            endian=endian,
+            entsize=s["entsize"],
+        )
+        needed_libs.extend(s_needed)
+        if s_rpath:
+            rpath = s_rpath
+        if s_runpath:
+            runpath = s_runpath
+        bind_now = bind_now or s_bind
+        is_pie_flag = is_pie_flag or s_pie
+
+    # Fallback to PT_DYNAMIC when section headers are stripped (e_shnum == 0)
+    if not found_sht_dynamic and pt_dynamic_range is not None:
+        dyn_off, dyn_size = pt_dynamic_range
+        step = 16 if is_64 else 8
+        strtab_vaddr = 0
+        strtab_size = 0
+        p = dyn_off
+        end = min(len(data), dyn_off + dyn_size)
         entries_read = 0
-        while p + entsize <= end and entries_read < 4096:
+        while p + step <= end and entries_read < 4096:
             entries_read += 1
             if is_64:
                 d_tag, d_val = struct.unpack_from(f"{endian}qQ", data, p)
             else:
                 d_tag, d_val = struct.unpack_from(f"{endian}iI", data, p)
-            p += entsize
+            p += step
             if d_tag == _DT_NULL:
                 break
-            if d_tag == _DT_NEEDED:
-                lib = _cstr(dynstr, d_val)
-                if lib:
-                    needed_libs.append(lib)
-            elif d_tag == _DT_RPATH:
-                rpath = _cstr(dynstr, d_val)
-            elif d_tag == _DT_RUNPATH:
-                runpath = _cstr(dynstr, d_val)
-            elif d_tag == _DT_BIND_NOW:
-                bind_now = True
-            elif d_tag == _DT_FLAGS and (d_val & _DF_BIND_NOW):
-                bind_now = True
-            elif d_tag == _DT_FLAGS_1:
-                if d_val & _DF_1_NOW:
-                    bind_now = True
-                if d_val & _DF_1_PIE:
-                    is_pie_flag = True
+            if d_tag == _DT_STRTAB:
+                strtab_vaddr = d_val
+            elif d_tag == _DT_STRSZ:
+                strtab_size = d_val
+        dynstr = b""
+        if strtab_vaddr:
+            str_off = _vaddr_to_offset(strtab_vaddr, load_segments_map)
+            if str_off is not None and str_off < len(data):
+                max_slice = min(strtab_size, 4 * 1024 * 1024) if strtab_size > 0 else 65_536
+                dynstr = data[str_off : min(len(data), str_off + max_slice)]
+        needed_libs, rpath, runpath, bind_now, is_pie_flag = _parse_dynamic_entries(
+            data,
+            dyn_off,
+            dyn_size,
+            dynstr,
+            is_64=is_64,
+            endian=endian,
+        )
 
     # Symbols (.dynsym & .symtab)
     imports: list[str] = []

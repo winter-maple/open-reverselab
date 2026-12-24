@@ -67,6 +67,8 @@ _LC_LOAD_DYLIB = 0xC
 _LC_ID_DYLIB = 0xD
 _LC_LOAD_WEAK_DYLIB = 0x80000018
 _LC_REEXPORT_DYLIB = 0x8000001F
+_LC_LAZY_LOAD_DYLIB = 0x20
+_LC_LOAD_UPWARD_DYLIB = 0x80000023
 _LC_RPATH = 0x8000001C
 _LC_CODE_SIGNATURE = 0x1D
 _LC_ENCRYPTION_INFO = 0x21
@@ -74,7 +76,13 @@ _LC_ENCRYPTION_INFO_64 = 0x2C
 _LC_MAIN = 0x80000028
 
 _CSMAGIC_EMBEDDED_SIGNATURE = 0xFADE0CC0
+_CSMAGIC_CODEDIRECTORY = 0xFADE0C02
 _CSMAGIC_EMBEDDED_ENTITLEMENTS = 0xFADE7171
+_CSMAGIC_EMBEDDED_ENTITLEMENTS_DER = 0xFADE7172
+
+_CS_ADHOC = 0x00000002
+_CS_RUNTIME = 0x00010000
+_CS_LINKER_SIGNED = 0x00020000
 
 _DANGEROUS_ENTITLEMENTS = frozenset(
     {
@@ -107,8 +115,20 @@ def _cstr(blob: bytes, offset: int, limit: int) -> str:
 
 
 def _extract_entitlements_from_codesig(blob: bytes) -> dict[str, Any]:
-    """Parse CSMAGIC_EMBEDDED_SIGNATURE SuperBlob to extract XML entitlements safely."""
-    out: dict[str, Any] = {"present": False, "entitlements": {}, "dangerous_entitlements": []}
+    """Parse CSMAGIC_EMBEDDED_SIGNATURE SuperBlob to extract CodeDirectory flags and entitlements."""
+    out: dict[str, Any] = {
+        "present": False,
+        "entitlements": {},
+        "dangerous_entitlements": [],
+        "code_signature": {
+            "signing_id": "",
+            "flags_hex": "",
+            "adhoc_signed": False,
+            "hardened_runtime": False,
+            "linker_signed": False,
+            "has_der_entitlements": False,
+        },
+    }
     if len(blob) < 12:
         return out
     magic, _length, count = struct.unpack_from(">III", blob, 0)
@@ -129,6 +149,7 @@ def _extract_entitlements_from_codesig(blob: bytes) -> dict[str, Any]:
         return out
 
     out["present"] = True
+    cs_info = out["code_signature"]
     for i in range(min(count, 32)):
         idx_off = 12 + i * 8
         if idx_off + 8 > len(blob):
@@ -137,8 +158,19 @@ def _extract_entitlements_from_codesig(blob: bytes) -> dict[str, Any]:
         if sub_off + 8 > len(blob):
             continue
         sub_magic, sub_len = struct.unpack_from(">II", blob, sub_off)
-        if sub_magic == _CSMAGIC_EMBEDDED_ENTITLEMENTS and sub_len >= 8:
-            xml_bytes = blob[sub_off + 8 : min(len(blob), sub_off + sub_len)]
+        sub_end = min(len(blob), sub_off + sub_len)
+        if sub_magic == _CSMAGIC_CODEDIRECTORY and sub_len >= 24 and sub_off + 24 <= len(blob):
+            _version, cs_flags, _hash_off, ident_off = struct.unpack_from(">IIII", blob, sub_off + 8)
+            signing_id = ""
+            if 24 <= ident_off < sub_len:
+                signing_id = _cstr(blob, sub_off + ident_off, sub_end)
+            cs_info["signing_id"] = signing_id
+            cs_info["flags_hex"] = f"0x{cs_flags:08x}"
+            cs_info["adhoc_signed"] = bool(cs_flags & _CS_ADHOC)
+            cs_info["hardened_runtime"] = bool(cs_flags & _CS_RUNTIME)
+            cs_info["linker_signed"] = bool(cs_flags & _CS_LINKER_SIGNED)
+        elif sub_magic == _CSMAGIC_EMBEDDED_ENTITLEMENTS and sub_len >= 8:
+            xml_bytes = blob[sub_off + 8 : sub_end]
             try:
                 parsed = plistlib.loads(xml_bytes)
                 if isinstance(parsed, dict):
@@ -148,7 +180,8 @@ def _extract_entitlements_from_codesig(blob: bytes) -> dict[str, Any]:
                     )
             except Exception:
                 pass
-            break
+        elif sub_magic == _CSMAGIC_EMBEDDED_ENTITLEMENTS_DER:
+            cs_info["has_der_entitlements"] = True
     return out
 
 
@@ -197,7 +230,19 @@ def _parse_macho_slice(data: bytes, offset: int = 0, size: int | None = None) ->
     objc_sections: list[str] = []
     swift_sections: list[str] = []
     has_codesig = False
-    entitlements_info: dict[str, Any] = {"present": False, "entitlements": {}, "dangerous_entitlements": []}
+    entitlements_info: dict[str, Any] = {
+        "present": False,
+        "entitlements": {},
+        "dangerous_entitlements": [],
+        "code_signature": {
+            "signing_id": "",
+            "flags_hex": "",
+            "adhoc_signed": False,
+            "hardened_runtime": False,
+            "linker_signed": False,
+            "has_der_entitlements": False,
+        },
+    }
     encryption: dict[str, Any] = {"present": False, "cryptid": 0, "encrypted": False}
 
     pos = offset + hdr_size
@@ -267,7 +312,13 @@ def _parse_macho_slice(data: bytes, offset: int = 0, size: int | None = None) ->
                     "sections": sec_names[:40],
                 }
             )
-        elif cmd in (_LC_LOAD_DYLIB, _LC_LOAD_WEAK_DYLIB, _LC_REEXPORT_DYLIB) and cmdsize >= 24:
+        elif cmd in (
+            _LC_LOAD_DYLIB,
+            _LC_LOAD_WEAK_DYLIB,
+            _LC_REEXPORT_DYLIB,
+            _LC_LAZY_LOAD_DYLIB,
+            _LC_LOAD_UPWARD_DYLIB,
+        ) and cmdsize >= 24:
             str_off = struct.unpack_from(f"{endian}I", data, pos + 8)[0]
             if 24 <= str_off < cmdsize:
                 name = _cstr(data, pos + str_off, pos + cmdsize)
@@ -308,12 +359,15 @@ def _parse_macho_slice(data: bytes, offset: int = 0, size: int | None = None) ->
 
         pos += cmdsize
 
+    cs_summary = entitlements_info["code_signature"]
     hardening = {
         "pie": bool(flags & _MH_PIE),
         "allow_stack_execution": bool(flags & _MH_ALLOW_STACK_EXECUTION),
         "no_heap_execution": bool(flags & _MH_NO_HEAP_EXECUTION),
         "restrict_segment": has_restrict,
         "code_signed": has_codesig,
+        "adhoc_signed": bool(cs_summary["adhoc_signed"]),
+        "hardened_runtime": bool(cs_summary["hardened_runtime"]),
     }
     return {
         "arch": arch,
@@ -324,6 +378,7 @@ def _parse_macho_slice(data: bytes, offset: int = 0, size: int | None = None) ->
         "entry_offset": hex(entry_offset) if entry_offset is not None else "",
         "id_dylib": id_dylib,
         "hardening": hardening,
+        "code_signature": cs_summary,
         "encryption": encryption,
         "entitlements": entitlements_info["entitlements"],
         "dangerous_entitlements": entitlements_info["dangerous_entitlements"],

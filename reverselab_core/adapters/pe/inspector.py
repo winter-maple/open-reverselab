@@ -13,6 +13,7 @@ from ..._binary import shannon_entropy, u16_le, u32_le, u64_le
 from .address import _section_for_rva, coff_string_table_bounds, resolve_coff_section_name
 from .tables import (
     _parse_clr_metadata,
+    _parse_delay_imports,
     _parse_exports,
     _parse_imports,
     _parse_pdb_path,
@@ -223,6 +224,14 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
     imports, imports_flat, import_count, imphash, suspicious_imports = _parse_imports(
         data, data_dirs[1][0], data_dirs[1][1], sections, size_of_headers, is_64=is_64
     )
+    delay_imports, delay_import_count, delay_suspicious = _parse_delay_imports(
+        data, data_dirs[13][0], data_dirs[13][1], sections, size_of_headers, image_base, is_64=is_64
+    )
+    for group, names in delay_suspicious.items():
+        bucket = suspicious_imports.setdefault(group, [])
+        for fn_name in names:
+            if fn_name not in bucket:
+                bucket.append(fn_name)
     sec_dir_off, sec_dir_size = data_dirs[4]
     authenticode = {
         "present": sec_dir_off > 0 and sec_dir_size > 0 and sec_dir_off < file_size,
@@ -252,6 +261,8 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
 
     has_syscall_stub = bool(_X64_SYSCALL_STUB_RE.search(data))
     imported_lower = {item["name"].lower() for item in imports_flat}
+    for dll_funcs in delay_imports.values():
+        imported_lower.update(fn.lower() for fn in dll_funcs)
     anti_debug_markers: list[str] = []
     for marker in _ANTI_DEBUG_MARKERS:
         if marker.lower() in imported_lower or marker.encode("ascii") in data:
@@ -349,6 +360,8 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         "imphash": imphash,
         "imports": imports,
         "imports_flat": imports_flat,
+        "delay_imports": delay_imports,
+        "delay_import_count": delay_import_count,
         "suspicious_imports": suspicious_imports,
         "export_dll_name": export_dll_name,
         "export_count": export_count,
