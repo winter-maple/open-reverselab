@@ -104,8 +104,15 @@ def tool_by_id(tool_id: str) -> dict[str, Any]:
 
 
 def one_line(text: str, limit: int = 500) -> str:
+    safe_limit = int(limit)
+    if safe_limit <= 0:
+        return ""
     text = " ".join((text or "").replace("\r", "\n").split())
-    return text[: limit - 3] + "..." if len(text) > limit else text
+    if len(text) <= safe_limit:
+        return text
+    if safe_limit <= 3:
+        return text[:safe_limit]
+    return text[: safe_limit - 3] + "..."
 
 
 def _normalize_registry_path(value: str) -> str:
@@ -234,6 +241,8 @@ def plan_tools(args: argparse.Namespace) -> int:
             related_findings.append((score, item))
     related_findings.sort(key=lambda x: (x[0], x[1].get("time", "")), reverse=True)
 
+    safe_limit = max(0, int(args.limit))
+    safe_findings_limit = max(0, int(args.findings_limit))
     payload = {
         "task": " ".join(args.task),
         "matches": [
@@ -245,7 +254,7 @@ def plan_tools(args: argparse.Namespace) -> int:
                 "method": r.get("method"),
                 "evidence": r.get("evidence"),
             }
-            for s, r in plans[: args.limit]
+            for s, r in plans[:safe_limit]
         ],
         "related_findings": [
             {
@@ -258,7 +267,7 @@ def plan_tools(args: argparse.Namespace) -> int:
                 "tools": f.get("tools"),
                 "keywords": f.get("keywords"),
             }
-            for s, f in related_findings[: args.findings_limit]
+            for s, f in related_findings[:safe_findings_limit]
         ],
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -266,6 +275,8 @@ def plan_tools(args: argparse.Namespace) -> int:
 
 
 def run_tool(args: argparse.Namespace) -> int:
+    if args.timeout <= 0:
+        raise SystemExit("--timeout must be > 0")
     tool = tool_by_id(args.tool_id)
     mode = tool.get("launch_mode")
     if mode == "gui" and not args.allow_gui:

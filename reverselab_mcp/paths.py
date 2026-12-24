@@ -61,6 +61,11 @@ def _check_under_roots(resolved: Path, roots: list[Path], label: str) -> None:
         raise ToolError(f"{label} is outside allowed roots: {resolved}; allowed roots: {allowed_text}")
 
 
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+)
+
+
 def ensure_child_path(root: Path, *parts: str, label: str) -> Path:
     """Join untrusted path segments under root, rejecting escapes.
 
@@ -70,8 +75,18 @@ def ensure_child_path(root: Path, *parts: str, label: str) -> Path:
     the resolved result against the root and refuses anything that climbed out.
     """
     for part in parts:
-        if not part or part != part.strip() or "/" in part or "\\" in part or part in {".", ".."}:
+        if (
+            not part
+            or part != part.strip()
+            or "/" in part
+            or "\\" in part
+            or "\x00" in part
+            or ":" in part
+            or part in {".", ".."}
+        ):
             raise ToolError(f"{label} contains an invalid path segment: {part!r}")
+        if part.split(".", 1)[0].lower() in _WINDOWS_RESERVED_NAMES:
+            raise ToolError(f"{label} uses a reserved device name: {part!r}")
     candidate = _safe_resolve(root.joinpath(*parts), strict=False, label=label)
     if not is_relative_to(candidate, root.resolve()):
         raise ToolError(f"{label} escapes its root: {candidate}; root: {root}")

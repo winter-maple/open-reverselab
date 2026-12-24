@@ -339,3 +339,60 @@ def test_registry_playbook_and_claude_assets_consistency():
         assert ", LS," not in text
         assert "mcp__reverse_lab_tools__*" in text
 
+
+def test_ai_finding_and_ai_tool_guards_and_atomic_writes(tmp_path, monkeypatch, capsys):
+    ai_finding = load_script_module("scripts/misc/ai_finding.py", "ai_finding_b20_test")
+    ai_tool = load_script_module("scripts/misc/ai_tool.py", "ai_tool_b20_test")
+
+    kb_dir = tmp_path / "ai-findings"
+    findings_file = kb_dir / "findings.jsonl"
+    index_md = kb_dir / "README.md"
+    kb_dir.mkdir(parents=True)
+    monkeypatch.setattr(ai_finding, "KB_DIR", kb_dir)
+    monkeypatch.setattr(ai_finding, "FINDINGS", findings_file)
+    monkeypatch.setattr(ai_finding, "INDEX_MD", index_md)
+
+    rows = [
+        {
+            "id": "f1",
+            "time": "2026-01-01T00:00:00+00:00",
+            "board": "pe-reverse",
+            "kind": "tactic",
+            "title": "Line1\nLine2|pipe",
+            "trigger": "pe",
+            "finding": "ok",
+            "evidence": "ev",
+            "reuse": "re",
+            "keywords": ["pe", 42, None],
+            "confidence": "high",
+        }
+    ]
+    ai_finding.write_all_findings(rows)
+    assert list(kb_dir.glob("*.tmp")) == []
+    rendered = index_md.read_text(encoding="utf-8")
+    assert "Line1 Line2/pipe" in rendered
+    assert "pe, 42" in rendered
+
+    # Negative limits clamp to 0 across search/list/review
+    assert ai_finding.main(["list", "--limit", "-5"]) == 0
+    assert capsys.readouterr().out == ""
+    assert ai_finding.main(["search", "pe", "--limit", "-2"]) == 0
+    assert capsys.readouterr().out == ""
+    assert ai_finding.main(["review", "--limit", "-1"]) == 0
+    rev = json.loads(capsys.readouterr().out)
+    assert rev["top_keywords"] == [] and rev["top_tools"] == []
+
+    # ai_tool one_line edge cases, negative plan limits, and timeout <= 0 guard
+    assert ai_tool.one_line("abcdef", limit=0) == ""
+    assert ai_tool.one_line("abcdef", limit=2) == "ab"
+    assert ai_tool.one_line("abcdef", limit=3) == "abc"
+    assert ai_tool.one_line("abcdef", limit=5) == "ab..."
+
+    monkeypatch.setattr(ai_tool, "FINDINGS", findings_file)
+    ai_tool.main(["plan", "pe", "unpack", "--limit", "-3", "--findings-limit", "-2"])
+    planned = json.loads(capsys.readouterr().out)
+    assert planned["matches"] == [] and planned["related_findings"] == []
+
+    with pytest.raises(SystemExit, match="timeout"):
+        ai_tool.main(["run", "--timeout", "0", "windows.diec"])
+

@@ -239,6 +239,11 @@ def test_android_dex_repair_apk_repack_and_mitmproxy_p1_fixes(tmp_path, monkeypa
     with pytest.raises(ValueError, match="112 bytes"):
         dex_repair.repair_dex_header(short_dex)
 
+    bad_ver_dex = tmp_path / "bad_ver.dex"
+    bad_ver_dex.write_bytes(b"dex\nXXXX" + b"\x00" * 120)
+    with pytest.raises(ValueError, match="magic"):
+        dex_repair.repair_dex_header(bad_ver_dex)
+
     valid_dex = tmp_path / "sample.dex"
     raw_dex = bytearray(b"dex\n035\x00" + b"\x00" * 120)
     struct.pack_into("<I", raw_dex, 32, 9999)  # wrong stale file_size

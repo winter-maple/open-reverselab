@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import uuid
@@ -48,11 +49,21 @@ def load_findings() -> list[dict[str, Any]]:
     return rows
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def write_all_findings(rows: list[dict[str, Any]]) -> None:
-    KB_DIR.mkdir(parents=True, exist_ok=True)
-    FINDINGS.write_text(
+    _atomic_write_text(
+        FINDINGS,
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
-        encoding="utf-8",
     )
     render_index()
 
@@ -153,13 +164,16 @@ def render_index() -> None:
         "| Time | Board | Kind | Title | Keywords | Confidence |",
         "|---|---|---|---|---|---|",
     ]
+    def _cell(val: Any) -> str:
+        return " ".join(str(val or "").replace("\r", "\n").splitlines()).replace("|", "/")
+
     for r in sorted(rows, key=lambda x: x.get("time", ""), reverse=True)[:80]:
-        kws = ", ".join(r.get("keywords") or [])
-        title = r.get("title", "")
+        kws = ", ".join(_cell(k) for k in (r.get("keywords") or []) if k is not None)
+        title = str(r.get("title") or "")
         if r.get("status") == "superseded":
             title = "[SUPERSEDED] " + title
         lines.append(
-            f"| {r.get('time','')} | {r.get('board','')} | {r.get('kind','')} | {title.replace('|','/')} | {kws.replace('|','/')} | {r.get('confidence','')} |"
+            f"| {_cell(r.get('time'))} | {_cell(r.get('board'))} | {_cell(r.get('kind'))} | {_cell(title)} | {kws} | {_cell(r.get('confidence'))} |"
         )
     lines += [
         "",
@@ -175,7 +189,7 @@ def render_index() -> None:
         "```",
         "",
     ]
-    INDEX_MD.write_text("\n".join(lines), encoding="utf-8")
+    _atomic_write_text(INDEX_MD, "\n".join(lines))
 
 
 def add(args: argparse.Namespace) -> int:
@@ -206,11 +220,12 @@ def matches(row: dict[str, Any], terms: list[str]) -> bool:
 
 
 def search(args: argparse.Namespace) -> int:
+    safe_limit = max(0, int(args.limit))
     rows = [r for r in load_findings() if matches(r, args.terms)]
     if not args.all:
         rows = [r for r in rows if r.get("status") != "superseded"]
     rows.sort(key=lambda x: x.get("time", ""), reverse=True)
-    for r in rows[: args.limit]:
+    for r in rows[:safe_limit]:
         print(f"[{r.get('time')}] {r.get('board')} / {r.get('kind')} / {r.get('title')}")
         print(f"  trigger: {r.get('trigger')}")
         print(f"  finding: {r.get('finding')}")
@@ -224,13 +239,14 @@ def search(args: argparse.Namespace) -> int:
 
 
 def list_cmd(args: argparse.Namespace) -> int:
+    safe_limit = max(0, int(args.limit))
     rows = load_findings()
     if args.board:
         rows = [r for r in rows if r.get("board") == args.board]
     if not args.all:
         rows = [r for r in rows if r.get("status") != "superseded"]
     rows.sort(key=lambda x: x.get("time", ""), reverse=True)
-    for r in rows[: args.limit]:
+    for r in rows[:safe_limit]:
         print(f"{r.get('time')}\t{r.get('board')}\t{r.get('kind')}\t{r.get('title')}")
     return 0
 
@@ -280,7 +296,7 @@ def promote(args: argparse.Namespace) -> int:
         else:
             rules[existing] = draft
             action = "replaced"
-        PLAYBOOK.write_text(json.dumps(playbook, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(PLAYBOOK, json.dumps(playbook, ensure_ascii=False, indent=2) + "\n")
         print(json.dumps({"action": action, "playbook": str(PLAYBOOK), "rule": draft}, ensure_ascii=False, indent=2))
     else:
         print(json.dumps(draft, ensure_ascii=False, indent=2))
@@ -288,6 +304,7 @@ def promote(args: argparse.Namespace) -> int:
 
 
 def review(args: argparse.Namespace) -> int:
+    safe_limit = max(0, int(args.limit))
     rows = load_findings()
     if args.board:
         rows = [r for r in rows if r.get("board") == args.board]
@@ -297,8 +314,8 @@ def review(args: argparse.Namespace) -> int:
     payload = {
         "finding_count": len(rows),
         "board": args.board or "",
-        "top_keywords": keyword_counts.most_common(args.limit),
-        "top_tools": tool_counts.most_common(args.limit),
+        "top_keywords": keyword_counts.most_common(safe_limit),
+        "top_tools": tool_counts.most_common(safe_limit),
         "kinds": kind_counts.most_common(),
         "promotion_candidates": [
             {
@@ -306,7 +323,7 @@ def review(args: argparse.Namespace) -> int:
                 "count": count,
                 "command": f"python scripts\\misc\\ai_finding.py promote {key}",
             }
-            for key, count in keyword_counts.most_common(args.limit)
+            for key, count in keyword_counts.most_common(safe_limit)
             if count >= args.min_count
         ],
     }

@@ -102,3 +102,42 @@ def test_triage_web_blocks_file_redirect_and_discover_skips_junction(tmp_path: P
         discovered = mod.discover_samples(container)
         names = [item["name"] for item in discovered]
         assert names == ["local.exe"]
+
+
+def test_triage_target_empty_input_extract_strings_limit_and_http_error_headers() -> None:
+    import http.server
+    import threading
+    from conftest import load_script_module
+
+    mod = load_script_module("scripts/misc/triage_target.py", "triage_target_b20_test")
+
+    for raw in ("", "   "):
+        res = mod.triage_target(raw)
+        assert "error" in res
+        assert "isContainerDirectory" not in res
+
+    assert mod.extract_strings(b"hello world http://example.invalid", limit=0) == []
+
+    class ForbiddenHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(403)
+            self.send_header("Server", "nginx/1.25")
+            self.send_header("X-Powered-By", "DemoApp")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), ForbiddenHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        res = mod.triage_web(f"http://127.0.0.1:{port}/admin")
+        assert res["httpStatus"] == 403
+        assert res["headers"]["Server"] == "nginx/1.25"
+        assert res["headers"]["X-Powered-By"] == "DemoApp"
+        assert "403" in res["httpError"]
+    finally:
+        server.shutdown()
+        server.server_close()

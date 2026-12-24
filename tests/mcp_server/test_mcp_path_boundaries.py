@@ -42,6 +42,12 @@ def test_ensure_child_path_accepts_plain_segment(tmp_path):
         " leading-space",
         "trailing-space ",
         "",
+        "a\x00b",
+        "C:evil",
+        "file.txt:stream",
+        "CON",
+        "NUL.txt",
+        "COM1",
     ],
 )
 def test_ensure_child_path_rejects_escaping_segments(tmp_path, segment):

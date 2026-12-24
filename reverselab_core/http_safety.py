@@ -13,12 +13,22 @@ ALLOWED_HTTP_SCHEMES = frozenset({"http", "https"})
 
 def validate_http_url(url: str) -> str | None:
     """Return an error string if `url` does not use http:// or https://, else None."""
+    if not isinstance(url, str):
+        return "URL must be a string"
+    if any(ch in url for ch in ("\r", "\n", "\x00")):
+        return "URL must not contain control characters"
     parts = urllib.parse.urlsplit(url.strip())
     scheme = parts.scheme.lower()
     if scheme not in ALLOWED_HTTP_SCHEMES:
         return f"unsupported URL scheme: {scheme or '(none)'}; http and https only"
     if not parts.netloc or not parts.hostname:
         return "URL has no host (empty netloc)"
+    try:
+        port = parts.port
+    except ValueError as exc:
+        return f"invalid URL port: {exc}"
+    if port is not None and not (1 <= port <= 65535):
+        return f"URL port out of range (1-65535): {port}"
     return None
 
 
@@ -28,12 +38,26 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     max_redirections = 10
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        if any(ch in newurl for ch in ("\r", "\n", "\x00")):
+            raise urllib.error.URLError("refusing unsafe redirect target: URL must not contain control characters")
+        if urllib.parse.urlsplit(newurl.strip()).scheme:
+            raw_err = validate_http_url(newurl)
+            if raw_err:
+                scheme = urllib.parse.urlsplit(newurl.strip()).scheme.lower()
+                if scheme not in ALLOWED_HTTP_SCHEMES:
+                    raise urllib.error.URLError(
+                        f"refusing redirect to unsupported scheme: {scheme or '(none)'}"
+                    )
+                raise urllib.error.URLError(f"refusing unsafe redirect target: {raw_err}")
         target = urllib.parse.urljoin(req.full_url, newurl)
         scheme = urllib.parse.urlsplit(target).scheme.lower()
         if scheme not in ALLOWED_HTTP_SCHEMES:
             raise urllib.error.URLError(
                 f"refusing redirect to unsupported scheme: {scheme or '(none)'}"
             )
+        url_err = validate_http_url(target)
+        if url_err:
+            raise urllib.error.URLError(f"refusing unsafe redirect target: {url_err}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

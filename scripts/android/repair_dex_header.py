@@ -4,17 +4,21 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import uuid
 import zlib
 from pathlib import Path
 
 DEX_HEADER_SIZE = 0x70  # 112 bytes
+_DEX_MAGIC_RE = re.compile(rb"dex\n\d{3}\x00")
 
 
 def repair_dex_header(path: Path) -> dict[str, str | int]:
     data = bytearray(path.read_bytes())
-    if len(data) < DEX_HEADER_SIZE or not data.startswith(b"dex\n"):
-        raise ValueError(f"Not a valid DEX file (expected >= {DEX_HEADER_SIZE} bytes with dex\\n magic): {path}")
+    if len(data) < DEX_HEADER_SIZE or not _DEX_MAGIC_RE.fullmatch(bytes(data[:8])):
+        raise ValueError(
+            f"Not a valid DEX file (expected >= {DEX_HEADER_SIZE} bytes with dex\\nNNN\\x00 magic): {path}"
+        )
 
     # Keep header file_size (offset 32..36) synchronized with actual payload size before hashing.
     data[32:36] = len(data).to_bytes(4, "little")

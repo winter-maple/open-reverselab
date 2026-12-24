@@ -25,3 +25,20 @@ def test_manifest_for_has_resume_fields():
     assert "case" in manifest["paths"]
     assert any("AI-USAGE.md" in action for action in manifest["next_actions"])
 
+
+def test_slugify_avoids_windows_reserved_names_and_create_task_preflights_note(tmp_path, monkeypatch):
+    import pytest
+
+    module = load_module()
+    assert module.slugify("CON") == "task-con"
+    assert module.slugify("NUL.txt") == "task-nul.txt"
+
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    note_dir = tmp_path / "notes" / "windows"
+    note_dir.mkdir(parents=True)
+    (note_dir / "preexisting.md").write_text("existing note\n", encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        module.create_task("windows", "preexisting", overwrite=False)
+    assert not (tmp_path / "cases" / "preexisting" / "ai_manifest.json").exists()
+

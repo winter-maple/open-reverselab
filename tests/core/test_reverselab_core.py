@@ -154,11 +154,17 @@ def test_http_safety_validates_scheme_and_blocks_file_redirect() -> None:
     assert validate_http_url("http://127.0.0.1:8080") is None
     assert validate_http_url("file:///etc/passwd") is not None
     assert validate_http_url("gopher://127.0.0.1:6379") is not None
+    assert validate_http_url("http://example.invalid/\r\nX: 1") is not None
+    assert validate_http_url("http://example.invalid/\x00") is not None
+    assert validate_http_url("http://example.invalid:99999") is not None
+    assert validate_http_url("http://example.invalid:abc") is not None
 
     handler = SafeRedirectHandler()
     req = urllib.request.Request("http://example.com/start")
     with pytest.raises(urllib.error.URLError, match="unsupported scheme"):
         handler.redirect_request(req, None, 302, "Found", {}, "file:///etc/passwd")  # type: ignore[arg-type]
+    with pytest.raises(urllib.error.URLError, match="unsafe redirect target"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://")  # type: ignore[arg-type]
 
 
 def test_shell_safety_rejects_cmd_metachars() -> None:

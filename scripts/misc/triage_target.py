@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -55,7 +56,11 @@ def hash_file(file_path: Path) -> dict[str, Any]:
 
 
 def extract_strings(data: bytes, min_len: int = 5, limit: int = 25) -> list[str]:
-    ascii_re = re.compile(rb"[\x20-\x7e]{" + str(min_len).encode() + rb",}")
+    safe_min = max(1, int(min_len))
+    safe_limit = max(0, int(limit))
+    if safe_limit == 0:
+        return []
+    ascii_re = re.compile(rb"[\x20-\x7e]{" + str(safe_min).encode() + rb",}")
     matches = [m.group(0).decode("latin1", errors="ignore") for m in ascii_re.finditer(data[:524288])]
     interesting = []
     for s in matches:
@@ -78,9 +83,9 @@ def extract_strings(data: bytes, min_len: int = 5, limit: int = 25) -> list[str]
             )
         ):
             interesting.append(s)
-            if len(interesting) >= limit:
+            if len(interesting) >= safe_limit:
                 break
-    return interesting if interesting else matches[:limit]
+    return interesting if interesting else matches[:safe_limit]
 
 
 def triage_pe(file_path: Path) -> dict[str, Any]:
@@ -298,6 +303,21 @@ def triage_web(url: str) -> dict[str, Any]:
                 for k, v in resp.headers.items()
                 if k.lower() in ("server", "content-type", "x-powered-by", "set-cookie", "location")
             }
+    except urllib.error.HTTPError as exc:
+        try:
+            res["httpStatus"] = exc.code
+            if exc.headers:
+                res["headers"] = {
+                    k: v
+                    for k, v in exc.headers.items()
+                    if k.lower() in ("server", "content-type", "x-powered-by", "set-cookie", "location")
+                }
+            res["httpError"] = str(exc)
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
     except Exception as exc:
         res["httpError"] = str(exc)
     return res
@@ -397,6 +417,13 @@ def display_path(path: Path) -> str:
 
 def triage_target(target: str) -> dict[str, Any]:
     target_clean = target.strip().strip("'\"")
+    if not target_clean:
+        return {
+            "error": "target is empty",
+            "board": "general",
+            "fileType": "Unknown",
+            "target": target_clean,
+        }
     if target_clean.startswith(("http://", "https://")):
         return triage_web(target_clean)
 
