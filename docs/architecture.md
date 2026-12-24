@@ -1,6 +1,6 @@
 # Open-ReverseLab Architecture Guide
 
-This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2` and subsequent zero-dependency adapter upgrades.
+This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2` and expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an 18-task benchmark suite.
 
 ## 1. Layered Module Layout
 

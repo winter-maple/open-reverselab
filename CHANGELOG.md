@@ -4,6 +4,15 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-24
+
+零依赖 WASM/PCAP 适配器扩充（共 11 个内置引擎）、18 题 `ReverseLab-Bench` 基准、136 个 MCP 工具 `@_tool(effects=, profiles=)` 单一事实来源重构、独立 `.dex` 初筛、`open-reverselab kb` 零克隆检索子命令、架构导览 [docs/architecture.md](docs/architecture.md)、全仓边界/安全性集中加固及本机 NTFS Junction / Windows CP936 环境快照修复版本。
+
+### Fixed — Host NTFS Junction Path Preservation & Windows `env_snapshot` Decoding
+
+- `fix(toolchain,scripts)`：修复 [reverselab_core/toolchain/_registry.py](reverselab_core/toolchain/_registry.py) `resolve_registry_path()` 对仓库内相对路径调用 `.resolve()` 穿透 NTFS Junction（导致 `tools/bin/*.bat` 的 `%~dp0` 指向仓库外失效）的缺陷；同步加固 [scripts/misc/ai_toolcheck.py](scripts/misc/ai_toolcheck.py) `sanitize_text()` 词法相对路径脱敏，避免泄露 Junction 目标盘符路径
+- `fix(scripts)`：修复 [scripts/misc/env_snapshot.py](scripts/misc/env_snapshot.py) 在中文 Windows CP936 下强制 UTF-8 解码导致 `apktool` 等工具输出乱码的缺陷（新增 `_decode_output()` 按 UTF-8 → locale 编码 → replace 回退），并补充 `JAVA_HOME/bin/java` 探测回退（恢复本机 `java`/`jadx`/`apktool` 探测与 `ai_toolcheck --board misc` 全绿）
+
 ### Added & Refactored — Zero-Dep WASM & PCAP Adapters + `.NET` PE Parser Deduplication
 
 - `feat(core,mcp)`：新增零重依赖纯 Python WebAssembly 解析引擎 [reverselab_core/adapters/wasm.py](reverselab_core/adapters/wasm.py) 与 PCAP/PCAPNG 流量解析引擎 [reverselab_core/adapters/pcap.py](reverselab_core/adapters/pcap.py)（支持经典 PCAP LE/BE、PCAPNG SHB/IDB/EPB/SPB、Ethernet/VLAN/Loopback/Raw IP/SLL/SLL2、IPv4/IPv6、TCP/UDP HTTP 请求响应、DNS 查询与 TLS ClientHello SNI，默认脱敏 `Authorization` 凭据），内置零依赖适配器扩充为 **11 个**，接入 `reverselab_core/plugins.py` 自动识别、`reverselab_core/re_loop/` KB 信号路由，并为 MCP `wasm_info` / `pcap_summary` / `pcap_extract_http` 增加缺外部工具（WABT / Wireshark）时的零依赖自动回退（保留显式非法环境变量覆写的 fail-closed `missing_engine`）

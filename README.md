@@ -34,7 +34,7 @@ ReverseLab is an opinionated, runnable attack-knowledge base for reverse enginee
 
 The lab is built to be run, not browsed. If a step can't be executed, it doesn't belong in the KB.
 
-## Architecture & Benchmarks (v3.2)
+## Architecture & Benchmarks (v3.3)
 
 Open-ReverseLab pairs **zero-heavy-dependency native engines** (80% of triage & analysis works offline out of the box) with **progressive enhancement** when heavy backends (IDA Pro, Ghidra, Frida, MuMu) are present, governed by four platform pillars:
 
