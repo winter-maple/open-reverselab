@@ -81,7 +81,26 @@ def _load_json(path: str, *, max_bytes: int | None = None) -> tuple[Path, dict[s
         raise ToolError(
             f"file too large for unpack JSON read ({size} bytes > max {limit} bytes): {source}"
         )
-    data = json.loads(source.read_text(encoding="utf-8", errors="replace"))
+    text = source.read_text(encoding="utf-8", errors="replace")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as orig_exc:
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        if len(lines) >= 2 or (source.suffix.lower() in {".jsonl", ".ndjson"} and lines):
+            rows: list[dict[str, Any]] = []
+            for idx, line in enumerate(lines, start=1):
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError as line_exc:
+                    raise ValueError(
+                        f"JSONL line {idx} is not valid JSON ({line_exc.msg}): {source}"
+                    ) from line_exc
+                if not isinstance(row, dict):
+                    raise ValueError(f"JSONL line {idx} is not a JSON object: {source}") from orig_exc
+                rows.append(row)
+            messages = [row if isinstance(row.get("payload"), dict) else {"payload": row} for row in rows]
+            return source, {"messages": messages, "source_format": "jsonl"}
+        raise orig_exc
     if not isinstance(data, dict):
         raise ValueError(f"JSON root is not an object: {source}")
     return source, data

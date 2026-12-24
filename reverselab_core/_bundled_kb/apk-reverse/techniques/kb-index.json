@@ -508,7 +508,9 @@
         "unpinning",
         "OkHttp",
         "Cronet",
-        "BoringSSL"
+        "BoringSSL",
+        "SSL pinning",
+        "Frida SSL pinning"
       ],
       "files": [
         "05-network/03-tls-pinning-unpinning.md"

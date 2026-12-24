@@ -4,6 +4,13 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+### Added & Fixed — Real-Host E2E & Blind Agent Evaluation Improvements
+
+- `fix(core)`：补齐 [reverselab_core/_binary.py](reverselab_core/_binary.py) `RUST_QUICK_MARKERS` 标准库特征（`fatal runtime error:`、`/rustc/`、`\\rustc\\` 等），修复零 Cargo 依赖的真实 `rustc 1.100.1` PE 二进制未被 `re_loop` 路由至 `rust` 适配器的问题；让 [reverselab_core/adapters/pe/address.py](reverselab_core/adapters/pe/address.py) `rva_to_file_offset()` 同时兼容 `pe_info()`（`size_of_raw_data`/`pointer_to_raw_data`）与 `inspect_pe()`（`raw_size`/`raw_offset`）节表字典（commit `7046465`）
+- `feat(mcp)`：为 [reverselab_mcp/tools/unpack_intake/](reverselab_mcp/tools/unpack_intake/_common.py) 增加行分隔 JSONL（`.jsonl`/`.ndjson`）与扁平 Frida 事件字段（`algorithm_hint`、`key_hex`、`iv_hex`、`input_hex`/`plaintext_hex`、`output_hex`/`ciphertext_hex`/`digest_hex`）直接解析支持（保留畸形行 fail-closed）
+- `feat(mcp)`：为 [reverselab_mcp/tools/ghidra_headless.py](reverselab_mcp/tools/ghidra_headless.py) 与 [reverselab_mcp/tools/static_analysis.py](reverselab_mcp/tools/static_analysis.py) 增加 `application.java.min` 解析、`static_backend_status()["ghidra"]["java_min"]` 提示与非交互 `LaunchSupport` JDK 版本不兼容的可操作诊断信息
+- `fix(kb,bench)`：为 `kb/apk-reverse/techniques/05-network/03-tls-pinning-unpinning.md` 补齐 `SSL pinning` / `Frida SSL pinning` 检索信号并同步 `_bundled_kb/` 索引；在 [docs/reverselab-bench.md](docs/reverselab-bench.md) 记录盲测外部 AI Agent 基线成绩（`17/18 (94.4%)`、均分 `0.9815`、100% 证据落地与 0 幻觉违规）
+
 ## [3.3.0] - 2026-12-24
 
 零依赖 WASM/PCAP 适配器扩充（共 11 个内置引擎）、18 题 `ReverseLab-Bench` 基准、136 个 MCP 工具 `@_tool(effects=, profiles=)` 单一事实来源重构、独立 `.dex` 初筛、`open-reverselab kb` 零克隆检索子命令、架构导览 [docs/architecture.md](docs/architecture.md)、全仓边界/安全性集中加固及本机 NTFS Junction / Windows CP936 环境快照修复版本。

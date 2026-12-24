@@ -42,6 +42,17 @@
 | `no_ledger_guard` | Bypasses Case Ledger anti-hallucination guard to measure ungrounded claim leakage |
 | `unprofiled_all_tools` | Replaces slim board profiles with `all` (136 tools) to quantify schema token overhead |
 
+## Blind External Agent Baseline (v3.3)
+
+An isolated zero-ground-truth evaluation on the exported 18-task pack (`--export-tasks`, graded objectively with `--grade` without reading `reverselab_core/bench/` or reference solvers) produced:
+
+| Evaluator | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Blind AI Agent (`Antigravity`, v3.3) | **17/18 (94.4%)** | **0.9815** | **100.0%** | **100.0%** | **0** | **49.7/136** | **63.5%** |
+
+- **Only partial task**: `frida_hmac_crypto_solve` (`2/3`, `0.67`) — exact `digest_hex` and `digest_verified=true` matched, while the agent returned the literal Java trace name `HmacSHA256` instead of the canonical `hmac-sha256` label.
+- **Concrete fixes driven by the blind friction log**: `rva_to_file_offset()` now accepts `inspect_pe()` section dicts, `unpack_intake` accepts line-delimited JSONL/flat-event Frida traces directly, and `apk-reverse` `tls-pinning` now includes `SSL pinning` / `Frida SSL pinning` routing signals.
+
 ## Quick Commands
 
 ```bash

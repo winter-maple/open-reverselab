@@ -347,7 +347,7 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "ctf_expected": "01-alg-none",
             "general_expected": "electron-app",
             "pe_expected": "yara-sigma",
-            "apk_expected_any": ["network", "dynamic-frida"],
+            "apk_expected_any": ["tls-pinning", "network", "dynamic-frida"],
         },
     ),
     BenchTask(

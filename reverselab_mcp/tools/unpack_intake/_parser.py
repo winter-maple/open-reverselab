@@ -69,7 +69,7 @@ def _crypto_evidence_from_messages(
         if not payload:
             continue
         events.append(payload)
-        for field in ["cipher_algorithm", "algorithm"]:
+        for field in ["cipher_algorithm", "algorithm", "algorithm_hint"]:
             value = str(payload.get(field, "")).strip()
             if value and value not in algorithms:
                 algorithms.append(value)
@@ -85,7 +85,12 @@ def _crypto_evidence_from_messages(
             "message_index": index,
             "event": payload.get("event", ""),
             "api": payload.get("api", ""),
-            "algorithm": payload.get("cipher_algorithm") or payload.get("algorithm") or "",
+            "algorithm": (
+                payload.get("cipher_algorithm")
+                or payload.get("algorithm")
+                or payload.get("algorithm_hint")
+                or ""
+            ),
             "role": role,
             "size": payload.get("size") or payload.get("output_length") or payload.get("output_len") or message.get("data_size") or 0,
             "hex": data_hex,
@@ -100,6 +105,19 @@ def _crypto_evidence_from_messages(
                 inputs.append(item)
             elif role in {"crypto_output", "mac_output", "digest_output"}:
                 outputs.append(item)
+
+        flat_key_hex = _hex_from_payload(payload, "key_hex")
+        if flat_key_hex:
+            keys.append({**item, "role": "crypto_key", "hex": flat_key_hex})
+        flat_iv_hex = _hex_from_payload(payload, "iv_hex")
+        if flat_iv_hex:
+            ivs.append({**item, "role": "crypto_iv", "hex": flat_iv_hex})
+        flat_input_hex = _hex_from_payload(payload, "input_hex", "plaintext_hex")
+        if flat_input_hex:
+            inputs.append({**item, "role": "crypto_input", "hex": flat_input_hex})
+        flat_output_hex = _hex_from_payload(payload, "output_hex", "ciphertext_hex", "digest_hex")
+        if flat_output_hex:
+            outputs.append({**item, "role": "crypto_output", "hex": flat_output_hex})
 
         key_hex = _hex_from_payload(payload, "key_hex_preview")
         if key_hex:

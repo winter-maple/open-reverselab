@@ -42,6 +42,21 @@ def _cleanup_temp_files(*paths: Path) -> None:
             pass
 
 
+def _read_ghidra_java_min(headless_bat: Path) -> str:
+    props = headless_bat.parent.parent / "Ghidra" / "application.properties"
+    try:
+        if not props.is_file():
+            return ""
+        text = props.read_text(encoding="utf-8", errors="replace")[:65536]
+    except OSError:
+        return ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("application.java.min="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
 @_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_headless_analyze(
     path: str,
@@ -182,6 +197,7 @@ def ghidra_headless_analyze(
         java_unique_tmps = tuple(GHIDRA_EXPORTS_DIR.glob(f"{tmp_output_json.name}.*.tmp"))
         _cleanup_temp_files(tmp_output_json, java_tmp_output_json, *java_unique_tmps)
 
+    java_min_required = ""
     if published_summary_path and summary is not None:
         status = (
             "partial"
@@ -191,7 +207,7 @@ def ghidra_headless_analyze(
         error_text = ""
     else:
         status = "timeout" if analysis_timed_out else "failed"
-        error_text = (
+        raw_error = (
             stderr.strip()
             or script_log_text[-800:].strip()
             or headless_log_text[-800:].strip()
@@ -201,6 +217,23 @@ def ghidra_headless_analyze(
                 else f"Ghidra headless did not produce a valid summary (returncode={code})"
             )
         )
+        combined_diag = f"{stderr}\n{stdout}\n{headless_log_text}"
+        if "unsupported java version" in combined_diag.lower() or "LaunchSupport.askJavaHome" in combined_diag:
+            java_min_required = _read_ghidra_java_min(headless_bat)
+            if java_min_required:
+                error_text = (
+                    f"Ghidra requires JDK >= {java_min_required} (application.java.min={java_min_required}), "
+                    f"but JAVA_HOME/PATH points to an unsupported Java version. Set JAVA_HOME to a JDK "
+                    f"{java_min_required}+ installation and retry. Detail: {raw_error}"
+                )
+            else:
+                error_text = (
+                    "Ghidra rejected the configured JAVA_HOME/PATH Java version "
+                    "(LaunchSupport prompt failed in non-interactive headless mode). "
+                    f"Set JAVA_HOME to a Ghidra-supported JDK and retry. Detail: {raw_error}"
+                )
+        else:
+            error_text = raw_error
 
     result: dict[str, Any] = {
         "tool": "ghidra_analyzeHeadless",
@@ -222,6 +255,8 @@ def ghidra_headless_analyze(
         "headless_log_tail": headless_log_text,
         "script_log_tail": script_log_text,
     }
+    if java_min_required:
+        result["java_min_required"] = java_min_required
     if error_text:
         result["error"] = error_text
     return result

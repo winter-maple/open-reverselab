@@ -16,6 +16,8 @@ signals:
   - "X509TrustManager"
   - "CronetEngine"
   - "SSL_get_verify_result"
+  - "SSL pinning"
+  - "Frida SSL pinning"
 mcp_tools:
   - "android_http_observation_recipe"
   - "android_crypto_unpack_recipe"
@@ -23,8 +25,10 @@ mcp_tools:
   - "kb_router"
 keywords:
   - "TLS pinning"
+  - "SSL pinning"
   - "certificate pinning"
   - "unpinning"
+  - "Frida"
   - "OkHttp"
   - "TrustManager"
   - "Cronet"

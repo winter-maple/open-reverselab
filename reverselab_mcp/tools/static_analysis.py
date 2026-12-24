@@ -37,6 +37,16 @@ def static_backend_status() -> dict[str, Any]:
     """只读检查本地静态分析后端（IDA Pro / Ghidra）路径可用性与默认路由策略。"""
     ida = find_ida_executable()
     ghidra_bat = _ghidra_headless_bat()
+    ghidra_available = safe_is_file(ghidra_bat)
+    ghidra_info: dict[str, Any] = {
+        "available": ghidra_available,
+        "executable": str(ghidra_bat),
+        "probe": "file_exists_only",
+    }
+    if ghidra_available:
+        java_min = ghidra_headless._read_ghidra_java_min(ghidra_bat)
+        if java_min:
+            ghidra_info["java_min"] = java_min
     return {
         "default_backend": _resolve_requested_backend(),
         "auto_order": ["ida", "ghidra"],
@@ -45,11 +55,7 @@ def static_backend_status() -> dict[str, Any]:
             "executable": str(ida) if ida else "",
             "probe": "file_exists_only",
         },
-        "ghidra": {
-            "available": safe_is_file(ghidra_bat),
-            "executable": str(ghidra_bat),
-            "probe": "file_exists_only",
-        },
+        "ghidra": ghidra_info,
         "note": "Availability checks executable existence only; run a synthetic smoke test to confirm IDAPython/Hex-Rays/Java readiness.",
     }
 
@@ -189,12 +195,17 @@ def static_headless_analyze(
         )
         else "internal"
     )
+    combined_errors = "; ".join(f"{a.get('backend')}: {a.get('error', 'failed')}" for a in attempts)
+    remedy = (
+        "Install a Ghidra-supported JDK and set JAVA_HOME accordingly (or configure IDA Pro via REVERSELAB_IDA_EXE / IDA_HOME)."
+        if ("requires jdk >=" in combined_errors.lower() or "unsupported java version" in combined_errors.lower())
+        else "Install/configure IDA Pro or Ghidra, or retry after correcting the backend error."
+    )
     failure = fail(
         "static_headless_analyze",
         kind=failure_kind,
-        message="All selected static-analysis backends failed: "
-        + "; ".join(f"{a.get('backend')}: {a.get('error', 'failed')}" for a in attempts),
-        remedy="Install/configure IDA Pro or Ghidra, or retry after correcting the backend error.",
+        message="All selected static-analysis backends failed: " + combined_errors,
+        remedy=remedy,
         retryable=True,
         target={"path": str(target), "format": "binary"},
         findings={"attempts": attempts},

@@ -564,6 +564,64 @@ def test_unpack_intake_carve_parse_solve_replay_postprocess(isolated_workspace: 
     assert all(step["status"] == "ok" for step in post["steps"])
 
 
+def test_solve_crypto_from_evidence_supports_flat_jsonl_and_rejects_corrupt(
+    isolated_workspace: dict[str, Path],
+) -> None:
+    key = b"reverselab-jsonl-hmac-key"
+    plaintext = b"uid=7&role=analyst"
+    expected_mac = hmac.new(key, plaintext, hashlib.sha256).digest()
+    trace_jsonl = isolated_workspace["exports"] / "frida_flat_trace.jsonl"
+    trace_jsonl.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "ts": 1766400000,
+                        "stage": "mac_init",
+                        "api": "javax.crypto.Mac.init",
+                        "algorithm_hint": "HmacSHA256",
+                        "key_hex": key.hex(),
+                    }
+                ),
+                json.dumps(
+                    {
+                        "ts": 1766400001,
+                        "stage": "mac_doFinal",
+                        "api": "javax.crypto.Mac.doFinal",
+                        "input_hex": plaintext.hex(),
+                        "output_hex": expected_mac.hex(),
+                    }
+                ),
+                json.dumps(
+                    {
+                        "ts": 1766400002,
+                        "stage": "noise",
+                        "api": "java.security.MessageDigest.digest",
+                        "input_hex": b"ignored".hex(),
+                        "output_hex": hashlib.md5(b"ignored", usedforsecurity=False).digest().hex(),
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    solved = unpack_intake.solve_crypto_from_evidence(str(trace_jsonl), output_subdir="jsonl-demo", carve_matches=False)
+    assert solved["match_count"] >= 1
+    assert any(m["label"] == "hmac-sha256" and m["hex"] == expected_mac.hex() for m in solved["matches"])
+
+    corrupt_jsonl = isolated_workspace["exports"] / "corrupt.jsonl"
+    corrupt_jsonl.write_text('{"ok": 1}\n{not-json\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="JSONL line 2"):
+        unpack_intake.solve_crypto_from_evidence(str(corrupt_jsonl), carve_matches=False)
+
+    non_obj_jsonl = isolated_workspace["exports"] / "non_obj.jsonl"
+    non_obj_jsonl.write_text('{"ok": 1}\n[1, 2]\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="JSONL line 2 is not a JSON object"):
+        unpack_intake.solve_crypto_from_evidence(str(non_obj_jsonl), carve_matches=False)
+
+
 def test_cli_smoke_self_test(
     isolated_workspace: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,

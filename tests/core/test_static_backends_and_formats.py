@@ -403,3 +403,55 @@ def test_verify_engines_probe_binary_resolves_bare_env_command(monkeypatch: pyte
     assert missing["available"] is False and missing["source"] == "env:TSHARK_COMMAND"
 
 
+def test_ghidra_java_min_status_and_actionable_error(
+    isolated_roots: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ghidra_root = isolated_roots["root"] / "ghidra_12.2_PUBLIC"
+    support_dir = ghidra_root / "support"
+    meta_dir = ghidra_root / "Ghidra"
+    support_dir.mkdir(parents=True)
+    meta_dir.mkdir(parents=True)
+    fake_bat = support_dir / "analyzeHeadless.bat"
+    fake_bat.write_text("@echo off\n", encoding="utf-8")
+    (meta_dir / "application.properties").write_text(
+        "application.version=12.2\napplication.java.min=25\n",
+        encoding="utf-8",
+    )
+    fake_script_dir = isolated_roots["root"] / "gscripts"
+    fake_script_dir.mkdir()
+    (fake_script_dir / "ReverseLabExportSummary.java").write_text("// stub\n", encoding="utf-8")
+
+    monkeypatch.setattr(static_analysis, "find_ida_executable", lambda: None)
+    monkeypatch.setattr(ida_headless, "find_ida_executable", lambda: None)
+    monkeypatch.setattr(static_analysis, "GHIDRA_HEADLESS_BAT", fake_bat)
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_HEADLESS_BAT", fake_bat)
+    monkeypatch.setattr(ghidra_headless, "GHIDRA_SCRIPT_DIR", fake_script_dir)
+
+    status = static_analysis.static_backend_status()
+    assert status["ghidra"]["available"] is True
+    assert status["ghidra"]["java_min"] == "25"
+
+    sample = isolated_roots["samples"] / "jdk_check.exe"
+    sample.write_bytes(_build_pe(managed=False))
+
+    def fake_launch_fail(_args: list[str], timeout: int = 1800) -> tuple[int, str, str]:
+        return (
+            1,
+            "",
+            "WARNING: JAVA_HOME environment specifies unsupported java version\n"
+            "java.lang.NullPointerException\n"
+            "\tat LaunchSupport.askJavaHome(LaunchSupport.java:301)",
+        )
+
+    monkeypatch.setattr(ghidra_headless, "run", fake_launch_fail)
+    res = ghidra_headless.ghidra_headless_analyze(str(sample))
+    assert res["status"] == "failed"
+    assert res["java_min_required"] == "25"
+    assert "JDK >= 25" in res["error"]
+
+    envelope = static_analysis.static_headless_analyze(str(sample), backend="auto")
+    assert envelope["ok"] is False
+    assert "Ghidra-supported JDK" in envelope["error"]["remedy"]
+
+
