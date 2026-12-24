@@ -969,3 +969,246 @@ def test_find_existing_app_output_dir_matches_slugged_name_only(
     app_dir = tmp_path / "custom_label"
     (app_dir / "packages" / "com.demo.app").mkdir(parents=True)
     assert android_paths._find_existing_app_output_dir("com.demo.app") == app_dir
+
+
+def test_solve_crypto_xor_aes_ctr_2key_3des_and_algorithm_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import builtins
+
+    from reverselab_mcp.tools import unpack_intake as ui_pkg
+    from reverselab_mcp.tools.unpack_intake import _common as ui_common
+
+    exports_dir = tmp_path / "exports" / "unpack"
+    exports_dir.mkdir(parents=True)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(ui_common, "UNPACK_EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(ui_pkg, "UNPACK_EXPORTS_DIR", exports_dir)
+
+    xor_key = b"K3Y!"
+    xor_pt = b"repeating-xor-secret-payload"
+    xor_ct = bytes(b ^ xor_key[i % len(xor_key)] for i, b in enumerate(xor_pt))
+
+    # 1. Zero-dep repeating-key XOR works even when pycryptodome import fails
+    real_import = builtins.__import__
+
+    def _block_crypto_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "Crypto.Cipher" or name.startswith("Crypto."):
+            raise ImportError("simulated missing pycryptodome")
+        return real_import(name, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(builtins, "__import__", _block_crypto_import)
+        cands_nodep, errs_nodep = _solver._crypto_transform_candidates([xor_key], [], [xor_ct])
+    assert any(
+        c["label"] == "XOR" and bytes.fromhex(c["hex"]) == xor_pt for c in cands_nodep
+    )
+    assert any("pycryptodome unavailable" in e for e in errs_nodep)
+
+    # 2. End-to-end solve_crypto_from_evidence matches XOR with algorithm_hint="xor"
+    evidence_file = tmp_path / "xor_evidence.json"
+    evidence_file.write_text(
+        json.dumps(
+            {
+                "messages": [
+                    {"payload": {"buffer_role": "crypto_key", "event": "Xor.key"}, "data_hex": xor_key.hex()},
+                    {"payload": {"buffer_role": "crypto_input", "event": "Xor.in"}, "data_hex": xor_ct.hex()},
+                    {"payload": {"buffer_role": "crypto_output", "event": "Xor.out"}, "data_hex": xor_pt.hex()},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    solved = _solver.solve_crypto_from_evidence(
+        str(evidence_file), algorithm_hint="xor", carve_matches=False
+    )
+    assert solved["match_count"] >= 1
+    assert any(m["label"] == "XOR" for m in solved["matches"])
+
+    # 3. algorithm_hint="xor" prioritizes XOR ahead of AES/ARC4/DES before candidate cap hits
+    many_keys = [bytes([i % 256]) * 16 for i in range(60)]
+    many_inputs = [bytes([i % 256]) * 32 for i in range(10)]
+    many_ivs = [bytes([i % 256]) * 16 for i in range(10)]
+    target_key = many_keys[0]
+    target_input = many_inputs[0]
+    target_xor = bytes(b ^ target_key[i % len(target_key)] for i, b in enumerate(target_input))
+    prio_cands, _prio_errs = _solver._crypto_transform_candidates(
+        many_keys, many_ivs, many_inputs, algorithm_hint="xor"
+    )
+    assert prio_cands[0]["label"] == "XOR"
+    assert bytes.fromhex(prio_cands[0]["hex"]) == target_xor
+
+    # 4. AES-CTR decryption match (unaligned length)
+    aes_mod = pytest.importorskip("Crypto.Cipher.AES")
+    des3_mod = pytest.importorskip("Crypto.Cipher.DES3")
+
+    aes_key = b"0123456789abcdef"
+    aes_iv = b"abcdef0123456789"
+    ctr_pt = b"CTR-unaligned-msg!"  # 18 bytes
+    ctr_ct = aes_mod.new(aes_key, aes_mod.MODE_CTR, nonce=b"", initial_value=aes_iv).encrypt(ctr_pt)
+    ctr_cands, ctr_errs = _solver._crypto_transform_candidates(
+        [aes_key], [aes_iv], [ctr_ct], algorithm_hint="AES/CTR/NoPadding"
+    )
+    assert not ctr_errs
+    assert any(
+        c["label"] == "AES-CTR" and bytes.fromhex(c["hex"]) == ctr_pt for c in ctr_cands
+    )
+
+    # 5. 2-key 3DES (len==16, distinct halves, unadjusted parity bits) + no spurious warning for uniform 16B key
+    raw_2key = bytes([0x10, 0x22, 0x34, 0x46, 0x58, 0x6A, 0x7C, 0x8E, 0x90, 0xA2, 0xB4, 0xC6, 0xD8, 0xEA, 0xFC, 0x0E])
+    adj_2key = des3_mod.adjust_key_parity(raw_2key)
+    des3_pt = b"2KEY3DES"
+    des3_ct = des3_mod.new(adj_2key, des3_mod.MODE_ECB).encrypt(des3_pt)
+    des3_cands, des3_errs = _solver._crypto_transform_candidates([raw_2key], [], [des3_ct])
+    assert not des3_errs
+    assert any(
+        c["label"] == "3DES-ECB" and bytes.fromhex(c["hex"]) == des3_pt for c in des3_cands
+    )
+
+    _uniform_cands, uniform_errs = _solver._crypto_transform_candidates([b"A" * 16], [], [b"B" * 16])
+    assert not any("3DES skipped degenerate key" in e for e in uniform_errs)
+
+
+def test_unpack_parser_and_replay_ignore_invalid_hex_and_empty_role_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import unpack_intake as ui_pkg
+    from reverselab_mcp.tools.unpack_intake import _common as ui_common
+    from reverselab_mcp.tools.unpack_intake import _parser as ui_parser
+    from reverselab_mcp.tools.unpack_intake import _replay as ui_replay
+
+    exports_dir = tmp_path / "exports" / "unpack"
+    scripts_dir = tmp_path / "scripts"
+    exports_dir.mkdir(parents=True)
+    scripts_dir.mkdir(parents=True)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(ui_common, "UNPACK_EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(ui_common, "SCRIPTS_DIR", scripts_dir)
+    monkeypatch.setattr(ui_pkg, "UNPACK_EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(ui_pkg, "SCRIPTS_DIR", scripts_dir)
+
+    messages = [
+        {
+            "type": "send",
+            "payload": {
+                "buffer_role": "crypto_key",
+                "event": "SecretKeySpec",
+                "key_hex_preview": "00112233",
+            },
+            "data_hex_preview": "deadbeef...",
+        },
+        {
+            "type": "send",
+            "payload": {"buffer_role": "crypto_input", "event": "Cipher.doFinal"},
+            "data_hex": "aabbccdd",
+        },
+    ]
+    evidence = ui_parser._crypto_evidence_from_messages(messages)
+    assert [k["hex"] for k in evidence["keys"]] == ["00112233"]
+
+    frida_json = tmp_path / "frida_preview.json"
+    frida_json.write_text(json.dumps({"messages": messages}), encoding="utf-8")
+    replay = ui_replay.make_crypto_replay_scaffold(str(frida_json), algorithm_hint="AES/CTR/NoPadding")
+    script_src = Path(replay["script_path"]).read_text(encoding="utf-8")
+    assert "def try_xor()" in script_src
+    assert "AES-CTR" in script_src
+    compile(script_src, replay["script_path"], "exec")
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("replay_under_test", replay["script_path"])
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.KEYS == [bytes.fromhex("00112233")]
+
+
+def test_carve_dex_strict_magic_and_zero_dep_triage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import unpack_intake as ui_pkg
+    from reverselab_mcp.tools.unpack_intake import _common as ui_common
+
+    exports_dir = tmp_path / "exports" / "unpack"
+    samples_dir = tmp_path / "samples" / "unpacked"
+    exports_dir.mkdir(parents=True)
+    samples_dir.mkdir(parents=True)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(ui_common, "UNPACK_EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(ui_common, "UNPACKED_SAMPLES_DIR", samples_dir)
+    monkeypatch.setattr(ui_pkg, "UNPACK_EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(ui_pkg, "UNPACKED_SAMPLES_DIR", samples_dir)
+
+    # Reject non-digit version / non-NUL byte 7
+    fake_magic = bytearray(0x100)
+    fake_magic[0:8] = b"dex\nxyzX"
+    struct.pack_into("<I", fake_magic, 0x20, 0x100)
+    struct.pack_into("<I", fake_magic, 0x24, 0x70)
+    assert _carve._dex_candidate_size(bytes(fake_magic), 0) is None
+
+    # Reject file_size < header_size
+    bad_size = bytearray(0x100)
+    bad_size[0:8] = b"dex\n035\x00"
+    struct.pack_into("<I", bad_size, 0x20, 0x40)
+    struct.pack_into("<I", bad_size, 0x24, 0x70)
+    assert _carve._dex_candidate_size(bytes(bad_size), 0) is None
+
+    # Valid minimal DEX carved with zero-dep triage
+    valid_dex = bytearray(0x120)
+    valid_dex[0:8] = b"dex\n035\x00"
+    struct.pack_into("<I", valid_dex, 0x20, 0x120)
+    struct.pack_into("<I", valid_dex, 0x24, 0x70)
+    dump = tmp_path / "dex_dump.bin"
+    dump.write_bytes(b"\x00" * 32 + bytes(valid_dex))
+
+    res = _carve.carve_payloads_from_dump(
+        str(dump), output_subdir="dextest", import_to_samples=False, run_triage=True
+    )
+    assert res["candidate_count"] == 1
+    cand = res["candidates"][0]
+    assert cand["kind"] == "dex"
+    assert cand["triage"]["format"] == "dex"
+
+
+def test_rizin_write_atomic_rollback_and_assemble_flag_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dirs = _patch_sample_env(tmp_path, monkeypatch)
+    sample = dirs["samples"] / "src.bin"
+    sample.write_bytes(b"\x11\x22\x33\x44")
+    dest = dirs["patches"] / "atomic_case" / "out.bin"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    sentinel = b"SENTINEL_ORIGINAL"
+    dest.write_bytes(sentinel)
+
+    monkeypatch.setattr(rizin_write, "check_tool", lambda *_a, **_kw: None)
+    monkeypatch.setattr(rizin_write, "run", lambda *_a, **_kw: (1, "", "boom"))
+
+    with pytest.raises(ToolError, match="rizin write failed"):
+        rizin_write.rizin_write_bytes(
+            str(sample),
+            offset=0,
+            new_bytes_hex="9090",
+            output_path=str(dest),
+            overwrite=True,
+        )
+    assert dest.read_bytes() == sentinel
+    assert not list(dest.parent.glob("*.tmp.*"))
+
+    with pytest.raises(ToolError, match="non-negative integer"):
+        rizin_write.rizin_write_bytes(str(sample), offset=True, new_bytes_hex="90")
+
+    for bad_kwargs in (
+        {"arch": "-bad"},
+        {"cpu": "--inject"},
+        {"syntax": "-s"},
+        {"bits": 0},
+        {"bits": True},
+    ):
+        with pytest.raises(ToolError):
+            rizin_write.rizin_assemble_bytes("nop", **bad_kwargs)

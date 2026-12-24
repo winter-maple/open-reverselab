@@ -37,11 +37,18 @@ def _event_matches(payload: dict[str, Any], terms: list[str]) -> bool:
     return any(term in event for term in terms)
 
 
+def _normalize_hex(raw: Any) -> str:
+    value = str(raw or "").strip()
+    if value and re.fullmatch(r"[0-9a-fA-F]+", value) and len(value) % 2 == 0:
+        return value.lower()
+    return ""
+
+
 def _hex_from_payload(payload: dict[str, Any], *keys: str) -> str:
     for key in keys:
-        value = str(payload.get(key, "")).strip()
-        if value and re.fullmatch(r"[0-9a-fA-F]+", value) and len(value) % 2 == 0:
-            return value.lower()
+        value = _normalize_hex(payload.get(key, ""))
+        if value:
+            return value
     return ""
 
 
@@ -73,7 +80,7 @@ def _crypto_evidence_from_messages(
             if blob is not None:
                 data_hex = blob.hex()
         if not data_hex:
-            data_hex = str(message.get("data_hex") or message.get("data_hex_preview") or "").strip().lower()
+            data_hex = _normalize_hex(message.get("data_hex") or message.get("data_hex_preview"))
         item = {
             "message_index": index,
             "event": payload.get("event", ""),
@@ -84,14 +91,15 @@ def _crypto_evidence_from_messages(
             "hex": data_hex,
             "payload": payload,
         }
-        if role in {"crypto_key", "crypto_key_blob"}:
-            keys.append(item)
-        elif role == "crypto_iv":
-            ivs.append(item)
-        elif role in {"crypto_input", "mac_input", "digest_input"}:
-            inputs.append(item)
-        elif role in {"crypto_output", "mac_output", "digest_output"}:
-            outputs.append(item)
+        if data_hex:
+            if role in {"crypto_key", "crypto_key_blob"}:
+                keys.append(item)
+            elif role == "crypto_iv":
+                ivs.append(item)
+            elif role in {"crypto_input", "mac_input", "digest_input"}:
+                inputs.append(item)
+            elif role in {"crypto_output", "mac_output", "digest_output"}:
+                outputs.append(item)
 
         key_hex = _hex_from_payload(payload, "key_hex_preview")
         if key_hex:

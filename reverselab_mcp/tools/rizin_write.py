@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+import re
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +11,7 @@ from ..audit import append_audit, audit_log_path
 from .. import config as _config
 from ..config import PATCHES_DIR
 from ..errors import ToolError
-from ..paths import check_tool, resolve_file, resolve_patch_output
+from ..paths import check_tool, ensure_under, resolve_file, resolve_patch_output
 from ..runner import run
 from ..utils import slug
 from .triage import hashes
@@ -28,19 +31,40 @@ def _rz_asm_exe() -> Path:
     return RZ_ASM_EXE if RZ_ASM_EXE is not None else _config.get_rz_asm_exe()
 
 
+_ASM_FLAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:+-]*$")
+
+
+def _validate_asm_flag(value: str, label: str, *, required: bool = False) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        if required:
+            raise ToolError(f"{label} is required")
+        return ""
+    if cleaned.startswith("-"):
+        raise ToolError(f"{label} must not start with '-' (option injection guard)")
+    if not _ASM_FLAG_RE.fullmatch(cleaned):
+        raise ToolError(f"invalid {label}: {value!r}")
+    return cleaned
+
+
 def _case_output(source: Path, case_name: str, suffix: str = "") -> Path:
     name = slug(case_name) if case_name else f"{slug(source.stem)}_rizin_patch"
     filename = f"{source.stem}{suffix or '.patched'}{source.suffix}"
-    return PATCHES_DIR / name / filename
+    return ensure_under(PATCHES_DIR / name / filename, [PATCHES_DIR], "rizin patch output")
 
 
-def _copy_to_output(source: Path, output_path: str, case_name: str, overwrite: bool, suffix: str = "") -> Path:
+def _resolve_write_destination(source: Path, output_path: str, case_name: str, overwrite: bool, suffix: str = "") -> Path:
     destination = resolve_patch_output(output_path) if output_path else _case_output(source, case_name, suffix)
     if source.resolve() == destination.resolve():
         raise ToolError(f"source and destination resolve to the same file: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and not overwrite:
         raise ToolError(f"destination already exists: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    return destination
+
+
+def _copy_to_output(source: Path, output_path: str, case_name: str, overwrite: bool, suffix: str = "") -> Path:
+    destination = _resolve_write_destination(source, output_path, case_name, overwrite, suffix)
     shutil.copy2(source, destination)
     return destination
 
@@ -65,8 +89,8 @@ def _read_old_bytes(path: Path, offset: int, size: int) -> str:
 def _run_rizin_write(path: Path, offset: int, command: str, timeout: int) -> dict[str, Any]:
     rizin = _rizin_exe()
     check_tool(rizin, "rizin")
-    if offset < 0:
-        raise ToolError("offset must be >= 0")
+    if isinstance(offset, bool) or offset < 0:
+        raise ToolError("offset must be a non-negative integer")
     args = [str(rizin), "-n", "-q", "-w", "-c", f"s {offset}; {command}", str(path)]
     code, stdout, stderr = run(args, timeout=max(5, timeout))
     if code != 0 or "ERROR:" in stderr.upper():
@@ -91,17 +115,25 @@ def rizin_write_bytes(
 ) -> dict[str, Any]:
     """使用 Rizin raw write 在 patches 副本上写入十六进制字节。"""
     source = resolve_file(path)
-    if offset < 0:
-        raise ToolError("offset must be >= 0")
+    if isinstance(offset, bool) or offset < 0:
+        raise ToolError("offset must be a non-negative integer")
     compact = _normalize_hex_bytes(new_bytes_hex)
     write_len = len(compact) // 2
     size = source.stat().st_size
     if offset > size or offset + write_len > size:
         raise ToolError(f"write range [{offset}, {offset + write_len}) exceeds file size {size}")
     check_tool(_rizin_exe(), "rizin")
-    destination = _copy_to_output(source, output_path, case_name or f"{source.stem}_rizin_wx_{offset:x}", overwrite)
-    old_bytes_hex = _read_old_bytes(destination, offset, len(compact) // 2)
-    run_result = _run_rizin_write(destination, offset, f"wx {compact}", timeout)
+    destination = _resolve_write_destination(
+        source, output_path, case_name or f"{source.stem}_rizin_wx_{offset:x}", overwrite
+    )
+    staged = destination.parent / f".{destination.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    shutil.copy2(source, staged)
+    try:
+        old_bytes_hex = _read_old_bytes(staged, offset, write_len)
+        run_result = _run_rizin_write(staged, offset, f"wx {compact}", timeout)
+        os.replace(staged, destination)
+    finally:
+        staged.unlink(missing_ok=True)
     patched_hashes = hashes(destination)
     audit_record = append_audit(
         {
@@ -145,11 +177,16 @@ def rizin_assemble_bytes(
         raise ToolError("assembly is required")
     if cleaned.startswith("-"):
         raise ToolError("assembly must not start with '-' (option injection guard)")
-    args = [str(rz_asm), "-a", arch, "-b", str(bits)]
-    if cpu.strip():
-        args.extend(["-c", cpu.strip()])
-    if syntax.strip():
-        args.extend(["-s", syntax.strip()])
+    arch_val = _validate_asm_flag(arch, "arch", required=True)
+    cpu_val = _validate_asm_flag(cpu, "cpu")
+    syntax_val = _validate_asm_flag(syntax, "syntax")
+    if isinstance(bits, bool) or bits <= 0:
+        raise ToolError("bits must be a positive integer")
+    args = [str(rz_asm), "-a", arch_val, "-b", str(bits)]
+    if cpu_val:
+        args.extend(["-c", cpu_val])
+    if syntax_val:
+        args.extend(["-s", syntax_val])
     args.append(cleaned)
     code, stdout, stderr = run(args, timeout=30)
     if code != 0 or not stdout.strip():

@@ -42,6 +42,12 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `fix(core)`：抽离 [reverselab_core/adapters/_safe_marshal.py](reverselab_core/adapters/_safe_marshal.py) 并修复畸形 `.pyc` 含不可哈希 dict key 或非序列 `co_names`/`co_consts` 时的 `TypeError` 崩溃；修复 `elf.py` 畸形 `SHT_DYNAMIC` `sh_entsize` 导致的 `struct.error`；为 `go.py` 补充 Mach-O / Universal Fat 架构识别与有界 `pclntab` 提取；抽离 [reverselab_core/adapters/_pcap_protocols.py](reverselab_core/adapters/_pcap_protocols.py)
 - `refactor(mcp)`：抽离 `_ioc_engine.py` 与 `_api_presets.py` 解除跨工具导入，并修复 IOC 提取中 URL 内 IPv4/IPv6 字面量污染 `domains` 与重复 `(source_type, source_ref)` 溯源项的缺陷
 
+### Hardened — Solver/Carver/Rizin Safety, Analysis Notes & Zero Path-Join Exceptions
+
+- `fix(core,mcp)`：修复 [reverselab_mcp/tools/mcp_update.py](reverselab_mcp/tools/mcp_update.py) `_parse_latest_tag()` 字典序版本比较与 `uvx --from` 解析；为 [reverselab_core/adapters/pe/tables.py](reverselab_core/adapters/pe/tables.py) 导出表补齐 forwarded export 检测与纯序数导出支持；抽离 [reverselab_mcp/tools/_triage_format.py](reverselab_mcp/tools/_triage_format.py)
+- `fix(mcp)`：修复 [reverselab_mcp/tools/analysis_notes.py](reverselab_mcp/tools/analysis_notes.py) 全数字十六进制地址被按十进制误解析及 `max_imports`/`max_strings` 上限未生效的缺陷；加固 [reverselab_mcp/tools/patch_reports.py](reverselab_mcp/tools/patch_reports.py) 偏移解析；抽离 [reverselab_mcp/tools/_crypto_unpack_templates.py](reverselab_mcp/tools/_crypto_unpack_templates.py) 并清零 [tests/mcp_server/test_mcp_path_join_boundaries.py](tests/mcp_server/test_mcp_path_join_boundaries.py) 的路径拼接豁免表
+- `fix(mcp)`：为 `unpack_intake` 补齐零依赖重复密钥 XOR、`AES-CTR`、2-key `3DES`（修复 `adjust_key_parity` 返回值丢弃）与 `algorithm_hint` 候选优先级调度；过滤 `_parser.py`/`_replay.py` 非法截断 hex 与空角色项；收紧 `_carve.py` DEX 魔数校验并自动执行零依赖 `inspect_dex` 初筛；为 [reverselab_mcp/tools/rizin_write.py](reverselab_mcp/tools/rizin_write.py) 增加原子临时副本回滚与 `arch`/`cpu`/`syntax`/`bits` 参数注入防护
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

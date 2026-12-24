@@ -84,13 +84,15 @@ def _pe_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] |
 
 
 def _dex_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] | None:
-    if offset + 0x70 > len(data) or data[offset:offset + 4] != b"dex\n":
+    if offset + 0x70 > len(data) or data[offset:offset + 4] != b"dex\n" or data[offset + 7] != 0:
         return None
     version = data[offset + 4:offset + 7].decode("ascii", errors="replace")
+    if len(version) != 3 or not version.isdigit():
+        return None
     try:
         file_size = struct.unpack_from("<I", data, offset + 0x20)[0]
         header_size = struct.unpack_from("<I", data, offset + 0x24)[0]
-        if file_size <= 0 or file_size > len(data) - offset or header_size not in (0x70, 0x78):
+        if header_size not in (0x70, 0x78) or file_size < header_size or file_size > len(data) - offset:
             return None
         return file_size, {"type": "dex", "version": version, "file_size": file_size, "header_size": header_size}
     except Exception:
@@ -176,6 +178,13 @@ def carve_payloads_from_dump(
                 item["triage_error"] = str(exc)
         elif kind == "pe" and bool(meta.get("truncated")):
             item["triage_skipped"] = "truncated PE candidate; dump a larger region before full reanalysis"
+        elif run_triage and kind == "dex":
+            try:
+                from reverselab_core.adapters.apk import inspect_dex
+
+                item["triage"] = inspect_dex(carved_path)
+            except Exception as exc:
+                item["triage_error"] = str(exc)
         candidates.append(item)
 
     manifest: dict[str, Any] = {

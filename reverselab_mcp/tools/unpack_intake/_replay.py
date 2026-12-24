@@ -25,14 +25,19 @@ from ._parser import _crypto_evidence_from_messages
 def _python_literal_bytes(items: list[dict[str, Any]], name: str) -> str:
     lines = [f"{name} = ["]
     for item in items:
-        value = str(item.get("hex", ""))
-        if value:
-            comment = (
-                f"{_clean_comment(item.get('event'))} "
-                f"{_clean_comment(item.get('algorithm'))} "
-                f"{_clean_comment(item.get('role'))}"
-            ).strip()
-            lines.append(f"    bytes.fromhex({value!r}),  # {comment}")
+        value = str(item.get("hex", "")).strip()
+        if not value:
+            continue
+        try:
+            bytes.fromhex(value)
+        except ValueError:
+            continue
+        comment = (
+            f"{_clean_comment(item.get('event'))} "
+            f"{_clean_comment(item.get('algorithm'))} "
+            f"{_clean_comment(item.get('role'))}"
+        ).strip()
+        lines.append(f"    bytes.fromhex({value!r}),  # {comment}")
     lines.append("]")
     return "\n".join(lines)
 
@@ -68,11 +73,11 @@ ALGORITHM_HINT = {hint!r}
 {_python_literal_bytes(evidence.get("outputs", []), "EXPECTED_OUTPUTS")}
 
 
-def unpad_pkcs7(data: bytes) -> bytes:
+def unpad_pkcs7(data: bytes, block_size: int = 16) -> bytes:
     if not data:
         return data
     pad = data[-1]
-    if 0 < pad <= 16 and data.endswith(bytes([pad]) * pad):
+    if 0 < pad <= block_size and data.endswith(bytes([pad]) * pad):
         return data[:-pad]
     return data
 
@@ -81,6 +86,18 @@ def show(label: str, data: bytes) -> None:
     preview = data[:96]
     marker = " MATCH" if any(data == expected for expected in EXPECTED_OUTPUTS) else ""
     print(f"{{label}}{{marker}} len={{len(data)}} hex={{preview.hex()}} ascii={{preview!r}}")
+
+
+def try_xor() -> None:
+    for key in KEYS:
+        if not (1 <= len(key) <= 256):
+            continue
+        klen = len(key)
+        for data in INPUTS:
+            if not data:
+                continue
+            out = bytes(b ^ key[idx % klen] for idx, b in enumerate(data))
+            show("XOR", out)
 
 
 def try_block_ciphers() -> None:
@@ -93,19 +110,20 @@ def try_block_ciphers() -> None:
     for key in KEYS:
         for data in INPUTS:
             if len(key) in (16, 24, 32):
-                ciphers = [("AES-ECB", lambda: AES.new(key, AES.MODE_ECB))]
+                ciphers = [("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB))]
                 for iv in IVS:
                     if len(iv) == 16:
                         ciphers.extend([
-                            ("AES-CBC", lambda iv=iv: AES.new(key, AES.MODE_CBC, iv)),
-                            ("AES-CFB", lambda iv=iv: AES.new(key, AES.MODE_CFB, iv)),
-                            ("AES-OFB", lambda iv=iv: AES.new(key, AES.MODE_OFB, iv)),
+                            ("AES-CBC", lambda key=key, iv=iv: AES.new(key, AES.MODE_CBC, iv)),
+                            ("AES-CFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_CFB, iv)),
+                            ("AES-OFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_OFB, iv)),
+                            ("AES-CTR", lambda key=key, iv=iv: AES.new(key, AES.MODE_CTR, nonce=b"", initial_value=iv)),
                         ])
                 for name, maker in ciphers:
                     try:
                         out = maker().decrypt(data)
                         show(name, out)
-                        show(name + "-unpad", unpad_pkcs7(out))
+                        show(name + "-unpad", unpad_pkcs7(out, 16))
                     except Exception as exc:
                         print(name, "failed", exc)
             if 1 <= len(key) <= 256:
@@ -114,14 +132,32 @@ def try_block_ciphers() -> None:
                     show("ARC4", out)
                 except Exception as exc:
                     print("ARC4 failed", exc)
-            if len(key) in (8, 24):
-                klass = DES if len(key) == 8 else DES3
-                for name, mode in [("DES/3DES-ECB", klass.MODE_ECB)]:
+            if len(key) in (8, 16, 24):
+                if len(key) == 8:
+                    klass = DES
+                    des_key = key
+                    prefix = "DES"
+                else:
+                    klass = DES3
+                    prefix = "3DES"
                     try:
-                        out = klass.new(key, mode).decrypt(data)
-                        show(name, out)
-                    except Exception as exc:
-                        print(name, "failed", exc)
+                        des_key = DES3.adjust_key_parity(key)
+                    except ValueError:
+                        des_key = None
+                if des_key is not None:
+                    des_ciphers = [(f"{{prefix}}-ECB", lambda klass=klass, des_key=des_key: klass.new(des_key, klass.MODE_ECB))]
+                    for iv in IVS:
+                        if len(iv) == 8:
+                            des_ciphers.append(
+                                (f"{{prefix}}-CBC", lambda klass=klass, des_key=des_key, iv=iv: klass.new(des_key, klass.MODE_CBC, iv))
+                            )
+                    for name, maker in des_ciphers:
+                        try:
+                            out = maker().decrypt(data)
+                            show(name, out)
+                            show(name + "-unpad", unpad_pkcs7(out, 8))
+                        except Exception as exc:
+                            print(name, "failed", exc)
 
 
 def try_hashes() -> None:
@@ -147,6 +183,7 @@ def main() -> None:
     print("algorithm hint:", ALGORITHM_HINT)
     print("keys:", [len(x) for x in KEYS], "ivs:", [len(x) for x in IVS], "inputs:", [len(x) for x in INPUTS], "outputs:", [len(x) for x in EXPECTED_OUTPUTS])
     compare_expected()
+    try_xor()
     try_block_ciphers()
     try_hashes()
 

@@ -54,14 +54,41 @@ _MAX_SOLVE_CANDIDATES = 500
 _MAX_SOLVE_INPUT_BYTES = 1024 * 1024  # 1 MiB per buffer
 
 
+def _xor_repeat(data: bytes, key: bytes) -> bytes:
+    klen = len(key)
+    return bytes(b ^ key[idx % klen] for idx, b in enumerate(data))
+
+
+def _cipher_family_order(algorithm_hint: str) -> list[str]:
+    hint = algorithm_hint.lower()
+    default_order = ["aes", "arc4", "des", "xor"]
+    prioritized: list[str] = []
+    if "xor" in hint:
+        prioritized.append("xor")
+    if "rc4" in hint or "arc4" in hint:
+        prioritized.append("arc4")
+    if any(token in hint for token in ("3des", "desede", "tripledes", "des")):
+        prioritized.append("des")
+    if "aes" in hint or "rijndael" in hint:
+        prioritized.append("aes")
+    for family in default_order:
+        if family not in prioritized:
+            prioritized.append(family)
+    return prioritized
+
+
 def _crypto_transform_candidates(
     keys: list[bytes],
     ivs: list[bytes],
     inputs: list[bytes],
+    algorithm_hint: str = "",
 ) -> tuple[list[dict[str, Any]], list[str]]:
     candidates: list[dict[str, Any]] = []
     errors: list[str] = []
     seen_keys: set[tuple[str, str, str]] = set()
+    hint_lower = algorithm_hint.lower()
+    family_order = _cipher_family_order(algorithm_hint)
+    prefer_ctr = "ctr" in hint_lower
 
     def add(label: str, direction: str, data: bytes, key: bytes = b"", iv: bytes = b"") -> bool:
         hex_val = data.hex()
@@ -97,90 +124,116 @@ def _crypto_transform_candidates(
     for key in bounded_keys:
         if capped:
             break
-        des3_valid = False
-        if DES3 and len(key) == 24:
+        des3_key: bytes | None = None
+        if DES3 and len(key) in (16, 24):
             try:
                 if hasattr(DES3, "adjust_key_parity"):
-                    DES3.adjust_key_parity(key)
+                    des3_key = DES3.adjust_key_parity(key)
                 else:
                     DES3.new(key, DES3.MODE_ECB)
-                des3_valid = True
+                    des3_key = key
             except ValueError as exc:
-                errors.append(f"3DES skipped degenerate key: {exc}")
+                if len(key) == 24 or "des" in hint_lower:
+                    errors.append(f"3DES skipped degenerate key: {exc}")
         for data in bounded_inputs:
             if capped:
                 break
-            if AES and len(key) in (16, 24, 32) and data:
-                cipher_specs: list[tuple[str, Any, int, bytes]] = [
-                    ("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB), 16, b"")
-                ]
-                for iv in bounded_ivs:
-                    if len(iv) == 16:
-                        cipher_specs.extend(
-                            [
-                                ("AES-CBC", lambda key=key, iv=iv: AES.new(key, AES.MODE_CBC, iv), 16, iv),
-                                ("AES-CFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_CFB, iv), 16, iv),
-                                ("AES-OFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_OFB, iv), 16, iv),
-                            ]
-                        )
-                for label, maker, block_size, used_iv in cipher_specs:
-                    if capped:
-                        break
-                    for direction in ["decrypt", "encrypt"]:
-                        try:
-                            if ("ECB" in label or "CBC" in label) and len(data) % block_size != 0:
-                                continue
-                            out = getattr(maker(), direction)(data)
-                            if add(label, direction, out, key, used_iv):
-                                capped = True
-                                break
-                            unpadded = _unpad_pkcs7(out, block_size)
-                            if unpadded != out and add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv):
-                                capped = True
-                                break
-                        except Exception as exc:
-                            errors.append(f"{label} {direction} failed: {exc}")
-            if not capped and ARC4 and 1 <= len(key) <= 256 and data:
-                try:
-                    if add("ARC4", "apply", ARC4.new(key).decrypt(data), key, b""):
-                        capped = True
-                except Exception as exc:
-                    errors.append(f"ARC4 failed: {exc}")
-            if not capped and DES and data and len(data) % 8 == 0 and (len(key) == 8 or (len(key) == 24 and des3_valid)):
-                klass = DES if len(key) == 8 else DES3
-                cipher_specs = [
-                    (
-                        "DES-ECB" if len(key) == 8 else "3DES-ECB",
-                        lambda klass=klass, key=key: klass.new(key, klass.MODE_ECB),
-                        8,
-                        b"",
-                    )
-                ]
-                for iv in bounded_ivs:
-                    if len(iv) == 8:
-                        cipher_specs.append(
-                            (
-                                "DES-CBC" if len(key) == 8 else "3DES-CBC",
-                                lambda klass=klass, key=key, iv=iv: klass.new(key, klass.MODE_CBC, iv),
-                                8,
-                                iv,
+            for family in family_order:
+                if capped:
+                    break
+                if family == "aes" and AES and len(key) in (16, 24, 32) and data:
+                    ctr_specs: list[tuple[str, Any, int, bytes]] = []
+                    other_specs: list[tuple[str, Any, int, bytes]] = [
+                        ("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB), 16, b"")
+                    ]
+                    for iv in bounded_ivs:
+                        if len(iv) == 16:
+                            ctr_specs.append(
+                                (
+                                    "AES-CTR",
+                                    lambda key=key, iv=iv: AES.new(key, AES.MODE_CTR, nonce=b"", initial_value=iv),
+                                    16,
+                                    iv,
+                                )
                             )
+                            other_specs.extend(
+                                [
+                                    ("AES-CBC", lambda key=key, iv=iv: AES.new(key, AES.MODE_CBC, iv), 16, iv),
+                                    ("AES-CFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_CFB, iv), 16, iv),
+                                    ("AES-OFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_OFB, iv), 16, iv),
+                                ]
+                            )
+                    cipher_specs = (ctr_specs + other_specs) if prefer_ctr else (other_specs + ctr_specs)
+                    for label, maker, block_size, used_iv in cipher_specs:
+                        if capped:
+                            break
+                        for direction in ["decrypt", "encrypt"]:
+                            try:
+                                if ("ECB" in label or "CBC" in label) and len(data) % block_size != 0:
+                                    continue
+                                out = getattr(maker(), direction)(data)
+                                if add(label, direction, out, key, used_iv):
+                                    capped = True
+                                    break
+                                unpadded = _unpad_pkcs7(out, block_size)
+                                if unpadded != out and add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv):
+                                    capped = True
+                                    break
+                            except Exception as exc:
+                                errors.append(f"{label} {direction} failed: {exc}")
+                elif family == "arc4" and ARC4 and 1 <= len(key) <= 256 and data:
+                    try:
+                        if add("ARC4", "apply", ARC4.new(key).decrypt(data), key, b""):
+                            capped = True
+                    except Exception as exc:
+                        errors.append(f"ARC4 failed: {exc}")
+                elif family == "des" and DES and data and len(data) % 8 == 0 and (len(key) == 8 or des3_key is not None):
+                    if len(key) == 8:
+                        klass = DES
+                        used_key = key
+                        prefix = "DES"
+                    else:
+                        assert DES3 is not None
+                        assert des3_key is not None
+                        klass = DES3
+                        used_key = des3_key
+                        prefix = "3DES"
+                    cipher_specs = [
+                        (
+                            f"{prefix}-ECB",
+                            lambda klass=klass, used_key=used_key: klass.new(used_key, klass.MODE_ECB),
+                            8,
+                            b"",
                         )
-                for label, maker, block_size, used_iv in cipher_specs:
-                    if capped:
-                        break
-                    for direction in ["decrypt", "encrypt"]:
-                        try:
-                            out = getattr(maker(), direction)(data)
-                            if add(label, direction, out, key, used_iv):
-                                capped = True
-                                break
-                            unpadded = _unpad_pkcs7(out, block_size)
-                            if unpadded != out and add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv):
-                                capped = True
-                                break
-                        except Exception as exc:
-                            errors.append(f"{label} {direction} failed: {exc}")
+                    ]
+                    for iv in bounded_ivs:
+                        if len(iv) == 8:
+                            cipher_specs.append(
+                                (
+                                    f"{prefix}-CBC",
+                                    lambda klass=klass, used_key=used_key, iv=iv: klass.new(used_key, klass.MODE_CBC, iv),
+                                    8,
+                                    iv,
+                                )
+                            )
+                    for label, maker, block_size, used_iv in cipher_specs:
+                        if capped:
+                            break
+                        for direction in ["decrypt", "encrypt"]:
+                            try:
+                                out = getattr(maker(), direction)(data)
+                                if add(label, direction, out, used_key, used_iv):
+                                    capped = True
+                                    break
+                                unpadded = _unpad_pkcs7(out, block_size)
+                                if unpadded != out and add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, used_key, used_iv):
+                                    capped = True
+                                    break
+                            except Exception as exc:
+                                errors.append(f"{label} {direction} failed: {exc}")
+                elif family == "xor" and 1 <= len(key) <= 256 and data:
+                    if add("XOR", "apply", _xor_repeat(data, key), key, b""):
+                        capped = True
     return _dedupe(candidates, ["label", "direction", "hex"])[:_MAX_SOLVE_CANDIDATES], errors[:100]
 
 
@@ -266,7 +319,10 @@ def solve_crypto_from_evidence(
     inputs = [blob for _item, blob in input_items]
     expected_outputs = [blob for _item, blob in output_items]
 
-    cipher_candidates, cipher_errors = _crypto_transform_candidates(keys, ivs, inputs)
+    effective_hint = algorithm_hint.strip() or " ".join(str(a) for a in evidence.get("algorithms", []))
+    cipher_candidates, cipher_errors = _crypto_transform_candidates(
+        keys, ivs, inputs, algorithm_hint=effective_hint
+    )
     hash_candidates = _hash_candidates(keys, inputs)
     all_candidates = cipher_candidates + hash_candidates
 
