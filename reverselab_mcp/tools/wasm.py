@@ -40,6 +40,8 @@ def wasm_info(path: str, wat_bytes: int = 8192) -> dict[str, Any]:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
         return fail("wasm_info", kind=envelope_kind_for_error(exc), message=str(exc))
+    if isinstance(wat_bytes, bool) or wat_bytes < 0:
+        return fail("wasm_info", kind="invalid_argument", message="wat_bytes must be a non-negative integer")
 
     objdump = _find("WASM_OBJDUMP", ["wasm-objdump", "wasm-objdump.exe"])
     wat = _find("WASM2WAT", ["wasm2wat", "wasm2wat.exe"])

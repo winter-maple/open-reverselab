@@ -1451,3 +1451,118 @@ def test_dotnet_toolbox_procmon_and_python_re_tools_guards(
     assert "importlib.metadata.version" in seen_scripts[-1]
     assert 'dist_name = "keystone-engine"' in seen_scripts[-1]
     assert "isinstance(raw_ver, str)" in seen_scripts[-1]
+
+
+def test_ghidra_summary_cross_schema_fallbacks_and_bool_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ghidra_dir = tmp_path / "exports" / "windows" / "ghidra"
+    ghidra_dir.mkdir(parents=True)
+    summary_file = ghidra_dir / "cross-ghidra-summary.json"
+    summary_file.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v2",
+                "program": {"name": "cross.exe", "image_base": "0x140000000"},
+                "counts": {"functions": 2, "imports": 1, "strings": 1},
+                "functions": [
+                    {
+                        "name": "beacon_fn",
+                        "address": "0x140001000",
+                        "size": 120,
+                        "import_refs": [{"name": "WinHttpSendRequest", "libname": "winhttp.dll"}],
+                        "string_refs": [{"value": "https://c2.example.invalid/gate"}],
+                    }
+                ],
+                "imports": [{"name": "WinHttpSendRequest", "libname": "winhttp.dll", "reference_count": 2}],
+                "strings": [{"value": "https://c2.example.invalid/gate", "address": "0x140003000"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+    monkeypatch.setattr(ghidra_summary, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+
+    overview = ghidra_summary.ghidra_summary_overview(str(summary_file))
+    assert overview["functions_total"] == 2
+    assert overview["imports_total"] == 1
+    assert overview["strings_total"] == 1
+
+    detail = ghidra_summary.ghidra_summary_function_detail(str(summary_file), address="0x140001000")
+    assert detail["function"] is not None
+    assert detail["function"]["name"] == "beacon_fn"
+
+    funcs = ghidra_summary.ghidra_summary_functions(str(summary_file), address="0x140001000")
+    assert funcs["matches_total"] == 1
+
+    imps = ghidra_summary.ghidra_summary_imports(str(summary_file), library="winhttp")
+    assert imps["matches_total"] == 1
+
+    strs = ghidra_summary.ghidra_summary_strings(str(summary_file), min_length=10)
+    assert strs["matches_total"] == 1
+
+    focus = ghidra_summary.ghidra_summary_call_focus(str(summary_file), min_body_size=32)
+    assert focus["suggested_functions_total"] == 1
+    assert focus["suggested_functions"][0]["entry"] == "0x140001000"
+
+    with pytest.raises(ToolError, match="integer"):
+        ghidra_summary.ghidra_summary_list(limit=True)
+    with pytest.raises(ToolError, match="integer"):
+        ghidra_summary.ghidra_summary_strings(str(summary_file), min_length=True)
+    with pytest.raises(ToolError, match="integer"):
+        ghidra_summary.ghidra_summary_call_focus(str(summary_file), limit=True)
+    with pytest.raises(ToolError, match="integer"):
+        mcp_audit.read_audit_tail(limit=True)
+
+
+def test_pcap_wasm_native_formats_guards_and_fat_entitlements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import native_formats, pcap, wasm
+
+    sample = tmp_path / "demo.bin"
+    sample.write_bytes(b"\x00asm\x01\x00\x00\x00")
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+
+    for res in (
+        pcap.pcap_summary(str(sample), max_packets=True),
+        pcap.pcap_summary(str(sample), max_packets=-1),
+        pcap.pcap_summary(str(sample), display_filter="tcp\n-w evil"),
+        pcap.pcap_extract_http(str(sample), max_rows=True),
+        pcap.pcap_extract_http(str(sample), max_rows=0),
+        wasm.wasm_info(str(sample), wat_bytes=True),
+        wasm.wasm_info(str(sample), wat_bytes=-1),
+    ):
+        assert res["ok"] is False
+        assert res["error"]["kind"] == "invalid_argument"
+
+    with pytest.raises(ToolError, match="positive integer"):
+        native_formats.diff_static_summaries("a.json", "b.json", max_items=True)
+    with pytest.raises(ToolError, match="positive integer"):
+        native_formats.diff_static_summaries("a.json", "b.json", max_items=0)
+
+    ev_dir = tmp_path / "exports" / "evidence"
+    ev_dir.mkdir(parents=True)
+    monkeypatch.setattr(native_formats.evidence_ledger, "EVIDENCE_DIR", ev_dir)
+    monkeypatch.setattr(
+        native_formats,
+        "inspect_macho_core",
+        lambda _p: {
+            "format": "macho_fat",
+            "archs": ["arm64", "arm64e"],
+            "sha256": "0" * 64,
+            "primary": {"hardening": {}, "dangerous_entitlements": []},
+            "slices": [
+                {"hardening": {}, "dangerous_entitlements": []},
+                {"hardening": {}, "dangerous_entitlements": ["com.apple.security.get-task-allow"]},
+            ],
+            "unknowns": [],
+        },
+    )
+    tri = native_formats.triage_macho(str(sample))
+    assert tri["dangerous_entitlements"] == ["com.apple.security.get-task-allow"]

@@ -45,6 +45,26 @@ _SUMMARY_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
 _SUMMARY_CACHE_MAX = 32
 
 
+def _int_arg(value: Any, name: str) -> int:
+    if isinstance(value, bool):
+        raise ToolError(f"{name} must be an integer")
+    return int(value)
+
+
+def _func_entry(item: dict[str, Any]) -> str:
+    raw = item.get("entry") if item.get("entry") is not None else item.get("address", "")
+    return str(raw)
+
+
+def _func_size(item: dict[str, Any]) -> int:
+    raw = item.get("body_size") if item.get("body_size") is not None else item.get("size", 0)
+    return int(raw or 0)
+
+
+def _import_library(item: dict[str, Any]) -> str:
+    return str(item.get("namespace") or item.get("libname") or item.get("library") or "")
+
+
 def _normalize_hex_address(raw: str) -> tuple[int | None, str]:
     cleaned = raw.strip().lower()
     if cleaned.startswith("0x"):
@@ -113,6 +133,8 @@ def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
     """列出 exports\\windows\\ghidra 与 exports\\windows\\ida 下已导出的静态分析 summary JSON（按 mtime 降序）。"""
     from ..static_config import IDA_EXPORTS_DIR
 
+    safe_limit = max(0, _int_arg(limit, "limit"))
+
     try:
         GHIDRA_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -154,7 +176,7 @@ def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
     discovered.sort(key=lambda pair: (pair[0], pair[1]["name"]), reverse=True)
     items: list[Any] = [entry for _, entry in discovered]
     return {
-        "summaries": items[: max(0, limit)],
+        "summaries": items[:safe_limit],
         "summaries_total": len(items),
     }
 
@@ -163,17 +185,30 @@ def ghidra_summary_list(limit: int = 20) -> GhidraSummaryListResult:
 def ghidra_summary_overview(summary_path: str = "") -> dict[str, Any]:
     """读取 Ghidra summary 的总体信息，不返回完整 functions/imports/strings。"""
     path, data = load_summary(summary_path)
+    counts = data.get("counts") if isinstance(data.get("counts"), dict) else {}
+    functions_returned = len(data.get("functions", [])) if isinstance(data.get("functions"), list) else 0
+    imports_returned = data.get("imports_returned", len(data.get("imports", [])) if isinstance(data.get("imports"), list) else 0)
+    strings_returned = data.get("strings_returned", len(data.get("strings", [])) if isinstance(data.get("strings"), list) else 0)
+
+    def _resolve_total(total_key: str, count_key: str, fallback: int) -> int:
+        raw = data.get(total_key)
+        if raw is None or isinstance(raw, bool):
+            raw = counts.get(count_key)
+        if raw is None or isinstance(raw, bool):
+            return fallback
+        return int(raw)
+
     return {
         "summary_path": str(path),
         "export_schema": data.get("export_schema", "legacy"),
         "program": data.get("program", {}),
         "memory_blocks": data.get("memory_blocks", []),
-        "functions_total": data.get("functions_total", 0),
-        "functions_returned": len(data.get("functions", [])) if isinstance(data.get("functions"), list) else 0,
-        "imports_total": data.get("imports_total", 0),
-        "imports_returned": data.get("imports_returned", len(data.get("imports", [])) if isinstance(data.get("imports"), list) else 0),
-        "strings_total": data.get("strings_total", 0),
-        "strings_returned": data.get("strings_returned", len(data.get("strings", [])) if isinstance(data.get("strings"), list) else 0),
+        "functions_total": _resolve_total("functions_total", "functions", functions_returned),
+        "functions_returned": functions_returned,
+        "imports_total": _resolve_total("imports_total", "imports", imports_returned),
+        "imports_returned": imports_returned,
+        "strings_total": _resolve_total("strings_total", "strings", strings_returned),
+        "strings_returned": strings_returned,
     }
 
 
@@ -186,6 +221,7 @@ def ghidra_summary_function_detail(
     max_decompile_chars: int = 12000,
 ) -> dict[str, Any]:
     """按地址或函数名读取单个 Ghidra 函数的 callers/callees/import_refs/string_refs/decompile 证据。"""
+    safe_max_chars = max(0, _int_arg(max_decompile_chars, "max_decompile_chars"))
     path, data = load_summary(summary_path)
     items = data.get("functions", [])
     if not isinstance(items, list):
@@ -198,7 +234,7 @@ def ghidra_summary_function_detail(
     for item in items:
         if not isinstance(item, dict):
             continue
-        entry_int, entry_norm = _normalize_hex_address(str(item.get("entry", "")))
+        entry_int, entry_norm = _normalize_hex_address(_func_entry(item))
         item_name = str(item.get("name", "")).lower()
         if normalized_address:
             if wanted_int is not None and entry_int is not None:
@@ -215,9 +251,9 @@ def ghidra_summary_function_detail(
             decompile = result.get("decompile")
             if isinstance(decompile, dict):
                 preview = str(decompile.get("preview", ""))
-                if len(preview) > max(0, max_decompile_chars):
+                if len(preview) > safe_max_chars:
                     decompile = dict(decompile)
-                    decompile["preview"] = preview[: max(0, max_decompile_chars)] + "..."
+                    decompile["preview"] = preview[:safe_max_chars] + "..."
                     result["decompile"] = decompile
         return {
             "summary_path": str(path),
@@ -236,20 +272,21 @@ def ghidra_summary_function_detail(
 @_tool(effects=READ_ONLY, profiles=SHARED_BINARY_ANALYSIS)
 def ghidra_summary_functions(summary_path: str = "", query: str = "", address: str = "", limit: int = 50) -> dict[str, Any]:
     """从已导出的 Ghidra summary 中按函数名、signature 或地址过滤 functions。"""
+    safe_limit = max(0, _int_arg(limit, "limit"))
     path, data = load_summary(summary_path)
     items = data.get("functions", [])
     if not isinstance(items, list):
         items = []
 
-    normalized_address = address.lower().replace("0x", "").strip()
+    normalized_address = address.strip().lower().removeprefix("0x")
     matches = []
     for item in items:
         if not isinstance(item, dict):
             continue
-        entry = str(item.get("entry", "")).lower().replace("0x", "")
+        entry = _func_entry(item).strip().lower().removeprefix("0x")
         if normalized_address and normalized_address not in entry:
             continue
-        if not match_any(item, query, ["name", "entry", "signature", "calling_convention"]):
+        if not match_any(item, query, ["name", "entry", "address", "signature", "calling_convention"]):
             continue
         matches.append(item)
 
@@ -257,7 +294,7 @@ def ghidra_summary_functions(summary_path: str = "", query: str = "", address: s
         "summary_path": str(path),
         "query": query,
         "address": address,
-        "matches": matches[: max(0, limit)],
+        "matches": matches[:safe_limit],
         "matches_total": len(matches),
         "exported_functions": len(items),
         "functions_total": data.get("functions_total", 0),
@@ -273,6 +310,8 @@ def ghidra_summary_imports(
     limit: int = 50,
 ) -> dict[str, Any]:
     """从已导出的 Ghidra summary 中按 API 名、namespace/library、引用数过滤 imports。"""
+    safe_min_refs = max(0, _int_arg(min_refs, "min_refs"))
+    safe_limit = max(0, _int_arg(limit, "limit"))
     path, data = load_summary(summary_path)
     items = data.get("imports", [])
     if not isinstance(items, list):
@@ -282,11 +321,11 @@ def ghidra_summary_imports(
     for item in items:
         if not isinstance(item, dict):
             continue
-        if library and not contains(item.get("namespace"), library):
+        if library and not contains(_import_library(item), library):
             continue
-        if int(item.get("reference_count", 0) or 0) < max(0, min_refs):
+        if int(item.get("reference_count", 0) or 0) < safe_min_refs:
             continue
-        if not match_any(item, query, ["name", "namespace", "address"]):
+        if not match_any(item, query, ["name", "namespace", "libname", "library", "address"]):
             continue
         matches.append(item)
 
@@ -295,7 +334,7 @@ def ghidra_summary_imports(
         "query": query,
         "library": library,
         "min_refs": min_refs,
-        "matches": matches[: max(0, limit)],
+        "matches": matches[:safe_limit],
         "matches_total": len(matches),
         "exported_imports": len(items),
         "imports_total": data.get("imports_total", 0),
@@ -310,6 +349,8 @@ def ghidra_summary_strings(
     limit: int = 50,
 ) -> dict[str, Any]:
     """从已导出的 Ghidra summary 中按字符串内容、地址、最小长度过滤 strings。"""
+    safe_min_length = max(0, _int_arg(min_length, "min_length"))
+    safe_limit = max(0, _int_arg(limit, "limit"))
     path, data = load_summary(summary_path)
     items = data.get("strings", [])
     if not isinstance(items, list):
@@ -319,7 +360,8 @@ def ghidra_summary_strings(
     for item in items:
         if not isinstance(item, dict):
             continue
-        if int(item.get("length", 0) or 0) < max(0, min_length):
+        str_len = int(item["length"]) if item.get("length") is not None else len(str(item.get("value", "")))
+        if str_len < safe_min_length:
             continue
         if not match_any(item, query, ["value", "address"]):
             continue
@@ -329,7 +371,7 @@ def ghidra_summary_strings(
         "summary_path": str(path),
         "query": query,
         "min_length": min_length,
-        "matches": matches[: max(0, limit)],
+        "matches": matches[:safe_limit],
         "matches_total": len(matches),
         "exported_strings": len(items),
         "strings_total": data.get("strings_total", 0),
@@ -345,6 +387,8 @@ def ghidra_summary_call_focus(
     limit: int = 12,
 ) -> dict[str, Any]:
     """基于 Ghidra xrefs/calls/decompile/imports/strings 给出函数阅读优先级；兼容 legacy summary。"""
+    safe_min_body_size = max(0, _int_arg(min_body_size, "min_body_size"))
+    safe_limit = max(0, _int_arg(limit, "limit"))
     path, data = load_summary(summary_path)
     functions = data.get("functions", [])
     imports = data.get("imports", [])
@@ -367,7 +411,7 @@ def ghidra_summary_call_focus(
         text = " ".join(
             [
                 str(item.get("name", "")),
-                str(item.get("namespace", "")),
+                _import_library(item),
                 str(item.get("address", "")),
             ]
         ).lower()
@@ -385,14 +429,20 @@ def ghidra_summary_call_focus(
         lowered = value.lower()
         if not all_terms or any(term.lower() in lowered for term in all_terms):
             matched_strings.append(item)
-    matched_strings.sort(key=lambda item: (int(item.get("length", 0) or 0), str(item.get("value", "")).lower()), reverse=True)
+    matched_strings.sort(
+        key=lambda item: (
+            int(item["length"]) if item.get("length") is not None else len(str(item.get("value", ""))),
+            str(item.get("value", "")).lower(),
+        ),
+        reverse=True,
+    )
 
     ranked_functions: list[dict[str, Any]] = []
     for item in functions:
         if not isinstance(item, dict):
             continue
-        body_size = int(item.get("body_size", 0) or 0)
-        if body_size < max(0, min_body_size):
+        body_size = _func_size(item)
+        if body_size < safe_min_body_size:
             continue
         score, reasons = _score_function(item, all_terms)
         if score <= 0 and all_terms:
@@ -400,7 +450,7 @@ def ghidra_summary_call_focus(
         ranked_functions.append(
             {
                 "name": item.get("name", ""),
-                "entry": item.get("entry", ""),
+                "entry": _func_entry(item),
                 "body_size": body_size,
                 "parameter_count": item.get("parameter_count", 0),
                 "calling_convention": item.get("calling_convention", ""),
@@ -422,11 +472,11 @@ def ghidra_summary_call_focus(
         "summary_path": str(path),
         "query": query,
         "behavior": behavior,
-        "matched_imports": matched_imports[: max(0, limit)],
+        "matched_imports": matched_imports[:safe_limit],
         "matched_imports_total": len(matched_imports),
-        "matched_strings": matched_strings[: max(0, limit)],
+        "matched_strings": matched_strings[:safe_limit],
         "matched_strings_total": len(matched_strings),
-        "suggested_functions": ranked_functions[: max(0, limit)],
+        "suggested_functions": ranked_functions[:safe_limit],
         "suggested_functions_total": len(ranked_functions),
         "evidence_mode": "semantic_xrefs" if any(isinstance(item, dict) and ("import_refs" in item or "string_refs" in item or "callees" in item) for item in functions) else "legacy_heuristic",
     }

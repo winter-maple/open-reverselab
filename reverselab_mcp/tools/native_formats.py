@@ -252,6 +252,8 @@ def diff_static_summaries(
     max_items: int = 100,
 ) -> DiffStaticSummariesResult:
     """对两份同构静态分析摘要（IDA/Ghidra JSON）进行跨版本/补丁差分，定位新增/删除/变更函数、导入与安全补丁信号。"""
+    if isinstance(max_items, bool) or max_items <= 0:
+        raise ToolError("max_items must be a positive integer")
     before_path, before_data = _load_summary_json(before_summary_path)
     after_path, after_data = _load_summary_json(after_summary_path)
 
@@ -311,6 +313,10 @@ def triage_macho(path: str) -> TriageMachoResult:
 
     unknowns = data.get("unknowns") or []
     primary = data.get("primary") or {}
+    slices = [s for s in (data.get("slices") or []) if isinstance(s, dict)] or ([primary] if primary else [])
+    all_dangerous_entitlements = sorted(
+        {str(ent) for sl in slices for ent in (sl.get("dangerous_entitlements") or []) if str(ent)}
+    )
     ev_id = evidence_ledger.record_evidence(
         target=resolved.name,
         operation="triage_macho",
@@ -350,7 +356,7 @@ def triage_macho(path: str) -> TriageMachoResult:
         "format": str(data.get("format") or "macho"),
         "archs": data.get("archs") or [],
         "hardening": primary.get("hardening") or {},
-        "dangerous_entitlements": primary.get("dangerous_entitlements") or [],
+        "dangerous_entitlements": all_dangerous_entitlements,
     }
     return result
 

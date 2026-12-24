@@ -49,6 +49,10 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
         return fail("pcap_summary", kind=envelope_kind_for_error(exc), message=str(exc))
+    if isinstance(max_packets, bool) or max_packets < 0:
+        return fail("pcap_summary", kind="invalid_argument", message="max_packets must be a non-negative integer")
+    if any(ch in display_filter for ch in ("\r", "\n", "\x00")):
+        return fail("pcap_summary", kind="invalid_argument", message="display_filter must not contain control characters")
     tshark = _tshark()
     if not tshark and os.environ.get("TSHARK_COMMAND", "").strip():
         return fail(
@@ -213,6 +217,8 @@ def pcap_extract_http(
             kind="invalid_argument",
             message="kind must be request, response, or both",
         )
+    if isinstance(max_rows, bool) or max_rows <= 0:
+        return fail("pcap_extract_http", kind="invalid_argument", message="max_rows must be a positive integer")
 
     tshark = _tshark()
     if not tshark and os.environ.get("TSHARK_COMMAND", "").strip():

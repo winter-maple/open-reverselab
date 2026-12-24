@@ -114,7 +114,8 @@ def _ref_text(refs: list[Any], keys: list[str]) -> str:
 def _score_function(item: dict[str, Any], terms: list[str]) -> tuple[int, list[str]]:
     name = str(item.get("name", "")).strip()
     signature = str(item.get("signature", "")).strip()
-    body_size = int(item.get("body_size", 0) or 0)
+    raw_body_size = item.get("body_size") if item.get("body_size") is not None else item.get("size", 0)
+    body_size = int(raw_body_size or 0)
     import_refs = _as_list(item.get("import_refs"))
     string_refs = _as_list(item.get("string_refs"))
     callers = _as_list(item.get("callers"))
@@ -150,7 +151,7 @@ def _score_function(item: dict[str, Any], terms: list[str]) -> tuple[int, list[s
             score += 45
             reasons.append(f"matched term:{term}")
 
-    import_text = _ref_text(import_refs, ["name", "namespace"]).lower()
+    import_text = _ref_text(import_refs, ["name", "namespace", "libname"]).lower()
     if import_refs:
         score += min(140, 25 * len(import_refs))
         reasons.append(f"import refs:{len(import_refs)}")

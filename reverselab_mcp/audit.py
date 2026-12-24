@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import AUDIT_LOG
+from .errors import ToolError
 
 _AUDIT_LOCK = threading.Lock()
 
@@ -59,6 +60,8 @@ def _read_tail_lines(path: Path, limit: int, chunk_size: int = 8192) -> list[str
 
 
 def read_audit_tail(limit: int = 50) -> dict[str, Any]:
+    if isinstance(limit, bool):
+        raise ToolError("limit must be an integer")
     if not AUDIT_LOG.exists():
         return {"audit_log": str(AUDIT_LOG), "records": [], "records_total_returned": 0}
     selected = _read_tail_lines(AUDIT_LOG, limit) if limit > 0 else []
