@@ -131,15 +131,34 @@ def _header_limit(sections: list[dict[str, Any]], size_of_headers: int, *, rva_k
 
 
 def rva_to_file_offset(info: dict[str, Any], rva: int) -> dict[str, Any]:
-    """Map an RVA using a `pe_info()` dict, rejecting header gaps and virtual tails."""
+    """Map an RVA using a `pe_info()` or `inspect_pe()` dict, rejecting header gaps and virtual tails."""
     if rva < 0:
         raise ValueError("RVA must be >= 0")
+
+    raw_sections = info["sections"]
+    normalized_sections: list[dict[str, Any]] = []
+    for sec in raw_sections:
+        normalized_sections.append(
+            {
+                "name": sec["name"],
+                "virtual_address": sec["virtual_address"],
+                "virtual_size": sec["virtual_size"],
+                "size_of_raw_data": sec["size_of_raw_data"] if "size_of_raw_data" in sec else sec["raw_size"],
+                "pointer_to_raw_data": (
+                    sec["pointer_to_raw_data"] if "pointer_to_raw_data" in sec else sec["raw_offset"]
+                ),
+            }
+        )
+
+    image_base = info["image_base"]
+    if isinstance(image_base, str):
+        image_base = _parse_int(image_base)
 
     # Header RVAs map 1:1 to file offsets only within SizeOfHeaders (bounded by
     # the first section's RVA and first non-zero raw offset so unmapped header
     # padding [SizeOfHeaders, first_section_rva) never aliases into .text bytes).
     limit = _header_limit(
-        info["sections"],
+        normalized_sections,
         int(info.get("size_of_headers") or 0),
         rva_key="virtual_address",
         rsize_key="size_of_raw_data",
@@ -150,10 +169,10 @@ def rva_to_file_offset(info: dict[str, Any], rva: int) -> dict[str, Any]:
             "file_offset": rva,
             "rva": rva,
             "section": "Headers",
-            "image_base": info["image_base"],
+            "image_base": image_base,
         }
 
-    for section in info["sections"]:
+    for section in normalized_sections:
         start = section["virtual_address"]
         span = max(section["virtual_size"], section["size_of_raw_data"])
         end = start + span
@@ -167,7 +186,7 @@ def rva_to_file_offset(info: dict[str, Any], rva: int) -> dict[str, Any]:
                 "file_offset": section["pointer_to_raw_data"] + delta,
                 "rva": rva,
                 "section": section["name"],
-                "image_base": info["image_base"],
+                "image_base": image_base,
             }
 
     raise ValueError(f"RVA is not mapped to file bytes: 0x{rva:X}")

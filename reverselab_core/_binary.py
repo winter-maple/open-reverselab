@@ -32,6 +32,13 @@ FIRMWARE_HEAD_MAGICS: tuple[bytes, ...] = (
 RUST_QUICK_MARKERS: tuple[bytes, ...] = (
     b"RUST_BACKTRACE",
     b"core::panicking::",
+    b"std::panicking::",
+    b"rust_begin_unwind",
+    b"rust_eh_personality",
+    b"__rust_alloc",
+    b"fatal runtime error:",
+    b"/rustc/",
+    b"\\rustc\\",
     b"/cargo/registry/src/",
     b"/.cargo/registry/src/",
     b"\\.cargo\\registry\\src\\",

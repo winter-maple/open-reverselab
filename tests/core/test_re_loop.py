@@ -412,3 +412,17 @@ def test_re_loop_ingests_wasm_and_pcap_unknowns_and_fat_macho_and_error_status(
     )
     assert err_res["status"] == "CONTINUE"
 
+
+def test_re_loop_detects_stdlib_only_rust_pe_without_cargo_paths(tmp_path: Path):
+    # Mimics a real minimal rustc 1.100 PE binary with zero Cargo deps and no "rustc X.Y.Z" banner
+    sample = tmp_path / "minimal_rust.exe"
+    sample.write_bytes(
+        b"MZ"
+        + b"\x00" * 128
+        + b"RUST_BACKTRACE\x00fatal runtime error:\x00"
+        + b"/rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/fmt/mod.rs\x00"
+    )
+    res = run_autonomous_re_loop(sample, workspace_root=tmp_path, repo_root=ROOT, write_report=False)
+    assert res["planned_adapters"] == ["pe", "rust"]
+    assert res["board"] == "windows"
+

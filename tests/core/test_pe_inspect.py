@@ -330,3 +330,15 @@ def test_mcp_triage_pe_falls_back_when_check_tool_raises_tool_error(
     assert out["missing_external_tools"] == ["diec", "rz-bin"]
     assert out["pe_inspect"]["is_pe"] is True
     assert len(out["imports"]["stdout"]["imports"]) == 2
+
+
+def test_rva_to_file_offset_accepts_inspect_pe_dict(tmp_path: Path):
+    from reverselab_core.adapters.pe import pe_info, rva_to_file_offset
+
+    pe_path = tmp_path / "demo.dll"
+    pe_path.write_bytes(_build_rich_pe64_fixture())
+    inspected = inspect_pe(pe_path)
+    info = pe_info(pe_path)
+
+    rva = inspected["sections"][0]["virtual_address"]
+    assert rva_to_file_offset(inspected, rva) == rva_to_file_offset(info, rva)
