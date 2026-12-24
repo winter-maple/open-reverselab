@@ -5,6 +5,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.adapters.pe import inspect_pe as inspect_pe_core
+
 from ..config import DEBUG_SCRIPTS_DIR, EXPORTS_ROOT, SCRIPTS_DIR
 from ..errors import ToolError
 from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file
@@ -99,13 +101,23 @@ def _load_import_names(sample_path: str, summary_path: str) -> tuple[set[str], l
                 imports.append(item)
         sources.append(str(path))
     if sample_path.strip():
-        result = triage.rizin_imports(sample_path, limit=5000)
-        stdout = result.get("stdout", {})
-        for item in stdout.get("imports", []) if isinstance(stdout, dict) and isinstance(stdout.get("imports"), list) else []:
-            if isinstance(item, dict) and item.get("name"):
-                names.add(str(item.get("name", "")).lower())
-                imports.append(item)
-        sources.append("rizin_imports")
+        try:
+            result = triage.rizin_imports(sample_path, limit=5000)
+            stdout = result.get("stdout", {})
+            for item in stdout.get("imports", []) if isinstance(stdout, dict) and isinstance(stdout.get("imports"), list) else []:
+                if isinstance(item, dict) and item.get("name"):
+                    names.add(str(item.get("name", "")).lower())
+                    imports.append(item)
+            sources.append("rizin_imports")
+        except (FileNotFoundError, ToolError) as exc:
+            if isinstance(exc, ToolError) and "not found" not in str(exc).lower():
+                raise
+            pe_data = inspect_pe_core(Path(sample_path))
+            for imp in pe_data.get("imports_flat") or []:
+                if isinstance(imp, dict) and imp.get("name"):
+                    names.add(str(imp["name"]).lower())
+                    imports.append({"libname": str(imp.get("dll") or ""), "name": str(imp["name"])})
+            sources.append("pe_inspect_fallback")
     return names, imports, ", ".join(sources)
 
 
@@ -182,7 +194,8 @@ def _x64dbg_script(sample_name: str, mode: str, apis: list[str], focus_functions
                     except (ValueError, TypeError):
                         pass
 
-            entry = str(item.get("entry", "")).strip().lower().removeprefix("0x")
+            raw_entry = item.get("entry") if item.get("entry") is not None else item.get("address", "")
+            entry = str(raw_entry).strip().lower().removeprefix("0x")
             if len(entry) >= 6:
                 try:
                     value = int(entry, 16)
@@ -250,9 +263,11 @@ def make_pe_crypto_unpack_plan(
     focus_limit: int = 12,
 ) -> dict[str, Any]:
     """生成 PE 解密/去壳动态分析包：x64dbg 断点脚本、Windows Frida hook、重点函数队列和 JSON plan。"""
+    if isinstance(focus_limit, bool):
+        raise ToolError("focus_limit must be an integer")
     normalized_mode = mode.strip().lower() or "both"
     if normalized_mode not in {"crypto", "unpack", "both"}:
-        raise ValueError("mode must be one of: crypto, unpack, both")
+        raise ToolError("mode must be one of: crypto, unpack, both")
 
     sample = resolve_file(sample_path)
     imported_names, imports, import_source = _load_import_names(str(sample), summary_path)
@@ -277,7 +292,7 @@ def make_pe_crypto_unpack_plan(
             string_hits.append(item)
 
     destination = _plan_path(sample.name, normalized_mode, output_path)
-    focus_functions = _summary_focus(summary_path, normalized_mode, max(1, focus_limit))
+    focus_functions = _summary_focus(summary_path, normalized_mode, focus_limit) if focus_limit > 0 else []
     x64dbg_path = _x64dbg_script(sample.name, normalized_mode, selected_apis, focus_functions, summary_path=summary_path)
     frida_path = _frida_script(sample.name, normalized_mode, selected_apis) if include_frida else None
 

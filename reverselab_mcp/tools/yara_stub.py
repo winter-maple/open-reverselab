@@ -92,7 +92,10 @@ def _load_summary_data(summary_path: str) -> tuple[str, dict[str, Any]]:
 
 def _load_ioc_data(ioc_json_path: str) -> tuple[str, dict[str, Any]]:
     resolved = str(_resolve_ioc_path(ioc_json_path))
-    data = json.loads(Path(resolved).read_text(encoding="utf-8", errors="replace"))
+    try:
+        data = json.loads(Path(resolved).read_text(encoding="utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"invalid IOC JSON in {resolved}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"IOC JSON root is not an object: {resolved}")
     return resolved, data
@@ -123,6 +126,8 @@ def make_yara_stub(
     max_imports: int = 6,
 ) -> dict[str, Any]:
     """根据样本、Ghidra summary 和 IOC 产物生成可继续精修的 YARA 草案，写入 exports\\yara。"""
+    if isinstance(max_strings, bool) or isinstance(max_imports, bool):
+        raise ToolError("max_strings and max_imports must be integers")
     if not any([sample_path, summary_path, ioc_json_path]):
         raise ToolError("at least one of sample_path, summary_path, ioc_json_path is required")
 

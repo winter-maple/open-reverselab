@@ -5,6 +5,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.adapters.pe import inspect_pe as inspect_pe_core
+
 from ..config import PROCMON_FILTERS_DIR
 from ..errors import ToolError
 from ..paths import anchor_path, ensure_under, is_root_itself, resolve_file, resolve_summary
@@ -66,11 +68,20 @@ def _load_import_names(sample_path: str = "", summary_path: str = "") -> tuple[s
         sources.append(str(path))
 
     if sample_path:
-        result = triage.rizin_imports(sample_path, limit=5000)
-        stdout = result.get("stdout", {})
-        items = stdout.get("imports", []) if isinstance(stdout, dict) else []
-        names.update(str(item.get("name", "")).strip().lower() for item in items if isinstance(item, dict) and item.get("name"))
-        sources.append("rizin_imports")
+        try:
+            result = triage.rizin_imports(sample_path, limit=5000)
+            stdout = result.get("stdout", {})
+            items = stdout.get("imports", []) if isinstance(stdout, dict) else []
+            names.update(str(item.get("name", "")).strip().lower() for item in items if isinstance(item, dict) and item.get("name"))
+            sources.append("rizin_imports")
+        except (FileNotFoundError, ToolError) as exc:
+            if isinstance(exc, ToolError) and "not found" not in str(exc).lower():
+                raise
+            pe_data = inspect_pe_core(Path(sample_path))
+            for imp in pe_data.get("imports_flat") or []:
+                if isinstance(imp, dict) and imp.get("name"):
+                    names.add(str(imp["name"]).strip().lower())
+            sources.append("pe_inspect_fallback")
 
     return names, ", ".join(sources)
 
@@ -197,6 +208,9 @@ def _build_preset_views(
 
 
 def _extract_path_hints(summary_path: str, max_hints: int) -> list[str]:
+    safe_max = max(0, max_hints)
+    if safe_max == 0:
+        return []
     hints: list[str] = []
     for value in _load_string_values(summary_path):
         lowered = value.lower()
@@ -212,7 +226,7 @@ def _extract_path_hints(summary_path: str, max_hints: int) -> list[str]:
             continue
         seen.add(key)
         deduped.append(item)
-        if len(deduped) >= max(0, max_hints):
+        if len(deduped) >= safe_max:
             break
     return deduped
 
@@ -349,6 +363,8 @@ def make_procmon_filters(
     max_path_hints: int = 8,
 ) -> dict[str, Any]:
     """根据样本导入表和 Ghidra summary 生成 Procmon 过滤计划，写入 scripts\\procmon。"""
+    if isinstance(max_path_hints, bool):
+        raise ToolError("max_path_hints must be an integer")
     if not sample_path and not summary_path:
         raise ToolError("sample_path or summary_path is required")
 

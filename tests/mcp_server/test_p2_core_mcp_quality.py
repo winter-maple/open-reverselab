@@ -1677,3 +1677,130 @@ def test_kb_crud_and_headless_bool_nul_and_schema_guards(
     assert res["status"] == "ok"
     assert Path(res["summary_path"]).is_file()
     assert list(ida_exp.glob("*.tmp.*")) == []
+
+
+def test_procmon_crypto_yara_sigma_ioc_go_fallbacks_and_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_core.bench.fixtures import build_pe_dotnet_fixture
+    from reverselab_mcp.tools import (
+        _yara_rules,
+        crypto_unpack,
+        ioc_extract,
+        procmon_filters,
+        rea_bridge,
+        sigma_stub,
+        triage,
+        yara_stub,
+    )
+
+    with pytest.raises(ToolError, match="integer"):
+        triage.rizin_imports("x", limit=True)
+    with pytest.raises(ToolError, match="integer"):
+        triage.rizin_strings("x", limit=True)
+
+    samples_dir = tmp_path / "samples"
+    ghidra_dir = tmp_path / "exports" / "windows" / "ghidra"
+    pm_dir = tmp_path / "scripts" / "windows" / "procmon"
+    dbg_dir = tmp_path / "scripts" / "windows" / "debug"
+    ioc_dir = tmp_path / "exports" / "windows" / "iocs"
+    for d in (samples_dir, ghidra_dir, pm_dir, dbg_dir, ioc_dir):
+        d.mkdir(parents=True)
+
+    sample = samples_dir / "demo.exe"
+    sample.write_bytes(build_pe_dotnet_fixture())
+    summary_file = ghidra_dir / "demo-ghidra-summary.json"
+    summary_file.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v2",
+                "program": {"name": "demo.exe", "image_base": "0x140000000"},
+                "imports": [{"name": "WinHttpSendRequest", "namespace": "WINHTTP.DLL"}],
+                "strings": [
+                    {"value": "https://c2.invalid/gate"},
+                    {"value": r"Software\Microsoft\Windows\CurrentVersion\Run"},
+                ],
+                "functions": [
+                    {
+                        "name": "decrypt_cfg",
+                        "address": "0x140001500",
+                        "body_size": 120,
+                        "import_refs": [{"name": "BCryptDecrypt", "namespace": "bcrypt.dll"}],
+                        "string_refs": [{"value": "aes key"}],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+    monkeypatch.setattr(ghidra_summary, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+    monkeypatch.setattr(triage, "RZ_BIN_EXE", tmp_path / "missing-rz-bin.exe")
+    monkeypatch.setattr(procmon_filters, "PROCMON_FILTERS_DIR", pm_dir)
+    monkeypatch.setattr(crypto_unpack, "DEBUG_SCRIPTS_DIR", dbg_dir)
+    monkeypatch.setattr(crypto_unpack, "EXPORTS_ROOT", tmp_path / "exports")
+    monkeypatch.setattr(crypto_unpack, "SCRIPTS_DIR", tmp_path / "scripts")
+    monkeypatch.setattr(yara_stub, "IOC_EXPORTS_DIR", ioc_dir)
+    monkeypatch.setattr(sigma_stub, "IOC_EXPORTS_DIR", ioc_dir)
+    monkeypatch.setattr(ioc_extract, "IOC_EXPORTS_DIR", ioc_dir)
+
+    # procmon_filters falls back to inspect_pe_core and respects max_path_hints=0
+    pm_res = procmon_filters.make_procmon_filters(
+        sample_path=str(sample),
+        summary_path=str(summary_file),
+        max_path_hints=0,
+    )
+    assert "pe_inspect_fallback" in pm_res["import_source"]
+    assert pm_res["path_hints"] == []
+    with pytest.raises(ToolError, match="integer"):
+        procmon_filters.make_procmon_filters(sample_path=str(sample), max_path_hints=True)
+
+    # crypto_unpack falls back to inspect_pe_core, respects focus_limit=0, guards bool/mode, supports address fallback
+    cu_res = crypto_unpack.make_pe_crypto_unpack_plan(
+        sample_path=str(sample),
+        summary_path=str(summary_file),
+        include_frida=False,
+        focus_limit=0,
+    )
+    assert "pe_inspect_fallback" in cu_res["import_source"]
+    assert cu_res["focus_functions"] == []
+    with pytest.raises(ToolError, match="integer"):
+        crypto_unpack.make_pe_crypto_unpack_plan(sample_path=str(sample), focus_limit=True)
+    with pytest.raises(ToolError, match="mode must be"):
+        crypto_unpack.make_pe_crypto_unpack_plan(sample_path=str(sample), mode="invalid")
+
+    dbg_path = crypto_unpack._x64dbg_script(
+        "demo.exe",
+        "crypto",
+        ["BCryptDecrypt"],
+        [{"name": "decrypt_cfg", "address": "0x140001500", "score": 90}],
+        summary_path=str(summary_file),
+    )
+    assert "bp mod.main()+0x1500" in dbg_path.read_text(encoding="utf-8")
+
+    # _yara_rules falls back from libname=None to namespace
+    collected = _yara_rules._collect_imports(
+        {"imports": [{"libname": None, "namespace": "KERNEL32.DLL", "name": "VirtualAlloc"}]},
+        {},
+    )
+    assert collected == [{"library": "KERNEL32.DLL", "name": "VirtualAlloc"}]
+
+    # Corrupt IOC JSON & bool guards in yara_stub / sigma_stub / ioc_extract / rea_bridge
+    bad_ioc = ioc_dir / "bad.json"
+    bad_ioc.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(ToolError, match="integers"):
+        yara_stub.make_yara_stub(ioc_json_path=str(bad_ioc), max_strings=True)
+    with pytest.raises(ToolError, match="integers"):
+        yara_stub.make_yara_stub(ioc_json_path=str(bad_ioc), max_imports=True)
+    with pytest.raises(ToolError, match="invalid IOC JSON"):
+        yara_stub.make_yara_stub(ioc_json_path=str(bad_ioc))
+    with pytest.raises(ToolError, match="invalid IOC JSON"):
+        sigma_stub.make_sigma_stub(ioc_json_path=str(bad_ioc))
+    with pytest.raises(ToolError, match="invalid IOC JSON"):
+        ioc_extract.refine_ioc_sources(str(bad_ioc))
+    with pytest.raises(ToolError, match="integer"):
+        rea_bridge.inspect_go_binary(str(sample), max_user_funcs=True)

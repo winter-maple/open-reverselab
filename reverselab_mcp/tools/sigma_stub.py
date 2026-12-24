@@ -82,7 +82,10 @@ def _load_summary_data(summary_path: str) -> tuple[str, dict[str, Any]]:
 
 def _load_ioc_data(ioc_json_path: str) -> tuple[str, dict[str, Any]]:
     resolved = str(_resolve_ioc_path(ioc_json_path))
-    data = json.loads(Path(resolved).read_text(encoding="utf-8", errors="replace"))
+    try:
+        data = json.loads(Path(resolved).read_text(encoding="utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"invalid IOC JSON in {resolved}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"IOC JSON root is not an object: {resolved}")
     return resolved, data

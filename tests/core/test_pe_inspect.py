@@ -305,3 +305,28 @@ def test_mcp_triage_pe_falls_back_cleanly_when_external_tools_missing(
     assert isinstance(structured, dict)
     assert structured["fallback_used"] is True
     assert structured["missing_external_tools"] == ["diec", "rz-bin"]
+
+
+def test_mcp_triage_pe_falls_back_when_check_tool_raises_tool_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from reverselab_mcp import config as mcp_config
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import triage
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(triage, "EXPORTS_DIR", tmp_path / "exports" / "windows" / "triage")
+    monkeypatch.setattr(triage, "DIEC_EXE", tmp_path / "missing-diec.exe")
+    monkeypatch.setattr(triage, "RZ_BIN_EXE", tmp_path / "missing-rz-bin.exe")
+
+    sample = tmp_path / "samples" / "fallback_check_tool.dll"
+    sample.parent.mkdir(parents=True, exist_ok=True)
+    sample.write_bytes(_build_rich_pe64_fixture())
+
+    out = triage.triage_pe(str(sample), write_markdown=False)
+    assert out["fallback_used"] is True
+    assert out["missing_external_tools"] == ["diec", "rz-bin"]
+    assert out["pe_inspect"]["is_pe"] is True
+    assert len(out["imports"]["stdout"]["imports"]) == 2

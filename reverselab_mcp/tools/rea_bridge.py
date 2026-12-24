@@ -35,6 +35,8 @@ __all__ = [
 @_tool(audit=True, effects=WRITES_ARTIFACT, profiles=PE_AND_GENERAL)
 def inspect_go_binary(path: str, max_user_funcs: int = 100) -> dict[str, Any]:
     """纯静态分析 Go 二进制，提取版本、module 依赖与 pclntab 函数符号。"""
+    if isinstance(max_user_funcs, bool):
+        raise ToolError("max_user_funcs must be an integer")
     resolved = resolve_file(path)
     res_full = inspect_go_binary_core(str(resolved), max_user_funcs=None)
 

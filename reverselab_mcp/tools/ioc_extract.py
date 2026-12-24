@@ -181,7 +181,10 @@ def extract_iocs_from_summary(
 def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, Any]:
     """将 IOC 条目按 static_confirmed / mixed / note_only 分层，便于后续 YARA / Sigma 精修。"""
     source_path = _resolve_ioc_json_path(ioc_json_path)
-    data = json.loads(source_path.read_text(encoding="utf-8", errors="replace"))
+    try:
+        data = json.loads(source_path.read_text(encoding="utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"invalid IOC JSON in {source_path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"ioc json root is not an object: {source_path}")
 

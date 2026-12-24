@@ -12,6 +12,7 @@ from reverselab_core.adapters.pe import inspect_pe as inspect_pe_core
 from .. import config as _config
 from ..config import EXPORTS_DIR
 from ..effects import READS_WITH_IDEMPOTENT_PROCESS, READ_ONLY, WRITES_ARTIFACT_WITH_PROCESS
+from ..errors import ToolError
 from ..paths import check_tool, resolve_file
 from ..profiles import COMMON, PE_ONLY, SHARED_BINARY_ANALYSIS
 from ..registry import _tool
@@ -208,6 +209,8 @@ def rizin_sections(path: str) -> RizinSectionsResult:
 @_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def rizin_imports(path: str, limit: int = 300) -> RizinImportsResult:
     """使用 rz-bin -j -i 输出导入表，可限制返回数量。"""
+    if isinstance(limit, bool):
+        raise ToolError("limit must be an integer")
     result = rz_bin_json(resolve_file(path), "-i")
     result["stdout"] = limited_list(result.get("stdout"), "imports", limit)
     return result
@@ -216,6 +219,8 @@ def rizin_imports(path: str, limit: int = 300) -> RizinImportsResult:
 @_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=SHARED_BINARY_ANALYSIS)
 def rizin_strings(path: str, limit: int = 300) -> RizinStringsResult:
     """使用 rz-bin -zz 输出 raw strings 文本行，可限制返回数量。"""
+    if isinstance(limit, bool):
+        raise ToolError("limit must be an integer")
     return rz_strings_text(resolve_file(path), limit)
 
 
@@ -228,6 +233,13 @@ def _probe_optional(fn, tool_label: str, missing: list[str], lock: threading.Loc
             if tool_label not in missing:
                 missing.append(tool_label)
         return None
+    except ToolError as exc:
+        if "not found" in str(exc).lower():
+            with lock:
+                if tool_label not in missing:
+                    missing.append(tool_label)
+            return None
+        raise
 
 
 @_tool(audit=True, effects=WRITES_ARTIFACT_WITH_PROCESS, profiles=PE_ONLY)

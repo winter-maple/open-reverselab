@@ -64,7 +64,7 @@ def _collect_imports(summary_data: dict[str, Any], triage_result: dict[str, Any]
 
     seen: set[tuple[str, str]] = set()
     for item in raw_items:
-        library = _safe_text(item.get("libname", item.get("namespace", "")))
+        library = _safe_text(item.get("libname") or item.get("namespace") or item.get("library"))
         name = _safe_text(item.get("name"))
         if not library or not name:
             continue
