@@ -2,6 +2,20 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.4.1] - 2026-12-24
+
+安全加固与精度修复补丁版本：增强 PyInstaller 防解压炸弹与签名样本解析、扩展加密求解与回放脚手架（`AES-GCM` / `ChaCha20` / `SHA-384`）及 ELF/DLL 内存雕刻，修复 Go `buildinfo`/`pclntab`/WASM 检测、跨后端十六进制地址 Diff、Ghidra 函数精确匹配、紧凑 AOB 匹配、Sigma YAML 数字字符串引号、Patch 报告转义与 Autopilot 清单安全边界，并将 PE 延迟加载导入表同步传播至 IOC 与零依赖初筛回退。
+
+### Added & Fixed — Unpack/Crypto Intake, Payload Carving & Replay Parity
+
+- `feat(core,mcp)`：为 [reverselab_core/adapters/python_bundle.py](reverselab_core/adapters/python_bundle.py) 新增 32 MiB 有界 PYZ zlib 解压炸弹防护（`_MAX_PYZ_DECOMPRESSED_BYTES`）与带签名校验的 88B v2.1+ / 24B v2.0 PyInstaller cookie 回退（兼容 >=64B 尾部 Authenticode 签名）；为 [reverselab_mcp/tools/unpack_intake/_solver.py](reverselab_mcp/tools/unpack_intake/_solver.py) 新增 `AES-GCM`/`AES-GCM-tag`、`ChaCha20` 与 `sha384`/`hmac-sha384` 求解，并跳过对 `<128B` 摘要输出的无意义 `carve_payloads_from_dump()`（commit `f2008ce`）
+- `feat(mcp)`：为 [reverselab_mcp/tools/unpack_intake/_carve.py](reverselab_mcp/tools/unpack_intake/_carve.py) 收紧 PE `section_count <= 96`、补充 `.dll` 后缀识别（`is_dll`）并新增 ELF 内存雕刻（`.elf`）及零依赖 `inspect_elf()` 初筛；将 [reverselab_mcp/tools/unpack_intake/_replay.py](reverselab_mcp/tools/unpack_intake/_replay.py) 与求解器对齐（`AES-GCM`、`ChaCha20`、`sha384`/`sha512`、`hmac-md5`/`384`/`512`）；修复 [reverselab_mcp/tools/_ioc_engine.py](reverselab_mcp/tools/_ioc_engine.py) `wss://`/`ftp://` URL 提取、`libname=None` 字面量 `"None"` 问题并合并 PE `delay_imports`（commit `7a10159`）
+
+### Fixed — Go/Diff Core, Ghidra/Evidence/Autopilot Safety, AOB & Sigma/Report Hardening
+
+- `fix(mcp)`：为 [reverselab_mcp/tools/ghidra_summary.py](reverselab_mcp/tools/ghidra_summary.py) 增加 128 MiB 文件大小上限与 `JSONDecodeError -> ToolError` 保护，调整 `ghidra_summary_function_detail()` 优先精确函数名匹配并兼容 `decompile`/`decompile_preview` 字符串字段截断；为 [reverselab_mcp/tools/mutations.py](reverselab_mcp/tools/mutations.py) 支持紧凑偶数长度 AOB 模式（如 `"488B??90"`）与 `max_matches` 布尔守卫；为 [reverselab_mcp/tools/patch_reports.py](reverselab_mcp/tools/patch_reports.py) 增加 Markdown 表格单元格转义；为 [reverselab_mcp/tools/_sigma_rules.py](reverselab_mcp/tools/_sigma_rules.py) 对形如数字的字符串（如 `"0123"`、`"0x10"`、`"1.5"`）强制 YAML 引号包裹（commit `b0f2882`）
+- `fix(core,mcp)`：增强 [reverselab_core/adapters/go.py](reverselab_core/adapters/go.py) 多命中抗诱饵 `parse_go_buildinfo()`、`pclntab` `pad == 0` 与头部越界校验、WebAssembly 容器识别（`format="wasm"`、`arch="wasm32"`）及 Go 汇编辅助函数/`math/` 运行时过滤；为 [reverselab_core/summary_diff.py](reverselab_core/summary_diff.py) 增加跨后端十六进制地址归一化（IDA `"0x401000"` == Ghidra `"00401000"`）、`removed_strings` 补丁相关性评分及布尔参数守卫；为 [reverselab_mcp/evidence_ledger.py](reverselab_mcp/evidence_ledger.py) 增加 128 MiB summary 上限；为 [reverselab_mcp/tools/_triage_format.py](reverselab_mcp/tools/_triage_format.py) 合并去重 PE `delay_imports`（标记 `delay_load=True`）；为 [reverselab_mcp/tools/workflow/_autopilot.py](reverselab_mcp/tools/workflow/_autopilot.py) 增加 32 MiB 清单上限、`JSONDecodeError -> ToolError`、布尔 `max_actions` 守卫、微秒时间戳与报告原子写入（commit `39687e2`）
+
 ## [3.4.0] - 2026-12-24
 
 零依赖原生二进制适配器能力跃升版本：新增 Android `.xapk` 分包聚合解析与混淆 AXML 资源 ID 回退、PE 延迟加载导入表与 `NB10` PDB、Mach-O `CodeDirectory` 签名姿态与 upward/lazy dylib、无节表 ELF `PT_DYNAMIC` 回退，并将全部新信号接入自治逆向闭环 `re_loop`。
