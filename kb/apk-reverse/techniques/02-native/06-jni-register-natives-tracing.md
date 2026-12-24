@@ -15,6 +15,8 @@ signals:
   - "Java_com_"
   - "UnsatisfiedLinkError"
   - "System.loadLibrary"
+  - "动态注册"
+  - "so 逆向"
 mcp_tools:
   - "android_crypto_unpack_recipe"
   - "ghidra_headless_analyze"

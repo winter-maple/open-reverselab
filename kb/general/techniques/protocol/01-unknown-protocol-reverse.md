@@ -16,6 +16,11 @@ signals:
   - "differential analysis"
   - "magic prefix detection"
   - "length field detection"
+  - "pcap"
+  - "pcapng"
+  - "tshark"
+  - "流量分析"
+  - "CRC32"
 mcp_tools:
   - "kb_router"
   - "kb_read_file"

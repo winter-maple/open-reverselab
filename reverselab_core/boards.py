@@ -97,9 +97,13 @@ def bundled_kb_board_dirs() -> dict[str, Path]:
 
 
 def resolve_kb_board_dirs(root: Path | None = None) -> dict[str, Path]:
-    """Prefer `<root>/kb/*/techniques`, falling back to packaged `_bundled_kb` indices."""
+    """Prefer `<root>/kb/*/techniques` (or cwd/repo `kb/` when `root is None`), falling back to `_bundled_kb`."""
     if root is not None and (root / "kb").is_dir():
         return kb_board_dirs(root)
+    if root is None:
+        for candidate in (Path.cwd(), Path(__file__).resolve().parents[1]):
+            if (candidate / "kb").is_dir():
+                return kb_board_dirs(candidate)
     bundled = Path(__file__).resolve().parent / "_bundled_kb"
     if bundled.is_dir():
         return bundled_kb_board_dirs()

@@ -16,6 +16,9 @@ signals:
   - "encryption analysis"
   - "anti-debug bypass"
   - "MCP tool mapping"
+  - "WebAssembly"
+  - "wasm"
+  - "pcap"
 mcp_tools:
   - "triage_pe"
   - "die_scan"

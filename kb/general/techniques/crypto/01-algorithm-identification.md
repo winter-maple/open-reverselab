@@ -16,6 +16,10 @@ signals:
   - "hash IV constants"
   - "PKCS padding"
   - "Kasiski examination"
+  - "CRC32"
+  - "哈希"
+  - "RC4"
+  - "ChaCha20"
 mcp_tools:
   - "kb_router"
   - "kb_read_file"

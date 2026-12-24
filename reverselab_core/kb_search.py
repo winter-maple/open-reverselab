@@ -232,6 +232,7 @@ def search_board_dir(
         return [], err
 
     scored = search_entries(query, entries, board)
+    is_bundled = "_bundled_kb" in techniques_dir.parts
     projected: list[dict[str, Any]] = [
         {
             "board": board,
@@ -249,7 +250,11 @@ def search_board_dir(
                 if isinstance(s, str)
             ][:8],
             "files": [
-                (techniques_dir / f).as_posix()
+                (
+                    f"kb/{board}/techniques/{f.lstrip('/')}"
+                    if is_bundled and not (techniques_dir / f).is_file()
+                    else (techniques_dir / f).as_posix()
+                )
                 for f in (
                     item["entry"].get("files")
                     if isinstance(item["entry"].get("files"), list)

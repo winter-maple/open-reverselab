@@ -67,7 +67,11 @@
         "加密",
         "加密算法",
         "密码学",
-        "解密"
+        "解密",
+        "CRC32",
+        "哈希",
+        "RC4",
+        "ChaCha20"
       ],
       "files": [
         "crypto/01-algorithm-identification.md",
@@ -161,7 +165,12 @@
         "vtable",
         "协议",
         "协议格式",
-        "网络协议"
+        "网络协议",
+        "pcap",
+        "pcapng",
+        "tshark",
+        "流量分析",
+        "CRC32"
       ],
       "files": [
         "protocol/01-unknown-protocol-reverse.md",
@@ -364,7 +373,10 @@
         "MCP tools",
         "analysis pipeline",
         "file type detection",
-        "packer classification"
+        "packer classification",
+        "WebAssembly",
+        "wasm",
+        "pcap"
       ],
       "files": [
         "methodology/01-reverse-checklist-first-30-min.md",

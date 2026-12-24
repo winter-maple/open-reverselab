@@ -154,7 +154,9 @@
         "System.loadLibrary",
         "native entry",
         "Ghidra",
-        "Frida"
+        "Frida",
+        "动态注册",
+        "so 逆向"
       ],
       "files": [
         "02-native/06-jni-register-natives-tracing.md"
@@ -510,7 +512,9 @@
         "Cronet",
         "BoringSSL",
         "SSL pinning",
-        "Frida SSL pinning"
+        "Frida SSL pinning",
+        "SSL 证书校验",
+        "证书校验"
       ],
       "files": [
         "05-network/03-tls-pinning-unpinning.md"

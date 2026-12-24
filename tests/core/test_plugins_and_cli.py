@@ -283,6 +283,57 @@ def test_cli_kb_subcommand_repo_and_bundled_fallback(tmp_path: Path, capsys: pyt
     assert cli.main(["kb", "JWT", "--board", "bogus_board"]) == 2
 
 
+def test_cli_diff_human_output_and_kb_repo_bundled_paths_and_routing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 1. Human-readable `open-reverselab diff` uses relevance_score without KeyError
+    before_json = tmp_path / "before.json"
+    after_json = tmp_path / "after.json"
+    before_json.write_text(
+        json.dumps({"functions": [{"name": "verify_token", "size": 40, "callees": ["strcpy"]}]}),
+        encoding="utf-8",
+    )
+    after_json.write_text(
+        json.dumps({"functions": [{"name": "verify_token", "size": 72, "callees": ["strncpy"]}]}),
+        encoding="utf-8",
+    )
+    assert cli.main(["diff", str(before_json), str(after_json)]) == 0
+    diff_text = capsys.readouterr().out
+    assert "~1 modified" in diff_text
+    assert "[score=" in diff_text
+    assert "verify_token" in diff_text
+
+    # 2. Inside repo (no --root), `kb --list-boards` resolves to repo with real .md paths
+    assert cli.main(["kb", "--list-boards", "--json"]) == 0
+    repo_boards = json.loads(capsys.readouterr().out)["boards"]
+    assert all(b["source"] == "repo" for b in repo_boards)
+
+    # 3. With empty --root, falls back to bundled and projects canonical kb/<board>/... paths
+    empty_ws = tmp_path / "empty_kb_ws"
+    empty_ws.mkdir()
+    assert cli.main(["kb", "JWT alg none", "--root", str(empty_ws), "--json"]) == 0
+    bundled = json.loads(capsys.readouterr().out)
+    assert bundled["hit_count"] >= 1
+    for hit in bundled["hits"]:
+        for f in hit["files"]:
+            assert "_bundled_kb" not in f
+            assert f.startswith(f"kb/{hit['board']}/techniques/")
+
+    # 4. Top-1 routing verification for the 5 fixed KB queries
+    checks = [
+        ("PCAP 流量分析", "general", "protocol"),
+        ("CRC32 自定义多项式 哈希", "general", "crypto"),
+        ("WebAssembly wasm", "general", "methodology"),
+        ("绕过 SSL 证书校验", "apk-reverse", "tls-pinning"),
+        ("so 逆向 JNI_OnLoad 动态注册", "apk-reverse", "06-jni-register-natives-tracing"),
+    ]
+    for query, board, expected_id in checks:
+        assert cli.main(["kb", query, "--board", board, "--json"]) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out["hits"], f"no KB hits for ({board}, {query!r})"
+        assert out["hits"][0]["id"] == expected_id, f"unexpected top hit for ({board}, {query!r}): {out['hits'][:3]}"
+
+
 def test_cli_returns_exit_2_on_malformed_inputs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     bad_json = tmp_path / "bad.json"
     bad_json.write_text("{not-valid", encoding="utf-8")

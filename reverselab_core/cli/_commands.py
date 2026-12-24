@@ -76,6 +76,20 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "is_wasm",
             "is_pcap",
             "is_dex",
+            "size",
+            "architecture",
+            "compiler_version",
+            "module_path",
+            "rustc_version",
+            "rustc_commit",
+            "strip_posture",
+            "crate_count",
+            "packet_count",
+            "export_count",
+            "overall_entropy",
+            "signature_count",
+            "target_type",
+            "ipc_channel_count",
         ):
             if key in findings:
                 print(f"  {key}: {findings[key]}")
@@ -116,7 +130,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         f"={counts['unchanged_functions']} unchanged"
     )
     for mod in (diff.get("modified_functions") or [])[:10]:
-        print(f"  [score={mod['score']}] {mod['name']} ({', '.join(mod.get('reasons') or [])})")
+        print(f"  [score={mod.get('relevance_score', 0)}] {mod['name']} ({', '.join(mod.get('reasons') or [])})")
     return 0
 
 

@@ -18,6 +18,8 @@ signals:
   - "SSL_get_verify_result"
   - "SSL pinning"
   - "Frida SSL pinning"
+  - "SSL 证书校验"
+  - "证书校验"
 mcp_tools:
   - "android_http_observation_recipe"
   - "android_crypto_unpack_recipe"
