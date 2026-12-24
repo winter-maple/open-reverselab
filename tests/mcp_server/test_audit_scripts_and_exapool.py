@@ -592,3 +592,36 @@ def test_ida_export_summary_main_unique_tmp_atomic_replace_and_error_json(
     err_payload = json.loads(error_file.read_text(encoding="utf-8"))
     assert "cancelled" in err_payload["error"]
     assert not fail_output.exists()
+
+
+def test_exapool_dedupes_keys_guards_bools_and_handles_non_dict_results(tmp_path: Path) -> None:
+    pytest.importorskip("httpx")
+    pytest.importorskip("mcp")
+
+    mod = _load_exapool_module("exa_pool_mcp_batch17")
+    pool = mod.KeyPool(home=tmp_path)
+    (tmp_path / "keys.json").write_text(
+        json.dumps({"keys": ["k1-abcdef123456", "k1-abcdef123456"]}),
+        encoding="utf-8",
+    )
+    assert pool.load() == ["k1-abcdef123456"]
+    assert len(pool.status()["keys"]) == 1
+
+    assert mod.web_search_exa("test", numResults=True).startswith("ERROR:")
+    assert mod.web_fetch_exa("https://example.invalid", maxCharacters=True).startswith("ERROR:")
+
+    search_out = mod._format_search(
+        {"results": [None, "bad", {"title": "ok", "url": "https://example.invalid"}]},
+        "kid",
+        0.0,
+        "auto",
+    )
+    assert "Title: ok" in search_out
+    assert "results=1" in search_out
+
+    contents_out = mod._format_contents(
+        {"results": [None], "statuses": ["bad"]},
+        "kid",
+        0.0,
+    )
+    assert "pages=0" in contents_out

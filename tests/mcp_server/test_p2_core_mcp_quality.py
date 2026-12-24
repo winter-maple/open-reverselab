@@ -1329,3 +1329,125 @@ def test_case_export_report_rejects_symlink_before_resolve_and_supports_data_roo
     monkeypatch.setattr(case_ledger, "is_reparse_point", lambda p: Path(p) == bad_out)
     with pytest.raises(ToolError, match="junction or symlink"):
         case_ledger.case_export_report("symcase", output_path=str(bad_out))
+
+
+def test_debug_scripts_function_limit_zero_address_fallback_and_api_injection_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import debug_scripts
+
+    ghidra_dir = tmp_path / "exports" / "windows" / "ghidra"
+    dbg_dir = tmp_path / "scripts" / "windows" / "debug"
+    ghidra_dir.mkdir(parents=True)
+    dbg_dir.mkdir(parents=True)
+
+    summary_file = ghidra_dir / "demo-ghidra-summary.json"
+    summary_file.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v2",
+                "program": {"name": "demo.exe", "image_base": "0x140000000"},
+                "imports": [{"name": "WinHttpSendRequest"}],
+                "strings": [],
+                "functions": [{"name": "beacon_loop", "address": "0x140001200"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+    monkeypatch.setattr(debug_scripts, "DEBUG_SCRIPTS_DIR", dbg_dir)
+    monkeypatch.setattr(ghidra_summary, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+
+    api_only = debug_scripts.make_x64dbg_breakpoint_script(
+        summary_path=str(summary_file),
+        presets="network",
+        function_limit=0,
+    )
+    assert api_only["function_breakpoints"] == []
+    assert any(bp["expression"] == "bp WinHttpSendRequest" for bp in api_only["api_breakpoints"])
+
+    fn_only = debug_scripts.make_x64dbg_breakpoint_script(
+        summary_path=str(summary_file),
+        function_query="beacon",
+        function_limit=5,
+    )
+    assert len(fn_only["function_breakpoints"]) == 1
+    assert fn_only["function_breakpoints"][0]["expression"] == "bp mod.main()+0x1200"
+
+    with pytest.raises(ToolError, match="invalid API name"):
+        debug_scripts.make_x64dbg_breakpoint_script(
+            summary_path=str(summary_file),
+            api_names="CreateFileW; run",
+        )
+    with pytest.raises(ToolError, match="integer"):
+        debug_scripts.make_x64dbg_breakpoint_script(
+            summary_path=str(summary_file),
+            presets="network",
+            function_limit=True,
+        )
+
+
+def test_dotnet_toolbox_procmon_and_python_re_tools_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import python_re_tools
+    from reverselab_mcp.tools.toolbox import _procmon as toolbox_procmon
+
+    pe_file = tmp_path / "demo.exe"
+    pe_file.write_bytes(_compact_pe32_bytes())
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+
+    for bad_type in ("-o", "Bad Type"):
+        res = dotnet.dotnet_decompile_type(str(pe_file), bad_type)
+        assert res["ok"] is False
+        assert res["error"]["kind"] == "invalid_argument"
+
+    with pytest.raises(ToolError, match="positive integer"):
+        toolbox.toolbox_version("diec", timeout=True)
+    with pytest.raises(ToolError, match="positive integer"):
+        toolbox.toolbox_version("diec", timeout=0)
+    with pytest.raises(ToolError, match="positive integer"):
+        toolbox.procmon_stop_capture(timeout=0)
+    with pytest.raises(ToolError, match="positive integer"):
+        toolbox.procmon_export_csv("a.pml", wait_timeout=True)
+
+    procmon_dir = tmp_path / "exports" / "procmon"
+    csv_dir = procmon_dir / "foo.csv"
+    csv_dir.mkdir(parents=True)
+    monkeypatch.setattr(toolbox, "PROCMON_EXPORTS_DIR", procmon_dir)
+    monkeypatch.setattr(toolbox_procmon, "is_reparse_point", lambda _p: False)
+    with pytest.raises(ToolError, match="output must be a file path"):
+        toolbox_procmon._resolve_procmon_csv_output(str(csv_dir), procmon_dir / "src.pml")
+
+    sym_csv = procmon_dir / "link.csv"
+    monkeypatch.setattr(toolbox_procmon, "is_reparse_point", lambda p: Path(p) == sym_csv)
+    with pytest.raises(ToolError, match="junction/symlink"):
+        toolbox_procmon._resolve_procmon_csv_output(str(sym_csv), procmon_dir / "src.pml")
+
+    fake_py = tmp_path / "python.exe"
+    fake_py.write_text("", encoding="utf-8")
+    monkeypatch.setattr(python_re_tools, "HOST_PYTHON_EXE", fake_py)
+    with pytest.raises(ToolError, match="positive integer"):
+        python_re_tools.python_re_tool_install("lief", timeout=True)
+    with pytest.raises(ToolError, match="invalid version specifier"):
+        python_re_tools.python_re_tool_install("lief", version="-1")
+
+    seen_scripts: list[str] = []
+
+    def _fake_run_host(script: str) -> dict[str, Any]:
+        seen_scripts.append(script)
+        return {"tool_id": "keystone", "version": "0.9.2"}
+
+    monkeypatch.setattr(python_re_tools, "_run_host_python_json", _fake_run_host)
+    ver_res = python_re_tools.python_re_tool_version("keystone")
+    assert ver_res["version"] == "0.9.2"
+    assert seen_scripts
+    assert "importlib.metadata.version" in seen_scripts[-1]
+    assert 'dist_name = "keystone-engine"' in seen_scripts[-1]
+    assert "isinstance(raw_ver, str)" in seen_scripts[-1]

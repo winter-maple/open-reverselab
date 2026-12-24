@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -25,8 +26,14 @@ def _parse_csv(text: str) -> list[str]:
     return items
 
 
+_SAFE_API_NAME_RE = re.compile(r"^[A-Za-z0-9_.:$@!?+-]{1,160}$")
+
+
 def _normalize_api(value: str) -> str:
-    return value.strip()
+    cleaned = value.strip()
+    if not cleaned or not _SAFE_API_NAME_RE.fullmatch(cleaned):
+        raise ToolError(f"invalid API name for breakpoint: {value!r}")
+    return cleaned
 
 
 def _import_name_set(sample_path: str, summary_path: str) -> tuple[set[str], str]:
@@ -154,6 +161,10 @@ def _build_function_breakpoints(
     function_limit: int,
     expected_sample_name: str = "",
 ) -> tuple[list[dict[str, Any]], str]:
+    if isinstance(function_limit, bool):
+        raise ToolError("function_limit must be an integer")
+    if function_limit <= 0:
+        return [], ""
     if not summary_path and not function_query and not function_addresses:
         return [], ""
 
@@ -184,11 +195,12 @@ def _build_function_breakpoints(
     for item in items:
         if not isinstance(item, dict):
             continue
-        entry_value = _parse_address_value(item.get("entry"))
+        raw_entry = item.get("entry") if item.get("entry") is not None else item.get("address")
+        entry_value = _parse_address_value(raw_entry)
         if entry_value is None:
             continue
         entry_hex = f"{entry_value:x}"
-        query_ok = match_any(item, function_query, ["name", "entry", "signature", "calling_convention"])
+        query_ok = match_any(item, function_query, ["name", "entry", "address", "signature", "calling_convention"])
         address_ok = not requested_addresses or entry_hex in requested_addresses
         if requested_addresses and not address_ok and not function_query:
             continue
@@ -199,8 +211,7 @@ def _build_function_breakpoints(
         seen_entries.add(entry_value)
         matches.append((item, entry_value))
 
-    if function_limit > 0:
-        matches = matches[:function_limit]
+    matches = matches[:function_limit]
 
     breakpoints: list[dict[str, Any]] = []
     for item, entry_value in matches:
@@ -232,6 +243,8 @@ def make_x64dbg_breakpoint_script(
     function_limit: int = 10,
 ) -> dict[str, Any]:
     """根据 triage/Ghidra summary 生成 x64dbg 断点脚本，写入 scripts\\debug。"""
+    if isinstance(function_limit, bool):
+        raise ToolError("function_limit must be an integer")
     if not any([sample_path, summary_path, presets, api_names, function_query, function_addresses]):
         raise ToolError("at least one of sample_path, summary_path, presets, api_names, function_query, function_addresses is required")
 

@@ -53,6 +53,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `fix(mcp)`：修复 [reverselab_mcp/tools/web_ctf/_ctf.py](reverselab_mcp/tools/web_ctf/_ctf.py) Windows 文本模式写入 raw HTTP request 产生 `\r\r\n` 双回车与保留设备名冲突缺陷；为 `http_probe`、`run_sqlmap_request` 与 `run_ctf_tool` 补齐超时/目录校验及 `HTTPError` 指纹字段保留；将 `mutations.patch_bytes` 与 `workflow` 报告/manifest 升级为原子临时副本落盘并修正 `Detection Drafts` 跳过项误报为 `error`；修复 [reverselab_mcp/tools/case_ledger.py](reverselab_mcp/tools/case_ledger.py) 导出报告在 `.resolve()` 前检查符号链接/联接点并支持独立 `DATA_ROOT`
 - `fix(core)`：修复 [reverselab_core/adapters/wasm.py](reverselab_core/adapters/wasm.py) 与 [reverselab_core/adapters/pcap.py](reverselab_core/adapters/pcap.py) 的 `unknowns` 字段名（`"reason" → "detail"`）并在 [reverselab_core/case_ledger.py](reverselab_core/case_ledger.py) 增加 `"reason"` 兜底与 Windows 保留设备名拒绝，彻底消除自治闭环静默丢弃 WASM/PCAP 未知项的问题；为 `macho.py`/`apk.py` 增加防欺骗解压流界定读、严格 DEX 魔数校验与 Universal Fat 部分切片容错恢复；强化 `re_loop` 多切片信号聚合与失败态防误判 `DONE`，以及 `open-reverselab` CLI 异常输入的 exit code `2` 收口
 
+### Hardened — Android/Frida & Evidence Ledger Guards, x64dbg `function_limit=0`, Procmon/Dotnet & ExaPool
+
+- `fix(mcp)`：加固 `android_mumu` 链条（`android_frida_processes` 在拼接宿主 Python 代码前拦截非整数/bool `limit`、`android_frida_status` 改用 `grep '[f]rida-server'` 避免自匹配、`android_pull_package_apk` 与 `android_pull_file` 净化远端文件名与后缀并去重 split APK、补齐 `package_name` 合法性校验与 `_snapshot_package_subdirs` 单次探测）；修复 [reverselab_mcp/evidence_ledger.py](reverselab_mcp/evidence_ledger.py) `list_evidence(limit=0)`、损坏/非对象记录跳过、bool 参数校验与 `filter_query` 的 `default=str` 序列化
+- `fix(mcp)`：修复 [reverselab_mcp/tools/debug_scripts.py](reverselab_mcp/tools/debug_scripts.py) `function_limit=0` 反成不限量倾倒全部函数的缺陷，补齐 `address`/`entry` 兼容回退与 `api_names` 命令注入防护；加固 `dotnet_decompile_type`、`toolbox`（Procmon 符号链接/目录/超时校验）与 `python_re_tools`（优先 `importlib.metadata.version` 并过滤非字符串 `.version`）；为 [ExaPoolMCP](tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py) 补齐重复 key 去重、bool 参数校验与非字典上游结果容错
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

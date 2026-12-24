@@ -48,6 +48,8 @@ def toolbox_list() -> dict[str, Any]:
 @_tool(effects={'launches_process': True, 'idempotent': True}, profiles=OPS_ONLY)
 def toolbox_version(tool_id: str, timeout: int = 30) -> dict[str, Any]:
     """对 allowlist 中支持安全版本探测的 CLI 工具执行版本查询。"""
+    if isinstance(timeout, bool) or timeout <= 0:
+        raise ToolError("timeout must be a positive integer")
     spec = _pkg()._spec(tool_id)
     _check_supported(spec)
     _pkg().check_tool(spec.path, spec.tool_id)

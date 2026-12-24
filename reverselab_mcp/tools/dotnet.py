@@ -131,10 +131,17 @@ def dotnet_list_types(path: str, kind: str = "classes") -> dict[str, Any]:
 @_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=PE_AND_GENERAL)
 def dotnet_decompile_type(path: str, type_name: str) -> dict[str, Any]:
     """调用 ilspycmd 反编译 .NET 程序集中的指定类型为 C# 源码。"""
-    if not type_name.strip():
+    cleaned_type = type_name.strip()
+    if not cleaned_type:
         return fail("dotnet_decompile_type", kind="invalid_argument", message="type_name is required")
+    if cleaned_type.startswith("-") or any(ch.isspace() or ord(ch) < 32 for ch in cleaned_type):
+        return fail(
+            "dotnet_decompile_type",
+            kind="invalid_argument",
+            message=f"invalid type_name: {type_name!r}",
+        )
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
         return fail("dotnet_decompile_type", kind=envelope_kind_for_error(exc), message=str(exc))
-    return _run_ilspy(["-t", type_name.strip(), str(target)], "dotnet_decompile_type", target)
+    return _run_ilspy(["-t", cleaned_type, str(target)], "dotnet_decompile_type", target)

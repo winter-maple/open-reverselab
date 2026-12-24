@@ -77,12 +77,14 @@ print(json.dumps({{"python_executable": sys.executable, "tools": tools, "install
 )
 def python_re_tool_install(tool_id: str, version: str = "", user_scope: bool = True, timeout: int = 600) -> dict[str, Any]:
     """按 allowlist 安装 Python 逆向库，例如 lief、frida、angr。"""
+    if isinstance(timeout, bool) or timeout <= 0:
+        raise ToolError("timeout must be a positive integer")
     normalized = _normalize_tool_id(tool_id)
     host_py = _host_python_exe()
     if not host_py.exists():
         raise ToolError(f"host python not found: {host_py}")
     cleaned_version = version.strip()
-    if cleaned_version and not re.fullmatch(r"[A-Za-z0-9._+-]+", cleaned_version):
+    if cleaned_version and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", cleaned_version):
         raise ToolError(f"invalid version specifier: {version!r}")
     packages = [f"{pkg}=={cleaned_version}" if cleaned_version else pkg for pkg in PACKAGE_MAP[normalized]]
     args = [str(host_py), "-m", "pip", "install"]
@@ -117,14 +119,20 @@ def python_re_tool_install(tool_id: str, version: str = "", user_scope: bool = T
 def python_re_tool_version(tool_id: str) -> dict[str, Any]:
     """查询指定 Python 逆向库的版本和模块路径。"""
     normalized = _normalize_tool_id(tool_id)
+    dist_name = PACKAGE_MAP[normalized][0]
     script = f"""
-import importlib, importlib.util, json, pathlib, sys
+import importlib, importlib.metadata, importlib.util, json, pathlib, sys
 tool_id = {json.dumps(normalized, ensure_ascii=False)}
+dist_name = {json.dumps(dist_name, ensure_ascii=False)}
 if not importlib.util.find_spec(tool_id):
     print(json.dumps({{"error": f"module is not installed: {{tool_id}}"}}))
     raise SystemExit(0)
 module = importlib.import_module(tool_id)
-version = getattr(module, "__version__", "") or getattr(module, "version", "")
+try:
+    version = importlib.metadata.version(dist_name)
+except Exception:
+    raw_ver = getattr(module, "__version__", "")
+    version = raw_ver if isinstance(raw_ver, str) else ""
 module_path = getattr(module, "__file__", "")
 print(json.dumps({{"tool_id": tool_id, "version": str(version), "module_path": str(pathlib.Path(module_path).resolve()) if module_path else "", "python_executable": sys.executable}}, ensure_ascii=False))
 """

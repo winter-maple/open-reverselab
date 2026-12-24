@@ -204,7 +204,7 @@ class KeyPool:
             )
         if not isinstance(entries, list) or not entries:
             raise ExaError(f"{self.keys_path} 里没有可用的 key 列表")
-        keys = [k.strip() for k in entries if isinstance(k, str) and k.strip()]
+        keys = list(dict.fromkeys(k.strip() for k in entries if isinstance(k, str) and k.strip()))
         if not keys:
             raise ExaError(f"{self.keys_path} 里的 key 全是空值")
         return keys, strategy
@@ -459,7 +459,8 @@ def _post(path: str, payload: dict[str, Any]) -> tuple[dict[str, Any], str, floa
 
 def _format_search(data: dict[str, Any], kid: str, cost: float, tier: str) -> str:
     blocks = []
-    for item in data.get("results") or []:
+    results = [item for item in (data.get("results") or []) if isinstance(item, dict)]
+    for item in results:
         lines = [
             f"Title: {item.get('title') or 'N/A'}",
             f"URL: {item.get('url') or 'N/A'}",
@@ -476,14 +477,14 @@ def _format_search(data: dict[str, Any], kid: str, cost: float, tier: str) -> st
     resolved = data.get("resolvedSearchType") or tier
     blocks.append(
         f"[exa-pool] key={kid} type={tier} resolved={resolved} "
-        f"results={len(data.get('results') or [])} cost=${cost:.4f}"
+        f"results={len(results)} cost=${cost:.4f}"
     )
     return "\n\n---\n\n".join(blocks)
 
 
 def _format_contents(data: dict[str, Any], kid: str, cost: float) -> str:
-    results = data.get("results") or []
-    statuses = data.get("statuses") or []
+    results = [item for item in (data.get("results") or []) if isinstance(item, dict)]
+    statuses = [st for st in (data.get("statuses") or []) if isinstance(st, dict)]
     blocks = []
     for item in results:
         blocks.append(
@@ -537,7 +538,10 @@ def web_search_exa(
                 f"ERROR: search_type 只能是 {', '.join(sorted(SEARCH_TYPES))}，"
                 f"收到 {search_type!r}"
             )
-        final_query = query if not objective.strip() else f"{query}\n\nObjective: {objective.strip()}"
+        if isinstance(numResults, bool):
+            return "ERROR: numResults 必须是整数"
+        clean_obj = objective.strip() if isinstance(objective, str) else ""
+        final_query = query if not clean_obj else f"{query}\n\nObjective: {clean_obj}"
         payload = {
             "query": final_query,
             "numResults": max(1, min(int(numResults), 100)),
@@ -561,7 +565,14 @@ def web_fetch_exa(urls: list[str] | str, maxCharacters: int = 10000) -> str:
         maxCharacters: Max characters of text per page (default 10000).
     """
     try:
-        targets = [urls] if isinstance(urls, str) else list(urls)
+        if isinstance(maxCharacters, bool):
+            return "ERROR: maxCharacters 必须是整数"
+        if isinstance(urls, str):
+            targets = [urls]
+        elif isinstance(urls, (list, tuple)):
+            targets = list(urls)
+        else:
+            return "ERROR: urls 必须是字符串或 URL 列表"
         targets = [u.strip() for u in targets if isinstance(u, str) and u.strip()]
         if not targets:
             return "ERROR: 没有传入有效 URL"

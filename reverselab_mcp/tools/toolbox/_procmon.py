@@ -10,12 +10,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.winlinks import is_reparse_point
+
 from ...config import IS_WINDOWS
 from ...errors import ToolError
-from ...paths import anchor_path, ensure_under, resolve_existing_under, resolve_file
+from ...paths import anchor_path, ensure_under, is_junction_path, resolve_existing_under, resolve_file
 from ...registry import _tool
 from ...profiles import PE_ONLY
 from ...runner import _decode_pipe, launch, run
+from ...utils import slug
 from ._specs import _check_supported
 
 
@@ -26,8 +29,13 @@ def _pkg() -> Any:
 def _procmon_output_path(pml_path: str) -> Path:
     _pkg().PROCMON_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     if pml_path:
-        path = anchor_path(pml_path).resolve()
+        raw_anchored = anchor_path(pml_path)
+        if is_junction_path(raw_anchored) or is_reparse_point(raw_anchored):
+            raise ToolError(f"refusing to write Procmon backing file through junction/symlink: {raw_anchored}")
+        path = raw_anchored.resolve()
         ensure_under(path, [_pkg().PROCMON_EXPORTS_DIR], "procmon backing file")
+        if path.exists() and path.is_dir():
+            raise ToolError(f"output must be a file path: {path}")
         if path.suffix.lower() != ".pml":
             raise ToolError(f"Procmon backing file must use .pml suffix: {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -59,14 +67,19 @@ def _resolve_procmon_config(path: str) -> Path:
 def _default_procmon_csv_output(source_log: Path) -> Path:
     _pkg().PROCMON_EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    return _pkg().PROCMON_EXPORTS_DIR / f"{source_log.stem}-export-{stamp}.csv"
+    return _pkg().PROCMON_EXPORTS_DIR / f"{slug(source_log.stem)}-export-{stamp}.csv"
 
 
 def _resolve_procmon_csv_output(output_path: str, source_log: Path) -> Path:
     if not output_path:
         return _default_procmon_csv_output(source_log)
-    resolved = anchor_path(output_path).resolve()
+    raw_anchored = anchor_path(output_path)
+    if is_junction_path(raw_anchored) or is_reparse_point(raw_anchored):
+        raise ToolError(f"refusing to write Procmon csv output through junction/symlink: {raw_anchored}")
+    resolved = raw_anchored.resolve()
     ensure_under(resolved, [_pkg().PROCMON_EXPORTS_DIR], "procmon csv output")
+    if resolved.exists() and resolved.is_dir():
+        raise ToolError(f"output must be a file path: {resolved}")
     if resolved.suffix.lower() != ".csv":
         raise ToolError(f"procmon csv output must use .csv suffix: {resolved}")
     resolved.parent.mkdir(parents=True, exist_ok=True)
@@ -124,6 +137,8 @@ def procmon_start_capture(pml_path: str = "", quiet: bool = True) -> dict[str, A
 @_tool(effects={'launches_process': True, 'idempotent': False}, profiles=PE_ONLY)
 def procmon_stop_capture(timeout: int = 30) -> dict[str, Any]:
     """停止 Procmon capture。"""
+    if isinstance(timeout, bool) or timeout <= 0:
+        raise ToolError("timeout must be a positive integer")
     spec = _pkg()._spec("procmon64")
     _check_supported(spec)
     _pkg().check_tool(spec.path, spec.tool_id)
@@ -180,6 +195,8 @@ def procmon_export_csv(
     wait_timeout: int = 60,
 ) -> dict[str, Any]:
     """将 exports\\procmon 下的 PML 导出为 CSV，可选加载 Procmon 配置并应用当前过滤器。"""
+    if isinstance(wait_timeout, bool) or wait_timeout <= 0:
+        raise ToolError("wait_timeout must be a positive integer")
     spec = _pkg()._spec("procmon64")
     _check_supported(spec)
     _pkg().check_tool(spec.path, spec.tool_id)
