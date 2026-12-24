@@ -30,9 +30,9 @@ def discover_workspace_root(
     Raises ``RuntimeError`` when no ancestor contains both ``AGENTS.md`` and ``.mcp.json``
     and the optional ``structural_fallback`` lacks ``.mcp.json``.
     """
-    env_val = os.environ.get(env_var)
+    env_val = os.environ.get(env_var, "").strip()
     if env_val:
-        return Path(env_val).resolve(), True
+        return Path(env_val).expanduser().resolve(), True
 
     starts: list[Path] = [Path(s).resolve() for s in search_starts]
     for start in starts:

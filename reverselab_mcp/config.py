@@ -48,8 +48,8 @@ def _discover_root() -> Path:
     return root
 
 
-_env_root = os.environ.get("REVERSELAB_ROOT")
-REVERSE_ROOT = Path(_env_root).resolve() if _env_root else _discover_root()
+_env_root = os.environ.get("REVERSELAB_ROOT", "").strip()
+REVERSE_ROOT = Path(_env_root).expanduser().resolve() if _env_root else _discover_root()
 
 
 # ── Linked worktree awareness ──
@@ -58,7 +58,7 @@ REVERSE_ROOT = Path(_env_root).resolve() if _env_root else _discover_root()
 # 全部缺失，而白名单全部从 REVERSE_ROOT 派生 —— 不提示，调用方只会看到 not found，
 # 并把「worktree 里没有样本」误读成「样本不存在」。
 IS_LINKED_WORKTREE = _is_linked_worktree(REVERSE_ROOT)
-REVERSE_ROOT_OVERRIDDEN = _env_root is not None
+REVERSE_ROOT_OVERRIDDEN = bool(_env_root)
 
 
 def linked_worktree_notice(root: Path = REVERSE_ROOT, overridden: bool = REVERSE_ROOT_OVERRIDDEN) -> str:

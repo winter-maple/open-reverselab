@@ -60,6 +60,12 @@ def test_ensure_child_path_rejects_traversal_across_multiple_segments(tmp_path):
         ensure_child_path(tmp_path, "ok", "..", "..", "evil", label="test")
 
 
+def test_error_projection_classifies_reserved_device_name_as_invalid_input():
+    from reverselab_mcp.error_projection import classify
+
+    assert classify(ToolError("test uses a reserved device name: 'CON'")) == "invalid_input"
+
+
 # ── android output dirs ──
 
 @pytest.mark.parametrize("package_name", [r"..\..\..\evil", "../../../evil", ".."])

@@ -60,6 +60,8 @@ def _validate_test_url(test_url: str) -> str | None:
 
 def _parse_proxy(proxy_url: str) -> tuple[str, str]:
     """Return ``(scheme, normalized_proxy_url)`` or raise ``ValueError``."""
+    if any(ch in proxy_url for ch in ("\r", "\n", "\x00")):
+        raise ValueError("proxy URL must not contain control characters")
     raw = proxy_url.strip()
     if not raw:
         raise ValueError("empty proxy URL")
@@ -74,9 +76,11 @@ def _parse_proxy(proxy_url: str) -> tuple[str, str]:
     if not parsed.hostname:
         raise ValueError(f"invalid proxy URL (missing host): {proxy_url}")
     try:
-        _ = parsed.port
+        port = parsed.port
     except ValueError as exc:
         raise ValueError(f"invalid proxy port in {proxy_url!r}") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"proxy port out of range (1-65535): {port}")
     return scheme, candidate
 
 
@@ -246,6 +250,10 @@ def test_proxy(
         "headers": {},
         "error": None,
     }
+
+    if isinstance(timeout, bool) or timeout <= 0:
+        result["error"] = "timeout must be positive"
+        return result
 
     url_err = _validate_test_url(test_url)
     if url_err:

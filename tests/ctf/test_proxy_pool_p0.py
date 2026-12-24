@@ -452,3 +452,18 @@ def test_https_proxy_uses_httpx_tls_and_fails_closed_without_httpx(
     assert res_pp.alive is True
     assert recorded[-1]["trust_env"] is False
     assert isinstance(recorded[-1]["proxy"], _FakeProxyObj)
+
+
+def test_proxy_rejects_port_zero_control_chars_and_non_positive_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("network path must not execute for invalid proxy/timeout")
+
+    monkeypatch.setattr(urllib.request, "build_opener", _forbid)
+    monkeypatch.setattr(test_proxy_mod, "_test_socks_proxy", _forbid)
+
+    assert "out of range" in (test_proxy_mod.test_proxy("http://198.51.100.1:0", "https://example.invalid/ip")["error"] or "")
+    assert "control characters" in (test_proxy_mod.test_proxy("http://198.51.100.1:8080\r\n", "https://example.invalid/ip")["error"] or "")
+    assert "timeout must be positive" in (test_proxy_mod.test_proxy("http://198.51.100.1:8080", "https://example.invalid/ip", timeout=0)["error"] or "")
+    assert "timeout must be positive" in (test_proxy_mod.test_proxy("http://198.51.100.1:8080", "https://example.invalid/ip", timeout=True)["error"] or "")  # type: ignore[arg-type]

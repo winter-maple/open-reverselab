@@ -136,3 +136,26 @@ def test_ctf_scripts_reject_non_http_schemes_and_catalog_rejects_traversal():
         cat_mod._tool_filename({"name": "../escape"})
     assert mcp_update._strip_pypi_spec("mcp[cli]>=1.2.0") == "mcp"
 
+
+def test_ctf_ai_next_and_loop_status_survive_null_and_wrong_typed_fields():
+    import ctf_ai_next
+    import ctf_loop_status
+
+    malformed = {
+        "parsed": None,
+        "baseline": None,
+        "target": None,
+        "paths": None,
+        "autopilot": "bad",
+        "evidence": "bad",
+        "hypotheses": None,
+        "dead_ends": 42,
+        "next_actions": "bad",
+        "next_round_focus": None,
+        "attack_paths": 123,
+    }
+    planned = ctf_ai_next.plan(malformed)
+    assert isinstance(planned["actions"], list)
+    status = ctf_loop_status.evaluate_manifest(malformed)
+    assert status["status"] == "CONTINUE"
+

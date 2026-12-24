@@ -117,7 +117,7 @@ _MESSAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"patch exceeds file size|write range \[[^\n]+\) exceeds file size|"
             r"RVA\b.*?(?:not mapped|virtual tail)|VA\b.*?below image base|"
             r".*?\b(?:is required|must (?:be|contain|not|use|equal|decode)|cannot be empty|"
-            r"is empty|contains an invalid|too short or empty|requires a (?:path )?value|"
+            r"is empty|contains an invalid|uses a reserved device name|too short or empty|requires a (?:path )?value|"
             r"expected exactly|has no valid|pass \w+ explicitly|provide \w+ explicitly|"
             r"file too large|exceeds max(?:imum)? (?:read |file )?(?:size|bytes|limit))\b)",
             re.I,

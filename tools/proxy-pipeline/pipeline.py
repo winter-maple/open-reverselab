@@ -59,7 +59,7 @@ def cmd_forward(args: argparse.Namespace) -> int:
         print("[error] need at least one --via proxy URL", file=sys.stderr)
         return 1
     upstream = args.via[0]
-    print(f"[proxy-pipeline] forward {args.listen}:{args.port} → {upstream}", file=sys.stderr)
+    print(f"[proxy-pipeline] forward {args.listen}:{args.port} -> {upstream}", file=sys.stderr)
     forward_server(args.listen, args.port, upstream, args.timeout)
     return 0
 
@@ -71,14 +71,18 @@ def cmd_chain(args: argparse.Namespace) -> int:
         return 1
 
     cfg = json.loads(config_path.read_text(encoding="utf-8"))
-    hops = cfg.get("hops", [])
-    enabled_hops = [h for h in hops if h.get("enabled", True)]
-    hop_urls = [h["proxy"] for h in enabled_hops]
+    if not isinstance(cfg, dict):
+        print(f"[error] config must be a JSON object: {config_path}", file=sys.stderr)
+        return 1
+    raw_hops = cfg.get("hops")
+    hops = raw_hops if isinstance(raw_hops, list) else []
+    enabled_hops = [h for h in hops if isinstance(h, dict) and h.get("enabled", True) and h.get("proxy")]
+    hop_urls = [str(h["proxy"]) for h in enabled_hops]
 
-    print(f"[proxy-pipeline] chain: {' → '.join(hop_urls)}", file=sys.stderr)
+    print(f"[proxy-pipeline] chain: {' -> '.join(hop_urls)}", file=sys.stderr)
     print("[info] multi-hop chaining requires a dedicated proxy library (see README)", file=sys.stderr)
 
-    print(json.dumps({"hops": [{"id": h["id"], "proxy": h["proxy"]} for h in enabled_hops]}, ensure_ascii=False, indent=2))
+    print(json.dumps({"hops": [{"id": h.get("id", ""), "proxy": h["proxy"]} for h in enabled_hops]}, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -89,14 +93,18 @@ def cmd_route(args: argparse.Namespace) -> int:
         return 1
 
     cfg = json.loads(config_path.read_text(encoding="utf-8"))
-    rules = cfg.get("rules", [])
-    rule = next((r for r in rules if r["id"] == args.rule), None)
+    if not isinstance(cfg, dict):
+        print(f"[error] config must be a JSON object: {config_path}", file=sys.stderr)
+        return 1
+    raw_rules = cfg.get("rules")
+    rules = raw_rules if isinstance(raw_rules, list) else []
+    rule = next((r for r in rules if isinstance(r, dict) and r.get("id") == args.rule), None)
     if not rule:
         print(f"[error] rule not found: {args.rule}", file=sys.stderr)
         return 1
 
-    print(f"[proxy-pipeline] route {rule['id']}: {rule.get('comment', '')}", file=sys.stderr)
-    listen = rule.get("listen", {})
+    print(f"[proxy-pipeline] route {rule.get('id', '')}: {rule.get('comment', '')}", file=sys.stderr)
+    listen = rule.get("listen") if isinstance(rule.get("listen"), dict) else {}
     host = listen.get("host", "127.0.0.1")
     port = listen.get("port", 9090)
 
@@ -106,21 +114,31 @@ def cmd_route(args: argparse.Namespace) -> int:
             print("[error] pool state not found; run proxy_pool fetch first", file=sys.stderr)
             return 1
         pool = json.loads(pool_state.read_text(encoding="utf-8"))
-        proxies = [p for p in pool.get("proxies", []) if p.get("latency_ms", 0) > 0]
+        raw_proxies = pool.get("proxies") if isinstance(pool, dict) else None
+        proxies = [
+            p
+            for p in (raw_proxies if isinstance(raw_proxies, list) else [])
+            if isinstance(p, dict)
+            and isinstance(p.get("latency_ms"), (int, float))
+            and not isinstance(p.get("latency_ms"), bool)
+            and p["latency_ms"] > 0
+            and p.get("url")
+        ]
         if not proxies:
             print("[error] no alive proxies in pool", file=sys.stderr)
             return 1
-        proxies.sort(key=lambda p: p.get("latency_ms", 99999))
-        upstream = proxies[0]["url"]
-        print(f"[proxy-pipeline] pool → {upstream}", file=sys.stderr)
+        proxies.sort(key=lambda p: p["latency_ms"])
+        upstream = str(proxies[0]["url"])
+        print(f"[proxy-pipeline] pool -> {upstream}", file=sys.stderr)
     else:
-        hops = cfg.get("hops", [])
-        hop = next((h for h in hops if h["id"] == rule["target"]), None)
+        raw_hops = cfg.get("hops")
+        hops = raw_hops if isinstance(raw_hops, list) else []
+        hop = next((h for h in hops if isinstance(h, dict) and h.get("id") == rule.get("target") and h.get("proxy")), None)
         if not hop:
-            print(f"[error] target hop not found: {rule['target']}", file=sys.stderr)
+            print(f"[error] target hop not found: {rule.get('target')}", file=sys.stderr)
             return 1
-        upstream = hop["proxy"]
-        print(f"[proxy-pipeline] hop → {upstream}", file=sys.stderr)
+        upstream = str(hop["proxy"])
+        print(f"[proxy-pipeline] hop -> {upstream}", file=sys.stderr)
 
     forward_server(host, port, upstream, args.timeout)
     return 0
@@ -129,10 +147,41 @@ def cmd_route(args: argparse.Namespace) -> int:
 def cmd_test(args: argparse.Namespace) -> int:
     """Test connectivity through a chain of proxies to a target."""
     target_host = args.target
-    target_port = args.port or 443
+    target_port = 443 if args.port is None else args.port
     hops = args.via or []
 
-    print(f"[proxy-pipeline] test: {' → '.join(hops)} → {target_host}:{target_port}", file=sys.stderr)
+    print(f"[proxy-pipeline] test: {' -> '.join(hops)} -> {target_host}:{target_port}", file=sys.stderr)
+
+    if isinstance(target_port, bool) or not (1 <= target_port <= 65535):
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "target": f"{target_host}:{target_port}",
+                    "hops": hops,
+                    "latency_ms": 0.0,
+                    "error": f"invalid port: {target_port}",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 1
+    if isinstance(args.timeout, bool) or args.timeout <= 0:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "target": f"{target_host}:{target_port}",
+                    "hops": hops,
+                    "latency_ms": 0.0,
+                    "error": f"timeout must be positive: {args.timeout}",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 1
 
     start = time.time()
     try:

@@ -68,6 +68,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `fix(core,mcp,scripts)`：加固 [reverselab_core/http_safety.py](reverselab_core/http_safety.py) 控制字符与非法端口校验（含 `SafeRedirectHandler` 跳转前原始 URL 校验）；在 [reverselab_mcp/paths.py](reverselab_mcp/paths.py) `ensure_child_path()` 拒绝 NUL 字节、冒号（盘符/ADS）与 Windows 保留设备名；为 `ai_finding.py` / `ai_tool.py` / `new_task.py` / `triage_target.py` / `repair_dex_header.py` 补齐原子落盘、负 `--limit` 截断、HTTP 4xx/5xx 指纹头保留、空目标与保留名/预检防护以及严格 `dex\nNNN\x00` 魔数校验
 - `fix(mcp,scripts)`：为 `kb_read_file` / `kb_catalog` / `sample_crud` / `workspace_crud` / `static_headless_analyze` / `ghidra_headless_analyze` / `ida_headless_analyze` 补齐 `bool`/NUL 字节/损坏索引项防护与异常包装，统一 `ida_headless_analyze` 大小写无关 `summary_sha256`/`target_sha256` 校验与唯一临时文件清理；加固 `ai_context.py` 负 `limit` 切片与非字符串渲染、以及 `switch_mcp_profile.py` 原子更新 `.mcp.json` 与非对象 JSON 容错
 
+### Hardened — Zero-Dep PE Fallbacks, Workspace Env Normalization & Proxy/CTF Resilience
+
+- `fix(mcp)`：修复 [reverselab_mcp/tools/triage.py](reverselab_mcp/tools/triage.py) `_probe_optional()` 仅捕获 `FileNotFoundError` 却未捕获 `check_tool()` 所抛 `ToolError` 导致缺少 `diec` 时崩溃而非回退 `inspect_pe_core` 的缺陷；为 `procmon_filters.py` 与 `crypto_unpack.py` 补齐缺 `rz-bin` 时的零依赖 `inspect_pe_core` 回退，修复 `max_path_hints=0` 越界切片与 `focus_limit=0` 强制为 1、`crypto_unpack._x64dbg_script` 的 `address` 字段回退、`_yara_rules._collect_imports` `libname=None` 兜底，并将 `yara_stub`/`sigma_stub`/`ioc_extract` 的 `JSONDecodeError` 包装为 `ToolError` 及补齐多模块 `bool` 参数防护
+- `fix(core,mcp,proxy,ctf)`：在 [reverselab_core/workspace.py](reverselab_core/workspace.py) 与 [reverselab_mcp/config.py](reverselab_mcp/config.py) 对 `REVERSELAB_ROOT` 执行 `.strip()` 与 `.expanduser()` 并修正 `REVERSE_ROOT_OVERRIDDEN = bool(_env_root)`；在 [reverselab_mcp/error_projection.py](reverselab_mcp/error_projection.py) 将保留设备名错误归类为 `invalid_input`；加固 `tools/proxy_pool/{test_proxy,merge_sources}.py`、`tools/proxy-pipeline/pipeline.py` 与 `scripts/ctf-website/{ctf_ai_next,ctf_loop_status}.py` 的端口/超时/控制字符校验、畸形配置容错、原子落盘与 ASCII `->` 输出
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

@@ -381,3 +381,60 @@ def test_merge_sources_default_test_url_and_cve_kev_cache(tmp_path, monkeypatch)
     assert cve_mod.nvd_rate_limit_delay() >= 6.0
     monkeypatch.setenv("NVD_API_KEY", "test-key")
     assert cve_mod.nvd_rate_limit_delay() < 1.0
+
+
+def test_merge_sources_and_pipeline_malformed_configs_and_test_guards(
+    tmp_path, monkeypatch, capsys
+):
+    import socket
+
+    ms = load_script_module("tools/proxy_pool/merge_sources.py", "merge_sources_b23_test")
+    bad_cfg = tmp_path / "bad.json"
+    good_cfg = tmp_path / "good.json"
+    out = tmp_path / "merged.json"
+    bad_cfg.write_text("[]", encoding="utf-8")
+    good_cfg.write_text(
+        json.dumps({"sources": ["not-dict", {"id": "ok", "type": "inline", "proxies": ["http://198.51.100.1:8080"]}]}),
+        encoding="utf-8",
+    )
+    assert ms.main([str(bad_cfg), str(good_cfg), "-o", str(out)]) == 0
+    err = capsys.readouterr().err
+    assert "->" in err
+    assert list(tmp_path.glob("*.tmp")) == []
+    merged = json.loads(out.read_text(encoding="utf-8"))
+    assert [s["id"] for s in merged["sources"]] == ["ok"]
+
+    pipe = load_script_module("tools/proxy-pipeline/pipeline.py", "pipeline_b23_test")
+    list_cfg = tmp_path / "list_cfg.json"
+    list_cfg.write_text("[]", encoding="utf-8")
+    assert pipe.main(["chain", "--config", str(list_cfg)]) == 1
+    assert pipe.main(["route", "--config", str(list_cfg), "--rule", "r1"]) == 1
+    capsys.readouterr()
+
+    mixed_cfg = tmp_path / "mixed_cfg.json"
+    mixed_cfg.write_text(
+        json.dumps(
+            {
+                "hops": ["bad", {"id": "h1", "enabled": True, "proxy": "http://198.51.100.2:8080"}],
+                "rules": ["bad", {"id": "r1", "target": "pool", "pool_state": str(tmp_path / "pool.json")}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert pipe.main(["chain", "--config", str(mixed_cfg)]) == 0
+    chain_out = json.loads(capsys.readouterr().out)
+    assert chain_out["hops"] == [{"id": "h1", "proxy": "http://198.51.100.2:8080"}]
+
+    bad_pool = tmp_path / "pool.json"
+    bad_pool.write_text(json.dumps({"proxies": ["bad", {"latency_ms": True, "url": "http://198.51.100.3:8080"}]}), encoding="utf-8")
+    assert pipe.main(["route", "--config", str(mixed_cfg), "--rule", "r1"]) == 1
+    capsys.readouterr()
+
+    def _forbid_connect(*args, **kwargs):
+        raise AssertionError("socket.create_connection must not be called for invalid port/timeout")
+
+    monkeypatch.setattr(socket, "create_connection", _forbid_connect)
+    assert pipe.main(["test", "example.invalid", "--port", "0"]) == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+    assert pipe.main(["test", "example.invalid", "--timeout", "0"]) == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False

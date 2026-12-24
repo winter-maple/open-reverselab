@@ -14,7 +14,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from reverselab_core.manifest import allowed_manifest_roots as _core_allowed_manifest_roots  # noqa: E402
+from reverselab_core.manifest import (  # noqa: E402
+    allowed_manifest_roots as _core_allowed_manifest_roots,
+    load_manifest,
+)
 from reverselab_core.winlinks import safe_is_file  # noqa: E402
 
 _ALLOWED_FINGERPRINT_TOP_DIRS: frozenset[str] = frozenset(
@@ -23,7 +26,7 @@ _ALLOWED_FINGERPRINT_TOP_DIRS: frozenset[str] = frozenset(
 
 
 def load(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return load_manifest(path)
 
 
 def _is_allowed_fingerprint_path(candidate: Path, manifest_path: Path | None) -> bool:
@@ -51,7 +54,8 @@ def _is_allowed_fingerprint_path(candidate: Path, manifest_path: Path | None) ->
 def existing_fingerprint_path(manifest: dict, manifest_path: Path | None = None) -> str:
     """Return the best known fingerprint file path if the manifest/case already has one."""
     candidates: list[Path] = []
-    paths = manifest.get("paths", {}) or {}
+    raw_paths = manifest.get("paths")
+    paths = raw_paths if isinstance(raw_paths, dict) else {}
     for raw in [
         manifest.get("fingerprints"),
         paths.get("fingerprints"),
@@ -86,13 +90,22 @@ def _completed_history(manifest: dict) -> tuple[set[str], set[str], bool]:
     """Return (completed_actions, completed_commands, has_executed_rounds) from prior rounds and dead_ends."""
     completed_actions: set[str] = set()
     completed_commands: set[str] = set()
-    rounds = list(((manifest.get("autopilot") or {}).get("rounds")) or [])
+    raw_autopilot = manifest.get("autopilot")
+    autopilot = raw_autopilot if isinstance(raw_autopilot, dict) else {}
+    raw_rounds = autopilot.get("rounds")
+    rounds = raw_rounds if isinstance(raw_rounds, list) else []
     has_executed_rounds = False
     for round_rec in rounds:
+        if not isinstance(round_rec, dict):
+            continue
         if round_rec.get("execute"):
             has_executed_rounds = True
-        for item in round_rec.get("actions") or []:
-            exec_info = item.get("execution") or {}
+        raw_actions = round_rec.get("actions")
+        for item in raw_actions if isinstance(raw_actions, list) else []:
+            if not isinstance(item, dict):
+                continue
+            raw_exec = item.get("execution")
+            exec_info = raw_exec if isinstance(raw_exec, dict) else {}
             if exec_info.get("status") in {"executed", "ok"}:
                 action_name = str(item.get("action") or "").strip()
                 cmd_text = str(item.get("command") or "").strip()
@@ -100,7 +113,8 @@ def _completed_history(manifest: dict) -> tuple[set[str], set[str], bool]:
                     completed_actions.add(action_name)
                 if cmd_text:
                     completed_commands.add(cmd_text)
-    for dead in manifest.get("dead_ends") or []:
+    raw_dead = manifest.get("dead_ends")
+    for dead in raw_dead if isinstance(raw_dead, list) else []:
         if isinstance(dead, str):
             text = dead.strip()
             if text:
@@ -119,10 +133,14 @@ def _completed_history(manifest: dict) -> tuple[set[str], set[str], bool]:
 
 
 def plan(manifest: dict, manifest_path: Path | None = None) -> dict:
-    parsed = manifest.get("parsed", {})
-    baseline = manifest.get("baseline", {})
-    target = manifest.get("target", {})
-    paths = manifest.get("paths", {})
+    raw_parsed = manifest.get("parsed")
+    parsed = raw_parsed if isinstance(raw_parsed, dict) else {}
+    raw_baseline = manifest.get("baseline")
+    baseline = raw_baseline if isinstance(raw_baseline, dict) else {}
+    raw_target = manifest.get("target")
+    target = raw_target if isinstance(raw_target, dict) else {}
+    raw_paths = manifest.get("paths")
+    paths = raw_paths if isinstance(raw_paths, dict) else {}
     actions: list[dict] = []
     completed_actions, completed_commands, has_executed_rounds = _completed_history(manifest)
 

@@ -68,6 +68,11 @@ def test_workspace_discovery_and_paths(tmp_path: Path, monkeypatch: pytest.Monke
     with pytest.raises(RuntimeError, match="REVERSELAB_ROOT"):
         discover_workspace_root(search_starts=(empty,), structural_fallback=empty)
 
+    monkeypatch.setenv("REVERSELAB_ROOT", "   ")
+    root_ws, overridden_ws = discover_workspace_root(search_starts=(sub,))
+    assert root_ws == ws.resolve()
+    assert overridden_ws is False
+
     paths = WorkspacePaths.from_root(ws)
     assert paths.exports_root == ws.resolve() / "exports"
     assert paths.exports_triage_dir == ws.resolve() / "exports" / "windows" / "triage"

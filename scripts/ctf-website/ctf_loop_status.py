@@ -45,7 +45,10 @@ def parse_time(value: str) -> datetime | None:
 
 
 def has_flag_evidence(manifest: dict[str, Any]) -> bool:
-    for item in manifest.get("evidence", []) or []:
+    raw_ev = manifest.get("evidence")
+    if not isinstance(raw_ev, list):
+        return False
+    for item in raw_ev:
         if isinstance(item, str):
             if _FLAG_RE.search(item):
                 return True
@@ -65,7 +68,11 @@ def has_flag_evidence(manifest: dict[str, Any]) -> bool:
 
 
 def round_count(manifest: dict[str, Any]) -> int:
-    return len(((manifest.get("autopilot") or {}).get("rounds")) or [])
+    autopilot = manifest.get("autopilot")
+    if not isinstance(autopilot, dict):
+        return 0
+    rounds = autopilot.get("rounds")
+    return len(rounds) if isinstance(rounds, list) else 0
 
 
 def _is_terminal_entry(item: Any) -> bool:
@@ -75,17 +82,22 @@ def _is_terminal_entry(item: Any) -> bool:
 
 
 def paths_exhausted(manifest: dict[str, Any]) -> bool:
-    hypotheses = manifest.get("hypotheses") or []
-    next_actions = [x for x in (manifest.get("next_actions") or []) if str(x).strip()]
-    next_round_focus = [x for x in (manifest.get("next_round_focus") or []) if x]
+    raw_hyp = manifest.get("hypotheses")
+    hypotheses = raw_hyp if isinstance(raw_hyp, list) else []
+    raw_actions = manifest.get("next_actions")
+    next_actions = [x for x in (raw_actions if isinstance(raw_actions, list) else []) if str(x).strip()]
+    raw_focus = manifest.get("next_round_focus")
+    next_round_focus = [x for x in (raw_focus if isinstance(raw_focus, list) else []) if x]
+    raw_paths = manifest.get("attack_paths")
     attack_paths = [
-        x for x in (manifest.get("attack_paths") or []) if x and not _is_terminal_entry(x)
+        x for x in (raw_paths if isinstance(raw_paths, list) else []) if x and not _is_terminal_entry(x)
     ]
     if next_actions or next_round_focus or attack_paths:
         return False
     if hypotheses:
         return all(_is_terminal_entry(item) for item in hypotheses)
-    autopilot = manifest.get("autopilot") or {}
+    raw_auto = manifest.get("autopilot")
+    autopilot = raw_auto if isinstance(raw_auto, dict) else {}
     return round_count(manifest) > 0 and str(autopilot.get("status") or "").lower() == "running"
 
 
@@ -96,8 +108,10 @@ def evaluate_manifest(manifest: dict[str, Any], now: datetime | None = None) -> 
     if paths_exhausted(manifest):
         return {"status": "EXHAUSTED", "reason": "all hypotheses and attack paths are exhausted"}
 
-    focus_count = len(manifest.get("next_round_focus") or [])
-    action_count = len(manifest.get("next_actions") or [])
+    raw_focus = manifest.get("next_round_focus")
+    focus_count = len(raw_focus) if isinstance(raw_focus, list) else 0
+    raw_actions = manifest.get("next_actions")
+    action_count = len(raw_actions) if isinstance(raw_actions, list) else 0
     return {
         "status": "CONTINUE",
         "reason": f"pending focus/actions remain: focus={focus_count}, actions={action_count}",
