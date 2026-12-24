@@ -1,4 +1,4 @@
-"""Adversarial & malformed-input hardening tests across all 11 zero-dependency adapters."""
+"""Adversarial & malformed-input hardening tests across all 12 zero-dependency adapters."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from reverselab_core.adapters import (
     inspect_elf,
     inspect_firmware_image,
     inspect_go_binary,
+    inspect_java_archive,
     inspect_macho,
     inspect_pcap,
     inspect_pcap_bytes,
@@ -113,7 +114,7 @@ def test_universal_crash_freedom_matrix(tmp_path: Path, label: str, payload: byt
         res = fn(target)
         assert isinstance(res, dict), f"{fn.__name__} failed on {label}"
 
-    for strict_fn in (inspect_elf, inspect_apk, inspect_macho):
+    for strict_fn in (inspect_elf, inspect_apk, inspect_macho, inspect_java_archive):
         try:
             res = strict_fn(target)
             assert isinstance(res, dict), f"{strict_fn.__name__} returned non-dict on {label}"

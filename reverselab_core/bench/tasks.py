@@ -15,9 +15,11 @@ from .fixtures import (
     build_firmware_image_fixture,
     build_frida_hmac_trace_fixture,
     build_ioc_summary_fixture,
+    build_java_spring_jar_fixture,
     build_macho_arm64_fixture,
     build_patch_diff_summaries,
     build_pcapng_capture_fixture,
+    build_pe_delay_nb10_fixture,
     build_pe_dotnet_fixture,
     build_pe_rich_packed_fixture,
     build_pyc_fixture,
@@ -96,6 +98,8 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         "samples/bench_capture.pcapng": build_pcapng_capture_fixture(),
         "samples/bench_flutter_split.xapk": build_xapk_flutter_fixture(),
         "samples/bench_sectionless_x64.elf": build_sectionless_elf64_fixture(),
+        "samples/bench_spring_service.jar": build_java_spring_jar_fixture(),
+        "samples/bench_delay_nb10.exe": build_pe_delay_nb10_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -349,6 +353,36 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         libs = set(_norm_str_list(ans.get("needed_libs")))
         _check("needed_libs", all(x in libs for x in gt["required_needed_libs"]))
         _check("runpath", ans.get("runpath") == gt["runpath"])
+
+    elif tid == "java_jar_spring_bytecode_audit":
+        _check("format", ans.get("format") == gt["format"])
+        _check("start_class", ans.get("start_class") == gt["start_class"])
+        _check("spring_boot_version", ans.get("spring_boot_version") == gt["spring_boot_version"])
+        _check("is_java_agent", ans.get("is_java_agent") is gt["is_java_agent"])
+        jvers = set(_norm_str_list(ans.get("java_versions")))
+        _check("java_versions", all(x in jvers for x in gt["required_java_versions"]))
+        scats = set(_norm_str_list(ans.get("sink_categories")))
+        _check("sink_categories", all(x in scats for x in gt["required_sink_categories"]))
+        deps = set(_norm_str_list(ans.get("notable_dependencies")))
+        _check("notable_dependencies", all(x in deps for x in gt["required_notable_dependencies"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "pe_delay_import_nb10_triage":
+        _check("is_pe", ans.get("is_pe") is gt["is_pe"])
+        _check("import_count", _is_int(ans.get("import_count")) and ans.get("import_count") == gt["import_count"])
+        _check(
+            "delay_import_count",
+            _is_int(ans.get("delay_import_count")) and ans.get("delay_import_count") == gt["delay_import_count"],
+        )
+        dlls = {x.lower() for x in _norm_str_list(ans.get("delay_dlls"))}
+        _check("delay_dlls", all(x.lower() in dlls for x in gt["required_delay_dlls"]))
+        apis = set(_norm_str_list(ans.get("delay_apis")))
+        _check("delay_apis", all(x in apis for x in gt["required_delay_apis"]))
+        cats = set(_norm_str_list(ans.get("suspicious_categories")))
+        _check("suspicious_categories", all(x in cats for x in gt["required_suspicious_categories"]))
+        _check("pdb_path", ans.get("pdb_path") == gt["pdb_path"])
 
     passed_checks = sum(1 for c in checks if c["passed"])
     total_checks = len(checks)

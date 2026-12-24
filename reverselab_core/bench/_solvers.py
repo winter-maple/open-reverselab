@@ -14,6 +14,7 @@ from ..adapters import (
     inspect_electron_app,
     inspect_elf,
     inspect_firmware_image,
+    inspect_java_archive,
     inspect_macho,
     inspect_pcap,
     inspect_pe,
@@ -496,6 +497,42 @@ def _solve_reference_task(
             "runpath": str(cs.get("runpath") or ""),
         }
         return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, e_data)]}
+
+    if tid == "java_jar_spring_bytecode_audit":
+        j_data = inspect_java_archive(workspace / "samples/bench_spring_service.jar")
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("Java JAR bytecode Spring Boot", "general", dirs["general"])
+        ans = {
+            "format": str(j_data.get("format") or ""),
+            "start_class": str(j_data.get("start_class") or ""),
+            "spring_boot_version": str(j_data.get("spring_boot_version") or ""),
+            "is_java_agent": bool(j_data.get("is_java_agent")),
+            "java_versions": [str(v) for v in j_data.get("java_versions") or []],
+            "sink_categories": [str(c) for c in j_data.get("sink_categories") or []],
+            "notable_dependencies": [
+                str(d.get("name") or "") for d in j_data.get("notable_dependencies") or [] if isinstance(d, dict)
+            ],
+            "unknown_scopes": [str(u.get("scope") or "") for u in j_data.get("unknowns") or [] if isinstance(u, dict)],
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"java": j_data, "kb": ans["kb_top3"]})]}
+
+    if tid == "pe_delay_import_nb10_triage":
+        pe_data = inspect_pe(workspace / "samples/bench_delay_nb10.exe")
+        delay_map = pe_data.get("delay_imports") or {}
+        delay_dlls = sorted(str(k) for k in delay_map)
+        delay_apis = sorted({str(fn) for fns in delay_map.values() for fn in (fns or [])})
+        susp = pe_data.get("suspicious_imports") or {}
+        ans = {
+            "is_pe": bool(pe_data.get("is_pe")),
+            "import_count": int(pe_data.get("import_count") or 0),
+            "delay_import_count": int(pe_data.get("delay_import_count") or 0),
+            "delay_dlls": delay_dlls,
+            "delay_apis": delay_apis,
+            "suspicious_categories": sorted(str(k) for k, v in susp.items() if v),
+            "pdb_path": str(pe_data.get("pdb_path") or ""),
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, pe_data)]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

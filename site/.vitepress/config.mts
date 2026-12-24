@@ -200,7 +200,7 @@ export default defineConfig({
   cleanUrls: true,
   lang: 'zh-CN',
   title: 'ReverseLab',
-  description: '开源逆向工程实验环境：210 篇可执行知识库 + 100+ MCP 自动化工具。Agent 原生，目录即约定。',
+  description: '开源逆向工程实验环境：211 篇可执行知识库 + 100+ MCP 自动化工具。Agent 原生，目录即约定。',
 
   head: [
     ['meta', { name: 'keywords', content: 'reverse engineering, 逆向工程, CTF, APK reverse, PE analysis, MCP tools, Frida, Ghidra, x64dbg, web security, knowledge base' }],
@@ -218,7 +218,7 @@ export default defineConfig({
       label: '简体中文',
       lang: 'zh-CN',
       title: 'ReverseLab',
-      description: '开源逆向工程实验环境：210 篇可执行知识库 + 100+ MCP 自动化工具。Agent 原生，目录即约定。',
+      description: '开源逆向工程实验环境：211 篇可执行知识库 + 100+ MCP 自动化工具。Agent 原生，目录即约定。',
       head: [
         ['meta', { property: 'og:locale', content: 'zh_CN' }],
       ],
@@ -229,7 +229,7 @@ export default defineConfig({
       lang: 'en-US',
       link: '/en/',
       title: 'ReverseLab',
-      description: 'Open-source reverse engineering lab: 210 executable knowledge-base articles + 100+ MCP automation tools. Agent-native, conventions as contracts.',
+      description: 'Open-source reverse engineering lab: 211 executable knowledge-base articles + 100+ MCP automation tools. Agent-native, conventions as contracts.',
       head: [
         ['meta', { property: 'og:locale', content: 'en_US' }],
       ],
@@ -332,8 +332,8 @@ export default defineConfig({
     const ogDesc =
       rawDesc ||
       (isEn
-        ? '210 executable knowledge-base articles + 100+ MCP automation tools across CTF, Android APK, Windows PE, crypto, and game security.'
-        : '210 篇可执行知识库文章 + 100+ MCP 自动化工具，覆盖 CTF/APK/PE/加密/游戏作弊全领域。')
+        ? '211 executable knowledge-base articles + 100+ MCP automation tools across CTF, Android APK, Windows PE, crypto, and game security.'
+        : '211 篇可执行知识库文章 + 100+ MCP 自动化工具，覆盖 CTF/APK/PE/加密/游戏作弊全领域。')
 
     if (rawDesc && !hasHeadTag(fmHead, 'meta', 'name', 'description')) {
       head.push(['meta', { name: 'description', content: rawDesc }])

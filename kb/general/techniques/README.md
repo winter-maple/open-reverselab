@@ -2,7 +2,7 @@
 
 跨平台逆向技术库。覆盖密码算法、协议、研究型对抗与方法论、Linux 内核漏洞。
 
-## 完整目录（11 类 / 29 篇）
+## 完整目录（11 类 / 30 篇）
 
 ### cheating — 游戏与对抗研究（6）
 
@@ -38,11 +38,12 @@
 - [`kernel/04-cifswitch-nss-privesc.md`](kernel/04-cifswitch-nss-privesc.md) — CIFSwitch cifs.spnego 身份混淆（QVD-2026-29453）
 - [`kernel/05-pintheft-io-uring-page-cache.md`](kernel/05-pintheft-io-uring-page-cache.md) — PinTheft: RDS zcopy double-free + io_uring 页缓存写入（QVD-2026-27616）
 
-### languages — 语言运行时逆向（3）
+### languages — 语言运行时逆向（4）
 
 - [`languages/01-go-binary-triage.md`](languages/01-go-binary-triage.md) — Go 二进制初筛：BuildInfo / pclntab / 符号与模块还原
 - [`languages/02-rust-binary-triage.md`](languages/02-rust-binary-triage.md) — Rust 二进制初筛：panic 特征、cargo-auditable、符号 demangle
 - [`languages/03-python-bundle-bytecode-reverse.md`](languages/03-python-bundle-bytecode-reverse.md) — Python 打包产物与字节码安全静态逆向：PyInstaller / .pyc / Nuitka
+- [`languages/04-java-jar-bytecode-reverse.md`](languages/04-java-jar-bytecode-reverse.md) — Java 字节码与 JAR/WAR/Spring Boot 归档静态逆向：常量池 Sink / Manifest / Java Agent / 依赖坐标
 
 ### applications — 应用层逆向（3）
 

@@ -605,3 +605,52 @@ def build_sectionless_elf64_fixture() -> bytes:
     buf[dyn_off : dyn_off + len(dyn_bytes)] = dyn_bytes
     buf[strtab_off : strtab_off + len(dynstr)] = dynstr
     return bytes(buf)
+
+
+def build_pe_delay_nb10_fixture() -> bytes:
+    """Build a synthetic PE32+ executable with empty IAT, 2 delay-load DLLs, and legacy NB10 PDB."""
+    buf = bytearray(0x800)
+    pe_off = 0x80
+    opt_size = 0xF0
+    sec_off = pe_off + 24 + opt_size
+    buf[:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, pe_off)
+    buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 1, 0, 0, 0, opt_size, 0x0022)
+    opt = pe_off + 24
+    struct.pack_into("<H", buf, opt, 0x20B)
+    struct.pack_into("<Q", buf, opt + 24, 0x140000000)
+    struct.pack_into("<I", buf, opt + 56, 0x2000)
+    struct.pack_into("<I", buf, opt + 60, 0x400)
+    struct.pack_into("<I", buf, opt + 108, 16)
+
+    # DataDirectory[6] Debug (NB10 CodeView) & DataDirectory[13] Delay Import
+    dbg_rva = 0x1000
+    delay_rva = 0x1060
+    struct.pack_into("<II", buf, opt + 112 + 6 * 8, dbg_rva, 28)
+    struct.pack_into("<II", buf, opt + 112 + 13 * 8, delay_rva, 96)
+
+    # .rdata section mapping RVA 0x1000 -> raw 0x400 (size 0x400)
+    buf[sec_off : sec_off + 8] = b".rdata\x00\x00"
+    struct.pack_into("<IIIIIIHHI", buf, sec_off + 8, 0x400, 0x1000, 0x400, 0x400, 0, 0, 0, 0, 0x40000040)
+
+    # Debug directory at raw 0x400 pointing to NB10 record at raw 0x420
+    nb10_raw = 0x420
+    nb10_data = b"NB10" + struct.pack("<III", 0, 0x20261225, 1) + b"C:\\build\\legacy_agent.pdb\x00"
+    struct.pack_into("<IIHHIIII", buf, 0x400, 0, 0, 0, 0, 2, len(nb10_data), 0x1020, nb10_raw)
+    buf[nb10_raw : nb10_raw + len(nb10_data)] = nb10_data
+
+    # Delay-load descriptors at raw 0x460 and 0x480 (RVA 0x1060 / 0x1080), grAttrs=1 (RVA-based)
+    struct.pack_into("<IIIIIIII", buf, 0x460, 1, 0x10E0, 0, 0, 0x1120, 0, 0, 0)
+    struct.pack_into("<IIIIIIII", buf, 0x480, 1, 0x10F8, 0, 0, 0x1140, 0, 0, 0)
+
+    buf[0x4E0 : 0x4E0 + 12] = b"winhttp.dll\x00"
+    buf[0x4F8 : 0x4F8 + 13] = b"advapi32.dll\x00"
+
+    struct.pack_into("<QQ", buf, 0x520, 0x1160, 0)
+    struct.pack_into("<QQ", buf, 0x540, 0x1180, 0)
+
+    buf[0x560 : 0x560 + 21] = b"\x00\x00WinHttpSendRequest\x00"
+    buf[0x580 : 0x580 + 17] = b"\x00\x00RegSetValueExW\x00"
+    return bytes(buf)
+

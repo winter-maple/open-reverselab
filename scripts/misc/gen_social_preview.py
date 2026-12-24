@@ -84,7 +84,7 @@ def main() -> None:
     tag_f = font(34, bold=False)
     d.text(
         (74, 278),
-        "开源逆向工程实验环境 · 210 篇文章 · 136 个 MCP 工具",
+        "开源逆向工程实验环境 · 211 篇文章 · 137 个 MCP 工具",
         font=tag_f,
         fill=INK,
     )

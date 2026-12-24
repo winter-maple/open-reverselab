@@ -437,3 +437,121 @@ def build_xapk_flutter_fixture() -> bytes:
     return xapk_buf.getvalue()
 
 
+def _build_minimal_java_class(
+    class_name: str,
+    *,
+    major_version: int = 65,
+    source_file: str = "AuthServiceApplication.java",
+    method_refs: list[tuple[str, str, str]] | None = None,
+    string_literals: list[str] | None = None,
+    include_main: bool = True,
+) -> bytes:
+    """Build a valid JVMS §4 `.class` binary with constant pool methodrefs, strings, main(), and SourceFile."""
+    cp_entries: list[bytes] = []
+    utf8_cache: dict[str, int] = {}
+    class_cache: dict[str, int] = {}
+    nat_cache: dict[tuple[str, str], int] = {}
+
+    def _add_cp(entry: bytes) -> int:
+        cp_entries.append(entry)
+        return len(cp_entries)  # 1-indexed
+
+    def _utf8(text: str) -> int:
+        if text not in utf8_cache:
+            raw = text.encode("utf-8")
+            utf8_cache[text] = _add_cp(b"\x01" + struct.pack(">H", len(raw)) + raw)
+        return utf8_cache[text]
+
+    def _class(internal_name: str) -> int:
+        if internal_name not in class_cache:
+            n_idx = _utf8(internal_name)
+            class_cache[internal_name] = _add_cp(b"\x07" + struct.pack(">H", n_idx))
+        return class_cache[internal_name]
+
+    def _nat(name: str, desc: str) -> int:
+        key = (name, desc)
+        if key not in nat_cache:
+            n_idx = _utf8(name)
+            d_idx = _utf8(desc)
+            nat_cache[key] = _add_cp(b"\x0c" + struct.pack(">HH", n_idx, d_idx))
+        return nat_cache[key]
+
+    this_idx = _class(class_name)
+    super_idx = _class("java/lang/Object")
+    main_name_idx = _utf8("main") if include_main else 0
+    main_desc_idx = _utf8("([Ljava/lang/String;)V") if include_main else 0
+    src_attr_name_idx = _utf8("SourceFile") if source_file else 0
+    src_val_idx = _utf8(source_file) if source_file else 0
+
+    for owner, mname, mdesc in method_refs or []:
+        c_idx = _class(owner)
+        nt_idx = _nat(mname, mdesc)
+        _add_cp(b"\x0a" + struct.pack(">HH", c_idx, nt_idx))
+
+    for lit in string_literals or []:
+        u_idx = _utf8(lit)
+        _add_cp(b"\x08" + struct.pack(">H", u_idx))
+
+    out = bytearray()
+    out += b"\xca\xfe\xba\xbe"
+    out += struct.pack(">HHH", 0, major_version, len(cp_entries) + 1)
+    for entry in cp_entries:
+        out += entry
+    # access_flags (public super), this_class, super_class, interfaces_count=0, fields_count=0
+    out += struct.pack(">HHHHH", 0x0021, this_idx, super_idx, 0, 0)
+    if include_main:
+        out += struct.pack(">HHHHH", 1, 0x0009, main_name_idx, main_desc_idx, 0)
+    else:
+        out += struct.pack(">H", 0)
+    if source_file:
+        out += struct.pack(">HHIH", 1, src_attr_name_idx, 2, src_val_idx)
+    else:
+        out += struct.pack(">H", 0)
+    return bytes(out)
+
+
+def build_java_spring_jar_fixture() -> bytes:
+    """Build a synthetic Spring Boot Fat JAR with JDK 21 bytecode, high-risk sinks, Agent header & JNI .so."""
+    manifest = (
+        b"Manifest-Version: 1.0\r\n"
+        b"Main-Class: org.springframework.boot.loader.launch.JarLauncher\r\n"
+        b"Start-Class: com.example.bench.AuthServiceApplication\r\n"
+        b"Spring-Boot-Version: 3.3.4\r\n"
+        b"Premain-Class: com.example.bench.AuditAgent\r\n"
+        b"\r\n"
+    )
+
+    app_class = _build_minimal_java_class(
+        "com/example/bench/AuthServiceApplication",
+        major_version=65,
+        source_file="AuthServiceApplication.java",
+        method_refs=[
+            ("java/lang/Runtime", "exec", "(Ljava/lang/String;)Ljava/lang/Process;"),
+            ("java/io/ObjectInputStream", "readObject", "()Ljava/lang/Object;"),
+            ("javax/naming/InitialContext", "lookup", "(Ljava/lang/String;)Ljava/lang/Object;"),
+            ("javax/crypto/Cipher", "getInstance", "(Ljava/lang/String;)Ljavax/crypto/Cipher;"),
+        ],
+        string_literals=[
+            "https://auth.example.invalid/api/v2",
+            "AES/GCM/NoPadding",
+        ],
+        include_main=True,
+    )
+
+    dummy_jar = BytesIO()
+    with zipfile.ZipFile(dummy_jar, "w", compression=zipfile.ZIP_STORED) as dz:
+        dz.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n")
+
+    jni_so = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 62) + b"\x00" * 44
+
+    jar_buf = BytesIO()
+    with zipfile.ZipFile(jar_buf, "w", compression=zipfile.ZIP_STORED) as jz:
+        jz.writestr("META-INF/MANIFEST.MF", manifest)
+        jz.writestr("BOOT-INF/classes/com/example/bench/AuthServiceApplication.class", app_class)
+        jz.writestr("BOOT-INF/lib/fastjson-1.2.80.jar", dummy_jar.getvalue())
+        jz.writestr("BOOT-INF/lib/spring-boot-3.3.4.jar", dummy_jar.getvalue())
+        jz.writestr("BOOT-INF/lib/native/libvault_jni.so", jni_so)
+    return jar_buf.getvalue()
+
+
+

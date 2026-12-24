@@ -379,10 +379,45 @@ def solve_crypto_from_evidence(
 
     matches: list[dict[str, Any]] = []
     expected_hex = {blob.hex(): index for index, blob in enumerate(expected_outputs)}
+    norm_hint = "".join(ch for ch in effective_hint.lower() if ch.isalnum())
+
+    def _hint_matches_label(label: str) -> bool:
+        if not norm_hint:
+            return False
+        norm_label = "".join(ch for ch in label.lower() if ch.isalnum())
+        if not norm_label:
+            return False
+        if norm_label in norm_hint:
+            return True
+        if norm_label.startswith("aes") and "aes" in norm_hint and norm_label[3:] in norm_hint:
+            return True
+        return False
+
     for candidate in all_candidates:
         value = str(candidate.get("hex", ""))
         if value in expected_hex:
-            matches.append({**candidate, "expected_output_index": expected_hex[value]})
+            out_idx = expected_hex[value]
+            raw_item = output_items[out_idx][0] if out_idx < len(output_items) else {}
+            match_entry: dict[str, Any] = {**candidate, "expected_output_index": out_idx}
+            if isinstance(raw_item, dict):
+                if raw_item.get("stage"):
+                    match_entry["source_stage"] = str(raw_item["stage"])
+                if raw_item.get("api"):
+                    match_entry["source_api"] = str(raw_item["api"])
+            matches.append(match_entry)
+
+    if len(matches) > 1:
+        matches = [
+            m
+            for _rank, m in sorted(
+                enumerate(matches),
+                key=lambda pair: (
+                    0 if _hint_matches_label(str(pair[1].get("label", ""))) else 1,
+                    1 if str(pair[1].get("source_stage", "")).lower() == "noise" else 0,
+                    pair[0],
+                ),
+            )
+        ]
 
     materialized: list[dict[str, Any]] = []
     targets_to_materialize = (

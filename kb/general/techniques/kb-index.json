@@ -834,6 +834,34 @@
         "applications/03-elf-userland-checksec-gdb.md"
       ],
       "priority": 9
+    },
+    {
+      "id": "java-jar",
+      "signals": [
+        "java",
+        "jar",
+        "war",
+        "ear",
+        "jvm",
+        "class",
+        "bytecode",
+        "spring boot",
+        "boot-inf",
+        "web-inf",
+        "premain-class",
+        "java agent",
+        "cfr",
+        "fernflower",
+        "vineflower",
+        "cafebabe",
+        "Java 逆向",
+        "JAR 反编译",
+        "字节码分析"
+      ],
+      "files": [
+        "languages/04-java-jar-bytecode-reverse.md"
+      ],
+      "priority": 9
     }
   ]
 }

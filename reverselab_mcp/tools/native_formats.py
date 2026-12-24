@@ -1,6 +1,6 @@
 """Zero-dependency native format adapters and cross-version static summary diff.
 
-All 7 tools emit `reverselab.envelope.v1` structures, record full payloads into
+All 8 tools emit `reverselab.envelope.v1` structures, record full payloads into
 `evidence_ledger` for paginated view slicing (`inspect_analysis_view`), and can be
 attached directly to any Case Investigation Ledger (`case_attach_evidence`).
 """
@@ -17,6 +17,7 @@ from reverselab_core.adapters import (
     inspect_apk as inspect_apk_core,
     inspect_elf as inspect_elf_core,
     inspect_firmware_image as inspect_firmware_image_core,
+    inspect_java_archive as inspect_java_archive_core,
     inspect_macho as inspect_macho_core,
     inspect_python_bundle as inspect_python_bundle_core,
     inspect_rust_binary as inspect_rust_binary_core,
@@ -41,6 +42,7 @@ from ..profiles import (
 from ..schemas import (
     DiffStaticSummariesResult,
     InspectFirmwareImageResult,
+    InspectJavaArchiveResult,
     InspectPythonBundleResult,
     InspectRustBinaryResult,
     TriageApkResult,
@@ -472,5 +474,65 @@ def inspect_firmware_image(path: str) -> InspectFirmwareImageResult:
         "signature_count": int(data.get("signature_count") or 0),
         "filesystems": data.get("filesystems") or [],
         "bootloaders": data.get("bootloaders") or [],
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=GENERAL_AND_ANDROID)
+def inspect_java_archive(path: str) -> InspectJavaArchiveResult:
+    """零依赖纯静态分析 Java .class 字节码与 JAR/WAR/EAR/Spring Boot 归档，提取常量池危险 API 调用、Manifest、依赖坐标与混淆特征并记入证据账本。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_java_archive_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_java_archive",
+        data=data,
+        metadata={
+            "format": data.get("format", "unknown"),
+            "is_java": data.get("is_java", False),
+            "class_count": data.get("class_count", 0),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    fmt = str(data.get("format") or "unknown")
+    envelope = ok(
+        "inspect_java_archive",
+        engine="reverselab_core.java_jar_inspect",
+        target={"path": str(resolved), "format": fmt, "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="jvm bytecode constant pool & archive metadata",
+            complete=bool(data.get("is_java")) and len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='sinks') to paginate API sinks."},
+    )
+    result: InspectJavaArchiveResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_java_archive",
+        "engine": "reverselab_core.java_jar_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "is_java": bool(data.get("is_java")),
+        "format": fmt,
+        "main_class": str(data.get("start_class") or data.get("main_class") or ""),
+        "is_spring_boot": bool(data.get("is_spring_boot")),
+        "is_java_agent": bool(data.get("is_java_agent")),
+        "class_count": int(data.get("class_count") or 0),
+        "sink_categories": data.get("sink_categories") or [],
+        "notable_dependencies": data.get("notable_dependencies") or [],
     }
     return result

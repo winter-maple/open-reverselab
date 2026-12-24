@@ -76,6 +76,14 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "is_wasm",
             "is_pcap",
             "is_dex",
+            "is_java",
+            "is_spring_boot",
+            "is_java_agent",
+            "main_class",
+            "start_class",
+            "spring_boot_version",
+            "class_count",
+            "sink_categories",
             "size",
             "architecture",
             "compiler_version",
@@ -282,6 +290,7 @@ def _cmd_auto(args: argparse.Namespace) -> int:
             adapters=adapters,
             write_report=not args.no_report,
             include_entry_points=not args.no_plugins,
+            include_findings=bool(getattr(args, "include_findings", False)),
         )
     except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -484,7 +493,14 @@ def _cmd_kb(args: argparse.Namespace) -> int:
         for hit in hits:
             all_hits.append({**hit, "board": board})
 
-    all_hits.sort(key=lambda item: (-int(item.get("score") or 0), item["board"], str(item.get("id") or "")))
+    all_hits.sort(
+        key=lambda item: (
+            -int(item.get("score") or 0),
+            -int(item.get("priority") or 0),
+            item["board"],
+            str(item.get("id") or ""),
+        )
+    )
     limit = max(1, int(args.limit))
     selected = all_hits[:limit]
 

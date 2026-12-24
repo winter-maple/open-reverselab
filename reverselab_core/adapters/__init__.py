@@ -7,6 +7,7 @@ from .electron import AsarArchive, ElectronScanner, inspect_electron_app
 from .elf import inspect_elf, render_gdb_breakpoint_script
 from .firmware import inspect_firmware_image
 from .go import BUILDINFO_MAGIC, inspect_go_binary
+from .java_jar import JAVA_CLASS_MAGIC, inspect_java_archive, inspect_java_class_bytes, is_java_class_magic
 from .macho import inspect_macho
 from .pcap import inspect_pcap, inspect_pcap_bytes
 from .pe import (
@@ -27,6 +28,7 @@ __all__ = [
     "AsarArchive",
     "BUILDINFO_MAGIC",
     "ElectronScanner",
+    "JAVA_CLASS_MAGIC",
     "address_to_offset",
     "inspect_apk",
     "inspect_dex",
@@ -36,6 +38,8 @@ __all__ = [
     "inspect_elf",
     "inspect_firmware_image",
     "inspect_go_binary",
+    "inspect_java_archive",
+    "inspect_java_class_bytes",
     "inspect_macho",
     "inspect_pcap",
     "inspect_pcap_bytes",
@@ -45,6 +49,7 @@ __all__ = [
     "inspect_rust_binary",
     "inspect_wasm",
     "inspect_wasm_bytes",
+    "is_java_class_magic",
     "pe_info",
     "pe_info_bytes",
     "render_gdb_breakpoint_script",

@@ -386,6 +386,63 @@ def _mine_signals_and_claims(
             elif not actions:
                 actions.append("Inspect DNS queries, conversations, and top ports via pcap_summary / tshark.")
 
+    elif adapter_name == "java_jar":
+        if findings.get("is_java"):
+            fmt = str(findings.get("format") or "jar")
+            main_cls = str(findings.get("start_class") or findings.get("main_class") or "none")
+            sb_ver = str(findings.get("spring_boot_version") or "")
+            sb_suffix = f", spring_boot={sb_ver}" if sb_ver else (
+                ", spring_boot=True" if findings.get("is_spring_boot") else ""
+            )
+            sink_cats = [str(c) for c in (findings.get("sink_categories") or [])]
+            claims.append(
+                {
+                    "text": (
+                        f"Java archive ({fmt}) classes={findings.get('class_count', 0)}, "
+                        f"versions={findings.get('java_versions') or []}, entry={main_cls}{sb_suffix}, "
+                        f"sink_categories={sink_cats}"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            _sig("general", "Java JAR bytecode class Spring Boot", "java_bytecode", "medium", f"JVM bytecode artifact ({fmt}) parsed")
+            if findings.get("is_java_agent"):
+                claims.append(
+                    {
+                        "text": (
+                            f"Java Agent manifest entry detected "
+                            f"(Premain-Class={(findings.get('manifest') or {}).get('Premain-Class', '')!r}, "
+                            f"Agent-Class={(findings.get('manifest') or {}).get('Agent-Class', '')!r})"
+                        ),
+                        "confidence": "high",
+                    }
+                )
+                actions.append(
+                    "Inspect Java Agent Premain-Class/Agent-Class bytecode transformers for runtime class redefinition or hooking."
+                )
+            high_risk_cats = set(sink_cats) & {"command_execution", "deserialization", "jndi_lookup", "dynamic_code_loading"}
+            if high_risk_cats:
+                cats_str = ", ".join(sorted(high_risk_cats))
+                _sig(
+                    "ctf-website",
+                    "Java 反序列化 JNDI RCE",
+                    "java_high_risk_sinks",
+                    "high",
+                    f"High-risk JVM API sink categories detected: {cats_str}",
+                )
+                actions.append(
+                    f"Decompile classes referencing high-risk JVM sinks ({cats_str}) with CFR/Vineflower/JADX and trace untrusted inputs."
+                )
+            if "crypto" in sink_cats:
+                _sig("general", "AES 加密 算法", "crypto", "medium", "JVM cryptographic API calls (Cipher/SecretKeySpec/Mac/MessageDigest) detected")
+            if findings.get("notable_dependencies"):
+                dep_names = ", ".join(str(d.get("name") or "") for d in findings["notable_dependencies"][:6])
+                actions.append(f"Audit notable bundled Java dependencies ({dep_names}) for known CVEs and gadget chains.")
+            if findings.get("native_libs"):
+                actions.append("Extract bundled JNI native libraries (.so/.dll/.dylib) and inspect with ELF/PE/Mach-O adapters.")
+            if not actions:
+                actions.append("Decompile target .class entries with CFR/Vineflower/JADX to audit core business logic.")
+
     return signals, claims, actions
 
 

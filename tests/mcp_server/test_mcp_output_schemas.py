@@ -190,6 +190,7 @@ SCHEMA_TO_TOOL = {
     "TriageMachoResult": ("native_formats", "triage_macho"),
     "InspectRustBinaryResult": ("native_formats", "inspect_rust_binary"),
     "InspectFirmwareImageResult": ("native_formats", "inspect_firmware_image"),
+    "InspectJavaArchiveResult": ("native_formats", "inspect_java_archive"),
     "ReAutopilotRunResult": ("case_ledger", "re_autopilot_run"),
 }
 

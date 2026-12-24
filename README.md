@@ -8,7 +8,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 ---
 
-**An open-source reverse-engineering lab — executable knowledge base, 136 MCP tools, Autonomous RE Loop, Case Investigation Ledger, and zero-clone CLI.**
+**An open-source reverse-engineering lab — executable knowledge base, 137 MCP tools, Autonomous RE Loop, Case Investigation Ledger, and zero-clone CLI.**
 
 *From an input signal to an evidence chain, every step is runnable.*
 
@@ -28,8 +28,8 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 ReverseLab is an opinionated, runnable attack-knowledge base for reverse engineers, security researchers, CTF players, and AI Agents. Every article is structured as **`Scenario → Input signal → Method → Attack chain → MCP tool mapping`**, so a human or an Agent can pick up at any entry signal and walk the chain to evidence.
 
 - **5 boards** spanning web, mobile, Windows, and cross-domain reverse work.
-- **210 articles** organized by attack surface, not by tooling.
-- **136 MCP tools** exposed through `reverse_lab_tools` across 7 slim pruning profiles (up to 92.6% tool-surface reduction) — `re_autopilot_run`, `triage_apk`, `triage_elf`, `triage_macho`, `inspect_rust_binary`, `inspect_firmware_image`, `inspect_python_bundle`, `diff_static_summaries`, `case_*`, Frida, IDA/Ghidra, Rizin, YARA/Sigma, `kb_router`, … all callable from Claude Code, Codex, or any MCP-aware Agent.
+- **211 articles** organized by attack surface, not by tooling.
+- **137 MCP tools** exposed through `reverse_lab_tools` across 7 slim pruning profiles (up to 92.7% tool-surface reduction) — `re_autopilot_run`, `triage_apk`, `triage_elf`, `triage_macho`, `inspect_rust_binary`, `inspect_firmware_image`, `inspect_java_archive`, `inspect_python_bundle`, `diff_static_summaries`, `case_*`, Frida, IDA/Ghidra, Rizin, YARA/Sigma, `kb_router`, … all callable from Claude Code, Codex, or any MCP-aware Agent.
 - **Directory-as-convention**: every artifact has a fixed home (`samples/`, `exports/`, `patches/`, `kb/`, `reports/`). Drop-in a sample, follow the chain, ship the report.
 
 The lab is built to be run, not browsed. If a step can't be executed, it doesn't belong in the KB.
@@ -38,22 +38,22 @@ The lab is built to be run, not browsed. If a step can't be executed, it doesn't
 
 Open-ReverseLab pairs **zero-heavy-dependency native engines** (80% of triage & analysis works offline out of the box) with **progressive enhancement** when heavy backends (IDA Pro, Ghidra, Frida, MuMu) are present, governed by four platform pillars:
 
-1. **Universal Binary Autonomous RE Loop** — One-shot zero-dependency closed loop (`re_autopilot_run` MCP tool / `open-reverselab auto <sample>`) chaining container + layered toolchain detection (`ELF + Rust`, `APK`, `Mach-O/IPA`, `Firmware`, `Electron`, `Python`, `Go`, `PE/.NET`), deterministic signal mining, 4-board KB attack-network routing, Case Ledger persistence, checkpointed resume (`DONE | CONTINUE`), and Markdown provenance reporting.
+1. **Universal Binary Autonomous RE Loop** — One-shot zero-dependency closed loop (`re_autopilot_run` MCP tool / `open-reverselab auto <sample>`) chaining container + layered toolchain detection (`ELF + Rust`, `APK/XAPK`, `Mach-O/IPA`, `Java/JAR/Spring Boot`, `Firmware`, `Electron`, `Python`, `Go`, `PE/.NET`), deterministic signal mining, 4-board KB attack-network routing, Case Ledger persistence, checkpointed resume (`DONE | CONTINUE`), and Markdown provenance reporting.
 2. **Case Investigation Ledger (Anti-Hallucination Guard)** — Cross-session `ai_manifest.json` ledger (`case_state`, `case_attach_evidence`, `case_record_claim`, `case_export_report`) enforcing that `confirmed` hypotheses and `resolved` unknowns **must cite a registered `evidence_id`**, emitting Markdown provenance reports.
-3. **Zero-Dependency Native Adapters & Cross-Version Patch Diff** — Pure-Python static engines for PE/.NET (including delay-load imports & NB10 PDB), ELF32/64 (`checksec` + sectionless `PT_DYNAMIC` + GDB script), Mach-O/Universal Fat/iOS IPA (FairPlay + CodeDirectory signing flags + XML/DER entitlements), Rust (`rustc`/crates/panic sites), Firmware binwalk-lite (U-Boot/SquashFS/DTB/entropy map), Android APK/XAPK/AXML/DEX/JNI, non-executing `.pyc` / PyInstaller CArchive+PYZ, Electron ASAR, Go, PCAP, WASM, plus cross-backend IDA/Ghidra static summary security-patch diffing ([docs/static-analysis-backends.md](docs/static-analysis-backends.md)).
-4. **Zero-Clone CLI, `entry_points` Plugins & Interactive Tool Graph** — Run `open-reverselab auto|inspect|diff|bench|plugins|case|kb|profile|mcp` via `uvx`, plug in custom binary adapters via Python `reverselab.adapters` (and opt-in `reverselab.mcp_tools`) without forking ([docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)), review the modular codebase layout in [docs/architecture.md](docs/architecture.md), and explore all 44 wired tools / 93 artifact handoff edges interactively on the docs site.
+3. **Zero-Dependency Native Adapters & Cross-Version Patch Diff** — 12 pure-Python static engines for PE/.NET (including delay-load imports & NB10 PDB), ELF32/64 (`checksec` + sectionless `PT_DYNAMIC` + GDB script), Mach-O/Universal Fat/iOS IPA (FairPlay + CodeDirectory signing flags + XML/DER entitlements), Rust (`rustc`/crates/panic sites), Firmware binwalk-lite (U-Boot/SquashFS/DTB/entropy map), Android APK/XAPK/AXML/DEX/JNI, Java `.class`/JAR/WAR/Spring Boot (JVMS constant-pool sinks, Java Agent, dependencies), non-executing `.pyc` / PyInstaller CArchive+PYZ, Electron ASAR, Go, PCAP, WASM, plus cross-backend IDA/Ghidra static summary security-patch diffing ([docs/static-analysis-backends.md](docs/static-analysis-backends.md)).
+4. **Zero-Clone CLI, `entry_points` Plugins & Interactive Tool Graph** — Run `open-reverselab auto|inspect|diff|bench|plugins|case|kb|profile|mcp` via `uvx`, plug in custom binary adapters via Python `reverselab.adapters` (and opt-in `reverselab.mcp_tools`) without forking ([docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)), review the modular codebase layout in [docs/architecture.md](docs/architecture.md), and explore all 46 wired tools / 96 artifact handoff edges interactively on the docs site.
 
 ### ReverseLab-Bench v1 Ablation (`python scripts/misc/run_bench.py --ablation`)
 
-Reproducible 20-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar:
+Reproducible 22-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar (including a 22/22 blind external agent baseline):
 
 | Preset | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction | Est. Tokens Saved/Task |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `full_reverselab` | **20/20 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **49.1** | **63.9%** | **22,594** |
-| `no_native_adapters` | 4/20 (20.0%) | 0.2000 | 20.0% | 100.0% | 0 | 49.1 | 63.9% | 22,594 |
-| `no_kb` | 18/20 (90.0%) | 0.9000 | 90.0% | 100.0% | 0 | 49.1 | 63.9% | 22,594 |
-| `no_ledger_guard` | 19/20 (95.0%) | 0.9500 | 95.0% | **0.0%** | **2** | 49.1 | 63.9% | 22,594 |
-| `unprofiled_all_tools` | 20/20 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 136.0 | **0.0%** | **0** |
+| `full_reverselab` | **22/22 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **50.7** | **63.0%** | **22,438** |
+| `no_native_adapters` | 4/22 (18.2%) | 0.1818 | 18.2% | 100.0% | 0 | 50.7 | 63.0% | 22,438 |
+| `no_kb` | 19/22 (86.4%) | 0.8636 | 86.4% | 100.0% | 0 | 50.7 | 63.0% | 22,438 |
+| `no_ledger_guard` | 21/22 (95.5%) | 0.9545 | 95.5% | **0.0%** | **2** | 50.7 | 63.0% | 22,438 |
+| `unprofiled_all_tools` | 22/22 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 137.0 | **0.0%** | **0** |
 
 ## Who is this for
 
@@ -79,11 +79,11 @@ Reproducible 20-task offline synthetic benchmark ([docs/reverselab-bench.md](doc
 ## Knowledge at a glance
 
 ```
-kb/                                210 articles, 5 boards
+kb/                                211 articles, 5 boards
 ├── ctf-website/techniques/        25 categories, 118 articles — Web attack surface
 ├── apk-reverse/techniques/         8 categories,  26 articles — Android reverse
 ├── pe-reverse/techniques/         10 categories,  33 articles — Windows PE / binary
-├── general/techniques/            11 categories,  29 articles — Crypto · Protocol · Cheat · Kernel · Languages · Firmware · Hardware · Radio · AI
+├── general/techniques/            11 categories,  30 articles — Crypto · Protocol · Cheat · Kernel · Languages · Firmware · Hardware · Radio · AI
 └── windows/techniques/             4 articles — config injection · persistence · component abuse
 ```
 

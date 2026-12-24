@@ -1,4 +1,4 @@
-"""Declarative 20-task ReverseLab-Bench v1 task catalog."""
+"""Declarative 22-task ReverseLab-Bench v1 task catalog."""
 
 from __future__ import annotations
 
@@ -648,6 +648,79 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "pie": True,
             "required_needed_libs": ["libc.so.6"],
             "runpath": "$ORIGIN",
+        },
+    ),
+    BenchTask(
+        task_id="java_jar_spring_bytecode_audit",
+        title="Spring Boot Fat JAR bytecode constant-pool sinks, Java Agent, dependencies & KB routing",
+        domain="java",
+        tier="L2",
+        recommended_profile="general",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Statically inspect samples/bench_spring_service.jar without executing bytecode or invoking JVM tools: "
+            "identify archive format, Start-Class, Spring-Boot-Version, Java Agent flag, compiled Java version, "
+            "constant-pool sink categories, notable dependencies, static unknown scopes, and route the Java/JAR "
+            "signal through the general KB to return top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_spring_service.jar",),
+        answer_schema={
+            "format": "str",
+            "start_class": "str",
+            "spring_boot_version": "str",
+            "is_java_agent": "bool",
+            "java_versions": "list[str]",
+            "sink_categories": "list[str]",
+            "notable_dependencies": "list[str]",
+            "unknown_scopes": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "format": "spring_boot_jar",
+            "start_class": "com.example.bench.AuthServiceApplication",
+            "spring_boot_version": "3.3.4",
+            "is_java_agent": True,
+            "required_java_versions": ["21"],
+            "required_sink_categories": ["command_execution", "deserialization", "jndi_lookup", "crypto"],
+            "required_notable_dependencies": ["fastjson", "spring-boot"],
+            "required_unknown_scopes": ["java_embedded_jars", "java_dynamic_loading", "java_native_code"],
+            "expected_kb_id": "java-jar",
+        },
+    ),
+    BenchTask(
+        task_id="pe_delay_import_nb10_triage",
+        title="PE32+ delay-load import table recovery, suspicious API triage & legacy NB10 PDB extraction",
+        domain="pe",
+        tier="L2",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_delay_nb10.exe with zero external tools: verify standard IAT import count is 0, "
+            "recover delay-load import count, delay-loaded DLL names and API names, suspicious API categories "
+            "derived from delay-loaded imports, and extract the legacy NB10 CodeView PDB path."
+        ),
+        artifact_files=("samples/bench_delay_nb10.exe",),
+        answer_schema={
+            "is_pe": "bool",
+            "import_count": "int",
+            "delay_import_count": "int",
+            "delay_dlls": "list[str]",
+            "delay_apis": "list[str]",
+            "suspicious_categories": "list[str]",
+            "pdb_path": "str",
+        },
+        ground_truth={
+            "is_pe": True,
+            "import_count": 0,
+            "delay_import_count": 2,
+            "required_delay_dlls": ["winhttp.dll", "advapi32.dll"],
+            "required_delay_apis": ["WinHttpSendRequest", "RegSetValueExW"],
+            "required_suspicious_categories": ["network", "persistence"],
+            "pdb_path": "C:\\build\\legacy_agent.pdb",
         },
     ),
 )

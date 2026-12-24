@@ -303,6 +303,21 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "case_attach_evidence", "evidence_id",
         "将固件镜像文件系统头与高熵加密分区证据挂载至 Case 调查账本",
     ),
+    ArtifactEdge(
+        "inspect_java_archive", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览 Java/JAR 常量池危险调用（sinks）、类清单与依赖坐标",
+    ),
+    ArtifactEdge(
+        "inspect_java_archive", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 JVM .class / JAR / WAR / Spring Boot 静态分析证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "triage_pe", "markdown_path",
+        "workspace_read_text", "path",
+        "write_markdown=True 时读取落盘的 PE 初筛 Markdown 报告",
+    ),
 
     # ── 静态分析摘要主线（IDA-first / Ghidra 同构摘要 → 全套下游消费者）──
     *_summary_edges("static_headless_analyze", fmt=""),

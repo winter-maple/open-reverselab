@@ -75,7 +75,7 @@ _ANTI_DEBUG_MARKERS: tuple[str, ...] = (
     "GetTickCount64",
 )
 
-_X64_SYSCALL_STUB_RE = re.compile(rb"\x4c\x8b\xd1\xb8....\x0f\x05", re.DOTALL)
+_X64_SYSCALL_STUB_RE = re.compile(rb"\x4c\x8b\xd1\xb8(?:....\x0f\x05|.{2}\x00\x00.{0,12}\x0f\x05)", re.DOTALL)
 _ASCII_STR_RE = re.compile(rb"[\x20-\x7e]{" + str(_MIN_STRING_LEN).encode("ascii") + rb",256}")
 
 

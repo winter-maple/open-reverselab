@@ -31,6 +31,34 @@ _CARGO_GIT_RE = re.compile(
     rb"|[/\\]git[/\\]checkouts[/\\]([A-Za-z0-9_][A-Za-z0-9_-]{0,63})-[0-9a-f]{16}[/\\])"
 )
 _LOCAL_RS_PATH_RE = re.compile(rb"\b(?:src|crates[/\\][A-Za-z0-9_-]+[/\\]src)[/\\][A-Za-z0-9_./\\-]{1,120}\.rs\b")
+_NON_LOCAL_RS_PREFIX_MARKERS: tuple[str, ...] = (
+    "/registry/src/",
+    "/git/checkouts/",
+    "/rustc/",
+    "/library/core/",
+    "/library/std/",
+    "/library/alloc/",
+    "/library/panic_",
+    "/.cargo/",
+    "/cargo-home/",
+    "index.crates.io-",
+)
+
+
+def _is_non_local_rs_match(data: bytes, match: re.Match[bytes], normalized: str) -> bool:
+    lower_norm = normalized.lower()
+    if "index.crates.io-" in lower_norm or "/registry/src/" in lower_norm:
+        return True
+    ctx_start = max(0, match.start() - 192)
+    preceding = data[ctx_start : match.start()]
+    # Trim preceding context to the current string boundary (NUL / control byte / whitespace / quote)
+    for idx in range(len(preceding) - 1, -1, -1):
+        b = preceding[idx]
+        if b < 0x20 or b in (0x22, 0x27, 0x7F):
+            preceding = preceding[idx + 1 :]
+            break
+    full_prefix = (preceding.decode("utf-8", errors="replace") + normalized).replace("\\", "/").lower()
+    return any(marker in full_prefix for marker in _NON_LOCAL_RS_PREFIX_MARKERS)
 
 _RUST_CORE_MARKERS: tuple[bytes, ...] = (
     b"RUST_BACKTRACE",
@@ -143,9 +171,12 @@ def inspect_rust_binary(path: str | Path) -> dict[str, Any]:
     ]
     crate_names = {c["name"] for c in crates}
 
-    local_sources = sorted(
-        {m.group(0).decode("utf-8", errors="replace").replace("\\", "/") for m in _LOCAL_RS_PATH_RE.finditer(data)}
-    )[:100]
+    local_sources_set: set[str] = set()
+    for m in _LOCAL_RS_PATH_RE.finditer(data):
+        norm = m.group(0).decode("utf-8", errors="replace").replace("\\", "/")
+        if not _is_non_local_rs_match(data, m, norm):
+            local_sources_set.add(norm)
+    local_sources = sorted(local_sources_set)[:100]
 
     async_crates = sorted(c for c in crate_names if c in _ASYNC_RUNTIMES)
     crypto_crates = sorted(c for c in crate_names if c in _CRYPTO_CRATES)

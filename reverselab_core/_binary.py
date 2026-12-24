@@ -52,6 +52,16 @@ GO_QUICK_MARKERS: tuple[bytes, ...] = (
 )
 
 WASM_MAGIC: bytes = b"\x00asm"
+JAVA_CLASS_MAGIC: bytes = b"\xca\xfe\xba\xbe"
+
+
+def is_java_class_magic(data: bytes) -> bool:
+    """Return True if `data` starts with a Java `.class` magic/version header (disjoint from Mach-O Fat)."""
+    if len(data) < 10 or data[:4] != JAVA_CLASS_MAGIC:
+        return False
+    major = int.from_bytes(data[6:8], "big")
+    # JVMS: JDK 1.1 = major 45, modern JDKs up to ~100; Mach-O universal fat nfat_arch is 1..32.
+    return 45 <= major <= 100
 
 PCAP_MAGICS: tuple[bytes, ...] = (
     b"\xd4\xc3\xb2\xa1",  # PCAP LE (microseconds)

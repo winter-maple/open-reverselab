@@ -25,6 +25,7 @@ from ._binary import (
     PCAP_MAGICS as _PCAP_MAGICS,
     PYINSTALLER_COOKIE_MAGIC as _PYINSTALLER_COOKIE_MAGIC,
     WASM_MAGIC as _WASM_MAGIC,
+    is_java_class_magic as _is_java_class_magic,
     read_head_and_tail,
 )
 from .adapters import (
@@ -33,6 +34,7 @@ from .adapters import (
     inspect_elf,
     inspect_firmware_image,
     inspect_go_binary,
+    inspect_java_archive,
     inspect_macho,
     inspect_pcap,
     inspect_pe,
@@ -177,6 +179,15 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             formats=(".pcap", ".pcapng", ".cap"),
             inspect_fn=inspect_pcap,
             description="Zero-dependency PCAP/PCAPNG capture, protocol hierarchy, HTTP/DNS/TLS SNI analyzer",
+            version="builtin",
+            source="builtin",
+            priority=60,
+        ),
+        AdapterPlugin(
+            name="java_jar",
+            formats=(".jar", ".war", ".ear", ".class"),
+            inspect_fn=inspect_java_archive,
+            description="Zero-dependency JVM .class bytecode constant-pool & JAR/WAR/Spring Boot archive static analyzer",
             version="builtin",
             source="builtin",
             priority=60,
@@ -353,8 +364,19 @@ def detect_adapter_for_file(
                         return registry["apk"]
                     if any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in znames) and "macho" in registry:
                         return registry["macho"]
+                    if "java_jar" in registry and (
+                        "META-INF/MANIFEST.MF" in znames
+                        or any(
+                            n.lower().endswith(".class") or n.startswith(("BOOT-INF/", "WEB-INF/"))
+                            for n in znames
+                        )
+                    ):
+                        return registry["java_jar"]
             except (zipfile.BadZipFile, OSError):
                 pass
+
+        if _is_java_class_magic(head) and "java_jar" in registry:
+            return registry["java_jar"]
 
         if len(head) >= 8 and head[:4] == b"dex\n" and head[4:7].isdigit() and head[7:8] == b"\x00" and "apk" in registry:
             return registry["apk"]

@@ -59,6 +59,7 @@ def run_autonomous_re_loop(
     adapters: list[str] | None = None,
     write_report: bool = True,
     include_entry_points: bool = True,
+    include_findings: bool = False,
     evidence_recorder: Any | None = None,
 ) -> dict[str, Any]:
     """Run one complete zero-dependency autonomous reverse-engineering round on any binary/archive."""
@@ -76,7 +77,9 @@ def run_autonomous_re_loop(
     plugins: dict[str, AdapterPlugin] = discovery["plugins"]
     planned = _plan_adapters(resolved_target, plugins, explicit_adapters=adapters)
 
-    raw_slug = case_slug.strip() if case_slug else f"auto-{resolved_target.stem}"
+    ext_part = resolved_target.suffix.lstrip(".").strip().lower()
+    default_slug = f"auto-{resolved_target.stem}-{ext_part}" if ext_part else f"auto-{resolved_target.stem}"
+    raw_slug = case_slug.strip() if case_slug else default_slug
     safe_slug_raw = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_slug).strip(".-_") or "auto-sample"
     clean_slug = normalize_case_slug(safe_slug_raw[:64])
 
@@ -156,15 +159,16 @@ def run_autonomous_re_loop(
                 )
                 existing_statements.add(cl["text"])
 
-        adapter_runs.append(
-            {
-                "adapter": adapter_name,
-                "status": "ok",
-                "evidence_id": ev_id,
-                "unknown_count": len(unknowns_from_adapter),
-                "signals_found": len(sigs),
-            }
-        )
+        run_entry: dict[str, Any] = {
+            "adapter": adapter_name,
+            "status": "ok",
+            "evidence_id": ev_id,
+            "unknown_count": len(unknowns_from_adapter),
+            "signals_found": len(sigs),
+        }
+        if include_findings:
+            run_entry["findings"] = findings
+        adapter_runs.append(run_entry)
 
     kb_hits = _route_kb_signals(all_signals, resolved_repo)
 

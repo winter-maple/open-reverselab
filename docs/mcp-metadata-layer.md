@@ -3,7 +3,7 @@
 > `reverse_lab_tools` 的元数据设计：效应表、输出 schema、接线图、错误投影、
 > 验证门禁。面向改这块代码的人（含 AI Agent）。
 
-**背景**：这个 MCP server 的 136 个工具原本只广告 `inputSchema`。宿主 agent
+**背景**：这个 MCP server 的 137 个工具原本只广告 `inputSchema`。宿主 agent
 拿到工具后无从判断副作用、返回结构、上下游、错误含义。2026-10 参照
 `morluto/rea` 的契约层设计补了这层元数据，并经过两轮独立审查加固。
 
@@ -74,7 +74,7 @@ destroys_device_state   可能破坏调用方无法恢复的状态（隐含 writ
 就是广告契约，单源维护。入口脚本不再有手写转发 wrapper，双源漂移从结构上
 消除。
 
-**2026-12 单一事实来源收口**：全部 136 个工具的 `effects=` 与 `profiles=` 直接内联声明在各自 `@_tool(...)` 装饰器上；`effects.EFFECTS` 与 `profiles.TOOL_PROFILES` 改为由 `load_inline_effects()` / `load_inline_profiles()` 从 AST 机械汇总导出，新增或修改工具只需改 1 个文件：
+**2026-12 单一事实来源收口**：全部 137 个工具的 `effects=` 与 `profiles=` 直接内联声明在各自 `@_tool(...)` 装饰器上；`effects.EFFECTS` 与 `profiles.TOOL_PROFILES` 改为由 `load_inline_effects()` / `load_inline_profiles()` 从 AST 机械汇总导出，新增或修改工具只需改 1 个文件：
 
 ```python
 @_tool(effects=READ_ONLY, profiles=COMMON)                  # 函数名即工具名
@@ -355,7 +355,7 @@ Full CI public_release_check / lab_healthcheck / kb_doc_audit / sync_kb_index_si
 4. **非 Ghidra 产物无格式版本** —— IOC json、battleplan manifest 等没有版本语义。
 5. **第三方 MCP server 无接线图** —— github/gmail/git 等是外部 server。
 6. **`spill` 淘汰是有损的** —— 见 §6。
-7. **`mcp_tool_graph()` 返回静态接线声明**（60 条边，支持按 `tool` 或 `profile` / `"active"` 过滤）—— 不反映目标主机上外部二进制的运行时可用性。
+7. **`mcp_tool_graph()` 返回静态接线声明**（46 个接线节点 / 96 条边，支持按 `tool` 或 `profile` / `"active"` 过滤）—— 不反映目标主机上外部二进制的运行时可用性。
 
 ---
 

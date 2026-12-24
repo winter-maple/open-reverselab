@@ -295,6 +295,21 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
             "tls_sni": ["api.example.invalid"],
             "suspicious_indicators": ["cleartext HTTP Authorization (Basic) on /api/v1"],
         },
+        "java_jar": {
+            "is_java": True,
+            "format": "spring_boot_jar",
+            "class_count": 3,
+            "java_versions": ["21"],
+            "main_class": "org.springframework.boot.loader.launch.JarLauncher",
+            "start_class": "com.example.App",
+            "spring_boot_version": "3.3.4",
+            "is_spring_boot": True,
+            "is_java_agent": True,
+            "manifest": {"Premain-Class": "com.example.Agent"},
+            "sink_categories": ["command_execution", "deserialization", "jndi_lookup", "crypto"],
+            "notable_dependencies": [{"name": "fastjson", "version": "1.2.80"}],
+            "native_libs": ["BOOT-INF/lib/native/libdemo.so"],
+        },
     }
 
     from reverselab_core.plugins import get_builtin_adapters

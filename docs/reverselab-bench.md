@@ -4,12 +4,12 @@
 
 ## Design Goals
 
-1. **Zero real malware & zero private data**: All 19 synthetic binary/archive/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
+1. **Zero real malware & zero private data**: All 21 synthetic binary/archive/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
 2. **Zero heavy external dependencies**: Runs in < 1 second offline on Windows/Linux/macOS without IDA, Ghidra, Frida, MuMu, or third-party packages.
 3. **Quantitative ablation**: Measures the exact contribution of each architectural pillar (zero-dep native adapters, KB attack-network router, Case Investigation Ledger anti-hallucination guard, and slim MCP profiles).
 4. **External Agent / LLM pluggability**: Exports clean agent-facing workspaces (`tasks.json` + `submission_template.json` with zero ground-truth leakage) and grades any external agent's structured output objectively.
 
-## 20-Task Suite Coverage
+## 22-Task Suite Coverage
 
 | # | Task ID | Domain | Tier | Profile | Evaluated Capabilities |
 |---:|---|---|---|---|---|
@@ -33,6 +33,8 @@
 | 18 | `pcapng_http_dns_tls_sni` | `pcap` | L2 | `ctf` | Zero-dep PCAPNG decoding: HTTP request/response, DNS query, TLS ClientHello SNI & redacted auth indicator |
 | 19 | `xapk_flutter_split_bundle` | `android` | L2 | `android` | XAPK split-APK bundle aggregation, Flutter native-lib detection & `apk-reverse` KB routing (`flutter-dart-aot`) |
 | 20 | `sectionless_elf_pt_dynamic` | `elf` | L2 | `ctf` | Section-header-stripped ELF64 (`e_shnum=0`) `PT_DYNAMIC` fallback checksec, `DT_NEEDED` & `DT_RUNPATH` recovery |
+| 21 | `java_jar_spring_bytecode_audit` | `java` | L2 | `general` | Zero-dep JVMS `.class` constant pool & Spring Boot Fat JAR audit (Start-Class, Java Agent, high-risk sinks, dependencies & KB routing) |
+| 22 | `pe_delay_import_nb10_triage` | `pe` | L2 | `pe` | PE32+ delay-load import table (`DataDirectory[13]`), suspicious delay-import triage & legacy `NB10` CodeView PDB extraction |
 
 ## 5 Built-in Ablation Presets
 
@@ -42,9 +44,26 @@
 | `no_native_adapters` | Disables zero-dep binary/format adapters to measure offline coverage drop without heavy engines |
 | `no_kb` | Disables KB attack-network router to measure technique routing recall drop |
 | `no_ledger_guard` | Bypasses Case Ledger anti-hallucination guard to measure ungrounded claim leakage |
-| `unprofiled_all_tools` | Replaces slim board profiles with `all` (136 tools) to quantify schema token overhead |
+| `unprofiled_all_tools` | Replaces slim board profiles with `all` (137 tools) to quantify schema token overhead |
 
-## Blind External Agent Baseline (v3.3)
+## Blind External Agent Baselines
+
+### Full 22-Task Blind Evaluation (v3.6)
+
+An isolated zero-ground-truth subagent solved the complete exported 22-task pack (`--export-tasks`, graded objectively via `--grade` without reading `reverselab_core/bench/`, reference solvers, or ground truth):
+
+| Evaluator | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction | Est. Tokens Saved/Task |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Blind AI Agent (`Antigravity-Blind-v3.6`) | **22/22 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **50.7/137** | **63.0%** | **22,438** |
+
+- **Concrete engineering fixes driven by the 22-task blind friction log**:
+  1. `re_loop` default auto case slugs now include file extensions (`auto-<stem>-<ext>`), preventing same-stem cross-format collisions (e.g., `bench_app.apk` vs `bench_app.asar`), and `open-reverselab auto` now accepts `--include-findings` for multi-adapter JSON inspection.
+  2. `rust.py` `local_sources` extraction now filters out Cargo registry (`registry/src`, `index.crates.io`) and rustc stdlib (`/rustc/.../library/...`) inner `src/` paths.
+  3. CLI `open-reverselab kb` now preserves `-priority` tie-breaking to match `kb_search.search_board_dir()`.
+  4. `solve_crypto_from_evidence` now prioritizes matches consistent with `algorithm_hint` and ranks `stage="noise"` distractors lower while preserving `source_stage` / `source_api`.
+  5. `inspect_pe` x64 syscall stub detection now covers realistic Windows `ntdll` stubs with up to 12 bytes of WoW64/`KUSER_SHARED_DATA` check instructions between `mov eax, ssn` and `syscall`.
+
+### Historical 18-Task Blind Baseline (v3.3)
 
 An isolated zero-ground-truth evaluation on the exported 18-task pack (`--export-tasks`, graded objectively with `--grade` without reading `reverselab_core/bench/` or reference solvers) produced:
 
@@ -59,7 +78,7 @@ An isolated zero-ground-truth evaluation on the exported 18-task pack (`--export
 ## Quick Commands
 
 ```bash
-# 1. Run full reference baseline (20/20 tasks)
+# 1. Run full reference baseline (22/22 tasks)
 python scripts/misc/run_bench.py
 
 # 2. Run 5-preset ablation study and emit Markdown comparison table
@@ -75,7 +94,7 @@ python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.js
 ## Module Layout
 
 - [reverselab_core/bench/fixtures.py](../reverselab_core/bench/fixtures.py): Deterministic synthetic binary/archive/trace builders
-- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 20-task catalog, workspace materializer, and objective grader
+- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 22-task catalog, workspace materializer, and objective grader
 - [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
 - [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
 - [tests/core/test_reverselab_bench.py](../tests/core/test_reverselab_bench.py): Regression and ablation invariant tests

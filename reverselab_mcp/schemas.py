@@ -351,6 +351,20 @@ class InspectFirmwareImageResult(_EnvelopeV1Result):
     bootloaders: NotRequired[list[str] | None]
 
 
+class InspectJavaArchiveResult(_EnvelopeV1Result):
+    """`inspect_java_archive` —— 零依赖纯静态 Java .class / JAR / WAR / Spring Boot 字节码分析结果。"""
+
+    evidence_id: NotRequired[str | None]
+    is_java: NotRequired[bool | None]
+    format: NotRequired[str | None]
+    main_class: NotRequired[str | None]
+    is_spring_boot: NotRequired[bool | None]
+    is_java_agent: NotRequired[bool | None]
+    class_count: NotRequired[int | None]
+    sink_categories: NotRequired[list[str] | None]
+    notable_dependencies: NotRequired[list[Any] | None]
+
+
 class ReAutopilotRunResult(_EnvelopeV1Result):
     """`re_autopilot_run` —— 零依赖通用二进制自治逆向闭环结果。"""
 
