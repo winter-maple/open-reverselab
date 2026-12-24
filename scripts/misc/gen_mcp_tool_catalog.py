@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,7 +50,10 @@ def _load_server_configs() -> dict[str, dict]:
     if CLAUDE_CONFIG.exists():
         try:
             data = json.loads(CLAUDE_CONFIG.read_text(encoding="utf-8"))
-            servers.update(data.get("mcpServers") or {})
+            if isinstance(data, dict):
+                raw_servers = data.get("mcpServers")
+                if isinstance(raw_servers, dict):
+                    servers.update(raw_servers)
         except (OSError, json.JSONDecodeError):
             print(f"[warn] cannot parse {CLAUDE_CONFIG}", file=sys.stderr)
 
@@ -57,7 +61,10 @@ def _load_server_configs() -> dict[str, dict]:
     if repo_config.exists():
         try:
             data = json.loads(repo_config.read_text(encoding="utf-8"))
-            servers.update(data.get("mcpServers") or {})
+            if isinstance(data, dict):
+                raw_servers = data.get("mcpServers")
+                if isinstance(raw_servers, dict):
+                    servers.update(raw_servers)
         except (OSError, json.JSONDecodeError):
             print(f"[warn] cannot parse {repo_config}", file=sys.stderr)
 
@@ -89,8 +96,11 @@ def _request_tools(cfg: dict) -> tuple[list[dict] | None, str]:
     intermittently drops the `tools/list` reply.
     """
     command = cfg["command"]
-    args = [str(a) for a in cfg.get("args", [])]
-    env = {**os.environ, **(cfg.get("env") or {}), "REVERSELAB_MCP_PROFILE": "all"}
+    raw_args = cfg.get("args")
+    args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []
+    raw_env = cfg.get("env")
+    extra_env = {str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {}
+    env = {**os.environ, **extra_env, "REVERSELAB_MCP_PROFILE": "all"}
 
     try:
         proc = subprocess.Popen(
@@ -122,7 +132,11 @@ def _request_tools(cfg: dict) -> tuple[list[dict] | None, str]:
                 msg = json.loads(stripped)
             except json.JSONDecodeError:
                 continue
-            if isinstance(msg, dict) and isinstance(msg.get("id"), int):
+            if (
+                isinstance(msg, dict)
+                and isinstance(msg.get("id"), int)
+                and not isinstance(msg.get("id"), bool)
+            ):
                 with cond:
                     responses[msg["id"]] = msg
                     cond.notify_all()
@@ -237,6 +251,8 @@ def _render_tool(tool: dict) -> str:
 
 def _write_server(name: str, tools: list[dict], check: bool) -> tuple[bool, str]:
     """Write (or verify) one server's snapshot. Returns (changed_or_stale, detail)."""
+    if not name or name in {".", ".."} or not _SAFE_TOOL_NAME_RE.fullmatch(name):
+        raise ValueError(f"unsafe MCP server name rejected: {name!r}")
     server_dir = OUT_ROOT / name / "tools"
     expected = {_tool_filename(t): _render_tool(t) for t in tools}
 
@@ -271,8 +287,14 @@ def _write_server(name: str, tools: list[dict], check: bool) -> tuple[bool, str]
     for fname, content in expected.items():
         path = server_dir / fname
         if not path.exists() or path.read_text(encoding="utf-8") != content:
-            with path.open("w", encoding="utf-8", newline="\n") as fh:
-                fh.write(content)
+            tmp = path.with_name(f".{fname}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+            try:
+                with tmp.open("w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(content)
+                os.replace(tmp, path)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
     return True, f"{name}: wrote {len(expected)} tools"
 
 

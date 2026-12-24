@@ -116,3 +116,22 @@ def test_gen_mcp_tool_catalog_waits_for_initialize_before_tools_list(tmp_path):
     tools, err = cat_mod._request_tools({"command": sys.executable, "args": [str(fake_server)], "env": {}})
     assert err == ""
     assert tools == [{"name": "demo_tool"}]
+
+
+def test_gen_mcp_tool_catalog_guards_malformed_configs_and_server_traversal(tmp_path, monkeypatch):
+    import pytest
+
+    cat_mod = load_script_module("scripts/misc/gen_mcp_tool_catalog.py", "gen_catalog_b28_test")
+    claude_cfg = tmp_path / ".claude.json"
+    claude_cfg.write_text("[]", encoding="utf-8")
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    (repo_root / ".mcp.json").write_text('{"mcpServers": []}', encoding="utf-8")
+    monkeypatch.setattr(cat_mod, "CLAUDE_CONFIG", claude_cfg)
+    monkeypatch.setattr(cat_mod, "ROOT", repo_root)
+    monkeypatch.setattr(cat_mod, "OUT_ROOT", tmp_path / "mcps")
+    assert cat_mod._load_server_configs() == {}
+
+    with pytest.raises(ValueError, match="unsafe MCP server name"):
+        cat_mod._write_server("../escape", [], check=False)
+

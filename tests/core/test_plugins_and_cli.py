@@ -308,3 +308,29 @@ def test_cli_returns_exit_2_on_malformed_inputs(tmp_path: Path, capsys: pytest.C
     (case_dir / "ai_manifest.json").write_text("{corrupt", encoding="utf-8")
     assert cli.main(["case", "broken-case", "--root", str(tmp_path)]) == 2
     assert capsys.readouterr().err
+
+
+def test_discover_adapter_plugins_rejects_bool_priority_and_string_formats() -> None:
+    bad_prio = AdapterPlugin(
+        name="bad_prio",
+        formats=(".bp",),
+        inspect_fn=lambda p: {},
+        priority=True,  # type: ignore[arg-type]
+    )
+    bad_fmt = AdapterPlugin(
+        name="bad_fmt",
+        formats=".bf",  # type: ignore[arg-type]
+        inspect_fn=lambda p: {},
+        priority=50,
+    )
+
+    def _fake_eps(*, group: str = ""):
+        return [
+            _FakeEntryPoint("ep_prio", bad_prio, dist_name="bad-prio-pkg"),
+            _FakeEntryPoint("ep_fmt", bad_fmt, dist_name="bad-fmt-pkg"),
+        ]
+
+    disc = discover_adapter_plugins(include_builtins=False, entry_points_fn=_fake_eps)
+    assert disc["plugins"] == {}
+    assert len(disc["errors"]) == 2
+

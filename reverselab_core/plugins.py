@@ -200,6 +200,16 @@ def _validate_adapter(candidate: Any, *, ep_name: str, dist_label: str) -> Adapt
         raise ValueError(f"invalid adapter plugin name {candidate.name!r} from {ep_name!r}")
     if not callable(candidate.inspect_fn):
         raise TypeError(f"adapter plugin {candidate.name!r} has non-callable inspect_fn")
+    if isinstance(candidate.priority, bool) or not isinstance(candidate.priority, int):
+        raise TypeError(
+            f"adapter plugin {candidate.name!r} priority must be an integer (got {type(candidate.priority).__name__})"
+        )
+    if not isinstance(candidate.formats, (tuple, list)) or any(
+        not isinstance(f, str) for f in candidate.formats
+    ):
+        raise TypeError(
+            f"adapter plugin {candidate.name!r} formats must be a tuple/list of strings"
+        )
     formats = tuple(f.strip().lower() for f in candidate.formats if f.strip())
     source = candidate.source if candidate.source and candidate.source != "builtin" else f"entry_point:{dist_label}"
     return AdapterPlugin(

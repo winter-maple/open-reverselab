@@ -103,6 +103,10 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
     return written
 
 
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _norm_str_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -124,7 +128,7 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
     if tid == "pe_dotnet_branch_patch":
         _check("is_managed", ans.get("is_managed") is gt["is_managed"])
         _check("clr_version", ans.get("clr_version") == gt["clr_version"])
-        _check("branch_file_offset", ans.get("branch_file_offset") == gt["branch_file_offset"])
+        _check("branch_file_offset", _is_int(ans.get("branch_file_offset")) and ans.get("branch_file_offset") == gt["branch_file_offset"])
         _check("original_untouched", ans.get("original_untouched") is True)
         _check(
             "patched_bytes_hex",
@@ -153,7 +157,7 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         hi_secs = set(_norm_str_list(ans.get("high_entropy_sections")))
         _check("high_entropy_sections", all(x in hi_secs for x in gt["required_high_entropy_sections"]))
         unk = ans.get("unknown_count")
-        _check("unknowns_surfaced", isinstance(unk, int) and unk >= gt["min_unknown_count"])
+        _check("unknowns_surfaced", _is_int(unk) and unk >= gt["min_unknown_count"])
 
     elif tid == "apk_axml_packer_jni":
         _check("package", ans.get("package") == gt["package"])
@@ -169,7 +173,7 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         packers = set(_norm_str_list(ans.get("packers")))
         _check("packers", all(x in packers for x in gt["required_packers"]))
         unk = ans.get("unknown_count")
-        _check("unknowns_surfaced", isinstance(unk, int) and unk >= gt["min_unknown_count"])
+        _check("unknowns_surfaced", _is_int(unk) and unk >= gt["min_unknown_count"])
 
     elif tid == "python_pyc_secret_extract":
         _check("bundle_type", ans.get("bundle_type") == gt["bundle_type"])
@@ -192,7 +196,7 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
     elif tid == "electron_asar_audit":
         _check("app_name", ans.get("app_name") == gt["app_name"])
         cnt = ans.get("security_finding_count")
-        _check("security_finding_count", isinstance(cnt, int) and cnt >= gt["min_security_findings"])
+        _check("security_finding_count", _is_int(cnt) and cnt >= gt["min_security_findings"])
         ch = set(_norm_str_list(ans.get("ipc_channels")))
         _check("ipc_channels", all(x in ch for x in gt["required_ipc_channels"]))
 
@@ -271,7 +275,7 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("filesystems", all(x in fs for x in gt["required_filesystems"]))
         _check("has_dtb", ans.get("has_dtb") is gt["has_dtb"])
         pem_cnt = ans.get("pem_count")
-        _check("pem_count", isinstance(pem_cnt, int) and pem_cnt >= gt["min_pem_count"])
+        _check("pem_count", _is_int(pem_cnt) and pem_cnt >= gt["min_pem_count"])
         hints = set(_norm_str_list(ans.get("embedded_hints")))
         _check("embedded_hints", all(x in hints for x in gt["required_hints"]))
         scopes = set(_norm_str_list(ans.get("unknown_scopes")))
@@ -295,9 +299,9 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
 
     elif tid == "wasm_sections_imports_exports":
         _check("is_wasm", ans.get("is_wasm") is gt["is_wasm"])
-        _check("version", ans.get("version") == gt["version"])
+        _check("version", _is_int(ans.get("version")) and ans.get("version") == gt["version"])
         imp_cnt = ans.get("import_count")
-        _check("import_count", isinstance(imp_cnt, int) and imp_cnt >= gt["min_import_count"])
+        _check("import_count", _is_int(imp_cnt) and imp_cnt >= gt["min_import_count"])
         exps = set(_norm_str_list(ans.get("interesting_exports")))
         _check("interesting_exports", all(x in exps for x in gt["required_interesting_exports"]))
         hints = set(_norm_str_list(ans.get("runtime_hints")))
@@ -310,7 +314,7 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
 
     elif tid == "pcapng_http_dns_tls_sni":
         _check("format", ans.get("format") == gt["format"])
-        _check("packet_count", ans.get("packet_count") == gt["packet_count"])
+        _check("packet_count", _is_int(ans.get("packet_count")) and ans.get("packet_count") == gt["packet_count"])
         uris = set(_norm_str_list(ans.get("http_uris")))
         _check("http_uris", all(x in uris for x in gt["required_http_uris"]))
         codes = set(_norm_str_list(ans.get("http_codes")))

@@ -202,3 +202,25 @@ def test_unknown_preset_and_task_id_rejected():
         run_benchmark(preset_name="nonexistent_preset", repo_root=ROOT)
     with pytest.raises(ValueError, match="unknown task_id"):
         run_benchmark(task_ids=["does_not_exist"], repo_root=ROOT)
+
+
+def test_bench_grader_rejects_bool_for_integer_checks_and_non_dict_payload():
+    from reverselab_core.bench.tasks import BENCH_TASK_MAP, grade_task_answer
+
+    with pytest.raises(ValueError, match="JSON object"):
+        grade_submissions([])  # type: ignore[arg-type]
+
+    for task_id, bad_answers in (
+        ("elf_weak_binary_triage", {"unknown_count": True}),
+        ("apk_axml_packer_jni", {"unknown_count": True}),
+        ("electron_asar_audit", {"security_finding_count": True}),
+        ("firmware_uimage_squashfs_entropy", {"pem_count": True}),
+        ("wasm_sections_imports_exports", {"version": True, "import_count": True}),
+        ("pcapng_http_dns_tls_sni", {"packet_count": True}),
+    ):
+        graded = grade_task_answer(BENCH_TASK_MAP[task_id], {"answers": bad_answers, "evidence_ids": ["ev-1"]})
+        checks = {c["name"]: c["passed"] for c in graded["checks"]}
+        for key in bad_answers:
+            check_name = "unknowns_surfaced" if key == "unknown_count" else key
+            assert checks[check_name] is False, f"{task_id}.{check_name} must reject bool"
+

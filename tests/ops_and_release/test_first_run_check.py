@@ -97,7 +97,7 @@ def test_env_snapshot_has_no_recursive_glob_and_probes_new_engines(tmp_path, mon
     assert {"ilspycmd", "tshark", "wasm-objdump"} <= engine_names
 
 
-def test_env_snapshot_timeout_and_sqlmap_non_interactive(monkeypatch):
+def test_env_snapshot_timeout_and_sqlmap_non_interactive(tmp_path, monkeypatch):
     mod = load_script_module("scripts/misc/env_snapshot.py", "env_snapshot_timeout_test")
     sqlmap_spec = next(item for item in mod.RE_TOOLS if item[0] == "sqlmap")
     assert "--non-interactive" in sqlmap_spec[2]
@@ -110,6 +110,14 @@ def test_env_snapshot_timeout_and_sqlmap_non_interactive(monkeypatch):
 
     monkeypatch.setattr(mod.subprocess, "run", _raise_timeout)
     assert mod._run_short(["slow"]) == "探测超时"
+    assert mod._run_short([]) == "未安装"
+
+    future_env = tmp_path / "env.md"
+    future_env.write_text(
+        "---\nprotocol_version: 1\nprobe_time: 2099-01-01T00:00:00Z\n---\n",
+        encoding="utf-8",
+    )
+    assert mod.is_fresh(future_env) is False
 
 
 def test_first_run_check_handles_malformed_mcp_json_shapes(tmp_path, monkeypatch):

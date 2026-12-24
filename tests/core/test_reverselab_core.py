@@ -450,4 +450,16 @@ def test_cli_profile_respects_per_root_profile_file_in_same_process(tmp_path: Pa
     assert info_b["active_profile"] == "all"
 
 
+def test_resolve_manifest_path_rejects_empty_nul_and_directory(tmp_path: Path) -> None:
+    for bad in ("", "   ", "cases/bad\x00/ai_manifest.json"):
+        with pytest.raises(ValueError):
+            resolve_manifest_path(bad, tmp_path)
+
+    dir_manifest = tmp_path / "cases" / "dir-case" / "ai_manifest.json"
+    dir_manifest.mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="manifest not found"):
+        resolve_manifest_path(str(dir_manifest), tmp_path)
+
+
+
 

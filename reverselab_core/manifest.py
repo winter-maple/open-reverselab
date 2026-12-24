@@ -128,7 +128,12 @@ def resolve_manifest_path(
     expected_name: str = "ai_manifest.json",
 ) -> Path:
     """Resolve and validate a manifest path against workspace/data roots (boundary before existence)."""
-    path = Path(raw_path).expanduser()
+    text = str(raw_path).strip()
+    if not text:
+        raise ValueError("manifest path must not be empty")
+    if "\x00" in text:
+        raise ValueError("manifest path must not contain NUL bytes")
+    path = Path(text).expanduser()
     if not path.is_absolute():
         path = root / path
     path = path.resolve()
@@ -145,6 +150,6 @@ def resolve_manifest_path(
         raise ValueError(f"manifest is outside workspace root: {path}")
     if expected_name and path.name != expected_name:
         raise ValueError(f"expected {expected_name}, got: {path}")
-    if not path.exists():
+    if not path.is_file():
         raise FileNotFoundError(f"manifest not found: {path}")
     return path

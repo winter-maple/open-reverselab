@@ -125,7 +125,8 @@ def is_fresh(path: Path) -> bool:
         ts = datetime.fromisoformat(time_m.group(1).replace("Z", "+00:00"))
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=UTC)
-        return datetime.now(UTC) - ts <= timedelta(days=TTL_DAYS)
+        delta = datetime.now(UTC) - ts
+        return timedelta(minutes=-5) <= delta <= timedelta(days=TTL_DAYS)
     except ValueError:
         return False
 
@@ -195,6 +196,8 @@ def _probe_env_or_path_tool(env_var: str, cmd_name: str, flags: list[str]) -> st
 
 
 def _run_short(cmd: list[str], timeout: float = DEFAULT_PROBE_TIMEOUT) -> str:
+    if not cmd or not cmd[0]:
+        return "未安装"
     exe = shutil.which(cmd[0]) if not Path(cmd[0]).is_file() else cmd[0]
     if not exe:
         return "未安装"

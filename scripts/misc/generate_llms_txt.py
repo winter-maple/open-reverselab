@@ -19,6 +19,7 @@ import argparse
 import os
 import re
 import sys
+import uuid
 from datetime import datetime, UTC
 from pathlib import Path
 
@@ -107,7 +108,7 @@ def collect_articles() -> list[dict]:
                         break
 
             rel = path.relative_to(root).as_posix()
-            slug = rel.replace(".md", "")
+            slug = rel[:-3] if rel.endswith(".md") else rel
             # 与线上 canonical 一致：/kb/<board>/techniques/<slug>，无尾斜杠。
             url = f"{site_url}/kb/{board}/techniques/{slug}"
 
@@ -251,11 +252,16 @@ def main() -> int:
         return 0 if not stale else 1
 
     PUBLIC.mkdir(parents=True, exist_ok=True)
-    (PUBLIC / "llms.txt").write_text(llms_content, encoding="utf-8")
-    print(f"  [OK] site/public/llms.txt ({len(llms_content)} chars)")
-
-    (PUBLIC / "llms-full.txt").write_text(full_content, encoding="utf-8")
-    print(f"  [OK] site/public/llms-full.txt ({len(full_content)} chars)")
+    for name, content in (("llms.txt", llms_content), ("llms-full.txt", full_content)):
+        target = PUBLIC / name
+        tmp = target.with_name(f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        print(f"  [OK] site/public/{name} ({len(content)} chars)")
 
     return 0
 

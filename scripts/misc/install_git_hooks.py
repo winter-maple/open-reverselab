@@ -21,6 +21,7 @@ import argparse
 import os
 import stat
 import subprocess
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -184,9 +185,15 @@ def install() -> int:
 
     for name, _marker, body, notes in hooks:
         hook = target_dir / name
-        hook.write_text(body.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
-        if os.name != "nt":
-            hook.chmod(hook.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        tmp = hook.with_name(f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(body.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+            if os.name != "nt":
+                tmp.chmod(tmp.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+            os.replace(tmp, hook)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         print(f"[OK] installed {name} hook: {hook}")
         for note in notes:
             print(f"     {note}")

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -188,7 +190,7 @@ def export_benchmark_pack(output_dir: Path, task_ids: list[str] | None = None) -
 
     public_tasks = [t.public_spec() for t in tasks]
     tasks_path = output_dir / "tasks.json"
-    tasks_path.write_text(
+    tasks_content = (
         json.dumps(
             {
                 "schema": BENCH_SCHEMA,
@@ -199,10 +201,8 @@ def export_benchmark_pack(output_dir: Path, task_ids: list[str] | None = None) -
             ensure_ascii=False,
             indent=2,
         )
-        + "\n",
-        encoding="utf-8",
+        + "\n"
     )
-
     template = {
         "schema": "reverselab.bench.submission.v1",
         "agent": "<agent-name-and-model>",
@@ -217,7 +217,15 @@ def export_benchmark_pack(output_dir: Path, task_ids: list[str] | None = None) -
         },
     }
     template_path = output_dir / "submission_template.json"
-    template_path.write_text(json.dumps(template, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    template_content = json.dumps(template, ensure_ascii=False, indent=2) + "\n"
+    for target, content in ((tasks_path, tasks_content), (template_path, template_content)):
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     return {
         "output_dir": str(output_dir.resolve()),
@@ -235,6 +243,8 @@ def grade_submissions(
     profile_counts: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Objectively grade an external agent's structured submissions against ReverseLab-Bench v1."""
+    if not isinstance(submissions_payload, dict):
+        raise ValueError("submissions_payload must be a JSON object")
     tasks = select_tasks(task_ids)
     raw_map = submissions_payload.get("submissions")
     if not isinstance(raw_map, dict):
