@@ -61,7 +61,7 @@ def first_cvss(summary: dict[str, Any]) -> tuple[float | None, str]:
     cvss = summary.get("cvss") or {}
     for metric_name in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
         metrics = cvss.get(metric_name) or []
-        if not metrics:
+        if not isinstance(metrics, list) or not metrics or not isinstance(metrics[0], dict):
             continue
         data = metrics[0].get("cvssData") or {}
         score = data.get("baseScore")
@@ -138,23 +138,35 @@ def extract_fact(report: dict[str, Any]) -> CveFact:
         pass
 
     for weakness in summary.get("weaknesses") or []:
+        if not isinstance(weakness, dict):
+            continue
         for desc in weakness.get("description") or []:
+            if not isinstance(desc, dict):
+                continue
             value = desc.get("value")
-            if value and value.startswith("CWE-"):
+            if isinstance(value, str) and value.startswith("CWE-"):
                 fact.cwes.add(value)
 
     for ref in summary.get("references") or []:
-        url = ref.get("url")
+        if isinstance(ref, dict):
+            url = ref.get("url")
+        elif isinstance(ref, str):
+            url = ref
+        else:
+            continue
         if not url:
             continue
-        fact.references.append(url)
-        domain = urlparse(url).netloc.lower()
+        url_str = str(url)
+        fact.references.append(url_str)
+        domain = urlparse(url_str).netloc.lower()
         if domain:
             fact.reference_domains.add(domain)
 
     # CISA KEV often contains a cleaner vendor/product pair than NVD CPEs.
     kev = summary.get("kev") or {}
     for match in kev.get("matches") or []:
+        if not isinstance(match, dict):
+            continue
         if match.get("vendorProject"):
             fact.vendors.add(canonical_name(match["vendorProject"]).lower())
         if match.get("product"):
@@ -165,6 +177,8 @@ def extract_fact(report: dict[str, Any]) -> CveFact:
 
     nvd_vulns = (((raw.get("nvd") or {}).get("vulnerabilities")) or [])
     for vuln in nvd_vulns:
+        if not isinstance(vuln, dict):
+            continue
         cve_obj = vuln.get("cve") or {}
         for conf in cve_obj.get("configurations") or []:
             for criteria in walk_cpe_nodes(conf):

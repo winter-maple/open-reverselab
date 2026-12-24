@@ -14,10 +14,16 @@ from reverselab_core.http_safety import SafeRedirectHandler, ssl_context, valida
 
 def load_sources(config_path: Path) -> list[dict[str, Any]]:
     config = json.loads(config_path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict):
+        print(f"[warn] sources config must be a JSON object: {config_path}", file=sys.stderr)
+        return []
     if config.get("schema") != "reverselab.proxy_sources.v1":
         print(f"[warn] unknown schema: {config.get('schema')}", file=sys.stderr)
     sources = config.get("sources", [])
-    enabled = [s for s in sources if s.get("enabled", True)]
+    if not isinstance(sources, list):
+        print(f"[warn] sources must be a list: {config_path}", file=sys.stderr)
+        return []
+    enabled = [s for s in sources if isinstance(s, dict) and s.get("enabled", True)]
     if not enabled:
         print("[warn] no enabled sources found", file=sys.stderr)
     return enabled
@@ -68,8 +74,18 @@ def fetch_api_source(source: dict[str, Any], *, max_source_bytes: int = MAX_SOUR
         if fmt in {"geonode", "proxyscrape", "json_list"}:
             data = json.loads(raw_text)
             if fmt == "geonode":
-                for item in data.get("data", []):
-                    proto = (item.get("protocols", ["http"]) or ["http"])[0].lower()
+                raw_items = data.get("data") if isinstance(data, dict) else None
+                for item in raw_items if isinstance(raw_items, list) else []:
+                    if not isinstance(item, dict) or not item.get("ip") or item.get("port") is None:
+                        print(f"[warn] source {sid or '?'}: skipping malformed geonode item", file=sys.stderr)
+                        continue
+                    protocols = item.get("protocols")
+                    if isinstance(protocols, list) and protocols:
+                        proto = str(protocols[0] or "http").lower()
+                    elif isinstance(protocols, str) and protocols.strip():
+                        proto = protocols.strip().lower()
+                    else:
+                        proto = "http"
                     p = _safe_proxy(
                         f"{proto}://{item['ip']}:{item['port']}",
                         source_id=sid,
@@ -79,7 +95,16 @@ def fetch_api_source(source: dict[str, Any], *, max_source_bytes: int = MAX_SOUR
                     if p is not None:
                         proxies.append(p)
             elif fmt == "proxyscrape":
-                for item in data.get("proxies", []):
+                raw_items = data.get("proxies") if isinstance(data, dict) else None
+                for item in raw_items if isinstance(raw_items, list) else []:
+                    if (
+                        not isinstance(item, dict)
+                        or not item.get("protocol")
+                        or not item.get("ip")
+                        or item.get("port") is None
+                    ):
+                        print(f"[warn] source {sid or '?'}: skipping malformed proxyscrape item", file=sys.stderr)
+                        continue
                     p = _safe_proxy(
                         f"{item['protocol']}://{item['ip']}:{item['port']}",
                         source_id=sid,
@@ -88,14 +113,24 @@ def fetch_api_source(source: dict[str, Any], *, max_source_bytes: int = MAX_SOUR
                     if p is not None:
                         proxies.append(p)
             else:
-                for item in data if isinstance(data, list) else data.get("proxies", data.get("data", [])):
+                if isinstance(data, list):
+                    items = data
+                elif isinstance(data, dict):
+                    raw_proxies = data.get("proxies")
+                    raw_data = data.get("data")
+                    items = raw_proxies if isinstance(raw_proxies, list) else (raw_data if isinstance(raw_data, list) else [])
+                else:
+                    items = []
+                for item in items:
                     if isinstance(item, str):
                         p = _safe_proxy(item, source_id=sid)
                     elif isinstance(item, dict):
-                        p = _safe_proxy(
-                            str(item.get("url", item.get("proxy", f"{item.get('host','')}:{item.get('port','')}"))),
-                            source_id=sid,
-                        )
+                        raw_url = item.get("url") or item.get("proxy")
+                        if not raw_url:
+                            host = item.get("host") or item.get("ip")
+                            port = item.get("port")
+                            raw_url = f"{host}:{port}" if host and port is not None else ""
+                        p = _safe_proxy(str(raw_url), source_id=sid) if raw_url else None
                     else:
                         p = None
                     if p is not None:

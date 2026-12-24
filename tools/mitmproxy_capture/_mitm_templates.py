@@ -24,7 +24,8 @@ def _trim(body: bytes) -> str:
         s = body.decode("utf-8", errors="replace")
     except Exception:
         s = repr(body)
-    return s[:MAX_BODY] if len(s) > MAX_BODY else s
+    max_n = max(0, int(MAX_BODY))
+    return s[:max_n] if len(s) > max_n else s
 
 def _header_pairs(headers) -> list[list[str]]:
     try:

@@ -12,6 +12,7 @@ from pathlib import Path
 from ..winlinks import is_link_or_junction, safe_exists, safe_is_dir, safe_is_file, safe_walk
 from ._common import (
     _first_existing,
+    _natural_sort_key,
     find_executable_in_dir,
     find_first_glob_entry,
     find_glob_entry,
@@ -120,7 +121,7 @@ def find_rizin_exe(
                     if safe_is_file(cand):
                         hits.append(cand)
             if hits:
-                hits.sort(reverse=True)
+                hits.sort(key=_natural_sort_key, reverse=True)
                 return hits[0]
         candidate = cutter / name
         if safe_exists(candidate):
@@ -277,7 +278,7 @@ def describe_ida_executable(
                 continue
             try:
                 with os.scandir(base) as it:
-                    for entry in sorted(it, key=lambda e: e.name, reverse=True):
+                    for entry in sorted(it, key=lambda e: _natural_sort_key(e.name), reverse=True):
                         if fnmatch.fnmatch(entry.name, "IDA*") and not is_link_or_junction(entry):
                             homes.append((Path(entry.path), entry.name))
             except OSError:
@@ -287,7 +288,7 @@ def describe_ida_executable(
         if safe_is_dir(apps):
             try:
                 with os.scandir(apps) as it:
-                    for entry in sorted(it, key=lambda e: e.name, reverse=True):
+                    for entry in sorted(it, key=lambda e: _natural_sort_key(e.name), reverse=True):
                         if fnmatch.fnmatch(entry.name, "IDA*.app") and not is_link_or_junction(entry):
                             homes.append((Path(entry.path) / "Contents" / "MacOS", entry.name))
             except OSError:

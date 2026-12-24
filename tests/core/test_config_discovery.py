@@ -107,3 +107,83 @@ def test_winlinks_safe_probes_survive_oserror(tmp_path, monkeypatch):
     assert safe_exists(probe) is False
     assert safe_is_dir(probe) is False
     assert safe_is_file(probe) is False
+
+
+def test_toolchain_natural_version_sorting_and_corrupt_registry_resilience(tmp_path, monkeypatch):
+    import os
+
+    from reverselab_core import toolchain
+
+    # Ghidra: ghidra_11.4_PUBLIC > ghidra_9.2_PUBLIC
+    common_dir = tmp_path / "common"
+    (common_dir / "ghidra_9.2_PUBLIC" / "support").mkdir(parents=True)
+    (common_dir / "ghidra_11.4_PUBLIC" / "support").mkdir(parents=True)
+    monkeypatch.delenv("GHIDRA_HEADLESS_BAT", raising=False)
+    monkeypatch.delenv("GHIDRA_INSTALL_DIR", raising=False)
+    gh_root, _ = toolchain.find_ghidra(tmp_path, tools_common_dir=common_dir, is_windows=True)
+    assert gh_root.name == "ghidra_11.4_PUBLIC"
+
+    # Cutter: Cutter-v2.10.0 > Cutter-v2.9.0
+    win_dir = tmp_path / "windows"
+    (win_dir / "Cutter" / "Cutter-v2.9.0").mkdir(parents=True)
+    (win_dir / "Cutter" / "Cutter-v2.10.0").mkdir(parents=True)
+    cutter_root = toolchain.find_cutter_root(tmp_path, tools_windows_dir=win_dir)
+    assert cutter_root.name == "Cutter-v2.10.0"
+
+    # Rizin: rizin-v0.10.0 > rizin-v0.9.0
+    rz_root = tmp_path / "rizin_standalone"
+    rz9 = rz_root / "rizin-v0.9.0" / "rz-bin.exe"
+    rz10 = rz_root / "rizin-v0.10.0" / "rz-bin.exe"
+    rz9.parent.mkdir(parents=True)
+    rz10.parent.mkdir(parents=True)
+    rz9.write_bytes(b"MZ")
+    rz10.write_bytes(b"MZ")
+    found_rz = toolchain.find_rizin_exe(
+        ["rz-bin.exe"],
+        "rz-bin",
+        standalone_root=rz_root,
+        cutter_root=tmp_path / "no-cutter",
+        which_fn=lambda _: None,
+    )
+    assert found_rz == rz10
+
+    # IDA: IDA Pro 10.0 > IDA Pro 9.1
+    pf_dir = tmp_path / "ProgramFiles"
+    ida9 = pf_dir / "IDA Pro 9.1" / "idat64.exe"
+    ida10 = pf_dir / "IDA Pro 10.0" / "idat64.exe"
+    ida9.parent.mkdir(parents=True)
+    ida10.parent.mkdir(parents=True)
+    ida9.write_bytes(b"MZ")
+    ida10.write_bytes(b"MZ")
+    monkeypatch.delenv("REVERSELAB_IDA_EXE", raising=False)
+    monkeypatch.delenv("IDA_HOME", raising=False)
+    monkeypatch.setenv("ProgramFiles", str(pf_dir))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "no-pf86"))
+    found_ida, ida_src = toolchain.describe_ida_executable(
+        is_windows=True,
+        which_fn=lambda _: None,
+        include_registry=False,
+    )
+    assert found_ida == ida10
+    assert ida_src == "IDA Pro 10.0"
+
+    # resolve_registry_path breaks equal-mtime ties with natural version ordering
+    reg_bins = tmp_path / "tools" / "bin"
+    reg_bins.mkdir(parents=True)
+    t9 = reg_bins / "tool-v9.exe"
+    t10 = reg_bins / "tool-v10.exe"
+    t9.write_bytes(b"MZ")
+    t10.write_bytes(b"MZ")
+    same_mtime = 1_700_000_000.0
+    os.utime(t9, (same_mtime, same_mtime))
+    os.utime(t10, (same_mtime, same_mtime))
+    assert toolchain.resolve_registry_path("tools/bin/tool-v*.exe", tmp_path) == t10.resolve()
+
+    # Corrupt JSON and non-dict JSON return None cleanly
+    reg_file = tmp_path / "tools" / "ai-tool-registry.json"
+    reg_file.write_text("{not valid json", encoding="utf-8")
+    assert toolchain.resolve_tool_by_id("demo.tool", tmp_path) is None
+
+    reg_file.write_text("[]", encoding="utf-8")
+    assert toolchain.find_tool_entry("demo.tool", tmp_path) is None
+    assert toolchain.resolve_tool_by_id("demo.tool", tmp_path) is None

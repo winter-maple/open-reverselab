@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..winlinks import is_link_or_junction, safe_is_dir, safe_is_file, safe_walk
-from ._common import _resilient_glob
+from ._common import _natural_sort_key, _resilient_glob
 
 _REGISTRY_GLOB_MAX_DEPTH = 8
 
@@ -23,7 +23,12 @@ def load_tool_registry(root: Path) -> dict[str, Any]:
 def find_tool_entry(tool_id: str, root: Path) -> dict[str, Any] | None:
     """Find a single tool entry by `id` in `tools/ai-tool-registry.json`."""
     registry = load_tool_registry(root)
-    for item in registry.get("tools") or []:
+    if not isinstance(registry, dict):
+        return None
+    tools = registry.get("tools")
+    if not isinstance(tools, list):
+        return None
+    for item in tools:
         if isinstance(item, dict) and item.get("id") == tool_id:
             return item
     return None
@@ -100,11 +105,11 @@ def resolve_registry_path(value: str, root: Path) -> Path:
                 pattern = "/".join(pattern_parts)
                 matches = [p for p in _resilient_glob(base_dir, pattern) if safe_is_file(p)]
             if matches:
-                def _sort_key(p: Path) -> tuple[float, str]:
+                def _sort_key(p: Path) -> tuple[float, tuple[tuple[tuple[int, int | str], ...], str]]:
                     try:
-                        return (p.stat().st_mtime, p.name)
+                        return (p.stat().st_mtime, _natural_sort_key(p.name))
                     except OSError:
-                        return (0.0, p.name)
+                        return (0.0, _natural_sort_key(p.name))
 
                 matches.sort(key=_sort_key, reverse=True)
                 return matches[0].resolve()
@@ -163,7 +168,7 @@ def resolve_tool_by_id(tool_id: str, root: Path) -> Path | None:
     """Resolve an installed tool file from `tools/ai-tool-registry.json` by tool `id`."""
     try:
         entry = find_tool_entry(tool_id, root)
-    except OSError:
+    except (OSError, json.JSONDecodeError, ValueError, TypeError):
         return None
     if not entry:
         return None

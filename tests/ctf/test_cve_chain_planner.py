@@ -43,3 +43,53 @@ def test_order_group_appends_remaining_and_parse_cpe_strips_backslashes():
     vendor2, product2 = cve_chain_planner.parse_cpe(r"cpe:2.3:a:acme_corp:web\_server:2.0:*:*:*:*:*:*:*")
     assert vendor2 == "acme corp"
     assert product2 == "web server"
+
+
+def test_cve_graph_and_chain_planner_handle_string_references_and_mermaid_escaping():
+    cve_graph = load_script_module("scripts/ctf-website/cve_graph.py", "cve_graph_b19_test")
+
+    report = {
+        "summary": {
+            "cve": "CVE-2026-1001",
+            "description": "remote code execution via parser\nline2",
+            "cvss": {"cvssMetricV31": ["not-a-dict"]},
+            "weaknesses": ["bad", {"description": ["bad", {"value": "CWE-94"}]}],
+            "references": [
+                "https://advisory.invalid/CVE-2026-1001",
+                {"url": "https://vendor.invalid/patch"},
+                None,
+            ],
+            "kev": {"matches": ["bad", {"vendorProject": "Acme", "product": "Demo", "cwes": ["CWE-78"]}]},
+        },
+        "raw": {"nvd": {"vulnerabilities": ["bad"]}},
+    }
+
+    fact = cve_graph.extract_fact(report)
+    assert fact.references == [
+        "https://advisory.invalid/CVE-2026-1001",
+        "https://vendor.invalid/patch",
+    ]
+    assert fact.reference_domains == {"advisory.invalid", "vendor.invalid"}
+    assert fact.cwes == {"CWE-94", "CWE-78"}
+    assert fact.cvss is None
+
+    node = cve_chain_planner.extract_node(report)
+    assert node.references == fact.references
+    assert node.cwes == {"CWE-94", "CWE-78"}
+    assert "rce" in node.primitives
+
+    candidates = [
+        {
+            "name": 'Auth\\bypass "chain"\nline2\rline3',
+            "cves": ["CVE-2026-1001"],
+            "primitives": ["rce"],
+            "score": 95.0,
+            "reasons": ["demo"],
+            "validation_steps": ["verify"],
+        }
+    ]
+    md = cve_chain_planner.render_md([node], candidates, "2026-01-01T00:00:00+00:00")
+    mermaid_block = md.split("```mermaid", 1)[1].split("```", 1)[0]
+    subgraph_lines = [line for line in mermaid_block.splitlines() if "subgraph " in line]
+    assert len(subgraph_lines) == 1
+    assert '["Auth\\\\bypass \'chain\' line2 line3"]' in subgraph_lines[0]

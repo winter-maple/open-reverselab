@@ -78,7 +78,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
         save_path=str(out_path.resolve()),
         filter_host=filter_host,
         collect_body=not args.no_body,
-        max_body=args.max_body,
+        max_body=max(0, int(args.max_body)),
     )
 
     with tempfile.NamedTemporaryFile(
@@ -113,12 +113,13 @@ def cmd_capture(args: argparse.Namespace) -> int:
     if out_path.exists():
         try:
             flows = json.loads(out_path.read_text(encoding="utf-8"))
+            dict_flows = [f for f in flows if isinstance(f, dict)] if isinstance(flows, list) else []
             print(json.dumps({
                 "ok": True,
-                "total_flows": len(flows),
+                "total_flows": len(dict_flows),
                 "output": str(out_path.resolve()),
-                "methods": list(set(f.get("method", "") for f in flows)),
-                "hosts": list(set(f.get("host", "") for f in flows)),
+                "methods": list(set(f.get("method", "") for f in dict_flows)),
+                "hosts": list(set(f.get("host", "") for f in dict_flows)),
             }, ensure_ascii=False, indent=2))
         except Exception as exc:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
@@ -193,6 +194,11 @@ def cmd_replay(args: argparse.Namespace) -> int:
     if not isinstance(flows, list):
         print("[error] flows file must contain a JSON array", file=sys.stderr)
         return 1
+
+    dict_flows = [f for f in flows if isinstance(f, dict)]
+    if len(dict_flows) != len(flows):
+        print(f"[warn] skipped {len(flows) - len(dict_flows)} non-object flow entry(s)", file=sys.stderr)
+    flows = dict_flows
 
     if not flows:
         print("[warn] no flows to replay", file=sys.stderr)

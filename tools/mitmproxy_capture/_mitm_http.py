@@ -34,10 +34,11 @@ def _build_replay_url(target_override: str, flow: dict) -> str:
         return orig_url
     scheme = "https" if flow.get("port") == 443 else "http"
     host = flow.get("host", "")
+    host_part = f"[{host}]" if ":" in host and not host.startswith("[") else host
     port = flow.get("port")
     if port and ((scheme == "https" and port != 443) or (scheme == "http" and port != 80)):
-        return f"{scheme}://{host}:{port}{path}"
-    return f"{scheme}://{host}{path}"
+        return f"{scheme}://{host_part}:{port}{path}"
+    return f"{scheme}://{host_part}{path}"
 
 
 def _iter_replay_header_pairs(flow: dict) -> list[tuple[str, str]]:

@@ -37,6 +37,10 @@ class Proxy:
     last_failure: float = 0.0
 
     def __post_init__(self):
+        if any(ch in self.url for ch in ("\r", "\n", "\x00")):
+            raise ValueError("proxy URL must not contain control characters")
+        if isinstance(self.port, bool):
+            raise ValueError(f"invalid proxy port: {self.port!r}")
         raw = self.url.strip()
         if not self.protocol or not self.host or not self.port or "://" not in raw:
             parse_target = raw if "://" in raw else f"{self.protocol or 'http'}://{raw}"
@@ -53,8 +57,6 @@ class Proxy:
                 except ValueError as exc:
                     raise ValueError(f"invalid proxy port in {self.url!r}") from exc
                 self.port = parsed_port or _DEFAULT_PORTS.get(self.protocol, 8080)
-            if not (1 <= int(self.port) <= 65535):
-                raise ValueError(f"proxy port out of range (1-65535): {self.port}")
             if "://" not in raw and self.host:
                 host_part = (
                     f"[{self.host}]"
@@ -76,6 +78,15 @@ class Proxy:
             self.protocol = self.protocol.lower()
             if raw != self.url:
                 self.url = raw
+        if isinstance(self.port, bool):
+            raise ValueError(f"invalid proxy port: {self.port!r}")
+        try:
+            port_num = int(self.port)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"invalid proxy port: {self.port!r}") from exc
+        if not (1 <= port_num <= 65535):
+            raise ValueError(f"proxy port out of range (1-65535): {port_num}")
+        self.port = port_num
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Proxy:

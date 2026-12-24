@@ -323,3 +323,59 @@ def test_mitmproxy_capture_template_and_replay_preserve_multivalue_headers(
     assert "content-length" not in sent_headers
     assert "transfer-encoding" not in sent_headers
 
+
+def test_mitmproxy_capture_ipv6_replay_url_negative_max_body_and_non_dict_flows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    mitm = load_script_module("tools/mitmproxy_capture/mitmproxy_capture.py", "mitm_b19_test")
+
+    # Bare IPv6 hosts are bracketed properly in fallback replay URLs
+    assert mitm._build_replay_url("", {"host": "::1", "port": 8080, "path": "/api"}) == "http://[::1]:8080/api"
+    assert mitm._build_replay_url("", {"host": "::1", "port": 443, "path": "/api"}) == "https://[::1]/api"
+
+    # Rendered ADDON_TEMPLATE clamps negative max_body to 0 instead of slicing s[:-1]
+    fake_mitmproxy = types.ModuleType("mitmproxy")
+    fake_mitmproxy.http = types.SimpleNamespace(HTTPFlow=object)  # type: ignore[attr-defined]
+    fake_mitmproxy.ctx = types.SimpleNamespace(  # type: ignore[attr-defined]
+        log=types.SimpleNamespace(info=lambda *_a: None, warn=lambda *_a: None),
+    )
+    monkeypatch.setitem(sys.modules, "mitmproxy", fake_mitmproxy)
+    rendered = mitm.ADDON_TEMPLATE.format(
+        save_path=str(tmp_path / "cap.json"),
+        filter_host="",
+        collect_body=True,
+        max_body=-1,
+    )
+    cap_mod = _load_temp_module(tmp_path, "rendered_cap_neg_b19", rendered)
+    assert cap_mod._trim(b"hello world") == ""
+
+    # cmd_replay skips non-dict entries in flows JSON without crashing
+    flows_file = tmp_path / "flows.json"
+    flows_file.write_text(
+        json.dumps([None, "bad", {"method": "GET", "url": "http://198.51.100.1/ok"}]),
+        encoding="utf-8",
+    )
+    seen_urls: list[str] = []
+
+    class _FakeResp(io.BytesIO):
+        status = 200
+        headers = {"Content-Type": "text/plain"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    class _FakeOpener:
+        def open(self, req: urllib.request.Request, timeout: float = 15):
+            seen_urls.append(req.full_url)
+            return _FakeResp(b"ok")
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: _FakeOpener())
+    rc = mitm.main(["replay", "-f", str(flows_file), "--direct"])
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "skipped 2 non-object" in captured.err
+    assert seen_urls == ["http://198.51.100.1/ok"]
+

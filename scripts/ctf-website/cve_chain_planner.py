@@ -93,7 +93,7 @@ def first_cvss(summary: dict[str, Any]) -> tuple[float | None, str]:
     cvss = summary.get("cvss") or {}
     for metric_name in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
         metrics = cvss.get(metric_name) or []
-        if not metrics:
+        if not isinstance(metrics, list) or not metrics or not isinstance(metrics[0], dict):
             continue
         data = metrics[0].get("cvssData") or {}
         return parse_float(data.get("baseScore")), str(data.get("baseSeverity") or metrics[0].get("baseSeverity") or "")
@@ -145,18 +145,29 @@ def extract_node(report: dict[str, Any]) -> CveNode:
     node.kev = bool((summary.get("kev") or {}).get("matches")) or bool((summary.get("triage") or {}).get("isKev"))
 
     for weakness in summary.get("weaknesses") or []:
+        if not isinstance(weakness, dict):
+            continue
         for desc in weakness.get("description") or []:
+            if not isinstance(desc, dict):
+                continue
             val = desc.get("value")
             if isinstance(val, str) and val.startswith("CWE-"):
                 node.cwes.add(val)
 
     for ref in summary.get("references") or []:
-        url = ref.get("url")
+        if isinstance(ref, dict):
+            url = ref.get("url")
+        elif isinstance(ref, str):
+            url = ref
+        else:
+            continue
         if url:
-            node.references.append(url)
+            node.references.append(str(url))
 
     kev = summary.get("kev") or {}
     for match in kev.get("matches") or []:
+        if not isinstance(match, dict):
+            continue
         if match.get("vendorProject"):
             node.vendors.add(str(match["vendorProject"]).lower())
         if match.get("product"):
@@ -166,6 +177,8 @@ def extract_node(report: dict[str, Any]) -> CveNode:
                 node.cwes.add(str(cwe))
 
     for vuln in (((raw.get("nvd") or {}).get("vulnerabilities")) or []):
+        if not isinstance(vuln, dict):
+            continue
         cve_obj = vuln.get("cve") or {}
         for conf in cve_obj.get("configurations") or []:
             for criteria in walk_cpe(conf):
@@ -390,12 +403,24 @@ def render_md(nodes: list[CveNode], candidates: list[dict[str, Any]], generated_
     lines.append("graph LR")
     for idx, cand in enumerate(candidates[:8], 1):
         prev = None
-        safe_name = str(cand["name"]).replace('"', "'")
+        safe_name = (
+            str(cand["name"])
+            .replace("\\", "\\\\")
+            .replace('"', "'")
+            .replace("\n", " ")
+            .replace("\r", " ")
+        )
         cid = f"c{idx}_" + re.sub(r"[^A-Za-z0-9_]", "_", cand["name"])[:40]
         lines.append(f'  subgraph {cid}["{safe_name}"]')
         for cve in cand["cves"]:
             node_id = f"c{idx}_" + re.sub(r"[^A-Za-z0-9_]", "_", cve)
-            safe_cve = str(cve).replace('"', "'")
+            safe_cve = (
+                str(cve)
+                .replace("\\", "\\\\")
+                .replace('"', "'")
+                .replace("\n", " ")
+                .replace("\r", " ")
+            )
             lines.append(f'    {node_id}["{safe_cve}"]')
             if prev:
                 lines.append(f"    {prev} --> {node_id}")

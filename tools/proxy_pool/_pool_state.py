@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import uuid
 from dataclasses import asdict
@@ -15,7 +16,12 @@ from _pool_models import Proxy
 
 def load_pool(pool_path: Path) -> dict[str, Any]:
     if pool_path.exists():
-        return json.loads(pool_path.read_text(encoding="utf-8"))
+        data = json.loads(pool_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {"schema": "reverselab.proxy_pool_state.v1", "proxies": [], "cursor": 0, "updated": 0.0}
+        if not isinstance(data.get("proxies"), list):
+            data["proxies"] = []
+        return data
     return {"schema": "reverselab.proxy_pool_state.v1", "proxies": [], "cursor": 0, "updated": 0.0}
 
 
@@ -44,7 +50,18 @@ def _normalize_pool_entry_url(entry: dict[str, Any]) -> str:
 
 def _proxies_from_pool(pool: dict[str, Any]) -> list[Proxy]:
     """Deserialize stored proxy dicts, evicting dead entries (3+ consecutive failures)."""
-    proxies = [Proxy.from_dict(d) for d in pool.get("proxies", [])]
+    raw_entries = pool.get("proxies")
+    if not isinstance(raw_entries, list):
+        raw_entries = []
+    proxies: list[Proxy] = []
+    for d in raw_entries:
+        if not isinstance(d, dict):
+            print(f"[warn] skipping non-object pool entry: {d!r}", file=sys.stderr)
+            continue
+        try:
+            proxies.append(Proxy.from_dict(d))
+        except (TypeError, ValueError) as exc:
+            print(f"[warn] skipping corrupt pool entry {d!r}: {exc}", file=sys.stderr)
     cleaned: list[Proxy] = []
     for p in proxies:
         if p.failures >= 3 and not p.alive:

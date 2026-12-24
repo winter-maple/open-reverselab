@@ -58,6 +58,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `fix(mcp)`：加固 `android_mumu` 链条（`android_frida_processes` 在拼接宿主 Python 代码前拦截非整数/bool `limit`、`android_frida_status` 改用 `grep '[f]rida-server'` 避免自匹配、`android_pull_package_apk` 与 `android_pull_file` 净化远端文件名与后缀并去重 split APK、补齐 `package_name` 合法性校验与 `_snapshot_package_subdirs` 单次探测）；修复 [reverselab_mcp/evidence_ledger.py](reverselab_mcp/evidence_ledger.py) `list_evidence(limit=0)`、损坏/非对象记录跳过、bool 参数校验与 `filter_query` 的 `default=str` 序列化
 - `fix(mcp)`：修复 [reverselab_mcp/tools/debug_scripts.py](reverselab_mcp/tools/debug_scripts.py) `function_limit=0` 反成不限量倾倒全部函数的缺陷，补齐 `address`/`entry` 兼容回退与 `api_names` 命令注入防护；加固 `dotnet_decompile_type`、`toolbox`（Procmon 符号链接/目录/超时校验）与 `python_re_tools`（优先 `importlib.metadata.version` 并过滤非字符串 `.version`）；为 [ExaPoolMCP](tools/skills/mcp/ExaPoolMCP/exa_pool_mcp.py) 补齐重复 key 去重、bool 参数校验与非字典上游结果容错
 
+### Hardened — Cross-Schema Ghidra Summary, Toolchain Version Sorting & Proxy/MITM/CVE Pipelines
+
+- `fix(mcp)`：修复 [reverselab_mcp/tools/ghidra_summary.py](reverselab_mcp/tools/ghidra_summary.py) 与 `_ghidra_scoring.py` 跨 IDA/Ghidra 摘要字段兼容（`counts.*` 总数回退、`entry`/`address`、`body_size`/`size`、`namespace`/`libname`/`library` 与缺省字符串长度计算）；在 `triage_macho` 聚合 Universal Fat 全切片 `dangerous_entitlements`，并为 `pcap_summary` / `pcap_extract_http` / `wasm_info` / `diff_static_summaries` / `audit` 补齐 `bool`/范围与控制字符防护
+- `fix(core,tools,ctf)`：在 [reverselab_core/toolchain/](reverselab_core/toolchain/_common.py) 为 Ghidra / Cutter / Rizin / IDA 发现与等时间戳注册表通配解析引入自然版本号排序（修复 `v9 > v10` 字典序错选）并容错损坏/非对象 `ai-tool-registry.json`；加固 [tools/proxy_pool/](tools/proxy_pool/_pool_models.py) 显式端口边界/控制字符校验与 API/状态文件畸形条目容错、[tools/mitmproxy_capture/](tools/mitmproxy_capture/_mitm_http.py) 裸 IPv6 括号化与负 `max_body` 截断、以及 `cve_graph.py` / `cve_chain_planner.py` 字符串引用兼容与 Mermaid 标签转义
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

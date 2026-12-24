@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import shutil
 import sys
 from collections.abc import Callable
@@ -148,6 +149,16 @@ def _first_existing(*candidates: Path) -> Path:
     return next((candidate for candidate in candidates if safe_exists(candidate)), candidates[0])
 
 
+def _natural_sort_key(value: Path | str) -> tuple[tuple[tuple[int, int | str], ...], str]:
+    text = str(value)
+    tokens = tuple(
+        (1, int(part)) if part.isdigit() else (0, part.lower())
+        for part in re.split(r"(\d+)", text)
+        if part
+    )
+    return tokens, text
+
+
 def find_glob_entry(
     dir_path: Path,
     pattern: str,
@@ -156,7 +167,7 @@ def find_glob_entry(
     reverse: bool = False,
 ) -> Path:
     """Find first match for a non-recursive glob pattern under `dir_path`, raising if absent."""
-    candidates = sorted(_resilient_glob(dir_path, pattern), reverse=reverse)
+    candidates = sorted(_resilient_glob(dir_path, pattern), key=_natural_sort_key, reverse=reverse)
     if not candidates:
         raise FileNotFoundError(
             f"{name} not found at {dir_path / pattern}. "
@@ -174,7 +185,7 @@ def find_first_glob_entry(
 ) -> Path:
     """Try multiple glob patterns in order; return the first matching directory or file."""
     for pattern in patterns:
-        candidates = sorted(_resilient_glob(dir_path, pattern), reverse=reverse)
+        candidates = sorted(_resilient_glob(dir_path, pattern), key=_natural_sort_key, reverse=reverse)
         if candidates:
             return candidates[0]
     raise FileNotFoundError(
