@@ -2,12 +2,24 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
-## [Unreleased]
+## [3.3.2] - 2026-12-24
 
-### Fixed — ELF DWARF Debug Section Entropy False Positive
+基于真实多平台编译器（`go 1.27.4`、`rustc`、`tshark 5.0.1`）与真实大型主机二进制（`uv` / `rg` / `ruff` / `fd` / `cargo` / `rustc` / `gh`）压力测试驱动的补丁版本：消除 ELF/PE/WASM DWARF 调试节高熵误报、修复 >2 MiB 原生二进制工具链规划盲区与 Rust 自定义 `CARGO_HOME`/`panic_unwind` 判定、补齐 PCAP IPv6 扩展头解析、固件已知分区覆盖与 Electron 压缩布尔识别，并修复 CLI `diff` 崩溃与 KB 路径/信号路由缺陷。
 
-- `fix(core)`：修复 [reverselab_core/adapters/elf.py](reverselab_core/adapters/elf.py) 将高熵 DWARF 调试节（`.debug_*` / `.zdebug_*`）误列入 `high_entropy_sections` 并误报加壳告警的问题（经 `go 1.27.4` 跨平台编译的真实 `linux/amd64` 与 `linux/386` ELF 实测发现；`sections[]` 仍保留精确熵值）
-- `fix(core)`：为 [reverselab_core/adapters/pe/](reverselab_core/adapters/pe/address.py) 补齐 COFF 字符串表长节名解析（`/N` → `.debug_info` / `.eh_frame` 等），同步排除 PE DWARF 调试节的高熵加壳误报；并在 [reverselab_core/re_loop/_signals.py](reverselab_core/re_loop/_signals.py) 中为含 `go` 运行时特征的 WebAssembly 模块路由 `go-binary` 知识库条目
+### Fixed — Real-World Binary Adapters & Planner Accuracy
+
+- `fix(core)`：修复 [reverselab_core/adapters/elf.py](reverselab_core/adapters/elf.py)、[reverselab_core/adapters/pe/inspector.py](reverselab_core/adapters/pe/inspector.py) 与 [reverselab_core/adapters/wasm.py](reverselab_core/adapters/wasm.py) 将高熵 DWARF 调试节（`.debug_*` / `.zdebug_*`）误列入 `high_entropy_sections` 并误报加壳告警的问题（`sections[]` 仍保留精确熵值）
+- `fix(core)`：为 [reverselab_core/adapters/pe/](reverselab_core/adapters/pe/address.py) 补齐 COFF 字符串表长节名解析（`/N` → `.debug_info` / `.eh_frame` 等），并在 [reverselab_core/re_loop/_signals.py](reverselab_core/re_loop/_signals.py) 中为含 `go` 运行时特征的 WebAssembly 模块路由 `go-binary` 知识库条目
+- `fix(core)`：在 [reverselab_core/_binary.py](reverselab_core/_binary.py) 新增有界流式扫描 `probe_toolchain_markers()`（head/tail 快速路径 + 4 MiB 分块与 256B 重叠，上限 64 MiB）并接入 [reverselab_core/re_loop/_planner.py](reverselab_core/re_loop/_planner.py)，修复 >2 MiB 真实 Rust/Go 二进制的规划盲区（`uv`/`rg`/`ruff`/`fd`/`cargo`/`rustc`/`gh` **7/7** 命中，耗时 18–213ms）
+- `fix(core)`：扩展 [reverselab_core/adapters/rust.py](reverselab_core/adapters/rust.py) `_CARGO_REGISTRY_RE` 与 `_CARGO_GIT_RE` 以兼容自定义 `CARGO_HOME` 目录（如 `cargo-home`），并将 `panic_unwind` 纳入 `strip_posture` 判定（区分 `panic_unwind` 与 `panic_abort` 构建）
+- `fix(core)`：在 [reverselab_core/adapters/_pcap_protocols.py](reverselab_core/adapters/_pcap_protocols.py) 中实现 IPv6 扩展头遍历（Hop-by-Hop `0`、Routing `43`、DestOpts `60`、AH `51`、Fragment `44` 非首片短路）与 `payload_len` 切片（已与真实 `tshark 5.0.1` 对比校验）
+- `fix(core)`：将 [reverselab_core/adapters/firmware.py](reverselab_core/adapters/firmware.py) 的高熵未解释区块判定升级为跨度感知（覆盖已知 `bytes_used` 的 SquashFS / uImage 分区，仅告警分区外真实高熵未知块）；修复 [reverselab_core/adapters/electron.py](reverselab_core/adapters/electron.py) 未识别压缩布尔 `!0`/`!1` 及 `"node_modules" in rel` 子串误跳的问题
+
+### Fixed — CLI, KB Routing & Documentation
+
+- `fix(cli)`：修复 [reverselab_core/cli/_commands.py](reverselab_core/cli/_commands.py) `open-reverselab diff` 人类可读输出读取不存在键 `score` 导致的 `KeyError`（改为 `relevance_score`），并为 `inspect` 人类摘要补充 Go/Rust/WASM/PCAP/Firmware/Electron 关键字段
+- `fix(kb)`：让 [reverselab_core/boards.py](reverselab_core/boards.py) `resolve_kb_board_dirs(None)` 在仓库内优先使用真实 `kb/` 目录；让 [reverselab_core/kb_search.py](reverselab_core/kb_search.py) 在回落 `_bundled_kb/` 时投影规范相对路径 `kb/<board>/techniques/...` 而非不存在的物理文件；补齐 5 篇高频技术文档 frontmatter `signals` 并同步 `_bundled_kb/`（`PCAP 流量分析`、`CRC32 哈希`、`WebAssembly wasm`、`绕过 SSL 证书校验`、`so 逆向 JNI_OnLoad 动态注册` 均提升至 Top-1）
+- `docs(arch)`：在 [docs/architecture.md](docs/architecture.md) 记录 `mcp>=1.2.0,<2` 兼容性锁定依据（`mcp 2.4.1` 移除 `fastmcp` 与 `ToolManager`，升级需协同迁移 `registry.py`、`input_guard.py` 与 `ExaPoolMCP`）
 
 ## [3.3.1] - 2026-12-24
 

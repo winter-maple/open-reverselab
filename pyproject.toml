@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-reverselab"
-version = "3.3.1"
+version = "3.3.2"
 description = "Open-source reverse-engineering AI agent platform: zero-dependency core adapters, Case Investigation Ledger, ReverseLab-Bench, CLI, and executable KB"
 readme = "README.md"
 license = "GPL-3.0-only"

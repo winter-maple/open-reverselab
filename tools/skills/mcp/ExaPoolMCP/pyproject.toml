@@ -1,6 +1,6 @@
 [project]
 name = "exa-pool-mcp"
-version = "3.3.1"
+version = "3.3.2"
 description = "Multi-key Exa search proxy exposed as an MCP server"
 license = "GPL-3.0-only"
 requires-python = ">=3.11"
