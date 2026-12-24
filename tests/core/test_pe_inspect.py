@@ -208,6 +208,60 @@ def test_inspect_pe_rejects_missing_and_non_pe(tmp_path: Path):
     assert res["is_pe"] is False
 
 
+def test_pe_exports_parse_forwarder_and_ordinal_only():
+    from reverselab_core.adapters.pe.tables import _parse_exports
+
+    buf = bytearray(0x200)
+    dd_rva = 0x1000
+    dd_size = 0x100
+    sections = [{"virtual_address": 0x1000, "virtual_size": 0x200, "raw_offset": 0, "raw_size": 0x200}]
+
+    # Export directory at offset 0 (RVA 0x1000): 2 functions, 1 named
+    dll_rva = dd_rva + 0x40
+    funcs_rva = dd_rva + 0x28
+    names_rva = dd_rva + 0x30
+    ords_rva = dd_rva + 0x34
+    fwd_rva = dd_rva + 0x58
+    name_rva = dd_rva + 0x78
+    code_rva = 0x2500
+
+    struct.pack_into(
+        "<IIHHIIIIIII",
+        buf,
+        0,
+        0,
+        0,
+        0,
+        0,
+        dll_rva,
+        1,  # ordinal_base
+        2,  # num_funcs
+        1,  # num_names
+        funcs_rva,
+        names_rva,
+        ords_rva,
+    )
+    struct.pack_into("<II", buf, 0x28, fwd_rva, code_rva)  # EAT: [0]=forwarder, [1]=ordinal-only
+    struct.pack_into("<I", buf, 0x30, name_rva)  # ENT: [0]=MyAlloc
+    struct.pack_into("<H", buf, 0x34, 0)  # EOT: [0]->ord_idx 0
+    buf[0x40 : 0x40 + 9] = b"test.dll\x00"
+    fwd_str = b"NTDLL.RtlAllocateHeap\x00"
+    buf[0x58 : 0x58 + len(fwd_str)] = fwd_str
+    buf[0x78 : 0x78 + 8] = b"MyAlloc\x00"
+
+    dll_name, exports, total = _parse_exports(bytes(buf), dd_rva, dd_size, sections, 0x200)
+    assert dll_name == "test.dll"
+    assert total == 2
+    assert len(exports) == 2
+    assert exports[0]["name"] == "MyAlloc"
+    assert exports[0]["ordinal"] == 1
+    assert exports[0]["forwarder"] == "NTDLL.RtlAllocateHeap"
+    assert exports[1]["name"] == "ord2"
+    assert exports[1]["ordinal"] == 2
+    assert exports[1]["rva_hex"] == hex(code_rva)
+    assert "forwarder" not in exports[1]
+
+
 def test_mcp_triage_pe_falls_back_cleanly_when_external_tools_missing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

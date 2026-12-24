@@ -40,16 +40,27 @@ def _validate_git_url(url: str) -> str | None:
     return None
 
 
+def _tag_sort_key(tag: str) -> tuple[int, tuple[int, ...], int, str]:
+    normalized = tag.lstrip("vV")
+    match = re.fullmatch(r"(\d+(?:\.\d+)*)(.*)", normalized)
+    if match:
+        parts = tuple(int(p) for p in match.group(1).split("."))
+        is_stable = 1 if not match.group(2) else 0
+        return (1, parts, is_stable, tag)
+    return (0, (), 0, tag)
+
+
 def _parse_latest_tag(remote_lines: str) -> tuple[dict[str, str], str]:
     refs: dict[str, str] = {}
-    latest_tag = ""
+    tags: list[str] = []
     for line in remote_lines.splitlines():
         parts = line.split()
         if len(parts) != 2:
             continue
         refs[parts[1]] = parts[0]
         if parts[1].startswith("refs/tags/") and not parts[1].endswith("^{}"):
-            latest_tag = parts[1].removeprefix("refs/tags/")
+            tags.append(parts[1].removeprefix("refs/tags/"))
+    latest_tag = max(tags, key=_tag_sort_key) if tags else ""
     return refs, latest_tag
 
 
@@ -106,7 +117,19 @@ def _npm_package(args: list[str]) -> str:
     return ""
 
 
+def _uvx_from_spec(args: list[str]) -> str:
+    for i, arg in enumerate(args):
+        if arg == "--from" and i + 1 < len(args):
+            return args[i + 1].strip()
+        if arg.startswith("--from="):
+            return arg.split("=", 1)[1].strip()
+    return ""
+
+
 def _uvx_package(args: list[str]) -> str:
+    from_spec = _uvx_from_spec(args)
+    if from_spec and not from_spec.startswith("git+"):
+        return from_spec
     skip_next = False
     for arg in args:
         if skip_next:
@@ -115,7 +138,7 @@ def _uvx_package(args: list[str]) -> str:
         if arg in {"--from", "-p", "--python"}:
             skip_next = True
             continue
-        if arg.startswith("-"):
+        if arg.startswith(("--from=", "-p=", "--python=", "-")):
             continue
         return arg
     return ""
@@ -289,13 +312,10 @@ def _entry_audit(name: str, source: str, entry: dict[str, Any]) -> dict[str, Any
             result["recommendation"] = f"replace deprecated npm package: {view['deprecated']}"
         return result
     if command == "uvx":
-        if "--from" in args:
-            index = args.index("--from")
-            if index + 1 < len(args):
-                source = args[index + 1]
-                if source.startswith("git+"):
-                    result.update({"status": "git_source_checked", "git": _git_url_refs(source.removeprefix("git+"))})
-                    return result
+        from_spec = _uvx_from_spec(args)
+        if from_spec.startswith("git+"):
+            result.update({"status": "git_source_checked", "git": _git_url_refs(from_spec.removeprefix("git+"))})
+            return result
         package = _uvx_package(args)
         result.update({"status": "pypi_checked", "package": package, "latest": _pypi_view(package)})
         return result

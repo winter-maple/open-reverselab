@@ -251,6 +251,21 @@ def _parse_exports(
     names_off = _rva_to_offset(addr_names_rva, sections, size_of_headers)
     ords_off = _rva_to_offset(addr_ords_rva, sections, size_of_headers)
     exports: list[dict[str, Any]] = []
+    seen_ordinals: set[int] = set()
+
+    def _export_entry(name: str, ord_idx: int, func_rva: int) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "name": name,
+            "ordinal": ordinal_base + ord_idx,
+            "rva_hex": f"0x{func_rva:x}",
+        }
+        if dd_rva <= func_rva < dd_rva + dd_size:
+            fwd_off = _rva_to_offset(func_rva, sections, size_of_headers)
+            forwarder = read_cstr(data, fwd_off, max_len=160) if fwd_off is not None else ""
+            if forwarder:
+                entry["forwarder"] = forwarder
+        return entry
+
     if funcs_off is not None and names_off is not None and ords_off is not None:
         bound = min(num_names, _MAX_EXPORTS)
         for i in range(bound):
@@ -263,13 +278,21 @@ def _parse_exports(
             func_rva = 0
             if ord_idx < num_funcs and funcs_off + (ord_idx + 1) * 4 <= len(data):
                 func_rva = u32_le(data, funcs_off + ord_idx * 4)
-            exports.append(
-                {
-                    "name": func_name,
-                    "ordinal": ordinal_base + ord_idx,
-                    "rva_hex": f"0x{func_rva:x}",
-                }
-            )
+            seen_ordinals.add(ord_idx)
+            exports.append(_export_entry(func_name, ord_idx, func_rva))
+
+    if funcs_off is not None and num_funcs > len(exports) and len(exports) < _MAX_EXPORTS:
+        for ord_idx in range(min(num_funcs, _MAX_EXPORTS)):
+            if len(exports) >= _MAX_EXPORTS:
+                break
+            if ord_idx in seen_ordinals:
+                continue
+            if funcs_off + (ord_idx + 1) * 4 > len(data):
+                break
+            func_rva = u32_le(data, funcs_off + ord_idx * 4)
+            if func_rva == 0:
+                continue
+            exports.append(_export_entry(f"ord{ordinal_base + ord_idx}", ord_idx, func_rva))
     return export_dll_name, exports, int(num_funcs)
 
 

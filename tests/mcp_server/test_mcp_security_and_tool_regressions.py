@@ -66,6 +66,29 @@ def test_mcp_update_rejects_git_option_injection_and_peel_tags():
     assert "refs/tags/v1.2.0" in refs
 
 
+def test_mcp_update_semver_tag_sorting_and_uvx_from_specs():
+    semver_tags = (
+        "1\trefs/tags/v1.10.0\n"
+        "2\trefs/tags/v1.9.0\n"
+        "3\trefs/tags/v2.0.0-rc1\n"
+        "4\trefs/tags/v2.0.0\n"
+    )
+    _refs, latest = mcp_update._parse_latest_tag(semver_tags)
+    assert latest == "v2.0.0"
+
+    minor_tags = "1\trefs/tags/v1.10.0\n2\trefs/tags/v1.9.0\n"
+    _refs, latest_minor = mcp_update._parse_latest_tag(minor_tags)
+    assert latest_minor == "v1.10.0"
+
+    assert mcp_update._uvx_from_spec(["--from", "open-reverselab[mcp]", "reverselab", "mcp"]) == "open-reverselab[mcp]"
+    assert mcp_update._uvx_package(["--from", "open-reverselab[mcp]", "reverselab", "mcp"]) == "open-reverselab[mcp]"
+    assert (
+        mcp_update._uvx_from_spec(["--from=git+https://example.invalid/repo.git", "tool"])
+        == "git+https://example.invalid/repo.git"
+    )
+    assert mcp_update._uvx_package(["--from=pkg==1.2.3", "cli"]) == "pkg==1.2.3"
+
+
 def test_android_validate_subdirs_blocks_traversal():
     assert _transfer._validate_subdirs(["shared_prefs", "databases", "files/sub"]) == [
         "shared_prefs",
