@@ -4,6 +4,10 @@ All notable changes to the open-reverselab project will be documented in this fi
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-24
+
+真实宿主机多引擎端到端联调与 `ReverseLab-Bench v1` 盲测外部 AI Agent 评估驱动的补丁版本：修复无 Cargo 依赖 `rustc 1.100.1` PE 识别、`rva_to_file_offset()` 字典兼容、`.pyc` 复数/`TYPE_NULL`/PyInstaller 误判，为 `unpack_intake` 新增原生 JSONL Frida 轨迹解析，补充 Ghidra JDK 版本不兼容告警，并修正 `apk-reverse` SSL Pinning 检索路由。
+
 ### Added & Fixed — Real-Host E2E & Blind Agent Evaluation Improvements
 
 - `fix(core)`：补齐 [reverselab_core/_binary.py](reverselab_core/_binary.py) `RUST_QUICK_MARKERS` 标准库特征（`fatal runtime error:`、`/rustc/`、`\\rustc\\` 等），修复零 Cargo 依赖的真实 `rustc 1.100.1` PE 二进制未被 `re_loop` 路由至 `rust` 适配器的问题；让 [reverselab_core/adapters/pe/address.py](reverselab_core/adapters/pe/address.py) `rva_to_file_offset()` 同时兼容 `pe_info()`（`size_of_raw_data`/`pointer_to_raw_data`）与 `inspect_pe()`（`raw_size`/`raw_offset`）节表字典（commit `7046465`）
