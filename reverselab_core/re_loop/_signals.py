@@ -62,7 +62,16 @@ def _mine_signals_and_claims(
             manifest = findings.get("manifest") or {}
             pkg = str(manifest.get("package") or "")
             if pkg:
-                claims.append({"text": f"APK package identified as {pkg} (ABIs: {findings.get('abis') or []})", "confidence": "high"})
+                if findings.get("format") == "xapk":
+                    splits = findings.get("split_apks") or []
+                    claims.append(
+                        {
+                            "text": f"XAPK split bundle package identified as {pkg} (splits={len(splits)}, ABIs: {findings.get('abis') or []})",
+                            "confidence": "high",
+                        }
+                    )
+                else:
+                    claims.append({"text": f"APK package identified as {pkg} (ABIs: {findings.get('abis') or []})", "confidence": "high"})
             packers = findings.get("packers") or []
             if packers:
                 pnames = [str(p.get("name") or "") for p in packers]
@@ -106,9 +115,19 @@ def _mine_signals_and_claims(
         )
         archs = findings.get("archs") or []
         hard = prim.get("hardening") or {}
+        cs = prim.get("code_signature") or {}
+        sid = str(cs.get("signing_id") or "")
+        signed_suffix = ""
+        if hard.get("code_signed"):
+            signed_suffix = f" adhoc={hard.get('adhoc_signed')} hardened_runtime={hard.get('hardened_runtime')}"
+            if sid:
+                signed_suffix += f" signing_id={sid}"
         claims.append(
             {
-                "text": f"Mach-O/IPA format={findings.get('format')} archs={archs} PIE={hard.get('pie')} signed={hard.get('code_signed')}",
+                "text": (
+                    f"Mach-O/IPA format={findings.get('format')} archs={archs} "
+                    f"PIE={hard.get('pie')} signed={hard.get('code_signed')}{signed_suffix}"
+                ),
                 "confidence": "high",
             }
         )
@@ -200,16 +219,20 @@ def _mine_signals_and_claims(
     elif adapter_name == "pe":
         if findings.get("is_pe"):
             clr_suffix = f", clr={findings.get('clr_version')}" if findings.get("clr_version") else ""
+            delay_cnt = int(findings.get("delay_import_count") or 0)
+            delay_suffix = f", delay_imports={delay_cnt}" if delay_cnt > 0 else ""
             imphash = findings.get("imphash") or "none"
             claims.append(
                 {
                     "text": (
                         f"PE {findings.get('arch')} ({findings.get('bits')}-bit, sections={findings.get('section_count', 0)}, "
-                        f"imphash={imphash}, managed={findings.get('is_managed')}{clr_suffix})"
+                        f"imphash={imphash}, managed={findings.get('is_managed')}{clr_suffix}{delay_suffix})"
                     ),
                     "confidence": "high",
                 }
             )
+            if delay_cnt > 0 and findings.get("suspicious_imports"):
+                actions.append("Review delay-loaded DLL imports alongside the primary IAT for deferred API usage.")
             pe_sig_count_before = len(signals)
             if findings.get("is_managed"):
                 _sig("pe-reverse", ".NET C# dnSpy ilspycmd", "dotnet", "medium", "Managed .NET PE assembly detected")

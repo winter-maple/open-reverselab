@@ -52,6 +52,7 @@ An isolated zero-ground-truth evaluation on the exported 18-task pack (`--export
 
 - **Only partial task**: `frida_hmac_crypto_solve` (`2/3`, `0.67`) — exact `digest_hex` and `digest_verified=true` matched, while the agent returned the literal Java trace name `HmacSHA256` instead of the canonical `hmac-sha256` label.
 - **Concrete fixes driven by the blind friction log**: `rva_to_file_offset()` now accepts `inspect_pe()` section dicts, `unpack_intake` accepts line-delimited JSONL/flat-event Frida traces directly, and `apk-reverse` `tls-pinning` now includes `SSL pinning` / `Frida SSL pinning` routing signals.
+- **Post-fix targeted 2-task blind re-check (v3.3.2+)**: A separate isolated blind subagent re-evaluated the two affected tasks (`frida_hmac_crypto_solve` and `kb_attack_network_routing`) using the updated on-disk `solve_crypto_from_evidence` and `open-reverselab kb` / `kb_router`, scoring **2/2 (100.0%)**, mean score **1.0000**, **0 hallucination violations** (`hmac-sha256` exact match, `tls-pinning` ranked **#1** in `apk-reverse`). *(This was a targeted 2-task re-check, not a full 18-task rerun; the subagent left `evidence_ids` empty because neither tool emits an `evidence_id` field, and noted that a long-lived MCP host process must be restarted to pick up updated `unpack_intake` JSONL parsing.)*
 
 ## Quick Commands
 

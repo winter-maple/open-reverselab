@@ -465,3 +465,50 @@ def test_plan_adapters_deep_scans_past_2mib_for_rust_and_go(tmp_path: Path) -> N
     )
     assert _plan_adapters(go_pe, plugins) == ["pe", "go"]
 
+
+def test_re_loop_signals_surface_xapk_codedirectory_and_delay_imports() -> None:
+    from reverselab_core.re_loop._signals import _mine_signals_and_claims
+
+    _sigs, xapk_claims, _acts = _mine_signals_and_claims(
+        "apk",
+        {
+            "format": "xapk",
+            "manifest": {"package": "com.example.split"},
+            "split_apks": ["base.apk", "config.arm64_v8a.apk"],
+            "abis": ["arm64-v8a"],
+        },
+    )
+    assert any("XAPK split bundle" in c["text"] and "splits=2" in c["text"] for c in xapk_claims)
+
+    _sigs, macho_claims, _acts = _mine_signals_and_claims(
+        "macho",
+        {
+            "format": "macho",
+            "archs": ["arm64"],
+            "primary": {
+                "hardening": {"pie": True, "code_signed": True, "adhoc_signed": True, "hardened_runtime": False},
+                "code_signature": {"signing_id": "a.out"},
+            },
+        },
+    )
+    assert any(
+        "adhoc=True" in c["text"] and "hardened_runtime=False" in c["text"] and "signing_id=a.out" in c["text"]
+        for c in macho_claims
+    )
+
+    _sigs, pe_claims, pe_actions = _mine_signals_and_claims(
+        "pe",
+        {
+            "is_pe": True,
+            "arch": "x86_64",
+            "bits": 64,
+            "section_count": 4,
+            "imphash": "deadbeef",
+            "is_managed": False,
+            "delay_import_count": 3,
+            "suspicious_imports": {"network": ["WinHttpSendRequest"]},
+        },
+    )
+    assert any("delay_imports=3" in c["text"] for c in pe_claims)
+    assert any("delay-loaded DLL" in a for a in pe_actions)
+
