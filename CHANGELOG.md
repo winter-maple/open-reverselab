@@ -36,6 +36,12 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `refactor(core,mcp)`：将 `reverselab_mcp/cli_smoke.py` 22 个顶层工具导入改为全按需延迟导入；拆分 `reverselab_core/_case_report.py`、`_procmon_presets.py`、`_ghidra_scoring.py`、`_sigma_rules.py`、`_yara_rules.py` 与 `_win_job.py`，解除工具模块间的静态配置交叉导入
 - `fix(mcp)`：修复 `sigma_stub` 的 `_rule_for_image()` 与 `_rule_for_process()` 未按 Windows basename 过滤通用 DLL / 自身完整路径及重复条目的缺陷，并补充回归测试
 
+### Fixed & Hardened — Cross-Backend Summary Diff, Safe Marshal & Adapter Resilience
+
+- `fix(core)`：修复 [reverselab_core/summary_diff.py](reverselab_core/summary_diff.py) 与真实 IDA v1 / Ghidra v2 导出 schema 的 4 处字段错配（支持 `body_size`、合并 `import_refs` 调用变更、正确提取字典形态 `decompile.preview` 消除跨后端误报、识别 `namespace`/`libname` 导入前缀）
+- `fix(core)`：抽离 [reverselab_core/adapters/_safe_marshal.py](reverselab_core/adapters/_safe_marshal.py) 并修复畸形 `.pyc` 含不可哈希 dict key 或非序列 `co_names`/`co_consts` 时的 `TypeError` 崩溃；修复 `elf.py` 畸形 `SHT_DYNAMIC` `sh_entsize` 导致的 `struct.error`；为 `go.py` 补充 Mach-O / Universal Fat 架构识别与有界 `pclntab` 提取；抽离 [reverselab_core/adapters/_pcap_protocols.py](reverselab_core/adapters/_pcap_protocols.py)
+- `refactor(mcp)`：抽离 `_ioc_engine.py` 与 `_api_presets.py` 解除跨工具导入，并修复 IOC 提取中 URL 内 IPv4/IPv6 字面量污染 `domains` 与重复 `(source_type, source_ref)` 溯源项的缺陷
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

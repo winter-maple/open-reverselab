@@ -410,3 +410,15 @@ def test_elf_macho_apk_python_electron_adversarial_inputs(tmp_path: Path) -> Non
     trunc_dex.write_bytes(b"dex\n035\x00")
     with pytest.raises(ValueError):
         inspect_dex(trunc_dex)
+
+    # 8. Crafted ELF64 with SHT_DYNAMIC sh_entsize=1 (must not raise struct.error)
+    elf_hdr = bytearray(64)
+    elf_hdr[0:4] = b"\x7fELF"
+    elf_hdr[4] = 2  # ELFCLASS64
+    elf_hdr[5] = 1  # ELFDATA2LSB
+    struct.pack_into("<HHIQQQIHHHHHH", elf_hdr, 16, 2, 62, 1, 0, 0, 64, 0, 64, 0, 0, 64, 1, 0)
+    shdr = struct.pack("<IIQQQQIIQQ", 0, 6, 0, 0, 128, 8, 0, 0, 0, 1)  # SHT_DYNAMIC, sh_entsize=1
+    dyn_elf = tmp_path / "bad_dynamic_entsize.elf"
+    dyn_elf.write_bytes(bytes(elf_hdr) + shdr + b"\x00" * 8)
+    elf_res = inspect_elf(dyn_elf)
+    assert elf_res["is_elf"] is True

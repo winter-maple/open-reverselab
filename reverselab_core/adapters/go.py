@@ -37,6 +37,13 @@ _PE_MACHINE_MAP = {
     0xAA64: "arm64",
 }
 
+_MACHO_CPU_MAP = {
+    7: "x86",
+    0x01000007: "x64",
+    12: "arm",
+    0x0100000C: "arm64",
+}
+
 
 def read_uleb128(data: bytes, offset: int) -> tuple[int, int]:
     result = 0
@@ -157,6 +164,32 @@ def parse_go_buildinfo(data: bytes) -> dict[str, Any] | None:
     }
 
 
+def _extract_pclntab_names(
+    data: bytes,
+    pos: int,
+    funcname_offset: int,
+    candidate_offsets: tuple[int, ...],
+    *,
+    max_block_bytes: int = 8 * 1024 * 1024,
+    max_names: int = 50_000,
+) -> list[str]:
+    tab_start = pos + funcname_offset
+    if tab_start >= len(data):
+        return []
+    candidates = [off for off in candidate_offsets if off > funcname_offset]
+    tab_end = pos + min(candidates) if candidates else tab_start + 65536
+    tab_end = min(tab_end, len(data), tab_start + max_block_bytes)
+
+    names_block = data[tab_start:tab_end]
+    out: list[str] = []
+    for raw in names_block.split(b"\x00"):
+        if raw and len(raw) > 1 and b"\n" not in raw:
+            out.append(raw.decode("utf-8", errors="ignore"))
+            if len(out) >= max_names:
+                break
+    return out
+
+
 def parse_pclntab_functions(data: bytes) -> tuple[list[str], dict[str, Any] | None]:
     """Find and parse pclntab function names table."""
     for magic_bytes, ver_tag in PCLNTAB_MAGICS.items():
@@ -192,23 +225,12 @@ def parse_pclntab_functions(data: bytes) -> tuple[list[str], dict[str, Any] | No
                 if nfunc == 0 or nfunc > 500000 or funcname_offset == 0:
                     continue
 
-                tab_start = pos + funcname_offset
-                candidates = [
-                    off
-                    for off in (cu_offset, filetab_offset, pctab_offset, pcln_offset)
-                    if off > funcname_offset
-                ]
-                tab_end = pos + min(candidates) if candidates else tab_start + 65536
-                if tab_start >= len(data):
-                    continue
-                tab_end = min(tab_end, len(data))
-
-                names_block = data[tab_start:tab_end]
-                raw_names = [
-                    s.decode("utf-8", errors="ignore")
-                    for s in names_block.split(b"\x00")
-                    if s and len(s) > 1 and b"\n" not in s
-                ]
+                raw_names = _extract_pclntab_names(
+                    data,
+                    pos,
+                    funcname_offset,
+                    (cu_offset, filetab_offset, pctab_offset, pcln_offset),
+                )
 
                 if raw_names:
                     meta = {
@@ -238,23 +260,12 @@ def parse_pclntab_functions(data: bytes) -> tuple[list[str], dict[str, Any] | No
                 if nfunc == 0 or nfunc > 500000 or funcname_offset == 0:
                     continue
 
-                tab_start = pos + funcname_offset
-                candidates = [
-                    off
-                    for off in (cu_offset, filetab_offset, pctab_offset, pcln_offset)
-                    if off > funcname_offset
-                ]
-                tab_end = pos + min(candidates) if candidates else tab_start + 65536
-                if tab_start >= len(data):
-                    continue
-                tab_end = min(tab_end, len(data))
-
-                names_block = data[tab_start:tab_end]
-                raw_names = [
-                    s.decode("utf-8", errors="ignore")
-                    for s in names_block.split(b"\x00")
-                    if s and len(s) > 1 and b"\n" not in s
-                ]
+                raw_names = _extract_pclntab_names(
+                    data,
+                    pos,
+                    funcname_offset,
+                    (cu_offset, filetab_offset, pctab_offset, pcln_offset),
+                )
 
                 if raw_names:
                     meta = {
@@ -279,7 +290,7 @@ def parse_pclntab_functions(data: bytes) -> tuple[list[str], dict[str, Any] | No
 
                 functab_start = pos + 8 + ptr_size
                 raw_names = []
-                for i in range(nfunc):
+                for i in range(min(nfunc, 50_000)):
                     func_off_pos = functab_start + (2 * i + 1) * ptr_size
                     if func_off_pos + ptr_size > len(data):
                         break
@@ -401,6 +412,32 @@ def inspect_go_binary(
             endian = ">" if ei_data == 2 else "<"
             e_machine = struct.unpack_from(f"{endian}H", data, 18)[0]
             arch = _ELF_MACHINE_MAP.get(e_machine, "unknown")
+    elif data[:4] in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"):
+        if len(data) >= 8:
+            fmt = "macho"
+            endian = ">" if data[:4] in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf") else "<"
+            cputype = struct.unpack_from(f"{endian}I", data, 4)[0]
+            arch = _MACHO_CPU_MAP.get(cputype, "unknown")
+    elif data[:4] in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf") and len(data) >= 8:
+        nfat_arch = struct.unpack_from(">I", data, 4)[0]
+        if 1 <= nfat_arch <= 32:
+            fmt = "macho"
+            if nfat_arch == 1 and len(data) >= 12:
+                cputype = struct.unpack_from(">I", data, 8)[0]
+                arch = _MACHO_CPU_MAP.get(cputype, "universal")
+            else:
+                arches: set[str] = set()
+                ent_size = 32 if data[:4] == b"\xca\xfe\xba\xbf" else 20
+                for i in range(nfat_arch):
+                    ep = 8 + i * ent_size
+                    if ep + 4 > len(data):
+                        break
+                    cputype = struct.unpack_from(">I", data, ep)[0]
+                    arches.add(_MACHO_CPU_MAP.get(cputype, "unknown"))
+                if len(arches) == 1:
+                    arch = next(iter(arches))
+                else:
+                    arch = "universal"
 
     build_info = parse_go_buildinfo(data)
     func_names, pcln_meta = parse_pclntab_functions(data)

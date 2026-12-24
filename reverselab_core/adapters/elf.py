@@ -303,11 +303,16 @@ def inspect_elf(path: str | Path) -> dict[str, Any]:
             ls = raw_sections[s["link"]]
             if ls["offset"] + ls["size"] <= len(data):
                 dynstr = data[ls["offset"] : ls["offset"] + ls["size"]]
-        entsize = s["entsize"] or (16 if is_64 else 8)
+        min_entsize = 16 if is_64 else 8
+        entsize = s["entsize"] or min_entsize
+        if entsize < min_entsize:
+            continue
         off = s["offset"]
         end = min(len(data), off + s["size"])
         p = off
-        while p + entsize <= end:
+        entries_read = 0
+        while p + entsize <= end and entries_read < 4096:
+            entries_read += 1
             if is_64:
                 d_tag, d_val = struct.unpack_from(f"{endian}qQ", data, p)
             else:

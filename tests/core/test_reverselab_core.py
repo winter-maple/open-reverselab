@@ -221,6 +221,30 @@ def test_go_and_electron_inspect_core_smoke(tmp_path: Path) -> None:
     assert go_res["compiler_version"] == "go1.23.0"
     assert go_res["module_path"] == "example.com/demo"
 
+    # Synthetic Mach-O 64-bit little-endian ARM64 Go binary
+    macho_ver = b"go1.23.0"
+    macho_mod = b"path\texample.invalid/agent\n"
+    macho_hdr = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 0, 0, 0, 0)
+    macho_blob = (
+        macho_hdr
+        + b"\x00" * 32
+        + BUILDINFO_MAGIC
+        + bytes([8, 2])
+        + b"\x00" * 16
+        + bytes([len(macho_ver)])
+        + macho_ver
+        + bytes([len(macho_mod)])
+        + macho_mod
+    )
+    macho_go = tmp_path / "agent_arm64.macho"
+    macho_go.write_bytes(macho_blob)
+    macho_res = inspect_go_binary(str(macho_go))
+    assert macho_res["is_go"] is True
+    assert macho_res["format"] == "macho"
+    assert macho_res["architecture"] == "arm64"
+    assert macho_res["compiler_version"] == "go1.23.0"
+    assert macho_res["module_path"] == "example.invalid/agent"
+
     # Minimal synthetic Electron ASAR archive
     js_code = b"ipcMain.handle('ping', () => 'pong');\nnew BrowserWindow({ webPreferences: { nodeIntegration: true } });\n"
     header = json.dumps({"files": {"main.js": {"size": len(js_code), "offset": "0"}}}).encode("utf-8")
