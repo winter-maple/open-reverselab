@@ -11,8 +11,21 @@ from .._binary import u16_le as _u16, u32_le as _u32
 # AXML chunk types
 _RES_XML_TYPE = 0x0003
 _RES_STRING_POOL_TYPE = 0x0001
+_RES_XML_RESOURCE_MAP_TYPE = 0x0180
 _RES_XML_START_ELEMENT_TYPE = 0x0102
 _RES_XML_END_ELEMENT_TYPE = 0x0103
+
+_ANDROID_ATTR_RES_IDS: dict[int, str] = {
+    0x01010003: "name",
+    0x0101000F: "debuggable",
+    0x01010010: "exported",
+    0x0101020C: "minSdkVersion",
+    0x0101021B: "versionCode",
+    0x0101021C: "versionName",
+    0x01010270: "targetSdkVersion",
+    0x01010280: "allowBackup",
+    0x010104EC: "usesCleartextTraffic",
+}
 
 # AXML attribute value types
 _TYPE_STRING = 0x03
@@ -135,6 +148,19 @@ def _parse_axml_manifest(data: bytes) -> dict[str, Any]:
         out["version_name"] = ver_m.group(1) if ver_m else ""
         vc_m = re.search(r'versionCode="(\d+)"', text)
         out["version_code"] = int(vc_m.group(1)) if vc_m else None
+        min_m = re.search(r'minSdkVersion="(\d+)"', text)
+        out["min_sdk"] = int(min_m.group(1)) if min_m else None
+        tgt_m = re.search(r'targetSdkVersion="(\d+)"', text)
+        out["target_sdk"] = int(tgt_m.group(1)) if tgt_m else None
+        app_m = re.search(r'<application\b[^>]*\b(?:android:)?name="([^"]+)"', text)
+        if app_m:
+            out["application_name"] = app_m.group(1)
+        backup_m = re.search(r'allowBackup="(true|false)"', text)
+        if backup_m:
+            out["allow_backup"] = backup_m.group(1) == "true"
+        clear_m = re.search(r'usesCleartextTraffic="(true|false)"', text)
+        if clear_m:
+            out["uses_cleartext_traffic"] = clear_m.group(1) == "true"
         out["permissions"] = sorted(set(re.findall(r'<uses-permission[^>]+name="([^"]+)"', text)))
         out["high_risk_permissions"] = [p for p in out["permissions"] if p in _HIGH_RISK_PERMISSIONS]
         out["debuggable"] = 'debuggable="true"' in text
@@ -147,6 +173,7 @@ def _parse_axml_manifest(data: bytes) -> dict[str, Any]:
         return out
 
     strings: list[str] = []
+    res_ids: list[int] = []
     pos = header_size
     limit = min(len(data), _u32(data, 4) or len(data))
     stack: list[dict[str, Any]] = []
@@ -166,6 +193,14 @@ def _parse_axml_manifest(data: bytes) -> dict[str, Any]:
 
         if ctype == _RES_STRING_POOL_TYPE:
             strings = _parse_axml_string_pool(data, pos, csize)
+        elif ctype == _RES_XML_RESOURCE_MAP_TYPE and cheader >= 8:
+            count = min((csize - cheader) // 4, 4096)
+            res_start = pos + cheader
+            res_ids = [
+                _u32(data, res_start + i * 4)
+                for i in range(count)
+                if res_start + i * 4 + 4 <= pos + csize
+            ]
         elif ctype == _RES_XML_START_ELEMENT_TYPE and pos + 36 <= limit:
             name_idx = _i32(data, pos + 20)
             attr_start = _u16(data, pos + 24)
@@ -180,7 +215,10 @@ def _parse_axml_manifest(data: bytes) -> dict[str, Any]:
                     ap = attr_base + i * attr_size
                     if ap + 20 > pos + csize:
                         break
-                    aname = _str_at(_i32(data, ap + 4))
+                    attr_name_idx = _i32(data, ap + 4)
+                    aname = _str_at(attr_name_idx)
+                    if 0 <= attr_name_idx < len(res_ids) and res_ids[attr_name_idx] in _ANDROID_ATTR_RES_IDS:
+                        aname = _ANDROID_ATTR_RES_IDS[res_ids[attr_name_idx]]
                     raw_val_idx = _i32(data, ap + 8)
                     val_type = data[ap + 15]
                     val_data = _i32(data, ap + 16)

@@ -345,6 +345,12 @@ def detect_adapter_for_file(
                     znames = zf.namelist()
                     if "AndroidManifest.xml" in znames and "apk" in registry:
                         return registry["apk"]
+                    if (
+                        "apk" in registry
+                        and any(n.lower().endswith(".apk") for n in znames)
+                        and ("manifest.json" in znames or any(Path(n).name.lower() == "base.apk" for n in znames))
+                    ):
+                        return registry["apk"]
                     if any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in znames) and "macho" in registry:
                         return registry["macho"]
             except (zipfile.BadZipFile, OSError):

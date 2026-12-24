@@ -9,6 +9,8 @@ metadata (v1/v2/v3), and known Android packer / framework signatures.
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import re
 import struct
 import zipfile
@@ -24,6 +26,9 @@ from ._axml import (
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MAX_DEX_READ_BYTES = 16 * 1024 * 1024
 _MAX_SO_SCAN_BYTES = 8 * 1024 * 1024
+_MAX_NESTED_APK_BYTES = 64 * 1024 * 1024
+_MAX_SPLIT_APKS = 16
+_MAX_XAPK_MANIFEST_BYTES = 1024 * 1024
 _MAX_ZIP_ENTRIES = 20_000
 _APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
 
@@ -242,6 +247,21 @@ def _inspect_so_header(name: str, data: bytes) -> dict[str, Any]:
     return info
 
 
+def _has_apk_sig_block_v2_v3_bytes(data: bytes) -> bool:
+    """Detect APK Signing Block v2/v3 magic in-memory before the ZIP EOCD."""
+    size = len(data)
+    if size < 24:
+        return False
+    tail = data[max(0, size - 65_558) :]
+    eocd_idx = tail.rfind(b"PK\x05\x06")
+    if eocd_idx < 0 or eocd_idx + 20 > len(tail):
+        return False
+    cd_offset = struct.unpack_from("<I", tail, eocd_idx + 16)[0]
+    if cd_offset < 24 or cd_offset > size:
+        return False
+    return data[cd_offset - 16 : cd_offset] == _APK_SIG_BLOCK_MAGIC
+
+
 def _has_apk_sig_block_v2_v3(path: Path) -> bool:
     """Detect APK Signing Block v2/v3 magic before the ZIP EOCD."""
     try:
@@ -263,8 +283,306 @@ def _has_apk_sig_block_v2_v3(path: Path) -> bool:
         return False
 
 
+def _merge_named_indicators(
+    target: list[dict[str, Any]],
+    incoming: list[dict[str, Any]],
+) -> None:
+    by_name = {str(item["name"]): item for item in target}
+    for item in incoming:
+        label = str(item["name"])
+        if label not in by_name:
+            copied = {"name": label, "matched_indicators": list(item.get("matched_indicators") or [])}
+            target.append(copied)
+            by_name[label] = copied
+        else:
+            existing = by_name[label]["matched_indicators"]
+            for ind in item.get("matched_indicators") or []:
+                if ind not in existing:
+                    existing.append(ind)
+
+
+def _inspect_apk_zip(
+    zf: zipfile.ZipFile,
+    *,
+    has_v2_v3: bool,
+    dex_prefix: str = "",
+) -> dict[str, Any]:
+    """Parse a single APK ZIP container (standalone or nested inside XAPK)."""
+    unknowns: list[dict[str, str]] = []
+    infos = zf.infolist()
+    if len(infos) > _MAX_ZIP_ENTRIES:
+        unknowns.append(
+            {"scope": "archive", "detail": f"APK contains {len(infos)} entries; scanned first {_MAX_ZIP_ENTRIES}"}
+        )
+        infos = infos[:_MAX_ZIP_ENTRIES]
+
+    names = [zi.filename for zi in infos]
+    suspicious_zip_paths = [n for n in names if ".." in Path(n).parts or n.startswith(("/", "\\"))]
+
+    manifest_info: dict[str, Any] = {"parsed": False}
+    if "AndroidManifest.xml" in names:
+        m_info = zf.getinfo("AndroidManifest.xml")
+        if m_info.file_size <= _MAX_MANIFEST_BYTES:
+            manifest_bytes, m_exceeded = _read_zip_bounded(zf, m_info, _MAX_MANIFEST_BYTES)
+            if m_exceeded:
+                unknowns.append(
+                    {"scope": "manifest", "detail": f"AndroidManifest.xml exceeds {_MAX_MANIFEST_BYTES} bytes cap"}
+                )
+            else:
+                manifest_info = _parse_axml_manifest(manifest_bytes)
+                if not manifest_info.get("parsed"):
+                    unknowns.append(
+                        {"scope": "manifest", "detail": "AndroidManifest.xml binary XML could not be decoded cleanly"}
+                    )
+        else:
+            unknowns.append(
+                {"scope": "manifest", "detail": f"AndroidManifest.xml exceeds {_MAX_MANIFEST_BYTES} bytes cap"}
+            )
+    else:
+        unknowns.append({"scope": "manifest", "detail": "AndroidManifest.xml missing from APK root"})
+
+    lower_names = [n.lower() for n in names]
+    packers: list[dict[str, Any]] = []
+    for label, patterns in _PACKER_SIGNATURES:
+        matched = [p for p in patterns if any(p.lower() in ln for ln in lower_names)]
+        if matched:
+            packers.append({"name": label, "matched_indicators": matched})
+
+    frameworks: list[dict[str, Any]] = []
+    for label, patterns in _FRAMEWORK_SIGNATURES:
+        matched = [p for p in patterns if any(p.lower() in ln for ln in lower_names)]
+        if matched:
+            frameworks.append({"name": label, "matched_indicators": matched})
+
+    if packers:
+        unknowns.append(
+            {
+                "scope": "packer",
+                "detail": f"Detected packer indicators ({', '.join(p['name'] for p in packers)}); static DEX view may be stub-only",
+            }
+        )
+
+    dex_entries = [zi for zi in infos if zi.filename.endswith(".dex")]
+    dex_files: list[dict[str, Any]] = []
+    for zi in dex_entries[:16]:
+        display_name = f"{dex_prefix}:{zi.filename}" if dex_prefix else zi.filename
+        if zi.file_size > _MAX_DEX_READ_BYTES:
+            dex_files.append({"name": display_name, "valid_dex": False, "size": zi.file_size, "skipped": "size_cap"})
+            unknowns.append({"scope": "dex", "detail": f"{display_name} exceeded {_MAX_DEX_READ_BYTES} bytes cap"})
+            continue
+        dex_bytes, dex_exceeded = _read_zip_bounded(zf, zi, _MAX_DEX_READ_BYTES)
+        if dex_exceeded:
+            dex_files.append({"name": display_name, "valid_dex": False, "size": zi.file_size, "skipped": "size_cap"})
+            unknowns.append({"scope": "dex", "detail": f"{display_name} exceeded {_MAX_DEX_READ_BYTES} bytes cap"})
+            continue
+        dex_files.append(_inspect_dex_bytes(display_name, dex_bytes))
+
+    so_entries = [zi for zi in infos if zi.filename.startswith("lib/") and zi.filename.endswith(".so")]
+    native_libs: list[dict[str, Any]] = []
+    abis: set[str] = set()
+    for zi in so_entries[:64]:
+        parts = zi.filename.split("/")
+        if len(parts) >= 3:
+            abis.add(parts[1])
+        so_bytes, so_exceeded = _read_zip_bounded(zf, zi, _MAX_SO_SCAN_BYTES)
+        native_libs.append(_inspect_so_header(zi.filename, so_bytes))
+        if zi.file_size > _MAX_SO_SCAN_BYTES or so_exceeded:
+            unknowns.append(
+                {"scope": "native", "detail": f"{zi.filename} truncated to {_MAX_SO_SCAN_BYTES} bytes for JNI scan"}
+            )
+
+    v1_certs = [
+        (f"{dex_prefix}:{n}" if dex_prefix else n)
+        for n in names
+        if n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC"))
+    ]
+
+    return {
+        "names": names,
+        "suspicious_zip_paths": suspicious_zip_paths,
+        "manifest": manifest_info,
+        "signing": {
+            "v1_cert_entries": v1_certs,
+            "v2_or_v3_sig_block": has_v2_v3,
+        },
+        "packers": packers,
+        "frameworks": frameworks,
+        "abis": sorted(abis),
+        "dex_files": dex_files,
+        "native_libs": native_libs,
+        "unknowns": unknowns,
+    }
+
+
+def _parse_xapk_manifest_json(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    unknowns: list[dict[str, str]] = []
+    mj_info = next((zi for zi in infos if zi.filename == "manifest.json"), None)
+    if mj_info is None:
+        return {}, unknowns
+    raw, exceeded = _read_zip_bounded(zf, mj_info, _MAX_XAPK_MANIFEST_BYTES)
+    if exceeded:
+        unknowns.append({"scope": "xapk_manifest", "detail": f"manifest.json exceeded {_MAX_XAPK_MANIFEST_BYTES} bytes cap"})
+        return {}, unknowns
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError:
+        unknowns.append({"scope": "xapk_manifest", "detail": "manifest.json could not be parsed as JSON"})
+        return {}, unknowns
+    if not isinstance(parsed, dict):
+        return {}, unknowns
+    summary: dict[str, Any] = {}
+    for key in (
+        "xapk_version",
+        "package_name",
+        "name",
+        "version_name",
+        "version_code",
+        "min_sdk_version",
+        "target_sdk_version",
+        "permissions",
+        "expansions",
+        "split_apks",
+    ):
+        if key in parsed:
+            summary[key] = parsed[key]
+    return summary, unknowns
+
+
+def _safe_int_or_none(val: Any) -> int | None:
+    if isinstance(val, bool) or val is None:
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _inspect_xapk_bundle(
+    zf: zipfile.ZipFile,
+    target: Path,
+    sha256_hex: str,
+    infos: list[zipfile.ZipInfo],
+    nested_apk_infos: list[zipfile.ZipInfo],
+    suspicious_zip_paths: list[str],
+    initial_unknowns: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Aggregate manifest, DEX, native libs, signing, and signatures across split APKs in an XAPK."""
+    unknowns = list(initial_unknowns)
+    xapk_manifest, mj_unknowns = _parse_xapk_manifest_json(zf, infos)
+    unknowns.extend(mj_unknowns)
+    pkg_hint = str(xapk_manifest.get("package_name") or "").strip().lower()
+
+    def _split_sort_key(zi: zipfile.ZipInfo) -> tuple[int, str]:
+        base = Path(zi.filename).name.lower()
+        if base == "base.apk" or (pkg_hint and base == f"{pkg_hint}.apk"):
+            return (0, base)
+        if not base.startswith(("config.", "split_")):
+            return (1, base)
+        return (2, base)
+
+    ordered = sorted(nested_apk_infos, key=_split_sort_key)
+    if len(ordered) > _MAX_SPLIT_APKS:
+        unknowns.append(
+            {"scope": "archive", "detail": f"XAPK contains {len(ordered)} nested APKs; scanned first {_MAX_SPLIT_APKS}"}
+        )
+        ordered = ordered[:_MAX_SPLIT_APKS]
+
+    primary_manifest: dict[str, Any] = {"parsed": False}
+    combined_dex: list[dict[str, Any]] = []
+    combined_libs: list[dict[str, Any]] = []
+    combined_abis: set[str] = set()
+    combined_packers: list[dict[str, Any]] = []
+    combined_frameworks: list[dict[str, Any]] = []
+    v1_certs: list[str] = []
+    has_v2_v3 = False
+    split_names: list[str] = []
+
+    for zi in ordered:
+        split_name = zi.filename
+        split_names.append(split_name)
+        raw, exceeded = _read_zip_bounded(zf, zi, _MAX_NESTED_APK_BYTES)
+        if exceeded:
+            unknowns.append(
+                {"scope": "split_apk", "detail": f"{split_name} exceeded {_MAX_NESTED_APK_BYTES} bytes cap"}
+            )
+            continue
+        split_v2_v3 = _has_apk_sig_block_v2_v3_bytes(raw)
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as inner_zf:
+                res = _inspect_apk_zip(inner_zf, has_v2_v3=split_v2_v3, dex_prefix=split_name)
+        except (zipfile.BadZipFile, ValueError, OSError):
+            unknowns.append(
+                {"scope": "split_apk", "detail": f"{split_name} is not a valid nested APK archive"}
+            )
+            continue
+
+        suspicious_zip_paths.extend(f"{split_name}:{p}" for p in res["suspicious_zip_paths"])
+        if not primary_manifest.get("parsed") and (res["manifest"] or {}).get("parsed"):
+            primary_manifest = res["manifest"]
+        combined_dex.extend(res["dex_files"])
+        combined_libs.extend(res["native_libs"])
+        combined_abis.update(res["abis"])
+        _merge_named_indicators(combined_packers, res["packers"])
+        _merge_named_indicators(combined_frameworks, res["frameworks"])
+        v1_certs.extend(res["signing"]["v1_cert_entries"])
+        if res["signing"]["v2_or_v3_sig_block"]:
+            has_v2_v3 = True
+        for unk in res["unknowns"]:
+            if unk.get("scope") == "manifest" and primary_manifest.get("parsed"):
+                continue
+            unknowns.append({"scope": unk.get("scope", "split_apk"), "detail": f"[{split_name}] {unk.get('detail', '')}"})
+
+    if not primary_manifest.get("parsed") and xapk_manifest:
+        raw_perms = xapk_manifest.get("permissions")
+        perms = sorted({str(p).strip() for p in raw_perms if isinstance(p, str) and p.strip()}) if isinstance(raw_perms, list) else []
+        pkg = str(xapk_manifest.get("package_name") or "").strip()
+        primary_manifest = {
+            "parsed": bool(pkg),
+            "package": pkg,
+            "version_name": str(xapk_manifest.get("version_name") or ""),
+            "version_code": _safe_int_or_none(xapk_manifest.get("version_code")),
+            "min_sdk": _safe_int_or_none(xapk_manifest.get("min_sdk_version")),
+            "target_sdk": _safe_int_or_none(xapk_manifest.get("target_sdk_version")),
+            "application_name": "",
+            "debuggable": False,
+            "allow_backup": None,
+            "uses_cleartext_traffic": None,
+            "permissions": perms,
+            "high_risk_permissions": [p for p in perms if p in _HIGH_RISK_PERMISSIONS],
+            "components": {"activities": [], "services": [], "receivers": [], "providers": []},
+            "exported_components": [],
+        }
+
+    out: dict[str, Any] = {
+        "is_apk": True,
+        "is_dex": False,
+        "format": "xapk",
+        "path": str(target),
+        "name": target.name,
+        "size": target.stat().st_size,
+        "sha256": sha256_hex,
+        "entry_count": len(infos),
+        "split_apks": split_names,
+        "suspicious_zip_paths": suspicious_zip_paths,
+        "manifest": primary_manifest,
+        "signing": {
+            "v1_cert_entries": v1_certs,
+            "v2_or_v3_sig_block": has_v2_v3,
+        },
+        "packers": combined_packers,
+        "frameworks": combined_frameworks,
+        "abis": sorted(combined_abis),
+        "dex_files": combined_dex,
+        "native_libs": combined_libs,
+        "unknowns": unknowns,
+    }
+    if xapk_manifest:
+        out["xapk_manifest"] = xapk_manifest
+    return out
+
+
 def inspect_apk(path: str | Path) -> dict[str, Any]:
-    """Pure-Python static triage of an Android APK archive or standalone DEX file."""
+    """Pure-Python static triage of an Android APK, XAPK split bundle, or standalone DEX file."""
     target = Path(path)
     if not target.is_file():
         raise FileNotFoundError(f"APK file not found: {target}")
@@ -284,103 +602,41 @@ def inspect_apk(path: str | Path) -> dict[str, Any]:
     with target.open("rb") as fh:
         while chunk := fh.read(1024 * 1024):
             sha256_hash.update(chunk)
+    sha256_hex = sha256_hash.hexdigest()
 
-    unknowns: list[dict[str, str]] = []
     if not zipfile.is_zipfile(target):
         raise ValueError(f"not a valid ZIP/APK archive: {target}")
 
     with zipfile.ZipFile(target, "r") as zf:
         infos = zf.infolist()
+        outer_unknowns: list[dict[str, str]] = []
         if len(infos) > _MAX_ZIP_ENTRIES:
-            unknowns.append(
-                {"scope": "archive", "detail": f"APK contains {len(infos)} entries; scanned first {_MAX_ZIP_ENTRIES}"}
+            outer_unknowns.append(
+                {"scope": "archive", "detail": f"Archive contains {len(infos)} entries; scanned first {_MAX_ZIP_ENTRIES}"}
             )
             infos = infos[:_MAX_ZIP_ENTRIES]
 
         names = [zi.filename for zi in infos]
         suspicious_zip_paths = [n for n in names if ".." in Path(n).parts or n.startswith(("/", "\\"))]
-
-        manifest_info: dict[str, Any] = {"parsed": False}
-        if "AndroidManifest.xml" in names:
-            m_info = zf.getinfo("AndroidManifest.xml")
-            if m_info.file_size <= _MAX_MANIFEST_BYTES:
-                manifest_bytes, m_exceeded = _read_zip_bounded(zf, m_info, _MAX_MANIFEST_BYTES)
-                if m_exceeded:
-                    unknowns.append(
-                        {"scope": "manifest", "detail": f"AndroidManifest.xml exceeds {_MAX_MANIFEST_BYTES} bytes cap"}
-                    )
-                else:
-                    manifest_info = _parse_axml_manifest(manifest_bytes)
-                    if not manifest_info.get("parsed"):
-                        unknowns.append(
-                            {"scope": "manifest", "detail": "AndroidManifest.xml binary XML could not be decoded cleanly"}
-                        )
-            else:
-                unknowns.append(
-                    {"scope": "manifest", "detail": f"AndroidManifest.xml exceeds {_MAX_MANIFEST_BYTES} bytes cap"}
-                )
-        else:
-            unknowns.append({"scope": "manifest", "detail": "AndroidManifest.xml missing from APK root"})
-
-        # Detect packers & cross-platform frameworks
-        lower_names = [n.lower() for n in names]
-        packers: list[dict[str, Any]] = []
-        for label, patterns in _PACKER_SIGNATURES:
-            matched = [p for p in patterns if any(p.lower() in ln for ln in lower_names)]
-            if matched:
-                packers.append({"name": label, "matched_indicators": matched})
-
-        frameworks: list[dict[str, Any]] = []
-        for label, patterns in _FRAMEWORK_SIGNATURES:
-            matched = [p for p in patterns if any(p.lower() in ln for ln in lower_names)]
-            if matched:
-                frameworks.append({"name": label, "matched_indicators": matched})
-
-        if packers:
-            unknowns.append(
-                {
-                    "scope": "packer",
-                    "detail": f"Detected packer indicators ({', '.join(p['name'] for p in packers)}); static DEX view may be stub-only",
-                }
+        nested_apk_infos = [
+            zi
+            for zi in infos
+            if zi.filename.lower().endswith(".apk")
+            and ".." not in Path(zi.filename).parts
+            and not zi.filename.startswith(("/", "\\"))
+        ]
+        if "AndroidManifest.xml" not in names and nested_apk_infos:
+            return _inspect_xapk_bundle(
+                zf,
+                target,
+                sha256_hex,
+                infos,
+                nested_apk_infos,
+                suspicious_zip_paths,
+                outer_unknowns,
             )
 
-        # Inspect DEX files
-        dex_entries = [zi for zi in infos if zi.filename.endswith(".dex")]
-        dex_files: list[dict[str, Any]] = []
-        for zi in dex_entries[:16]:
-            if zi.file_size > _MAX_DEX_READ_BYTES:
-                dex_files.append({"name": zi.filename, "valid_dex": False, "size": zi.file_size, "skipped": "size_cap"})
-                unknowns.append({"scope": "dex", "detail": f"{zi.filename} exceeded {_MAX_DEX_READ_BYTES} bytes cap"})
-                continue
-            dex_bytes, dex_exceeded = _read_zip_bounded(zf, zi, _MAX_DEX_READ_BYTES)
-            if dex_exceeded:
-                dex_files.append({"name": zi.filename, "valid_dex": False, "size": zi.file_size, "skipped": "size_cap"})
-                unknowns.append({"scope": "dex", "detail": f"{zi.filename} exceeded {_MAX_DEX_READ_BYTES} bytes cap"})
-                continue
-            dex_files.append(_inspect_dex_bytes(zi.filename, dex_bytes))
-
-        # Inspect native .so libraries
-        so_entries = [zi for zi in infos if zi.filename.startswith("lib/") and zi.filename.endswith(".so")]
-        native_libs: list[dict[str, Any]] = []
-        abis: set[str] = set()
-        for zi in so_entries[:64]:
-            parts = zi.filename.split("/")
-            if len(parts) >= 3:
-                abis.add(parts[1])
-            so_bytes, so_exceeded = _read_zip_bounded(zf, zi, _MAX_SO_SCAN_BYTES)
-            native_libs.append(_inspect_so_header(zi.filename, so_bytes))
-            if zi.file_size > _MAX_SO_SCAN_BYTES or so_exceeded:
-                unknowns.append(
-                    {"scope": "native", "detail": f"{zi.filename} truncated to {_MAX_SO_SCAN_BYTES} bytes for JNI scan"}
-                )
-
-        # Signing metadata
-        v1_certs = [
-            n
-            for n in names
-            if n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC"))
-        ]
-        has_v2_v3 = _has_apk_sig_block_v2_v3(target)
+        res = _inspect_apk_zip(zf, has_v2_v3=_has_apk_sig_block_v2_v3(target))
 
     return {
         "is_apk": True,
@@ -389,18 +645,15 @@ def inspect_apk(path: str | Path) -> dict[str, Any]:
         "path": str(target),
         "name": target.name,
         "size": target.stat().st_size,
-        "sha256": sha256_hash.hexdigest(),
-        "entry_count": len(names),
-        "suspicious_zip_paths": suspicious_zip_paths,
-        "manifest": manifest_info,
-        "signing": {
-            "v1_cert_entries": v1_certs,
-            "v2_or_v3_sig_block": has_v2_v3,
-        },
-        "packers": packers,
-        "frameworks": frameworks,
-        "abis": sorted(abis),
-        "dex_files": dex_files,
-        "native_libs": native_libs,
-        "unknowns": unknowns,
+        "sha256": sha256_hex,
+        "entry_count": len(res["names"]),
+        "suspicious_zip_paths": res["suspicious_zip_paths"],
+        "manifest": res["manifest"],
+        "signing": res["signing"],
+        "packers": res["packers"],
+        "frameworks": res["frameworks"],
+        "abis": res["abis"],
+        "dex_files": res["dex_files"],
+        "native_libs": res["native_libs"],
+        "unknowns": res["unknowns"],
     }

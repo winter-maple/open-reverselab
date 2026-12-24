@@ -957,3 +957,202 @@ def test_firmware_squashfs_span_covers_high_entropy_body_only(tmp_path) -> None:
     sq_end = 4096 + sq_size
     assert any(b["offset"] >= sq_end and b["entropy"] >= 7.2 for b in res_tail["entropy_blocks"])
 
+
+def _append_fake_apk_sig_block_v2(apk_bytes: bytes) -> bytes:
+    """Insert an APK Signing Block 42 magic immediately before ZIP Central Directory."""
+    eocd_pos = apk_bytes.rfind(b"PK\x05\x06")
+    assert eocd_pos > 0
+    cd_offset = struct.unpack_from("<I", apk_bytes, eocd_pos + 16)[0]
+    sig_block = b"\x00" * 16 + b"APK Sig Block 42"
+    new_cd_offset = cd_offset + len(sig_block)
+    new_eocd = apk_bytes[eocd_pos : eocd_pos + 16] + struct.pack("<I", new_cd_offset) + apk_bytes[eocd_pos + 20 :]
+    return apk_bytes[:cd_offset] + sig_block + apk_bytes[cd_offset:eocd_pos] + new_eocd
+
+
+def test_axml_resource_map_recovers_obfuscated_attributes() -> None:
+    from reverselab_core.adapters._axml import _parse_axml_manifest
+
+    # Attribute string names at indices 0..8 are intentionally wiped/obfuscated (AndResGuard style)
+    strings = [
+        "obf_0", "obf_1", "obf_2", "obf_3", "obf_4", "obf_5", "obf_6", "obf_7", "obf_8",
+        "manifest", "uses-sdk", "application", "activity",
+        "package", "com.example.obf", "1.2.3", "com.example.obf.MainActivity",
+    ]
+    res_ids = [
+        0x01010003,  # name
+        0x0101000F,  # debuggable
+        0x01010010,  # exported
+        0x0101020C,  # minSdkVersion
+        0x0101021B,  # versionCode
+        0x0101021C,  # versionName
+        0x01010270,  # targetSdkVersion
+        0x01010280,  # allowBackup
+        0x010104EC,  # usesCleartextTraffic
+    ]
+    s_pkg = strings.index("package")
+    s_pkg_val = strings.index("com.example.obf")
+    s_ver_val = strings.index("1.2.3")
+    s_act_val = strings.index("com.example.obf.MainActivity")
+
+    events = [
+        ("start", "manifest", [
+            (s_pkg, s_pkg_val, 0x03, s_pkg_val),
+            (4, -1, 0x10, 42),
+            (5, s_ver_val, 0x03, s_ver_val),
+        ]),
+        ("start", "uses-sdk", [(3, -1, 0x10, 24), (6, -1, 0x10, 34)]),
+        ("end", "uses-sdk", []),
+        ("start", "application", [
+            (1, -1, 0x12, 1),
+            (7, -1, 0x12, 0),
+            (8, -1, 0x12, 1),
+        ]),
+        ("start", "activity", [
+            (0, s_act_val, 0x03, s_act_val),
+            (2, -1, 0x12, 1),
+        ]),
+        ("end", "activity", []),
+        ("end", "application", []),
+        ("end", "manifest", []),
+    ]
+    # Note: patch start-element header packing explicitly (20-byte body after 16-byte ResXMLTree_node header)
+    def _build_clean_axml() -> bytes:
+        encoded, offsets, cur = [], [], 0
+        for s in strings:
+            offsets.append(cur)
+            raw = s.encode("utf-16-le")
+            entry = struct.pack("<H", len(s)) + raw + b"\x00\x00"
+            encoded.append(entry)
+            cur += len(entry)
+        sblob = b"".join(encoded)
+        sblob += b"\x00" * ((4 - len(sblob) % 4) % 4)
+        str_start = 28 + len(offsets) * 4
+        sp_size = str_start + len(sblob)
+        chunks = [
+            struct.pack("<HHIIIIII", 0x0001, 28, sp_size, len(strings), 0, 0, str_start, 0)
+            + b"".join(struct.pack("<I", o) for o in offsets)
+            + sblob,
+            struct.pack("<HHI", 0x0180, 8, 8 + len(res_ids) * 4)
+            + b"".join(struct.pack("<I", rid) for rid in res_ids),
+        ]
+        for kind, tag_name, attrs in events:
+            t_idx = strings.index(tag_name)
+            if kind == "start":
+                ab = b"".join(
+                    struct.pack("<iiiHBBi", -1, ni, ri, 8, 0, vt, vd)
+                    for (ni, ri, vt, vd) in attrs
+                )
+                chunks.append(
+                    struct.pack("<HHIIiiiHHHHHH", 0x0102, 16, 36 + len(ab), 1, -1, -1, t_idx, 20, 20, len(attrs), 0, 0, 0)
+                    + ab
+                )
+            else:
+                chunks.append(struct.pack("<HHIIi", 0x0103, 16, 24, 1, -1) + struct.pack("<ii", -1, t_idx))
+        body = b"".join(chunks)
+        return struct.pack("<HHI", 0x0003, 8, 8 + len(body)) + body
+
+    parsed = _parse_axml_manifest(_build_clean_axml())
+    assert parsed["parsed"] is True
+    assert parsed["package"] == "com.example.obf"
+    assert parsed["version_name"] == "1.2.3"
+    assert parsed["version_code"] == 42
+    assert parsed["min_sdk"] == 24
+    assert parsed["target_sdk"] == 34
+    assert parsed["debuggable"] is True
+    assert parsed["allow_backup"] is False
+    assert parsed["uses_cleartext_traffic"] is True
+    assert len(parsed["exported_components"]) == 1
+    assert parsed["exported_components"][0]["name"] == "com.example.obf.MainActivity"
+
+
+def test_xapk_split_bundle_inspect_detect_re_loop_and_mcp_triage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import io
+    import zipfile
+
+    from reverselab_core.adapters import inspect_apk
+    from reverselab_core.plugins import detect_adapter_for_file, get_builtin_adapters
+    from reverselab_core.re_loop import run_autonomous_re_loop
+    from reverselab_mcp import config as mcp_config
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools import native_formats
+
+    # Minimal valid DEX header
+    dex_bytes = b"dex\n039\x00" + b"\x00" * 104
+    # Minimal valid AArch64 ELF .so with JNI markers
+    so_bytes = (
+        b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+        + struct.pack("<HH", 3, 183)
+        + b"\x00" * 44
+        + b"JNI_OnLoad\x00Java_com_example_Native_sign\x00"
+    )
+    plain_manifest = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<manifest package="com.example.split" versionName="2.0.0" versionCode="20">'
+        b'<uses-sdk minSdkVersion="24" targetSdkVersion="34" />'
+        b'<application debuggable="false" allowBackup="false" usesCleartextTraffic="true" />'
+        b'</manifest>'
+    )
+
+    base_buf = io.BytesIO()
+    with zipfile.ZipFile(base_buf, "w") as bz:
+        bz.writestr("AndroidManifest.xml", plain_manifest)
+        bz.writestr("classes.dex", dex_bytes)
+        bz.writestr("META-INF/CERT.RSA", b"fake-v1-cert")
+    base_apk = _append_fake_apk_sig_block_v2(base_buf.getvalue())
+
+    split_buf = io.BytesIO()
+    with zipfile.ZipFile(split_buf, "w") as sz:
+        sz.writestr("lib/arm64-v8a/libnative.so", so_bytes)
+    split_apk = split_buf.getvalue()
+
+    xapk_path = tmp_path / "demo_bundle.xapk"
+    with zipfile.ZipFile(xapk_path, "w") as xz:
+        xz.writestr(
+            "manifest.json",
+            json.dumps({"xapk_version": 2, "package_name": "com.example.split", "version_name": "2.0.0"}),
+        )
+        xz.writestr("config.arm64_v8a.apk", split_apk)
+        xz.writestr("base.apk", base_apk)
+
+    res = inspect_apk(xapk_path)
+    assert res["is_apk"] is True
+    assert res["format"] == "xapk"
+    assert res["split_apks"] == ["base.apk", "config.arm64_v8a.apk"]
+    assert res["manifest"]["package"] == "com.example.split"
+    assert res["manifest"]["min_sdk"] == 24
+    assert res["manifest"]["target_sdk"] == 34
+    assert res["manifest"]["uses_cleartext_traffic"] is True
+    assert res["abis"] == ["arm64-v8a"]
+    assert len(res["dex_files"]) == 1
+    assert res["dex_files"][0]["name"] == "base.apk:classes.dex"
+    assert res["dex_files"][0]["valid_dex"] is True
+    assert res["native_libs"][0]["has_jni_onload"] is True
+    assert "Java_com_example_Native_sign" in res["native_libs"][0]["java_jni_exports"]
+    assert res["signing"]["v1_cert_entries"] == ["base.apk:META-INF/CERT.RSA"]
+    assert res["signing"]["v2_or_v3_sig_block"] is True
+
+    # Extensionless auto-detection
+    no_ext = tmp_path / "mystery_bundle"
+    no_ext.write_bytes(xapk_path.read_bytes())
+    builtins = {p.name: p for p in get_builtin_adapters()}
+    assert detect_adapter_for_file(no_ext, builtins) == builtins["apk"]
+
+    # Autonomous RE Loop routing
+    loop_res = run_autonomous_re_loop(xapk_path, workspace_root=tmp_path, repo_root=ROOT, write_report=False)
+    assert loop_res["planned_adapters"] == ["apk"]
+    assert loop_res["board"] == "android"
+
+    # MCP triage_apk envelope format
+    samples_dir = tmp_path / "samples"
+    samples_dir.mkdir(exist_ok=True)
+    sample_xapk = samples_dir / "demo_bundle.xapk"
+    sample_xapk.write_bytes(xapk_path.read_bytes())
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    mcp_res = native_formats.triage_apk(str(sample_xapk))
+    assert mcp_res["ok"] is True
+    assert mcp_res["target"]["format"] == "xapk"
+    assert "xapk" in mcp_res["coverage"]["scope"]
+
