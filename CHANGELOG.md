@@ -2,6 +2,19 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.4.0] - 2026-12-24
+
+零依赖原生二进制适配器能力跃升版本：新增 Android `.xapk` 分包聚合解析与混淆 AXML 资源 ID 回退、PE 延迟加载导入表与 `NB10` PDB、Mach-O `CodeDirectory` 签名姿态与 upward/lazy dylib、无节表 ELF `PT_DYNAMIC` 回退，并将全部新信号接入自治逆向闭环 `re_loop`。
+
+### Added — XAPK Split Bundles, AXML Resilience, PE Delay-Load, Mach-O CodeDirectory & Sectionless ELF
+
+- `feat(core)`：为 [reverselab_core/adapters/apk.py](reverselab_core/adapters/apk.py) 实现有界 `.xapk` 分包（`manifest.json` + `base.apk` + ABI split APKs）聚合解析（`format="xapk"`、`split_apks`），同步扩展 [reverselab_core/plugins.py](reverselab_core/plugins.py) 无后缀分包魔数自动识别与 [reverselab_mcp/tools/native_formats.py](reverselab_mcp/tools/native_formats.py) `triage_apk()` 协议封装（commit `7c8193e`）
+- `feat(core)`：为 [reverselab_core/adapters/_axml.py](reverselab_core/adapters/_axml.py) 新增 `RES_XML_RESOURCE_MAP_TYPE`（`0x0180`）标准资源 ID 属性名回退（抵御 AndResGuard 等属性名混淆）及纯文本 Manifest 安全属性解析补齐
+- `feat(core)`：为 [reverselab_core/adapters/pe/tables.py](reverselab_core/adapters/pe/tables.py) 与 [reverselab_core/adapters/pe/inspector.py](reverselab_core/adapters/pe/inspector.py) 新增 `DataDirectory[13]` 延迟加载导入表解析（`delay_imports` / `delay_import_count`，兼容 RVA 与遗留 VA 描述符，不影响标准 `imphash`，同步合并可疑 API / 反调试标记）及遗留 `NB10` CodeView PDB 路径提取（已在真实 Windows System32 `notepad.exe`/`cmd.exe`/`reg.exe` 实测，commit `f80eaab`）
+- `feat(core)`：为 [reverselab_core/adapters/macho.py](reverselab_core/adapters/macho.py) 新增 `CSMAGIC_CODEDIRECTORY`（`0xFADE0C02`）签名标识/标志（`signing_id` / `adhoc_signed` / `hardened_runtime` / `linker_signed`）、DER Entitlements 检测（`0xFADE7172`）与 `LC_LOAD_UPWARD_DYLIB`/`LC_LAZY_LOAD_DYLIB` 解析（已在真实 Go `darwin/arm64` 二进制实测）
+- `feat(core)`：为 [reverselab_core/adapters/elf.py](reverselab_core/adapters/elf.py) 新增无节表（`e_shnum == 0`）场景下的 `PT_DYNAMIC` + `DT_STRTAB`/`DT_STRSZ` 程序头回退，保留完整 `FULL RELRO`/`PIE`/`needed_libs`/`runpath` 检测
+- `feat(re_loop,docs)`：在 [reverselab_core/re_loop/_signals.py](reverselab_core/re_loop/_signals.py) 集成 XAPK 分包数、Mach-O CodeDirectory 签名姿态与 PE 延迟加载导入信号；在 [docs/reverselab-bench.md](docs/reverselab-bench.md) 记录修复后 2 题独立盲测子代理复测结果（**2/2 (100.0%)**、均分 **1.0000**、0 幻觉违规，commit `2fba4d4`）
+
 ## [3.3.2] - 2026-12-24
 
 基于真实多平台编译器（`go 1.27.4`、`rustc`、`tshark 5.0.1`）与真实大型主机二进制（`uv` / `rg` / `ruff` / `fd` / `cargo` / `rustc` / `gh`）压力测试驱动的补丁版本：消除 ELF/PE/WASM DWARF 调试节高熵误报、修复 >2 MiB 原生二进制工具链规划盲区与 Rust 自定义 `CARGO_HOME`/`panic_unwind` 判定、补齐 PCAP IPv6 扩展头解析、固件已知分区覆盖与 Electron 压缩布尔识别，并修复 CLI `diff` 崩溃与 KB 路径/信号路由缺陷。

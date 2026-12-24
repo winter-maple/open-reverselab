@@ -1,6 +1,6 @@
 # Zero-Clone Distribution (`uvx` / PyPI) & Plugin Architecture
 
-Open-ReverseLab v3.3 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
+Open-ReverseLab v3.4 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
 
 ## 1. Zero-Clone CLI Usage (`open-reverselab` / `uvx`)
 

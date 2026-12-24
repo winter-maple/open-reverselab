@@ -1,6 +1,6 @@
 # Open-ReverseLab Architecture Guide
 
-This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2` and expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an 18-task benchmark suite.
+This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2`, expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an 18-task benchmark suite, and hardened in `v3.4` with XAPK split-APK bundles, AXML resource-map fallback, PE delay-load imports/NB10 PDB, Mach-O CodeDirectory signing metadata, and sectionless ELF `PT_DYNAMIC` fallback.
 
 ## 1. Layered Module Layout
 

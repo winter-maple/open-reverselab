@@ -34,13 +34,13 @@ ReverseLab is an opinionated, runnable attack-knowledge base for reverse enginee
 
 The lab is built to be run, not browsed. If a step can't be executed, it doesn't belong in the KB.
 
-## Architecture & Benchmarks (v3.3)
+## Architecture & Benchmarks (v3.4)
 
 Open-ReverseLab pairs **zero-heavy-dependency native engines** (80% of triage & analysis works offline out of the box) with **progressive enhancement** when heavy backends (IDA Pro, Ghidra, Frida, MuMu) are present, governed by four platform pillars:
 
 1. **Universal Binary Autonomous RE Loop** — One-shot zero-dependency closed loop (`re_autopilot_run` MCP tool / `open-reverselab auto <sample>`) chaining container + layered toolchain detection (`ELF + Rust`, `APK`, `Mach-O/IPA`, `Firmware`, `Electron`, `Python`, `Go`, `PE/.NET`), deterministic signal mining, 4-board KB attack-network routing, Case Ledger persistence, checkpointed resume (`DONE | CONTINUE`), and Markdown provenance reporting.
 2. **Case Investigation Ledger (Anti-Hallucination Guard)** — Cross-session `ai_manifest.json` ledger (`case_state`, `case_attach_evidence`, `case_record_claim`, `case_export_report`) enforcing that `confirmed` hypotheses and `resolved` unknowns **must cite a registered `evidence_id`**, emitting Markdown provenance reports.
-3. **Zero-Dependency Native Adapters & Cross-Version Patch Diff** — Pure-Python static engines for PE/.NET, ELF32/64 (`checksec` + GDB script), Mach-O/Universal Fat/iOS IPA (FairPlay + XML entitlements), Rust (`rustc`/crates/panic sites), Firmware binwalk-lite (U-Boot/SquashFS/DTB/entropy map), Android APK/AXML/DEX/JNI, non-executing `.pyc` / PyInstaller CArchive+PYZ, Electron ASAR, Go, PCAP, WASM, plus cross-backend IDA/Ghidra static summary security-patch diffing ([docs/static-analysis-backends.md](docs/static-analysis-backends.md)).
+3. **Zero-Dependency Native Adapters & Cross-Version Patch Diff** — Pure-Python static engines for PE/.NET (including delay-load imports & NB10 PDB), ELF32/64 (`checksec` + sectionless `PT_DYNAMIC` + GDB script), Mach-O/Universal Fat/iOS IPA (FairPlay + CodeDirectory signing flags + XML/DER entitlements), Rust (`rustc`/crates/panic sites), Firmware binwalk-lite (U-Boot/SquashFS/DTB/entropy map), Android APK/XAPK/AXML/DEX/JNI, non-executing `.pyc` / PyInstaller CArchive+PYZ, Electron ASAR, Go, PCAP, WASM, plus cross-backend IDA/Ghidra static summary security-patch diffing ([docs/static-analysis-backends.md](docs/static-analysis-backends.md)).
 4. **Zero-Clone CLI, `entry_points` Plugins & Interactive Tool Graph** — Run `open-reverselab auto|inspect|diff|bench|plugins|case|kb|profile|mcp` via `uvx`, plug in custom binary adapters via Python `reverselab.adapters` (and opt-in `reverselab.mcp_tools`) without forking ([docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)), review the modular codebase layout in [docs/architecture.md](docs/architecture.md), and explore all 44 wired tools / 93 artifact handoff edges interactively on the docs site.
 
 ### ReverseLab-Bench v1 Ablation (`python scripts/misc/run_bench.py --ablation`)
