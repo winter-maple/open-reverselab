@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, UTC
 import importlib.util
 import json
+import locale
 import os
 import platform
 import re
@@ -195,27 +196,47 @@ def _probe_env_or_path_tool(env_var: str, cmd_name: str, flags: list[str]) -> st
     return _run_short([cmd_name, *flags])
 
 
+def _decode_output(data: bytes | str | None) -> str:
+    if not data:
+        return ""
+    if isinstance(data, str):
+        return data
+    for encoding in ("utf-8", locale.getpreferredencoding(False)):
+        if not encoding:
+            continue
+        try:
+            return data.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def _run_short(cmd: list[str], timeout: float = DEFAULT_PROBE_TIMEOUT) -> str:
     if not cmd or not cmd[0]:
         return "未安装"
     exe = shutil.which(cmd[0]) if not Path(cmd[0]).is_file() else cmd[0]
+    if not exe and cmd[0] == "java":
+        java_home = os.environ.get("JAVA_HOME", "").strip()
+        if java_home:
+            cand = Path(java_home).expanduser() / "bin" / ("java.exe" if os.name == "nt" else "java")
+            if safe_is_file(cand):
+                exe = str(cand)
     if not exe:
         return "未安装"
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
-        "encoding": "utf-8",
-        "errors": "replace",
         "timeout": timeout,
     }
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     try:
         proc = subprocess.run([exe, *cmd[1:]], **kwargs)
+        stdout = _decode_output(proc.stdout)
+        stderr = _decode_output(proc.stderr)
         if proc.returncode != 0:
             return f"不可用 (exit={proc.returncode})"
-        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        combined = (stdout + "\n" + stderr).strip()
         first = next((ln.strip() for ln in combined.splitlines() if ln.strip()), "")
         return first[:120] if first else "可用"
     except subprocess.TimeoutExpired:
@@ -228,9 +249,6 @@ def _probe_adb_devices(adb_exe: str, timeout: float = DEFAULT_ADB_TIMEOUT) -> st
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
-        "encoding": "utf-8",
-        "errors": "replace",
         "timeout": timeout,
     }
     if os.name == "nt":
@@ -240,7 +258,7 @@ def _probe_adb_devices(adb_exe: str, timeout: float = DEFAULT_ADB_TIMEOUT) -> st
         if proc.returncode != 0:
             return f"adb 异常 (exit={proc.returncode})"
         devices: list[str] = []
-        for raw_line in (proc.stdout or "").splitlines():
+        for raw_line in _decode_output(proc.stdout).splitlines():
             line = raw_line.strip()
             if not line or line.lower().startswith("list of devices") or line.startswith("*"):
                 continue

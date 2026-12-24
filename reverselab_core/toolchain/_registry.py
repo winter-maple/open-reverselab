@@ -83,7 +83,12 @@ def resolve_registry_path(value: str, root: Path) -> Path:
         if is_anchored:
             base_dir = Path(*prefix_parts) if prefix_parts else Path(raw_path.anchor)
         else:
-            base_dir = (root / Path(*prefix_parts)) if prefix_parts else root
+            resolved_root = root.resolve()
+            base_dir = (
+                Path(os.path.normpath(resolved_root / Path(*prefix_parts)))
+                if prefix_parts
+                else resolved_root
+            )
 
         if pattern_parts and safe_is_dir(base_dir):
             matches: list[Path] = []
@@ -112,12 +117,14 @@ def resolve_registry_path(value: str, root: Path) -> Path:
                         return (0.0, _natural_sort_key(p.name))
 
                 matches.sort(key=_sort_key, reverse=True)
-                return matches[0].resolve()
+                if is_anchored:
+                    return matches[0].resolve()
+                return Path(os.path.normpath(matches[0]))
         return raw_path if is_anchored else (root / raw_path)
 
     path = Path(normalized)
     if not path.is_absolute() and "/" in normalized:
-        return (root / path).resolve()
+        return Path(os.path.normpath(root.resolve() / path))
     return path
 
 

@@ -425,3 +425,30 @@ def test_h4_public_release_check_kb_subdir_and_mcps_json_are_scanned(tmp_path: P
     assert "scripts/kb/leak.env" in joined, failures
     assert "mcps/config.json" in joined, failures
     assert "kb/demo/example.md" not in joined, failures
+
+
+def test_resolve_registry_path_preserves_junction_and_symlink_prefix(tmp_path: Path) -> None:
+    ext_bin = tmp_path / "ext_bin"
+    ext_bin.mkdir(parents=True)
+    wrapper = ext_bin / "wrapper.bat"
+    wrapper.write_text("@echo off\r\n", encoding="utf-8")
+
+    ws = tmp_path / "ws"
+    tools_dir = ws / "tools"
+    tools_dir.mkdir(parents=True)
+    link_bin = tools_dir / "bin"
+
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(ext_bin), str(link_bin))
+    else:
+        try:
+            link_bin.symlink_to(ext_bin, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            pytest.skip(f"symlink creation not permitted: {exc}")
+
+    expected = ws.resolve() / "tools" / "bin" / "wrapper.bat"
+    assert toolchain.resolve_registry_path("tools/bin/wrapper.bat", ws) == expected
+    assert toolchain.resolve_registry_path("tools/bin/wrapper*.bat", ws) == expected
+    assert toolchain.resolve_registry_path("tools\\bin\\wrapper.bat", ws) == expected

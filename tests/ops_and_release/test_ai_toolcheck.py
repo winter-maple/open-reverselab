@@ -183,3 +183,29 @@ def test_ai_tool_cmd_for_uses_posix_sibling_on_unix(monkeypatch, tmp_path):
         assert argv[:2] == [ai_tool.os.environ.get("COMSPEC", "cmd.exe"), "/c"]
     else:
         assert str(wrapper) in argv
+
+
+def test_sanitize_text_preserves_relative_path_through_junction(tmp_path):
+    ext_bin = tmp_path / "ext_bin"
+    ext_bin.mkdir(parents=True)
+    (ext_bin / "demo.bat").write_text("@echo off\r\n", encoding="utf-8")
+
+    ws = tmp_path / "ws"
+    tools_dir = ws / "tools"
+    tools_dir.mkdir(parents=True)
+    link_bin = tools_dir / "bin"
+
+    if sys.platform.startswith("win"):
+        import _winapi
+
+        _winapi.CreateJunction(str(ext_bin), str(link_bin))
+    else:
+        try:
+            link_bin.symlink_to(ext_bin, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            import pytest
+
+            pytest.skip(f"symlink creation not permitted: {exc}")
+
+    joined = str(ws / "tools" / "bin" / "demo.bat")
+    assert ai_toolcheck.sanitize_text(joined, ws) == "tools/bin/demo.bat"

@@ -302,8 +302,17 @@ def sanitize_text(value: str, root: Path = ROOT) -> str:
     try:
         path = Path(value)
         if path.is_absolute():
-            rel = path.resolve().relative_to(root.resolve())
-            text = rel.as_posix()
+            norm_path = Path(os.path.normpath(path))
+            for base in (Path(os.path.normpath(root)), root.resolve()):
+                try:
+                    rel = norm_path.relative_to(base)
+                    text = rel.as_posix()
+                    break
+                except ValueError:
+                    continue
+            else:
+                rel = path.resolve().relative_to(root.resolve())
+                text = rel.as_posix()
     except (ValueError, OSError):
         pass
     text = USER_PATH_RE.sub("<user>", text)

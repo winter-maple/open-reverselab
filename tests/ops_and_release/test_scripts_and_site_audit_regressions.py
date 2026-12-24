@@ -176,3 +176,54 @@ def test_mcp_smoke_check_guards_malformed_config_and_tool_results(tmp_path, monk
     )
     assert "error" in smoke_mod._json_from_tool_result(array_json_res)
 
+
+def test_env_snapshot_decode_output_and_java_home_fallback(monkeypatch, tmp_path):
+    import env_snapshot
+
+    assert env_snapshot._decode_output(None) == ""
+    assert env_snapshot._decode_output(b"") == ""
+    assert env_snapshot._decode_output("already-str") == "already-str"
+    assert env_snapshot._decode_output("中文输出".encode()) == "中文输出"
+
+    class _Cp936:
+        @staticmethod
+        def getpreferredencoding(*_args, **_kwargs):
+            return "cp936"
+
+    monkeypatch.setattr(env_snapshot, "locale", _Cp936)
+    assert env_snapshot._decode_output("不是内部命令".encode("cp936")) == "不是内部命令"
+
+    class _Ascii:
+        @staticmethod
+        def getpreferredencoding(*_args, **_kwargs):
+            return "ascii"
+
+    monkeypatch.setattr(env_snapshot, "locale", _Ascii)
+    decoded = env_snapshot._decode_output(b"\xffbad")
+    assert "bad" in decoded
+    assert "\ufffd" in decoded
+
+    fake_java_dir = tmp_path / "jdk" / "bin"
+    fake_java_dir.mkdir(parents=True)
+    fake_java = fake_java_dir / ("java.exe" if sys.platform.startswith("win") else "java")
+    fake_java.write_bytes(b"")
+
+    seen_cmds: list[list[str]] = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = b""
+        stderr = b'openjdk version "21.0.13"\r\n'
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmds.append(cmd)
+        return FakeProc()
+
+    monkeypatch.setattr(env_snapshot.shutil, "which", lambda _cmd: None)
+    monkeypatch.setenv("JAVA_HOME", str(tmp_path / "jdk"))
+    monkeypatch.setattr(env_snapshot.subprocess, "run", fake_run)
+
+    result = env_snapshot._run_short(["java", "-version"])
+    assert result == 'openjdk version "21.0.13"'
+    assert seen_cmds == [[str(fake_java), "-version"]]
+
