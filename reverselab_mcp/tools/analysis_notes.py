@@ -35,6 +35,8 @@ def _resolve_output_path(output_path: str, sample_name: str, overwrite: bool) ->
 
 
 def _fmt_hex(value: Any) -> str:
+    if isinstance(value, bool):
+        return ""
     if isinstance(value, int):
         return f"0x{value:X}"
     text = str(value or "").strip()
@@ -42,8 +44,6 @@ def _fmt_hex(value: Any) -> str:
         return ""
     if text.lower().startswith("0x"):
         return text
-    if text.isdigit():
-        return f"0x{int(text):X}"
     if all(ch in "0123456789abcdefABCDEF" for ch in text):
         return f"0x{text.upper()}"
     return text
@@ -66,32 +66,51 @@ def _infer_focuses(import_names: set[str]) -> list[str]:
     return focuses
 
 
-def _top_imports(triage_imports: list[dict[str, Any]], summary_imports: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _top_imports(
+    triage_imports: list[dict[str, Any]],
+    summary_imports: list[dict[str, Any]],
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    cap = max(0, limit)
     if triage_imports:
-        return triage_imports[:20]
+        return triage_imports[:cap]
     if summary_imports:
-        return summary_imports[:20]
-    return triage_imports[:20]
+        return summary_imports[:cap]
+    return []
 
 
-def _top_strings(summary_strings: list[dict[str, Any]], triage_strings: list[str]) -> list[str]:
+def _top_strings(
+    summary_strings: list[dict[str, Any]],
+    triage_strings: list[str],
+    limit: int = 20,
+) -> list[str]:
+    cap = max(0, limit)
+    if cap == 0:
+        return []
     noisy = {"mz", "pe", ".text", ".data", ".rdata", ".pdata", ".didat", ".rsrc", ".reloc", "fothk"}
     values: list[str] = []
-    for item in summary_strings[:20]:
+    seen: set[str] = set()
+    for item in summary_strings:
         if not isinstance(item, dict):
             continue
         value = str(item.get("value", "")).strip()
-        if value and len(value) >= 4 and value.lower() not in noisy:
+        key = value.lower()
+        if value and len(value) >= 4 and key not in noisy and key not in seen:
+            seen.add(key)
             values.append(value)
+            if len(values) >= cap:
+                return values
     if values:
         return values
-    filtered = []
+    filtered: list[str] = []
     for item in triage_strings:
         text = item[:220].strip()
-        if len(text) < 4:
+        key = text.lower()
+        if len(text) < 4 or key in seen:
             continue
+        seen.add(key)
         filtered.append(text)
-        if len(filtered) >= 20:
+        if len(filtered) >= cap:
             break
     return filtered
 
@@ -174,8 +193,8 @@ def triage_to_notes(
 
     import_names = _collect_import_names(triage_imports) | _collect_import_names(summary_imports)
     focuses = _infer_focuses(import_names)
-    top_imports = _top_imports(triage_imports, summary_imports)[: max(0, max_imports)]
-    top_strings = _top_strings(summary_strings, triage_strings)[: max(0, max_strings)]
+    top_imports = _top_imports(triage_imports, summary_imports, limit=max_imports)
+    top_strings = _top_strings(summary_strings, triage_strings, limit=max_strings)
 
     lines = [
         f"# Sample Analysis: {resolved_sample.name}",

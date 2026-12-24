@@ -24,6 +24,20 @@ def _matches_filter(record: dict[str, Any], source_contains: str, destination_co
     return True
 
 
+def _parse_int_or_none(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return int(text, 0)
+    except ValueError:
+        return None
+
+
 def _record_line(record: dict[str, Any]) -> str:
     action = record.get("action", "")
     op = record.get("operation_id", "")
@@ -36,10 +50,12 @@ def _record_line(record: dict[str, Any]) -> str:
     address_type = record.get("address_type", "")
     section = record.get("section", "")
     details = []
-    if address is not None:
-        details.append(f"address `{address_type}:0x{int(address):X}`")
-    if offset != "":
-        details.append(f"file offset `0x{int(offset):X}`")
+    addr_int = _parse_int_or_none(address)
+    if addr_int is not None:
+        details.append(f"address `{address_type}:0x{addr_int:X}`")
+    off_int = _parse_int_or_none(offset)
+    if off_int is not None:
+        details.append(f"file offset `0x{off_int:X}`")
     if section:
         details.append(f"section `{section}`")
     detail_text = "; ".join(details) if details else "-"

@@ -240,6 +240,37 @@ def test_crypto_unpack_parses_int_image_base():
     assert crypto_unpack._parse_image_base("0x140000000") == 0x140000000
 
 
+def test_analysis_notes_fmt_hex_and_top_limits_and_patch_report_resilience():
+    from reverselab_mcp.tools import analysis_notes, patch_reports
+
+    assert analysis_notes._fmt_hex("140001000") == "0x140001000"
+    assert analysis_notes._fmt_hex("00401000") == "0x00401000"
+    assert analysis_notes._fmt_hex(0x401000) == "0x401000"
+    assert analysis_notes._fmt_hex("0x401000") == "0x401000"
+    assert analysis_notes._fmt_hex(True) == ""
+
+    strings_in = [{"value": "MZ"}] * 25 + [{"value": f"token_{i:02d}"} for i in range(30)]
+    top_s = analysis_notes._top_strings(strings_in, [], limit=25)
+    assert len(top_s) == 25
+    assert top_s[0] == "token_00"
+
+    imports_in = [{"name": f"Api{i}"} for i in range(30)]
+    assert len(analysis_notes._top_imports(imports_in, [], limit=25)) == 25
+
+    line = patch_reports._record_line(
+        {
+            "action": "patch_bytes",
+            "operation_id": "op1",
+            "source_path": "a",
+            "destination_path": "b",
+            "offset": None,
+            "address": "0x401000",
+            "address_type": "va",
+        }
+    )
+    assert "address `va:0x401000`" in line
+
+
 def test_triage_does_not_cache_nonzero_failure(tmp_path, monkeypatch):
     sample = tmp_path / "fail.bin"
     sample.write_bytes(b"MZtest")

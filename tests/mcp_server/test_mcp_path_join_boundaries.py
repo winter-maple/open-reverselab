@@ -45,10 +45,8 @@ PKG_ROOT = ROOT / "reverselab_mcp"
 # 允许的例外：写明为什么这一处不需要净化或校验。
 # 键是 "<文件>:<行号>"，行号变了条目就会变成 stale 并让测试失败 —— 这是刻意的，
 # 强制复查而不是让例外表默默漂移。
-ALLOWED_EXCEPTIONS: dict[str, str] = {
-    # 逐处复查重锚（行号变化会触发 stale 告警，强制人工复核）。
-    "tools/crypto_unpack.py:152": "mode 已在函数入口白名单校验为 crypto/unpack/both",
-}
+# 目前为零例外：`tools/crypto_unpack.py` 已统一对 `mode` 做 `slug(mode)` 净化。
+ALLOWED_EXCEPTIONS: dict[str, str] = {}
 
 
 def _is_whitelist_dir(name: str) -> bool:
