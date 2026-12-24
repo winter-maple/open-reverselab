@@ -173,7 +173,12 @@ def run_autonomous_re_loop(
 
     ledger_summary = summarize_case_ledger(manifest)
     open_unknowns = int(ledger_summary["counts"]["unknowns"]["open"])
-    loop_status = "DONE" if (open_unknowns == 0 and not all_next_actions and attached_evidence_ids) else "CONTINUE"
+    has_adapter_error = any(r.get("status") == "error" for r in adapter_runs)
+    loop_status = (
+        "DONE"
+        if (open_unknowns == 0 and not all_next_actions and attached_evidence_ids and not has_adapter_error)
+        else "CONTINUE"
+    )
     round_id = datetime.now(UTC).strftime("re-%Y%m%dT%H%M%S%fZ")
     autopilot = manifest.setdefault("autopilot", {})
     if isinstance(autopilot, dict):

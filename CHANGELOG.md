@@ -48,6 +48,11 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `fix(mcp)`：修复 [reverselab_mcp/tools/analysis_notes.py](reverselab_mcp/tools/analysis_notes.py) 全数字十六进制地址被按十进制误解析及 `max_imports`/`max_strings` 上限未生效的缺陷；加固 [reverselab_mcp/tools/patch_reports.py](reverselab_mcp/tools/patch_reports.py) 偏移解析；抽离 [reverselab_mcp/tools/_crypto_unpack_templates.py](reverselab_mcp/tools/_crypto_unpack_templates.py) 并清零 [tests/mcp_server/test_mcp_path_join_boundaries.py](tests/mcp_server/test_mcp_path_join_boundaries.py) 的路径拼接豁免表
 - `fix(mcp)`：为 `unpack_intake` 补齐零依赖重复密钥 XOR、`AES-CTR`、2-key `3DES`（修复 `adjust_key_parity` 返回值丢弃）与 `algorithm_hint` 候选优先级调度；过滤 `_parser.py`/`_replay.py` 非法截断 hex 与空角色项；收紧 `_carve.py` DEX 魔数校验并自动执行零依赖 `inspect_dex` 初筛；为 [reverselab_mcp/tools/rizin_write.py](reverselab_mcp/tools/rizin_write.py) 增加原子临时副本回滚与 `arch`/`cpu`/`syntax`/`bits` 参数注入防护
 
+### Hardened — Core Unknowns Normalization, ZIP-Bomb Bounds, Atomic Patching & Web CTF CRLF
+
+- `fix(mcp)`：修复 [reverselab_mcp/tools/web_ctf/_ctf.py](reverselab_mcp/tools/web_ctf/_ctf.py) Windows 文本模式写入 raw HTTP request 产生 `\r\r\n` 双回车与保留设备名冲突缺陷；为 `http_probe`、`run_sqlmap_request` 与 `run_ctf_tool` 补齐超时/目录校验及 `HTTPError` 指纹字段保留；将 `mutations.patch_bytes` 与 `workflow` 报告/manifest 升级为原子临时副本落盘并修正 `Detection Drafts` 跳过项误报为 `error`；修复 [reverselab_mcp/tools/case_ledger.py](reverselab_mcp/tools/case_ledger.py) 导出报告在 `.resolve()` 前检查符号链接/联接点并支持独立 `DATA_ROOT`
+- `fix(core)`：修复 [reverselab_core/adapters/wasm.py](reverselab_core/adapters/wasm.py) 与 [reverselab_core/adapters/pcap.py](reverselab_core/adapters/pcap.py) 的 `unknowns` 字段名（`"reason" → "detail"`）并在 [reverselab_core/case_ledger.py](reverselab_core/case_ledger.py) 增加 `"reason"` 兜底与 Windows 保留设备名拒绝，彻底消除自治闭环静默丢弃 WASM/PCAP 未知项的问题；为 `macho.py`/`apk.py` 增加防欺骗解压流界定读、严格 DEX 魔数校验与 Universal Fat 部分切片容错恢复；强化 `re_loop` 多切片信号聚合与失败态防误判 `DONE`，以及 `open-reverselab` CLI 异常输入的 exit code `2` 收口
+
 ## [3.2.0] - 2026-12-23
 
 零依赖 PE 静态分析引擎、知识库信号闭环、零克隆 wheel 打包收口与 Phase 1–5 渐进式架构重构版本：将 `reverselab_mcp/` 提升为顶层包、抽离 `reverselab_core/adapters/` 并统一双份 PE 解析器、启用 MCP 工具自动发现与统一元数据门面、模块化脚本与独立代理工具、并按 5 大领域重组 1019 条测试套件。

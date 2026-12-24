@@ -101,6 +101,9 @@ def _mine_signals_and_claims(
 
     elif adapter_name == "macho":
         prim = findings.get("primary") or {}
+        slices = [s for s in (findings.get("slices") or []) if isinstance(s, dict)] or (
+            [prim] if isinstance(prim, dict) and prim else []
+        )
         archs = findings.get("archs") or []
         hard = prim.get("hardening") or {}
         claims.append(
@@ -109,14 +112,17 @@ def _mine_signals_and_claims(
                 "confidence": "high",
             }
         )
-        if (prim.get("encryption") or {}).get("encrypted"):
+        if any((sl.get("encryption") or {}).get("encrypted") for sl in slices):
             _sig("general", "iOS Mach-O Frida", "encryption", "high", "Mach-O LC_ENCRYPTION_INFO indicates FairPlay encryption (cryptid != 0)")
             actions.append("Decrypt FairPlay-encrypted Mach-O slice on a jailbroken device (frida-ios-dump) before disassembly.")
-        if prim.get("dangerous_entitlements"):
-            ents = ", ".join(prim["dangerous_entitlements"])
+        dangerous_entitlements = sorted(
+            {str(ent) for sl in slices for ent in (sl.get("dangerous_entitlements") or []) if str(ent)}
+        )
+        if dangerous_entitlements:
+            ents = ", ".join(dangerous_entitlements)
             _sig("general", "Entitlements Mach-O", "entitlements", "medium", f"High-risk entitlements present: {ents}")
             claims.append({"text": f"Mach-O embeds dangerous entitlements: {ents}", "confidence": "high"})
-        if prim.get("has_objc") or prim.get("has_swift"):
+        if any(sl.get("has_objc") or sl.get("has_swift") for sl in slices):
             actions.append("Inspect ObjC/Swift metadata sections and dynamic dylib hooks via Frida or IDA/Ghidra.")
 
     elif adapter_name == "rust":

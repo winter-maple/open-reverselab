@@ -281,3 +281,30 @@ def test_cli_kb_subcommand_repo_and_bundled_fallback(tmp_path: Path, capsys: pyt
     # 6. Reject missing query and unknown board
     assert cli.main(["kb"]) == 2
     assert cli.main(["kb", "JWT", "--board", "bogus_board"]) == 2
+
+
+def test_cli_returns_exit_2_on_malformed_inputs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{not-valid", encoding="utf-8")
+    list_json = tmp_path / "list.json"
+    list_json.write_text("[]", encoding="utf-8")
+
+    # _cmd_diff malformed / non-dict JSON
+    assert cli.main(["diff", str(bad_json), str(bad_json)]) == 2
+    assert cli.main(["diff", str(list_json), str(list_json)]) == 2
+
+    # _cmd_bench missing/bad --grade and unknown --preset / --tasks
+    assert cli.main(["bench", "--grade", str(tmp_path / "missing.json")]) == 2
+    assert cli.main(["bench", "--grade", str(bad_json)]) == 2
+    assert cli.main(["bench", "--grade", str(list_json)]) == 2
+    assert cli.main(["bench", "--tasks", "nonexistent_task"]) == 2
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["bench", "--preset", "nonexistent_preset"])
+    assert exc_info.value.code == 2
+
+    # _cmd_case corrupt ai_manifest.json
+    case_dir = tmp_path / "cases" / "broken-case"
+    case_dir.mkdir(parents=True)
+    (case_dir / "ai_manifest.json").write_text("{corrupt", encoding="utf-8")
+    assert cli.main(["case", "broken-case", "--root", str(tmp_path)]) == 2
+    assert capsys.readouterr().err

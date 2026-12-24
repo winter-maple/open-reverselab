@@ -61,7 +61,21 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     print(f"Target:  {result['path']}")
     findings = result["findings"]
     if isinstance(findings, dict):
-        for key in ("sha256", "arch", "bits", "bundle_type", "is_electron", "is_go"):
+        for key in (
+            "format",
+            "file_size",
+            "sha256",
+            "arch",
+            "bits",
+            "bundle_type",
+            "is_pe",
+            "is_rust",
+            "is_electron",
+            "is_go",
+            "is_wasm",
+            "is_pcap",
+            "is_dex",
+        ):
             if key in findings:
                 print(f"  {key}: {findings[key]}")
         if isinstance(findings.get("checksec"), dict):
@@ -80,9 +94,15 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     if not before_path.is_file() or not after_path.is_file():
         print("error: both before and after summary JSON files must exist", file=sys.stderr)
         return 2
-    before = json.loads(before_path.read_text(encoding="utf-8"))
-    after = json.loads(after_path.read_text(encoding="utf-8"))
-    diff = diff_static_summaries(before, after, max_items=args.max_items)
+    try:
+        before = json.loads(before_path.read_text(encoding="utf-8"))
+        after = json.loads(after_path.read_text(encoding="utf-8"))
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            raise ValueError("summary JSON root must be an object")
+        diff = diff_static_summaries(before, after, max_items=args.max_items)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         _print_json(diff)
         return 0
@@ -145,7 +165,11 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         return 0
 
     if args.export_tasks is not None:
-        meta = export_benchmark_pack(Path(args.export_tasks), task_ids=task_ids)
+        try:
+            meta = export_benchmark_pack(Path(args.export_tasks), task_ids=task_ids)
+        except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         if args.json:
             _print_json(meta)
         else:
@@ -153,8 +177,14 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         return 0
 
     if args.grade is not None:
-        payload = json.loads(Path(args.grade).read_text(encoding="utf-8"))
-        report = grade_submissions(payload, task_ids=task_ids)
+        try:
+            payload = json.loads(Path(args.grade).read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("grade submission JSON root must be an object")
+            report = grade_submissions(payload, task_ids=task_ids)
+        except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         if args.json:
             _print_json(report)
         else:
@@ -162,7 +192,11 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         return 0 if report["summary"]["pass_rate"] == 1.0 else 1
 
     if args.ablation:
-        report = run_ablation_suite(task_ids=task_ids)
+        try:
+            report = run_ablation_suite(task_ids=task_ids)
+        except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         if args.json:
             _print_json(report)
         else:
@@ -170,7 +204,11 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         full_rows = [r for r in report["comparison"] if r["preset"] == "full_reverselab"]
         return 0 if (not full_rows or full_rows[0]["pass_rate"] == 1.0) else 1
 
-    report = run_benchmark(preset_name=args.preset, task_ids=task_ids)
+    try:
+        report = run_benchmark(preset_name=args.preset, task_ids=task_ids)
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         _print_json(report)
     else:
@@ -200,8 +238,12 @@ def _cmd_case(args: argparse.Namespace) -> int:
         )
         save_manifest(manifest_path, manifest)
     else:
-        manifest = load_manifest(manifest_path)
-        ensure_case_ledger(manifest)
+        try:
+            manifest = load_manifest(manifest_path)
+            ensure_case_ledger(manifest)
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     if args.report:
         print(render_case_report(manifest), end="")

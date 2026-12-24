@@ -19,6 +19,7 @@ from typing import Any
 from .._binary import read_cstr
 
 _MAX_FILE_BYTES = 128 * 1024 * 1024
+_MAX_PLIST_BYTES = 4 * 1024 * 1024
 
 _MH_MAGIC = 0xFEEDFACE
 _MH_CIGAM = 0xCEFAEDFE
@@ -88,6 +89,17 @@ _DANGEROUS_ENTITLEMENTS = frozenset(
 )
 
 _PLIST_XML_RE = re.compile(rb"<\?xml[\s\S]*?</plist>", re.IGNORECASE)
+
+
+def _read_zip_member_bounded(zf: zipfile.ZipFile, member: str, max_bytes: int, label: str) -> bytes:
+    info = zf.getinfo(member)
+    if info.file_size > max_bytes:
+        raise ValueError(f"IPA {label} exceeds {max_bytes} byte cap: {info.file_size}")
+    with zf.open(info, "r") as fh:
+        blob = fh.read(max_bytes + 1)
+    if len(blob) > max_bytes:
+        raise ValueError(f"IPA {label} decompressed stream exceeds {max_bytes} byte cap")
+    return blob
 
 
 def _cstr(blob: bytes, offset: int, limit: int) -> str:
@@ -257,17 +269,20 @@ def _parse_macho_slice(data: bytes, offset: int = 0, size: int | None = None) ->
             )
         elif cmd in (_LC_LOAD_DYLIB, _LC_LOAD_WEAK_DYLIB, _LC_REEXPORT_DYLIB) and cmdsize >= 24:
             str_off = struct.unpack_from(f"{endian}I", data, pos + 8)[0]
-            name = _cstr(data, pos + str_off, pos + cmdsize)
-            if name and len(dylibs) < 200:
-                dylibs.append(name)
+            if 24 <= str_off < cmdsize:
+                name = _cstr(data, pos + str_off, pos + cmdsize)
+                if name and len(dylibs) < 200:
+                    dylibs.append(name)
         elif cmd == _LC_ID_DYLIB and cmdsize >= 24:
             str_off = struct.unpack_from(f"{endian}I", data, pos + 8)[0]
-            id_dylib = _cstr(data, pos + str_off, pos + cmdsize)
+            if 24 <= str_off < cmdsize:
+                id_dylib = _cstr(data, pos + str_off, pos + cmdsize)
         elif cmd == _LC_RPATH and cmdsize >= 12:
             str_off = struct.unpack_from(f"{endian}I", data, pos + 8)[0]
-            rp = _cstr(data, pos + str_off, pos + cmdsize)
-            if rp:
-                rpaths.append(rp)
+            if 12 <= str_off < cmdsize:
+                rp = _cstr(data, pos + str_off, pos + cmdsize)
+                if rp:
+                    rpaths.append(rp)
         elif cmd == _LC_UUID and cmdsize >= 24:
             raw_u = data[pos + 8 : pos + 24]
             hx = raw_u.hex().upper()
@@ -335,23 +350,32 @@ def _parse_macho_or_fat_bytes(data: bytes) -> dict[str, Any]:
             raise ValueError("0xCAFEBABE header looks like a Java class file, not a Universal Mach-O Fat binary")
         is_fat64 = magic_be == _FAT_MAGIC_64
         ent_size = 32 if is_fat64 else 20
+        min_slice_off = 8 + nfat_arch * ent_size
         slices: list[dict[str, Any]] = []
+        skipped_slices: list[str] = []
         for i in range(nfat_arch):
             ep = 8 + i * ent_size
             if ep + ent_size > len(data):
+                skipped_slices.append(f"slice {i}: truncated arch table entry")
                 break
             if is_fat64:
                 _cpu, _sub, s_off, s_size, _align, _res = struct.unpack_from(">IIQQII", data, ep)
             else:
                 _cpu, _sub, s_off, s_size, _align = struct.unpack_from(">IIIII", data, ep)
-            if s_off + s_size <= len(data):
+            if s_off < min_slice_off or s_off + s_size > len(data):
+                skipped_slices.append(f"slice {i} at {hex(s_off)}: out-of-bounds range (size={s_size})")
+                continue
+            try:
                 slices.append(_parse_macho_slice(data, offset=s_off, size=s_size))
+            except ValueError as exc:
+                skipped_slices.append(f"slice {i} at {hex(s_off)}: {exc}")
+                continue
         if not slices:
             raise ValueError("Universal Mach-O Fat container had no valid slices")
-        return {"is_fat": True, "slice_count": len(slices), "slices": slices}
+        return {"is_fat": True, "slice_count": len(slices), "slices": slices, "skipped_slices": skipped_slices}
 
     single = _parse_macho_slice(data, offset=0)
-    return {"is_fat": False, "slice_count": 1, "slices": [single]}
+    return {"is_fat": False, "slice_count": 1, "slices": [single], "skipped_slices": []}
 
 
 def inspect_macho(path: str | Path) -> dict[str, Any]:
@@ -380,7 +404,13 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
                     raise ValueError("ZIP archive is not an iOS .ipa (missing Payload/*.app/Info.plist)")
                 plist_path = plist_candidates[0]
                 app_dir = plist_path.rsplit("/", 1)[0]
-                plist_obj = plistlib.loads(zf.read(plist_path))
+                plist_bytes = _read_zip_member_bounded(zf, plist_path, _MAX_PLIST_BYTES, "Info.plist")
+                try:
+                    plist_obj = plistlib.loads(plist_bytes)
+                except Exception as exc:
+                    raise ValueError(f"invalid IPA Info.plist: {exc}") from exc
+                if not isinstance(plist_obj, dict):
+                    raise ValueError("IPA Info.plist root is not a dictionary")
                 bundle_exec = str(plist_obj.get("CFBundleExecutable") or "")
                 ipa_info = {
                     "is_ipa": True,
@@ -393,12 +423,20 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
                 exec_member = f"{app_dir}/{bundle_exec}" if bundle_exec else ""
                 if not exec_member or exec_member not in names:
                     raise ValueError(f"IPA main executable not found in archive: {exec_member!r}")
-                binary_bytes = zf.read(exec_member)
+                binary_bytes = _read_zip_member_bounded(zf, exec_member, _MAX_FILE_BYTES, "main executable")
         except zipfile.BadZipFile as exc:
             raise ValueError(f"file is not a valid ZIP/IPA: {file_path}") from exc
 
     parsed = _parse_macho_or_fat_bytes(binary_bytes)
     primary = parsed["slices"][0]
+    skipped = parsed.get("skipped_slices") or []
+    if skipped:
+        unknowns.append(
+            {
+                "scope": "macho_fat_slices",
+                "detail": f"Skipped {len(skipped)} invalid Fat slice(s): {'; '.join(skipped[:4])}",
+            }
+        )
 
     for sl in parsed["slices"]:
         if (sl.get("encryption") or {}).get("encrypted"):

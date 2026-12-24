@@ -392,16 +392,16 @@ def inspect_wasm_bytes(data: bytes, name: str = "") -> dict[str, Any]:
     if not has_debug_info:
         unknowns.append({
             "scope": "wasm_symbols",
-            "reason": "No 'name' or DWARF '.debug_*' custom section found; internal function names are stripped.",
+            "detail": "No 'name' or DWARF '.debug_*' custom section found; internal function names are stripped.",
         })
     if high_entropy_sections:
         unknowns.append({
             "scope": "wasm_high_entropy",
-            "reason": f"High-entropy section(s) detected: {', '.join(high_entropy_sections)}; inspect for embedded encrypted payloads.",
+            "detail": f"High-entropy section(s) detected: {', '.join(high_entropy_sections)}; inspect for embedded encrypted payloads.",
         })
     unknowns.append({
         "scope": "wasm_decompilation",
-        "reason": "Instruction-level WAT disassembly requires WABT (wasm-objdump / wasm2wat) or Ghidra.",
+        "detail": "Instruction-level WAT disassembly requires WABT (wasm-objdump / wasm2wat) or Ghidra.",
     })
 
     return {

@@ -29,6 +29,9 @@ CONFIDENCE_LEVELS: frozenset[str] = frozenset({"", "low", "medium", "high"})
 _CASE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 _ID_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _RESERVED_CASE_NAMES: frozenset[str] = frozenset({"_archive", "_incoming", "_templates", ".", ".."})
+_WINDOWS_RESERVED_CASE_NAMES: frozenset[str] = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+)
 
 
 def _utc_now(now: str | None = None) -> str:
@@ -42,6 +45,8 @@ def normalize_case_slug(raw: str) -> str:
         raise ValueError("case name is required")
     if "\x00" in text or "/" in text or "\\" in text or ".." in text:
         raise ValueError(f"invalid case name (path characters forbidden): {raw!r}")
+    if text.split(".", 1)[0].upper() in _WINDOWS_RESERVED_CASE_NAMES:
+        raise ValueError(f"invalid case name (reserved device name): {raw!r}")
     if text.lower() in _RESERVED_CASE_NAMES or not _CASE_SLUG_RE.fullmatch(text):
         raise ValueError(
             f"invalid case name {raw!r}; use 1-96 alphanumeric/._- characters starting with alphanumeric"
@@ -127,7 +132,11 @@ def _normalize_evidence_ids(
 def _extract_unknown_spec(item: Any) -> tuple[str, str]:
     if isinstance(item, dict):
         question = str(
-            item.get("question") or item.get("detail") or item.get("message") or ""
+            item.get("question")
+            or item.get("detail")
+            or item.get("message")
+            or item.get("reason")
+            or ""
         ).strip()
         scope = str(item.get("scope") or "general").strip() or "general"
         return question, scope

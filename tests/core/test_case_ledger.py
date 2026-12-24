@@ -262,3 +262,30 @@ def test_mcp_case_ledger_end_to_end_and_boundaries(tmp_path, monkeypatch):
     assert len(persisted["evidence"]) == 2
     assert persisted["hypotheses"][0]["status"] == "confirmed"
     assert persisted["unknowns"][0]["status"] == "resolved"
+
+
+def test_case_ledger_rejects_windows_reserved_slugs_and_accepts_reason_unknowns() -> None:
+    from reverselab_core.case_ledger import attach_evidence, normalize_case_slug
+    from reverselab_core.manifest import build_base_manifest
+
+    for bad_slug in ("CON", "nul", "COM1.case"):
+        with pytest.raises(ValueError, match="reserved device name"):
+            normalize_case_slug(bad_slug)
+
+    manifest = build_base_manifest(
+        board="general",
+        case="reason-demo",
+        name="reason-demo",
+        slug="reason-demo",
+        paths={"case_dir": "cases/reason-demo", "manifest": "cases/reason-demo/ai_manifest.json"},
+        target={},
+    )
+    attached = attach_evidence(
+        manifest,
+        evidence_id="ev_plugin_1",
+        summary="third-party adapter run",
+        unknowns=[{"scope": "plugin", "reason": "custom reason"}],
+    )
+    assert len(attached["added_unknowns"]) == 1
+    assert attached["added_unknowns"][0]["question"] == "custom reason"
+    assert attached["added_unknowns"][0]["scope"] == "plugin"

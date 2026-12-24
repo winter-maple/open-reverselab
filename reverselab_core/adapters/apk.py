@@ -71,11 +71,22 @@ def _read_uleb128(data: bytes, pos: int) -> tuple[int, int]:
     return result, pos
 
 
+def _read_zip_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, max_bytes: int) -> tuple[bytes, bool]:
+    """Read at most `max_bytes` from a ZIP entry to defend against spoofed uncompressed sizes."""
+    with zf.open(info, "r") as fh:
+        blob = fh.read(max_bytes + 1)
+    if len(blob) > max_bytes:
+        return blob[:max_bytes], True
+    return blob, False
+
+
 def _inspect_dex_bytes(name: str, data: bytes, *, max_classes: int = 80, max_strings: int = 80) -> dict[str, Any]:
     """Parse DEX header + bounded sample of class names and high-signal strings."""
-    if len(data) < 112 or not data.startswith(b"dex\n"):
+    if len(data) < 112 or data[:4] != b"dex\n" or data[7] != 0:
         return {"name": name, "valid_dex": False, "size": len(data)}
     version = data[4:7].decode("ascii", errors="replace")
+    if len(version) != 3 or not version.isdigit():
+        return {"name": name, "valid_dex": False, "size": len(data)}
     string_ids_size = _u32(data, 56)
     string_ids_off = _u32(data, 60)
     type_ids_size = _u32(data, 64)
@@ -293,11 +304,17 @@ def inspect_apk(path: str | Path) -> dict[str, Any]:
         if "AndroidManifest.xml" in names:
             m_info = zf.getinfo("AndroidManifest.xml")
             if m_info.file_size <= _MAX_MANIFEST_BYTES:
-                manifest_info = _parse_axml_manifest(zf.read(m_info))
-                if not manifest_info.get("parsed"):
+                manifest_bytes, m_exceeded = _read_zip_bounded(zf, m_info, _MAX_MANIFEST_BYTES)
+                if m_exceeded:
                     unknowns.append(
-                        {"scope": "manifest", "detail": "AndroidManifest.xml binary XML could not be decoded cleanly"}
+                        {"scope": "manifest", "detail": f"AndroidManifest.xml exceeds {_MAX_MANIFEST_BYTES} bytes cap"}
                     )
+                else:
+                    manifest_info = _parse_axml_manifest(manifest_bytes)
+                    if not manifest_info.get("parsed"):
+                        unknowns.append(
+                            {"scope": "manifest", "detail": "AndroidManifest.xml binary XML could not be decoded cleanly"}
+                        )
             else:
                 unknowns.append(
                     {"scope": "manifest", "detail": f"AndroidManifest.xml exceeds {_MAX_MANIFEST_BYTES} bytes cap"}
@@ -335,7 +352,12 @@ def inspect_apk(path: str | Path) -> dict[str, Any]:
                 dex_files.append({"name": zi.filename, "valid_dex": False, "size": zi.file_size, "skipped": "size_cap"})
                 unknowns.append({"scope": "dex", "detail": f"{zi.filename} exceeded {_MAX_DEX_READ_BYTES} bytes cap"})
                 continue
-            dex_files.append(_inspect_dex_bytes(zi.filename, zf.read(zi)))
+            dex_bytes, dex_exceeded = _read_zip_bounded(zf, zi, _MAX_DEX_READ_BYTES)
+            if dex_exceeded:
+                dex_files.append({"name": zi.filename, "valid_dex": False, "size": zi.file_size, "skipped": "size_cap"})
+                unknowns.append({"scope": "dex", "detail": f"{zi.filename} exceeded {_MAX_DEX_READ_BYTES} bytes cap"})
+                continue
+            dex_files.append(_inspect_dex_bytes(zi.filename, dex_bytes))
 
         # Inspect native .so libraries
         so_entries = [zi for zi in infos if zi.filename.startswith("lib/") and zi.filename.endswith(".so")]
@@ -345,11 +367,9 @@ def inspect_apk(path: str | Path) -> dict[str, Any]:
             parts = zi.filename.split("/")
             if len(parts) >= 3:
                 abis.add(parts[1])
-            if zi.file_size <= _MAX_SO_SCAN_BYTES:
-                native_libs.append(_inspect_so_header(zi.filename, zf.read(zi)))
-            else:
-                with zf.open(zi, "r") as sf:
-                    native_libs.append(_inspect_so_header(zi.filename, sf.read(_MAX_SO_SCAN_BYTES)))
+            so_bytes, so_exceeded = _read_zip_bounded(zf, zi, _MAX_SO_SCAN_BYTES)
+            native_libs.append(_inspect_so_header(zi.filename, so_bytes))
+            if zi.file_size > _MAX_SO_SCAN_BYTES or so_exceeded:
                 unknowns.append(
                     {"scope": "native", "detail": f"{zi.filename} truncated to {_MAX_SO_SCAN_BYTES} bytes for JNI scan"}
                 )

@@ -310,3 +310,105 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
                 assert not err, f"{source_label} KB search error for {adapter_name}/{sig['category']}: {err}"
                 assert hits, f"{source_label} KB miss for {adapter_name}/{sig['category']}: ({sig['board']}, {sig['query']!r})"
 
+
+def test_re_loop_ingests_wasm_and_pcap_unknowns_and_fat_macho_and_error_status(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import struct
+
+    from reverselab_core import re_loop
+    from reverselab_core.plugins import AdapterPlugin
+    from reverselab_core.re_loop import _runner as re_runner
+    from reverselab_core.re_loop._signals import _mine_signals_and_claims
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    # 1. WASM unknowns are ingested into the case ledger (not silently dropped)
+    wasm_file = tmp_path / "mini.wasm"
+    wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x00")
+    wasm_res = re_loop.run_autonomous_re_loop(
+        wasm_file, workspace_root=ws, repo_root=ROOT, include_entry_points=False
+    )
+    assert wasm_res["ledger_counts"]["unknowns"]["open"] >= 2
+
+    # 2. Truncated PCAP unknowns are ingested into the case ledger
+    pcap_file = tmp_path / "trunc.pcap"
+    pcap_hdr = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    trunc_pkt = struct.pack("<IIII", 1, 0, 100, 100)  # missing packet bytes -> truncated=True
+    pcap_file.write_bytes(pcap_hdr + trunc_pkt)
+    pcap_res = re_loop.run_autonomous_re_loop(
+        pcap_file, workspace_root=ws, repo_root=ROOT, include_entry_points=False
+    )
+    assert pcap_res["ledger_counts"]["unknowns"]["open"] >= 1
+
+    # 3. Multi-slice Fat Mach-O aggregates encryption/entitlements from non-primary slice
+    fat_findings = {
+        "format": "macho_fat",
+        "archs": ["arm64", "arm64e"],
+        "primary": {
+            "hardening": {"pie": True, "code_signed": True},
+            "encryption": {"encrypted": False, "cryptid": 0},
+            "dangerous_entitlements": [],
+            "has_objc": False,
+            "has_swift": False,
+        },
+        "slices": [
+            {
+                "hardening": {"pie": True, "code_signed": True},
+                "encryption": {"encrypted": False, "cryptid": 0},
+                "dangerous_entitlements": [],
+                "has_objc": False,
+                "has_swift": False,
+            },
+            {
+                "hardening": {"pie": True, "code_signed": True},
+                "encryption": {"encrypted": True, "cryptid": 1},
+                "dangerous_entitlements": ["com.apple.security.get-task-allow"],
+                "has_objc": True,
+                "has_swift": False,
+            },
+        ],
+    }
+    macho_sigs, _macho_claims, macho_actions = _mine_signals_and_claims("macho", fat_findings)
+    sig_cats = {s["category"] for s in macho_sigs}
+    assert {"encryption", "entitlements"} <= sig_cats
+    assert any("ObjC/Swift" in a for a in macho_actions)
+
+    # 4. Partial adapter failure never marks loop status as DONE
+    ok_plugin = AdapterPlugin(
+        name="ok_dummy",
+        description="ok",
+        version="1.0",
+        formats=(),
+        inspect_fn=lambda _p: {"sha256": "0" * 64, "unknowns": []},
+        source="test",
+    )
+
+    def _boom(_p: Path) -> dict[str, object]:
+        raise RuntimeError("adapter crash")
+
+    err_plugin = AdapterPlugin(
+        name="err_dummy",
+        description="err",
+        version="1.0",
+        formats=(),
+        inspect_fn=_boom,
+        source="test",
+    )
+    monkeypatch.setattr(
+        re_runner,
+        "discover_adapter_plugins",
+        lambda **_kw: {"plugins": {"ok_dummy": ok_plugin, "err_dummy": err_plugin}, "loaded": [], "errors": []},
+    )
+    dummy_bin = tmp_path / "dummy.bin"
+    dummy_bin.write_bytes(b"hello")
+    err_res = re_runner.run_autonomous_re_loop(
+        dummy_bin,
+        workspace_root=ws,
+        repo_root=ROOT,
+        adapters=["ok_dummy", "err_dummy"],
+        include_entry_points=False,
+    )
+    assert err_res["status"] == "CONTINUE"
+

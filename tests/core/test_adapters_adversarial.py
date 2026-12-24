@@ -422,3 +422,55 @@ def test_elf_macho_apk_python_electron_adversarial_inputs(tmp_path: Path) -> Non
     dyn_elf.write_bytes(bytes(elf_hdr) + shdr + b"\x00" * 8)
     elf_res = inspect_elf(dyn_elf)
     assert elf_res["is_elf"] is True
+
+
+def test_batch15_dex_macho_ipa_and_zip_bounds(tmp_path: Path) -> None:
+    from reverselab_core.adapters import apk as apk_mod
+    from reverselab_core.adapters import macho as macho_mod
+
+    # 1. Strict DEX magic rejects non-digit version / non-NUL byte 7
+    fake_dex = b"dex\nxyzX" + b"\x00" * 120
+    assert inspect_dex_bytes(fake_dex)["valid_dex"] is False
+
+    # 2. IPA with non-dict Info.plist (<array/>) raises ValueError (not AttributeError)
+    bad_ipa = tmp_path / "array_plist.ipa"
+    with zipfile.ZipFile(bad_ipa, "w") as zf:
+        zf.writestr(
+            "Payload/Demo.app/Info.plist",
+            b'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array/></plist>',
+        )
+    with pytest.raises(ValueError, match="not a dictionary"):
+        inspect_macho(bad_ipa)
+
+    # 3. Mach-O with corrupt LC_LOAD_DYLIB str_off < 24 ignores out-of-bounds offset
+    dylib_cmd = struct.pack("<IIIIII", 0xC, 32, 8, 0, 0, 0) + b"BAD!\x00\x00\x00\x00"
+    macho_bad_lc = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 1, len(dylib_cmd), 0, 0) + dylib_cmd
+    bad_lc_path = tmp_path / "bad_lc_str.macho"
+    bad_lc_path.write_bytes(macho_bad_lc)
+    lc_res = inspect_macho(bad_lc_path)
+    assert lc_res["primary"]["dylibs"] == []
+
+    # 4. 2-slice Fat binary recovers valid slice 0 and records skipped slice 1 unknown
+    valid_slice = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 0, 0, 0, 0)
+    corrupt_slice = b"\x00" * 32
+    fat_header = struct.pack(">II", 0xCAFEBABE, 2)
+    entry0 = struct.pack(">IIIII", 0x0100000C, 0, 64, len(valid_slice), 0)
+    entry1 = struct.pack(">IIIII", 0x01000007, 0, 64 + len(valid_slice), len(corrupt_slice), 0)
+    fat_blob = fat_header + entry0 + entry1 + (b"\x00" * (64 - 8 - 40)) + valid_slice + corrupt_slice
+    fat_path = tmp_path / "partial_fat.macho"
+    fat_path.write_bytes(fat_blob)
+    fat_res = inspect_macho(fat_path)
+    assert fat_res["slice_count"] == 1
+    assert any(u.get("scope") == "macho_fat_slices" for u in fat_res["unknowns"])
+
+    # 5. Bounded ZIP readers reject decompressed streams exceeding max_bytes
+    big_zip = tmp_path / "bounded.zip"
+    with zipfile.ZipFile(big_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("entry.bin", b"A" * 2048)
+    with zipfile.ZipFile(big_zip, "r") as zf:
+        info = zf.getinfo("entry.bin")
+        data, exceeded = apk_mod._read_zip_bounded(zf, info, 128)
+        assert exceeded is True
+        assert len(data) == 128
+        with pytest.raises(ValueError, match="exceeds 128 byte cap"):
+            macho_mod._read_zip_member_bounded(zf, "entry.bin", 128, "test")

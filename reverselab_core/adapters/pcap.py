@@ -338,12 +338,12 @@ def inspect_pcap_bytes(
     if protocols.get("tls") or tls_sni:
         unknowns.append({
             "scope": "tls_encrypted_payload",
-            "reason": "Encrypted TLS flows detected; application payload requires key log (SSLKEYLOGFILE) or runtime hooking.",
+            "detail": "Encrypted TLS flows detected; application payload requires key log (SSLKEYLOGFILE) or runtime hooking.",
         })
     if truncated:
         unknowns.append({
             "scope": "pcap_truncated",
-            "reason": "Packet iteration stopped early (packet limit or truncated record).",
+            "detail": "Packet iteration stopped early (packet limit or truncated record).",
         })
 
     return {
