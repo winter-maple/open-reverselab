@@ -1,6 +1,6 @@
 # Open-ReverseLab Architecture Guide
 
-This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2`, expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an expanded benchmark suite, hardened in `v3.4` with XAPK split-APK bundles, AXML resource-map fallback, PE delay-load imports/NB10 PDB, Mach-O CodeDirectory signing metadata, and sectionless ELF `PT_DYNAMIC` fallback, extended in `v3.5` with a 210-article KB, APK framework routing, and a 20-task benchmark catalog, and further expanded with the zero-dependency JVM `.class`/JAR/WAR/Spring Boot adapter (`java_jar` / `inspect_java_archive`), 211 KB articles, 137 MCP tools, and a 22-task benchmark catalog with a 22/22 blind agent evaluation baseline.
+This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2`, expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an expanded benchmark suite, hardened in `v3.4` with XAPK split-APK bundles, AXML resource-map fallback, PE delay-load imports/NB10 PDB, Mach-O CodeDirectory signing metadata, and sectionless ELF `PT_DYNAMIC` fallback, extended in `v3.5` with a 210-article KB, APK framework routing, and a 20-task benchmark catalog, and expanded in `v3.6` with the zero-dependency JVM `.class`/JAR/WAR/Spring Boot adapter (`java_jar` / `inspect_java_archive`), 211 KB articles, 137 MCP tools, and a 22-task benchmark catalog with a 22/22 blind agent evaluation baseline.
 
 ## 1. Layered Module Layout
 

@@ -2,6 +2,19 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.6.0] - 2026-12-25
+
+零依赖 JVM `.class`/JAR/WAR/Spring Boot 静态分析引擎（第 12 个内置适配器）、137 个 MCP 工具（46 节点 / 96 条产物边）、211 篇可执行知识库与 22 题离线基准（含 22/22 隔离盲测外部 Agent 基线及盲测摩擦日志驱动的 5 项核心缺陷修复）版本。
+
+### Added — Zero-Dep JVM/JAR Adapter, 137th MCP Tool, 211-Article KB & 22-Task Bench
+
+- `feat(core,mcp,kb)`：新增第 **12** 个纯 Python 零依赖原生格式适配器 [reverselab_core/adapters/java_jar.py](reverselab_core/adapters/java_jar.py)（含兼容垫片 [reverselab_core/java_jar_inspect.py](reverselab_core/java_jar_inspect.py) 与 `_binary.py` `is_java_class_magic()` 魔数无歧义区分 `0xCAFEBABE` Java `.class` vs Mach-O Universal Fat）：支持 JVMS §4 常量池全标签解析（含 Long/Double 双槽）、方法/字段/`SourceFile`、7 大高危 API 调用面（命令执行/反序列化/JNDI/动态类加载/JNI/加密/网络）、脱敏高信号字符串、防 ZIP 炸弹 JAR/WAR/EAR/Spring Boot Fat JAR 归档解析、入口类优先调度（实测 24,522 类 `jadx-1.5.7-all.jar` 约 600ms 命中 `Main-Class`）、Java Agent (`Premain-Class`/`Agent-Class`)、签名证书、16 类高风险依赖坐标与短类名混淆检出；注册至 `plugins.py`、`cli`、`re_loop` 与第 **137** 个 MCP 工具 `inspect_java_archive`（[reverselab_mcp/tools/native_formats.py](reverselab_mcp/tools/native_formats.py)，归属 `GENERAL_AND_ANDROID`），补齐 `inspect_java_archive` 与 `triage_pe` 产物接线（接线图扩至 **46 节点 / 96 条边**）；新增第 **211** 篇 KB 指南 [kb/general/techniques/languages/04-java-jar-bytecode-reverse.md](kb/general/techniques/languages/04-java-jar-bytecode-reverse.md) 并同步仓库与内置 `_bundled_kb/` 索引（commit `591b71d`）
+- `feat(bench,docs)`：将 `ReverseLab-Bench v1` 扩充至 **22 题**（21 份零依赖合成样本），新增 `java_jar_spring_bytecode_audit` 与 `pe_delay_import_nb10_triage`（`full_reverselab` **22/22 (100.0%)**、平均工具面 **50.7/137**、缩减 **63.0%**、约省 **22,438** Schema Token/任务）；完成隔离零泄露 22 题外部盲测评估（`Antigravity-Blind-v3.6`：**22/22 (100.0%)**、均分 **1.0000**、100% 证据落地、0 幻觉违规）并记入 [docs/reverselab-bench.md](docs/reverselab-bench.md)
+
+### Fixed — Blind-Evaluation Friction Fixes (RE Loop, Rust, CLI KB, Crypto Solver & PE Syscall)
+
+- `fix(core,mcp,cli)`：修复 [reverselab_core/re_loop/_runner.py](reverselab_core/re_loop/_runner.py) 默认 auto case slug 丢扩展名导致同名异格式样本（如 `bench_app.apk` vs `bench_app.asar`）串写同一清单的缺陷，并为 `open-reverselab auto` 新增 `--include-findings`；修复 [reverselab_core/adapters/rust.py](reverselab_core/adapters/rust.py) `local_sources` 误匹配 Cargo registry 与 rustc stdlib 内部 `src/` 路径的问题；修复 [reverselab_core/cli/_commands.py](reverselab_core/cli/_commands.py) `open-reverselab kb` 排序丢失 `-priority` 决胜键的问题；增强 [reverselab_mcp/tools/unpack_intake/_solver.py](reverselab_mcp/tools/unpack_intake/_solver.py) `solve_crypto_from_evidence` 按 `algorithm_hint` 匹配度与非 `noise` 阶段优先排序并保留 `source_stage`/`source_api`；放宽 [reverselab_core/adapters/pe/inspector.py](reverselab_core/adapters/pe/inspector.py) x64 syscall stub 检测以覆盖真实 Windows `ntdll` 带 WoW64/`KUSER_SHARED_DATA` 检查间隔的 stub（commit `591b71d`）
+
 ## [3.5.0] - 2026-12-25
 
 210 篇可执行知识库与 20 题离线基准里程碑版本：补齐 Flutter/Dart AOT 与 WebView/JSBridge/DeepLink 两篇 Android 实战指南并同步接入 `re_loop` 框架与 DEX 信号路由，将 `ReverseLab-Bench v1` 扩展至 20 题（19 份合成样本，`full_reverselab` **20/20 (100.0%)**、工具面缩减 **63.9%**、约省 **22,594** Schema Token/任务），为 Android Frida 模板补齐 `GCMParameterSpec` nonce 抓取与 `flutter_boringssl_unpin`，并统一 PE 延迟加载导入零依赖回退及 Go 1.27 / MCP 工具链安全边界。
