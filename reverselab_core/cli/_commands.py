@@ -299,13 +299,34 @@ def _cmd_case(args: argparse.Namespace) -> int:
     if add_claim or update_claim_id:
         raw_ev_ids = str(getattr(args, "evidence_ids", "") or "")
         ev_id_list = [x.strip() for x in raw_ev_ids.split(",") if x.strip()]
+        claim_kind = str(getattr(args, "kind", "") or "").strip().lower()
+        if not claim_kind:
+            if update_claim_id:
+                in_unknowns = any(
+                    isinstance(item, dict) and str(item.get("id", "")).strip() == update_claim_id
+                    for item in (manifest.get("unknowns") or [])
+                )
+                in_hyps = any(
+                    isinstance(item, dict) and str(item.get("id", "")).strip() == update_claim_id
+                    for item in (manifest.get("hypotheses") or [])
+                )
+                if in_unknowns and not in_hyps:
+                    claim_kind = "unknown"
+                elif update_claim_id.lower().startswith("unk_"):
+                    claim_kind = "unknown"
+                else:
+                    claim_kind = "hypothesis"
+            else:
+                claim_kind = "hypothesis"
         try:
             claim_res = upsert_claim(
                 manifest,
-                kind=str(getattr(args, "kind", "hypothesis") or "hypothesis"),
+                kind=claim_kind,
                 action="update" if update_claim_id else "add",
                 claim_id=update_claim_id,
                 text=str(getattr(args, "text", "") or ""),
+                scope=str(getattr(args, "scope", "") or ""),
+                resolution=str(getattr(args, "resolution", "") or ""),
                 status=str(getattr(args, "status", "") or ""),
                 evidence_ids=ev_id_list or None,
                 confidence=str(getattr(args, "confidence", "") or ""),

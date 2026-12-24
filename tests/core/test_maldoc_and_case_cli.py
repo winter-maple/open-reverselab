@@ -156,6 +156,8 @@ def test_mcp_inspect_delivery_artifact_and_re_loop(
     assert loop_res["planned_adapters"] == ["maldoc"]
     assert loop_res["board"] == "windows"
     assert any(h["id"] == "lnk-shortcut-delivery" and h["board"] == "windows" for h in loop_res["kb_hits"])
+    manifest_data = json.loads(Path(loop_res["manifest_path"]).read_text(encoding="utf-8"))
+    assert manifest_data["evidence"][0]["artifact_path"] == str(sample.resolve())
 
 
 def test_cli_case_full_evidence_and_anti_hallucination_lifecycle(
@@ -236,7 +238,7 @@ def test_cli_case_full_evidence_and_anti_hallucination_lifecycle(
     hyp_out = json.loads(capsys.readouterr().out)
     assert hyp_out["counts"]["hypotheses"]["confirmed"] == 1
 
-    # 5. Add open unknown, then update it to resolved citing evidence_id
+    # 5. Add open unknown with --scope, then update it WITHOUT --kind (auto-inferred) and with --resolution
     assert (
         cli_main(
             [
@@ -247,6 +249,8 @@ def test_cli_case_full_evidence_and_anti_hallucination_lifecycle(
                 "--add-claim",
                 "--kind",
                 "unknown",
+                "--scope",
+                "lnk_forensics",
                 "--text",
                 "What is the TrackerDataBlock machine_id?",
                 "--json",
@@ -265,10 +269,10 @@ def test_cli_case_full_evidence_and_anti_hallucination_lifecycle(
                 str(tmp_path),
                 "--update-claim",
                 unk_id,
-                "--kind",
-                "unknown",
                 "--status",
                 "resolved",
+                "--resolution",
+                "Recovered machine_id=builder-win11 via TrackerDataBlock",
                 "--evidence-ids",
                 "ev_cli_lnk_001",
                 "--report",
@@ -279,3 +283,5 @@ def test_cli_case_full_evidence_and_anti_hallucination_lifecycle(
     report_md = capsys.readouterr().out
     assert "ev_cli_lnk_001" in report_md
     assert "LNK runs hidden PowerShell download cradle" in report_md
+    assert "What is the TrackerDataBlock machine_id?" in report_md
+    assert "Recovered machine_id=builder-win11 via TrackerDataBlock" in report_md

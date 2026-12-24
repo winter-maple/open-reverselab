@@ -50,6 +50,19 @@
 
 ## Blind External Agent Baselines
 
+### Targeted 3-Task Pure-CLI Blind Evaluation (v3.7)
+
+An isolated zero-ground-truth subagent solved the two new `v3.7` delivery-artifact tasks (`lnk_tracker_lolbin_triage`, `ooxml_macro_template_injection_audit`) plus `case_ledger_anti_hallucination` strictly via the zero-clone CLI (`open-reverselab inspect|auto|kb|diff|case`):
+
+| Evaluator | Scope | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Blind AI Agent (`Antigravity-Blind-v3.7`) | 3 tasks (pure CLI) | **3/3 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **46.3/138** | **66.4%** |
+
+- **Concrete UX fixes driven by the v3.7 pure-CLI friction log**:
+  1. `open-reverselab case --update-claim <id>` now auto-infers `--kind unknown` from existing case unknowns / `unk_` prefix when `--kind` is omitted.
+  2. `open-reverselab case` now supports `--scope` and `--resolution` flags so resolving an unknown preserves the original `question` text.
+  3. `re_loop` (`open-reverselab auto`) now populates `evidence[].artifact_path` with the resolved analyzed sample path instead of leaving it empty.
+
 ### Full 22-Task Blind Evaluation (v3.6)
 
 An isolated zero-ground-truth subagent solved the complete exported 22-task pack (`--export-tasks`, graded objectively via `--grade` without reading `reverselab_core/bench/`, reference solvers, or ground truth):

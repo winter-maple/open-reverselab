@@ -133,6 +133,7 @@ def run_autonomous_re_loop(
             source="reverselab",
             operation=op_name,
             summary=f"Autonomous RE Loop static inspection via `{adapter_name}` on {resolved_target.name}",
+            artifact_path=str(resolved_target),
             target=resolved_target.name,
             unknowns=unknowns_from_adapter,
         )
