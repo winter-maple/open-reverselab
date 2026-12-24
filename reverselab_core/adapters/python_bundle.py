@@ -224,7 +224,11 @@ def inspect_python_bundle(path: str | Path) -> dict[str, Any]:
         unknowns.append({"scope": "file", "detail": f"File exceeded {_MAX_FILE_BYTES} bytes cap"})
 
     pyc = _inspect_pyc_bytes(data)
-    pyinstaller = _inspect_pyinstaller(data)
+    is_confirmed_pyc = bool(
+        pyc.get("is_pyc")
+        and (pyc.get("magic_number") in _PYC_MAGIC_VERSIONS or bool(pyc.get("code_objects")))
+    )
+    pyinstaller: dict[str, Any] = {"is_pyinstaller": False} if is_confirmed_pyc else _inspect_pyinstaller(data)
     nuitka_hits = [m.decode("ascii") for m in (b"__compiled__", b"nuitka_version", b"NUITKA_ONEFILE") if m in data]
     cython_hits = [m.decode("ascii") for m in (b"__pyx_", b"Cython", b"PyInit_") if m in data]
 

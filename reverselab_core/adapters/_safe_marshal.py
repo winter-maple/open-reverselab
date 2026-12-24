@@ -5,6 +5,8 @@ from __future__ import annotations
 import struct
 from typing import Any
 
+_MARSHAL_NULL = object()
+
 
 class _SafeMarshalReader:
     """Bounded non-executing subset reader for CPython marshal v4 streams."""
@@ -66,7 +68,9 @@ class _SafeMarshalReader:
         flag_ref = bool(raw_code & 0x80)
         code = chr(raw_code & 0x7F)
 
-        if code in ("0", "N"):
+        if code == "0":
+            return _MARSHAL_NULL
+        if code == "N":
             return None
         if code == "F":
             return False
@@ -83,6 +87,15 @@ class _SafeMarshalReader:
         if code == "f":
             ln = self._u8()
             return self._remember(flag_ref, self._read(ln).decode("ascii", errors="replace"))
+        if code == "y":
+            real, imag = struct.unpack("<dd", self._read(16))
+            return self._remember(flag_ref, complex(real, imag))
+        if code == "x":
+            r_len = self._u8()
+            real_s = self._read(r_len).decode("ascii", errors="replace")
+            i_len = self._u8()
+            imag_s = self._read(i_len).decode("ascii", errors="replace")
+            return self._remember(flag_ref, f"({real_s}+{imag_s}j)")
         if code == "l":
             n = self._i32()
             count = abs(n)
@@ -137,10 +150,13 @@ class _SafeMarshalReader:
         if code == "{":
             slot = self._reserve_ref(flag_ref)
             mapping: dict[Any, Any] = {}
-            while len(mapping) < 1024:
+            while True:
                 k = self.read_object(depth + 1)
-                if k is None:
+                if k is _MARSHAL_NULL:
                     break
+                if len(mapping) >= 1024:
+                    self.truncated = True
+                    raise ValueError("marshal dict too large")
                 v = self.read_object(depth + 1)
                 try:
                     mapping[k] = v

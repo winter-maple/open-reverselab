@@ -11,6 +11,7 @@ All notable changes to the open-reverselab project will be documented in this fi
 - `feat(mcp)`：为 [reverselab_mcp/tools/ghidra_headless.py](reverselab_mcp/tools/ghidra_headless.py) 与 [reverselab_mcp/tools/static_analysis.py](reverselab_mcp/tools/static_analysis.py) 增加 `application.java.min` 解析、`static_backend_status()["ghidra"]["java_min"]` 提示与非交互 `LaunchSupport` JDK 版本不兼容的可操作诊断信息
 - `fix(kb,bench)`：为 `kb/apk-reverse/techniques/05-network/03-tls-pinning-unpinning.md` 补齐 `SSL pinning` / `Frida SSL pinning` 检索信号并同步 `_bundled_kb/` 索引；在 [docs/reverselab-bench.md](docs/reverselab-bench.md) 记录盲测外部 AI Agent 基线成绩（`17/18 (94.4%)`、均分 `0.9815`、100% 证据落地与 0 幻觉违规）
 - `feat(scripts)`：在 [scripts/misc/verify_engines.py](scripts/misc/verify_engines.py)（新增 `host_java_major`、`java_compatible` 与 `[WARN]` 输出）和 [scripts/misc/env_snapshot.py](scripts/misc/env_snapshot.py) 中直接提示 Ghidra `application.java.min` 与宿主机 JDK 版本不兼容告警
+- `fix(core)`：修复 [reverselab_core/adapters/_safe_marshal.py](reverselab_core/adapters/_safe_marshal.py) 缺少复数字节码标记（`'x'`/`'y'`）与混淆 `TYPE_NULL`（`'0'`）/`None`（`'N'`）导致含 `{None: ...}` 字典或复数字面量的 `.pyc` 提前截断失步的缺陷；修复 [reverselab_core/adapters/python_bundle.py](reverselab_core/adapters/python_bundle.py) 将字节常量含 PyInstaller cookie 的合法独立 `.pyc` 误判为损坏 `pyinstaller` 包的问题（全量扫描仓库 162 个真实 Python 3.13 `.pyc` 由 4 项误报清零至 **0**）
 
 ## [3.3.0] - 2026-12-24
 

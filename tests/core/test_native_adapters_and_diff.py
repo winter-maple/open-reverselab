@@ -397,6 +397,40 @@ def test_inspect_python_bundle_handles_pyc_and_pyinstaller_safely(tmp_path, monk
     assert any(u["scope"] == "pyinstaller_crypto" for u in pyi_res["unknowns"])
 
 
+def test_pyc_complex_none_dict_key_and_embedded_pyinstaller_cookie(tmp_path):
+    import py_compile
+
+    from reverselab_core.adapters._safe_marshal import _SafeMarshalReader
+    from reverselab_core.adapters.python_bundle import inspect_python_bundle
+
+    # Direct _SafeMarshalReader checks: binary complex ('y'), ascii complex ('x'), dict with None key + TYPE_NULL ('0')
+    bin_complex = b"y" + struct.pack("<dd", 1.5, -2.25)
+    assert _SafeMarshalReader(bin_complex).read_object() == complex(1.5, -2.25)
+    ascii_complex = b"x\x031.0\x032.0"
+    assert _SafeMarshalReader(ascii_complex).read_object() == "(1.0+2.0j)"
+    dict_with_none = b"{Nz\x02okz\x01kz\x04kept0"
+    assert _SafeMarshalReader(dict_with_none).read_object() == {None: "ok", "k": "kept"}
+
+    # Real compiled .pyc containing complex literal, None dict key, and PyInstaller cookie literal
+    src = tmp_path / "complex_sample.py"
+    src.write_text(
+        "Z = 1 + 2j\n"
+        'MAP = {None: "ok", "after": "kept"}\n'
+        'COOKIE = b"MEI\\x0c\\x0b\\x0a\\x0b\\x0e"\n'
+        "class Holder:\n"
+        "    def run(self):\n"
+        '        return "RLAB-313-COMPLEX-OK"\n',
+        encoding="utf-8",
+    )
+    pyc_file = Path(py_compile.compile(str(src), cfile=str(tmp_path / "complex_sample.pyc")))
+    res = inspect_python_bundle(pyc_file)
+    assert res["bundle_type"] == "pyc"
+    assert res["pyinstaller"] is None
+    assert res["unknowns"] == []
+    assert "RLAB-313-COMPLEX-OK" in res["pyc"]["const_strings"]
+    assert len(res["pyc"]["code_objects"]) >= 2
+
+
 def test_diff_static_summaries_scores_security_patch_and_integrates_with_case_ledger(tmp_path, monkeypatch):
     _isolate_workspace(tmp_path, monkeypatch)
     (tmp_path / "exports" / "windows" / "ida").mkdir(parents=True)
