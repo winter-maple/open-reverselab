@@ -16,6 +16,7 @@ from typing import Any
 from ._safe_marshal import _SafeMarshalReader as _SafeMarshalReader
 
 _MAX_FILE_BYTES = 64 * 1024 * 1024
+_MAX_PYZ_DECOMPRESSED_BYTES = 32 * 1024 * 1024
 _PYINSTALLER_COOKIE_MAGIC = b"MEI\x0c\x0b\x0a\x0b\x0e"
 _PYZ_MAGIC = b"PYZ\x00"
 
@@ -112,22 +113,42 @@ def _inspect_pyinstaller(data: bytes) -> dict[str, Any]:
     if cookie_pos < 0:
         return {"is_pyinstaller": False}
 
-    # PyInstaller cookie is either 24 bytes (v2.0) or 88 bytes (v2.1+ with 64-byte pylibname)
+    # PyInstaller cookie is either 24 bytes (v2.0) or 88 bytes (v2.1+ with 64-byte pylibname).
+    # Signed v2.0 executables may carry >=64 trailing Authenticode bytes, so validate TOC bounds
+    # for the 88-byte cookie before accepting it, and fall back to the 24-byte layout if needed.
     remaining = len(data) - cookie_pos
-    pylibname = ""
-    if remaining >= 88:
-        pkg_len, toc_off, toc_len, pyver = struct.unpack_from("!IIII", data, cookie_pos + 8)
-        pylibname = data[cookie_pos + 24 : cookie_pos + 88].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
-        cookie_size = 88
-    elif remaining >= 24:
-        pkg_len, toc_off, toc_len, pyver = struct.unpack_from("!IIII", data, cookie_pos + 8)
-        cookie_size = 24
-    else:
-        return {"is_pyinstaller": False}
 
-    overlay_end = cookie_pos + cookie_size
-    overlay_start = overlay_end - pkg_len
-    if overlay_start < 0 or overlay_start + toc_off + toc_len > len(data):
+    def _validate_cookie(csize: int) -> tuple[int, int, int, int, str, int] | None:
+        if remaining < csize:
+            return None
+        c_pkg_len, c_toc_off, c_toc_len, c_pyver = struct.unpack_from("!IIII", data, cookie_pos + 8)
+        c_overlay_end = cookie_pos + csize
+        c_overlay_start = c_overlay_end - c_pkg_len
+        if c_pkg_len == 0 or c_toc_len < 18 or c_overlay_start < 0 or c_overlay_start + c_toc_off + c_toc_len > len(data):
+            return None
+        c_toc_pos = c_overlay_start + c_toc_off
+        if c_toc_pos + 4 > len(data):
+            return None
+        first_entry_len = struct.unpack_from("!I", data, c_toc_pos)[0]
+        if first_entry_len < 18 or first_entry_len > c_toc_len:
+            return None
+        c_pylibname = ""
+        if csize == 88:
+            c_pylibname = data[cookie_pos + 24 : cookie_pos + 88].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+            if c_pylibname and not all(32 <= ord(ch) < 127 for ch in c_pylibname):
+                return None
+        return c_pkg_len, c_toc_off, c_toc_len, c_pyver, c_pylibname, c_overlay_start
+
+    validated = _validate_cookie(88) or _validate_cookie(24)
+    if validated is None:
+        if remaining < 24:
+            return {"is_pyinstaller": False}
+        _pkg_len, _toc_off, _toc_len, pyver = struct.unpack_from("!IIII", data, cookie_pos + 8)
+        pylibname = (
+            data[cookie_pos + 24 : cookie_pos + 88].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+            if remaining >= 88
+            else ""
+        )
         return {
             "is_pyinstaller": True,
             "python_version_code": pyver,
@@ -135,6 +156,8 @@ def _inspect_pyinstaller(data: bytes) -> dict[str, Any]:
             "toc_entries": [],
             "unknowns": [{"scope": "pyinstaller", "detail": "PyInstaller CArchive cookie found but TOC bounds are out of range"}],
         }
+
+    pkg_len, toc_off, toc_len, pyver, pylibname, overlay_start = validated
 
     toc_pos = overlay_start + toc_off
     toc_end = toc_pos + toc_len
@@ -174,7 +197,19 @@ def _inspect_pyinstaller(data: bytes) -> dict[str, Any]:
                 blob = data[blob_start:blob_end]
                 if cflag:
                     try:
-                        blob = zlib.decompress(blob)
+                        decomp = zlib.decompressobj()
+                        blob = decomp.decompress(blob, _MAX_PYZ_DECOMPRESSED_BYTES + 1)
+                        if len(blob) > _MAX_PYZ_DECOMPRESSED_BYTES or decomp.unconsumed_tail:
+                            unknowns.append(
+                                {
+                                    "scope": "pyz",
+                                    "detail": (
+                                        f"PYZ {name} exceeded {_MAX_PYZ_DECOMPRESSED_BYTES} byte "
+                                        "decompressed cap (possible zlib bomb)"
+                                    ),
+                                }
+                            )
+                            blob = b""
                     except zlib.error:
                         unknowns.append({"scope": "pyz", "detail": f"Failed to zlib-decompress PYZ {name}"})
                         blob = b""

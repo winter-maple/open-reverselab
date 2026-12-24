@@ -61,10 +61,12 @@ def _xor_repeat(data: bytes, key: bytes) -> bytes:
 
 def _cipher_family_order(algorithm_hint: str) -> list[str]:
     hint = algorithm_hint.lower()
-    default_order = ["aes", "arc4", "des", "xor"]
+    default_order = ["aes", "chacha20", "arc4", "des", "xor"]
     prioritized: list[str] = []
     if "xor" in hint:
         prioritized.append("xor")
+    if "chacha" in hint:
+        prioritized.append("chacha20")
     if "rc4" in hint or "arc4" in hint:
         prioritized.append("arc4")
     if any(token in hint for token in ("3des", "desede", "tripledes", "des")):
@@ -89,6 +91,7 @@ def _crypto_transform_candidates(
     hint_lower = algorithm_hint.lower()
     family_order = _cipher_family_order(algorithm_hint)
     prefer_ctr = "ctr" in hint_lower
+    prefer_gcm = "gcm" in hint_lower
 
     def add(label: str, direction: str, data: bytes, key: bytes = b"", iv: bytes = b"") -> bool:
         hex_val = data.hex()
@@ -108,8 +111,16 @@ def _crypto_transform_candidates(
         )
         return len(candidates) >= _MAX_SOLVE_CANDIDATES
 
+    ChaCha20: Any = None
     try:
         from Crypto.Cipher import AES, ARC4, DES, DES3
+
+        try:
+            from Crypto.Cipher import ChaCha20 as _ChaCha20
+
+            ChaCha20 = _ChaCha20
+        except Exception:
+            ChaCha20 = None
     except Exception as exc:
         errors.append(f"pycryptodome unavailable for block/stream cipher solving: {exc}")
         AES = ARC4 = DES = DES3 = None  # type: ignore[assignment]
@@ -143,11 +154,21 @@ def _crypto_transform_candidates(
                     break
                 if family == "aes" and AES and len(key) in (16, 24, 32) and data:
                     ctr_specs: list[tuple[str, Any, int, bytes]] = []
+                    gcm_specs: list[tuple[str, Any, int, bytes]] = []
                     other_specs: list[tuple[str, Any, int, bytes]] = [
                         ("AES-ECB", lambda key=key: AES.new(key, AES.MODE_ECB), 16, b"")
                     ]
                     for iv in bounded_ivs:
-                        if len(iv) == 16:
+                        if len(iv) == 12:
+                            gcm_specs.append(
+                                (
+                                    "AES-GCM",
+                                    lambda key=key, iv=iv: AES.new(key, AES.MODE_GCM, nonce=iv),
+                                    16,
+                                    iv,
+                                )
+                            )
+                        elif len(iv) == 16:
                             ctr_specs.append(
                                 (
                                     "AES-CTR",
@@ -163,10 +184,25 @@ def _crypto_transform_candidates(
                                     ("AES-OFB", lambda key=key, iv=iv: AES.new(key, AES.MODE_OFB, iv), 16, iv),
                                 ]
                             )
-                    cipher_specs = (ctr_specs + other_specs) if prefer_ctr else (other_specs + ctr_specs)
+                    if prefer_gcm:
+                        cipher_specs = gcm_specs + ctr_specs + other_specs
+                    elif prefer_ctr:
+                        cipher_specs = ctr_specs + gcm_specs + other_specs
+                    else:
+                        cipher_specs = other_specs + ctr_specs + gcm_specs
                     for label, maker, block_size, used_iv in cipher_specs:
                         if capped:
                             break
+                        if label == "AES-GCM" and len(data) > 16:
+                            try:
+                                verified = maker().decrypt_and_verify(data[:-16], data[-16:])
+                                if add("AES-GCM-tag", "decrypt", verified, key, used_iv):
+                                    capped = True
+                                    break
+                            except ValueError:
+                                pass
+                            except Exception as exc:
+                                errors.append(f"AES-GCM-tag decrypt failed: {exc}")
                         for direction in ["decrypt", "encrypt"]:
                             try:
                                 if ("ECB" in label or "CBC" in label) and len(data) % block_size != 0:
@@ -175,12 +211,25 @@ def _crypto_transform_candidates(
                                 if add(label, direction, out, key, used_iv):
                                     capped = True
                                     break
-                                unpadded = _unpad_pkcs7(out, block_size)
-                                if unpadded != out and add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv):
-                                    capped = True
-                                    break
+                                if label != "AES-GCM":
+                                    unpadded = _unpad_pkcs7(out, block_size)
+                                    if unpadded != out and add(f"{label}-pkcs7", f"{direction}-unpad", unpadded, key, used_iv):
+                                        capped = True
+                                        break
                             except Exception as exc:
                                 errors.append(f"{label} {direction} failed: {exc}")
+                elif family == "chacha20" and ChaCha20 and len(key) == 32 and data:
+                    for iv in bounded_ivs:
+                        if capped:
+                            break
+                        if len(iv) not in (8, 12):
+                            continue
+                        try:
+                            out = ChaCha20.new(key=key, nonce=iv).decrypt(data)
+                            if add("ChaCha20", "apply", out, key, iv):
+                                capped = True
+                        except Exception as exc:
+                            errors.append(f"ChaCha20 failed: {exc}")
                 elif family == "arc4" and ARC4 and 1 <= len(key) <= 256 and data:
                     try:
                         if add("ARC4", "apply", ARC4.new(key).decrypt(data), key, b""):
@@ -248,6 +297,7 @@ def _hash_candidates(keys: list[bytes], inputs: list[bytes]) -> list[dict[str, A
             ("md5", hashlib.md5),
             ("sha1", hashlib.sha1),
             ("sha256", hashlib.sha256),
+            ("sha384", hashlib.sha384),
             ("sha512", hashlib.sha512),
         ]:
             digest = maker(data).digest()
@@ -269,6 +319,7 @@ def _hash_candidates(keys: list[bytes], inputs: list[bytes]) -> list[dict[str, A
                 ("hmac-md5", hashlib.md5),
                 ("hmac-sha1", hashlib.sha1),
                 ("hmac-sha256", hashlib.sha256),
+                ("hmac-sha384", hashlib.sha384),
                 ("hmac-sha512", hashlib.sha512),
             ]:
                 digest = hmac.new(key, data, digestmod).digest()
@@ -365,7 +416,7 @@ def solve_crypto_from_evidence(
             "entropy": _entropy(blob),
             "candidate": item,
         }
-        if carve_matches:
+        if carve_matches and len(blob) >= 128 and str(item.get("direction", "")) != "digest":
             entry["carve"] = carve_payloads_from_dump(
                 str(path),
                 output_subdir=slug(output_subdir) if output_subdir.strip() else slug(source.stem),

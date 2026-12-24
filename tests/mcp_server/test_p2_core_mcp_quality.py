@@ -1804,3 +1804,72 @@ def test_procmon_crypto_yara_sigma_ioc_go_fallbacks_and_guards(
         ioc_extract.refine_ioc_sources(str(bad_ioc))
     with pytest.raises(ToolError, match="integer"):
         rea_bridge.inspect_go_binary(str(sample), max_user_funcs=True)
+
+
+def test_solve_crypto_aes_gcm_chacha20_hmac_sha384_and_skips_digest_carve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import hmac
+
+    from reverselab_mcp import config as mcp_config
+    from reverselab_mcp import paths as mcp_paths
+    from reverselab_mcp.tools.unpack_intake import _solver
+
+    aes_mod = pytest.importorskip("Crypto.Cipher.AES")
+    chacha_mod = pytest.importorskip("Crypto.Cipher.ChaCha20")
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(_solver, "_unpack_exports_dir", lambda: tmp_path / "exports" / "unpack")
+    monkeypatch.setattr(
+        "reverselab_mcp.tools.unpack_intake._common.UNPACK_EXPORTS_DIR",
+        tmp_path / "exports" / "unpack",
+    )
+
+    samples = tmp_path / "samples"
+    samples.mkdir(parents=True, exist_ok=True)
+
+    # 1. AES-GCM (raw nonce stream & authenticated ciphertext + 16-byte tag)
+    aes_key = b"K" * 16
+    nonce_12 = b"N" * 12
+    pt = b"secret-gcm-payload-123456"
+    ct_gcm, tag_gcm = aes_mod.new(aes_key, aes_mod.MODE_GCM, nonce=nonce_12).encrypt_and_digest(pt)
+    gcm_cands, gcm_errs = _solver._crypto_transform_candidates(
+        [aes_key], [nonce_12], [ct_gcm + tag_gcm], algorithm_hint="AES-GCM"
+    )
+    assert not gcm_errs
+    assert any(c["label"] == "AES-GCM-tag" and bytes.fromhex(c["hex"]) == pt for c in gcm_cands)
+
+    # 2. ChaCha20 (32-byte key + 12-byte nonce)
+    cc_key = b"C" * 32
+    cc_pt = b"chacha20-hello-world!"
+    cc_ct = chacha_mod.new(key=cc_key, nonce=nonce_12).encrypt(cc_pt)
+    cc_cands, cc_errs = _solver._crypto_transform_candidates(
+        [cc_key], [nonce_12], [cc_ct], algorithm_hint="chacha20"
+    )
+    assert not cc_errs
+    assert any(c["label"] == "ChaCha20" and bytes.fromhex(c["hex"]) == cc_pt for c in cc_cands)
+
+    # 3. HMAC-SHA384 end-to-end with carve_matches=True skips carving short 48-byte digest
+    hmac_key = b"hmac-384-key"
+    hmac_msg = b"uid=7&action=verify"
+    digest_384 = hmac.new(hmac_key, hmac_msg, hashlib.sha384).digest()
+    trace_file = samples / "hmac384_trace.json"
+    trace_file.write_text(
+        json.dumps(
+            {
+                "messages": [
+                    {"payload": {"buffer_role": "crypto_key", "algorithm_hint": "HmacSHA384"}, "data_hex": hmac_key.hex()},
+                    {"payload": {"buffer_role": "crypto_input"}, "data_hex": hmac_msg.hex()},
+                    {"payload": {"buffer_role": "crypto_output"}, "data_hex": digest_384.hex()},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    solved = _solver.solve_crypto_from_evidence(str(trace_file), carve_matches=True)
+    assert solved["match_count"] == 1
+    assert solved["matches"][0]["label"] == "hmac-sha384"
+    assert solved["materialized_outputs"]
+    assert "carve" not in solved["materialized_outputs"][0]

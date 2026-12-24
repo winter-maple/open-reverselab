@@ -474,3 +474,37 @@ def test_batch15_dex_macho_ipa_and_zip_bounds(tmp_path: Path) -> None:
         assert len(data) == 128
         with pytest.raises(ValueError, match="exceeds 128 byte cap"):
             macho_mod._read_zip_member_bounded(zf, "entry.bin", 128, "test")
+
+
+def test_pyinstaller_zlib_bomb_guard_and_signed_v20_cookie_fallback(tmp_path: Path) -> None:
+    import zlib
+
+    # 1. Crafted PYZ zlib bomb decompressing to 34 MiB zeros from ~35 KiB compressed payload
+    bomb_compressed = zlib.compress(b"\x00" * (34 * 1024 * 1024), level=9)
+    entry_name = b"PYZ-00.pyz\x00"
+    toc_entry = struct.pack("!IIIIBB", 18 + len(entry_name), 0, len(bomb_compressed), 34 * 1024 * 1024, 1, ord("z")) + entry_name
+    pkg_len = len(bomb_compressed) + len(toc_entry) + 88
+    cookie_88 = (
+        b"MEI\x0c\x0b\x0a\x0b\x0e"
+        + struct.pack("!IIII", pkg_len, len(bomb_compressed), len(toc_entry), 313)
+        + b"python313.dll".ljust(64, b"\x00")
+    )
+    bomb_path = tmp_path / "pyz_bomb.exe"
+    bomb_path.write_bytes(b"MZ" + b"\x00" * 62 + bomb_compressed + toc_entry + cookie_88)
+    bomb_res = inspect_python_bundle(bomb_path)
+    assert bomb_res["bundle_type"] == "pyinstaller"
+    assert any(u["scope"] == "pyz" and "zlib bomb" in u["detail"] for u in bomb_res["unknowns"])
+
+    # 2. Signed PyInstaller v2.0 (24-byte cookie) followed by 512 bytes of trailing Authenticode data
+    entry_script = b"app_main\x00"
+    payload = b"print('hi')\n"
+    toc_v20 = struct.pack("!IIIIBB", 18 + len(entry_script), 0, len(payload), len(payload), 0, ord("s")) + entry_script
+    pkg_len_v20 = len(payload) + len(toc_v20) + 24
+    cookie_24 = b"MEI\x0c\x0b\x0a\x0b\x0e" + struct.pack("!IIII", pkg_len_v20, len(payload), len(toc_v20), 27)
+    trailing_sig = b"\xde\xad\xbe\xef" * 128  # 512 bytes >= 64 bytes
+    signed_v20 = tmp_path / "signed_v20.exe"
+    signed_v20.write_bytes(b"MZ" + b"\x00" * 62 + payload + toc_v20 + cookie_24 + trailing_sig)
+    v20_res = inspect_python_bundle(signed_v20)
+    assert v20_res["bundle_type"] == "pyinstaller"
+    assert v20_res["pyinstaller"]["entry_scripts"] == ["app_main"]
+    assert v20_res["pyinstaller"]["toc_count"] == 1
