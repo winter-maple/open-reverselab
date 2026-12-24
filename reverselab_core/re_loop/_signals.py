@@ -242,6 +242,8 @@ def _mine_signals_and_claims(
                 }
             )
             _sig("ctf-website", "WASM WebAssembly", "wasm_module", "medium", f"WebAssembly module detected (hints={hint_str})")
+            if "go" in hints:
+                _sig("general", "Go", "go_binary", "low", "Go runtime markers detected in WebAssembly module")
             if findings.get("high_entropy_sections"):
                 secs = ", ".join(str(s) for s in findings["high_entropy_sections"])
                 _sig("general", "加密 算法", "encryption", "high", f"High-entropy WASM section(s): {secs}")

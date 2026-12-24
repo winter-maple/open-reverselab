@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..._binary import shannon_entropy, u16_le, u32_le, u64_le
-from .address import _section_for_rva
+from .address import _section_for_rva, coff_string_table_bounds, resolve_coff_section_name
 from .tables import (
     _parse_clr_metadata,
     _parse_exports,
@@ -113,9 +113,10 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         return {"is_pe": False, "name": name, "file_size": file_size, "md5": md5, "sha1": sha1, "sha256": sha256, "unknowns": []}
 
     file_hdr = pe_offset + 4
-    machine, num_sections, timestamp, _sym_ptr, _num_syms, opt_size, characteristics = struct.unpack_from(
+    machine, num_sections, timestamp, sym_ptr, num_syms, opt_size, characteristics = struct.unpack_from(
         "<HHIIIHH", data, file_hdr
     )
+    strtab_off, strtab_size = coff_string_table_bounds(data, sym_ptr, num_syms)
     opt_off = pe_offset + 24
     if opt_size < 64 or opt_off + opt_size > file_size:
         return {"is_pe": False, "name": name, "file_size": file_size, "md5": md5, "sha1": sha1, "sha256": sha256, "unknowns": []}
@@ -178,15 +179,15 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         entry = sec_table_off + idx * 40
         if entry + 40 > file_size:
             break
-        raw_name = data[entry : entry + 8].split(b"\x00", 1)[0]
-        sec_name = raw_name.decode("utf-8", errors="replace")
+        sec_name = resolve_coff_section_name(data[entry : entry + 8], data, strtab_off, strtab_size)
         vsize, vaddr, rsize, rptr = struct.unpack_from("<IIII", data, entry + 8)
         sec_chars = u32_le(data, entry + 36)
         perm, flags, is_rwx = _section_flags_and_perm(sec_chars)
         sec_end = min(file_size, rptr + rsize) if rptr < file_size and rsize > 0 else rptr
         sec_blob = data[rptr:sec_end] if rptr < file_size and rsize > 0 else b""
         entropy = shannon_entropy(sec_blob, decimals=4)
-        is_high_entropy = entropy >= 7.0 and rsize >= 512
+        is_dwarf_debug = sec_name.startswith((".debug_", ".zdebug_"))
+        is_high_entropy = entropy >= 7.0 and rsize >= 512 and not is_dwarf_debug
         name_low = sec_name.lower()
         packer_hit = any(name_low.startswith(prefix) for prefix in _PACKER_SECTION_PREFIXES)
         if is_high_entropy:

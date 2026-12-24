@@ -24,6 +24,34 @@ def _read_header(path: Path) -> bytes:
         return f.read(0x10000)
 
 
+def coff_string_table_bounds(data: bytes, sym_ptr: int, num_syms: int) -> tuple[int, int]:
+    """Return `(offset, size)` of the COFF string table following the symbol table, or `(0, 0)`."""
+    if sym_ptr <= 0 or num_syms < 0:
+        return 0, 0
+    strtab_off = sym_ptr + num_syms * 18
+    if strtab_off < 0 or strtab_off + 4 > len(data):
+        return 0, 0
+    raw_size = u32_le(data, strtab_off)
+    if raw_size < 4:
+        return 0, 0
+    return strtab_off, min(raw_size, len(data) - strtab_off, 16 * 1024 * 1024)
+
+
+def resolve_coff_section_name(raw_name: bytes, data: bytes, strtab_off: int, strtab_size: int) -> str:
+    """Decode an 8-byte PE section name, resolving COFF `/N` long names via the string table."""
+    sec_name = raw_name.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+    if sec_name.startswith("/") and sec_name[1:].isdigit() and strtab_size >= 4:
+        rel = int(sec_name[1:])
+        abs_off = strtab_off + rel
+        if 4 <= rel < strtab_size and abs_off < len(data):
+            end_limit = min(strtab_off + strtab_size, len(data), abs_off + 128)
+            nul = data.find(b"\x00", abs_off, end_limit)
+            resolved = data[abs_off : end_limit if nul < 0 else nul].decode("utf-8", errors="replace")
+            if resolved:
+                return resolved
+    return sec_name
+
+
 def pe_info_bytes(data: bytes, *, label: str = "") -> dict[str, Any]:
     """Parse DOS/NT headers, data-directory metadata, and section table from PE bytes."""
     suffix = f": {label}" if label else ""
@@ -41,6 +69,9 @@ def pe_info_bytes(data: bytes, *, label: str = "") -> dict[str, Any]:
     file_header = pe_offset + 4
     machine = u16_le(data, file_header)
     number_of_sections = u16_le(data, file_header + 2)
+    sym_ptr = u32_le(data, file_header + 8)
+    num_syms = u32_le(data, file_header + 12)
+    strtab_off, strtab_size = coff_string_table_bounds(data, sym_ptr, num_syms)
     size_of_optional_header = u16_le(data, pe_offset + 20)
     optional_header = pe_offset + 24
     section_table = optional_header + size_of_optional_header
@@ -71,7 +102,7 @@ def pe_info_bytes(data: bytes, *, label: str = "") -> dict[str, Any]:
         entry = section_table + index * 40
         if entry + 40 > len(data):
             raise ValueError("section table exceeds readable header range")
-        name = data[entry : entry + 8].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+        name = resolve_coff_section_name(data[entry : entry + 8], data, strtab_off, strtab_size)
         virtual_size = u32_le(data, entry + 8)
         virtual_address = u32_le(data, entry + 12)
         size_of_raw_data = u32_le(data, entry + 16)

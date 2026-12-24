@@ -426,3 +426,22 @@ def test_re_loop_detects_stdlib_only_rust_pe_without_cargo_paths(tmp_path: Path)
     assert res["planned_adapters"] == ["pe", "rust"]
     assert res["board"] == "windows"
 
+
+def test_re_loop_routes_go_kb_for_go_wasm_hint(tmp_path: Path):
+    from reverselab_core.re_loop._signals import _mine_signals_and_claims, _route_kb_signals
+
+    findings = {
+        "is_wasm": True,
+        "version": 1,
+        "defined_function_count": 2,
+        "import_count": 1,
+        "export_count": 1,
+        "has_debug_info": False,
+        "runtime_hints": ["wasi", "go"],
+        "high_entropy_sections": [],
+        "interesting_exports": ["_start"],
+    }
+    signals, _claims, _actions = _mine_signals_and_claims("wasm", findings)
+    routed = _route_kb_signals(signals, ROOT)
+    assert any(h["id"] == "go-binary" for h in routed)
+

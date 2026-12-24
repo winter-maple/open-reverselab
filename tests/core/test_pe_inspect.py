@@ -342,3 +342,61 @@ def test_rva_to_file_offset_accepts_inspect_pe_dict(tmp_path: Path):
 
     rva = inspected["sections"][0]["virtual_address"]
     assert rva_to_file_offset(inspected, rva) == rva_to_file_offset(info, rva)
+
+
+def test_pe_resolves_coff_long_section_names_and_ignores_dwarf_packer_flag():
+    import random
+
+    from reverselab_core.adapters.pe import pe_info_bytes
+
+    rng = random.Random(7)
+    high_ent = rng.randbytes(2048)
+
+    # COFF string table: u32 total size + ".debug_info\0" (offset 4) + ".eh_frame\0" (offset 16)
+    strtab_body = b".debug_info\x00.eh_frame\x00"
+    strtab = struct.pack("<I", 4 + len(strtab_body)) + strtab_body
+
+    pe_off = 0x80
+    opt_size = 0xF0
+    sec_off = pe_off + 24 + opt_size
+    raw_dbg_off = 0x400
+    raw_eh_off = raw_dbg_off + len(high_ent)
+    raw_enc_off = raw_eh_off + 512
+    sym_ptr = raw_enc_off + len(high_ent)
+
+    buf = bytearray(sym_ptr + len(strtab))
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, pe_off)
+    buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 3, 0, sym_ptr, 0, opt_size, 0x0022)
+    opt = pe_off + 24
+    struct.pack_into("<H", buf, opt, 0x20B)
+    struct.pack_into("<Q", buf, opt + 24, 0x140000000)
+    struct.pack_into("<I", buf, opt + 56, 0x5000)
+    struct.pack_into("<I", buf, opt + 60, 0x400)
+    struct.pack_into("<I", buf, opt + 108, 16)
+
+    def _put_sec(idx: int, name: bytes, vsize: int, vaddr: int, rsize: int, rptr: int, chars: int) -> None:
+        off = sec_off + idx * 40
+        buf[off : off + 8] = name.ljust(8, b"\x00")
+        struct.pack_into("<IIIIIIHHI", buf, off + 8, vsize, vaddr, rsize, rptr, 0, 0, 0, 0, chars)
+
+    _put_sec(0, b"/4", len(high_ent), 0x1000, len(high_ent), raw_dbg_off, 0x40000040)
+    _put_sec(1, b"/16", 512, 0x2000, 512, raw_eh_off, 0x40000040)
+    _put_sec(2, b".enc", len(high_ent), 0x3000, len(high_ent), raw_enc_off, 0x60000020)
+
+    buf[raw_dbg_off : raw_dbg_off + len(high_ent)] = high_ent
+    buf[raw_enc_off : raw_enc_off + len(high_ent)] = high_ent
+    buf[sym_ptr : sym_ptr + len(strtab)] = strtab
+
+    raw = bytes(buf)
+    info = pe_info_bytes(raw)
+    assert [s["name"] for s in info["sections"]] == [".debug_info", ".eh_frame", ".enc"]
+
+    res = inspect_pe_bytes(raw, name="mingw_dbg.exe")
+    assert [s["name"] for s in res["sections"]] == [".debug_info", ".eh_frame", ".enc"]
+    dbg_sec = next(s for s in res["sections"] if s["name"] == ".debug_info")
+    assert dbg_sec["entropy"] >= 7.0
+    assert dbg_sec["is_high_entropy"] is False
+    assert ".debug_info" not in res["high_entropy_sections"]
+    assert ".enc" in res["high_entropy_sections"]

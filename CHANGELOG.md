@@ -7,6 +7,7 @@ All notable changes to the open-reverselab project will be documented in this fi
 ### Fixed — ELF DWARF Debug Section Entropy False Positive
 
 - `fix(core)`：修复 [reverselab_core/adapters/elf.py](reverselab_core/adapters/elf.py) 将高熵 DWARF 调试节（`.debug_*` / `.zdebug_*`）误列入 `high_entropy_sections` 并误报加壳告警的问题（经 `go 1.27.4` 跨平台编译的真实 `linux/amd64` 与 `linux/386` ELF 实测发现；`sections[]` 仍保留精确熵值）
+- `fix(core)`：为 [reverselab_core/adapters/pe/](reverselab_core/adapters/pe/address.py) 补齐 COFF 字符串表长节名解析（`/N` → `.debug_info` / `.eh_frame` 等），同步排除 PE DWARF 调试节的高熵加壳误报；并在 [reverselab_core/re_loop/_signals.py](reverselab_core/re_loop/_signals.py) 中为含 `go` 运行时特征的 WebAssembly 模块路由 `go-binary` 知识库条目
 
 ## [3.3.1] - 2026-12-24
 
