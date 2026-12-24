@@ -2,6 +2,19 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.5.0] - 2026-12-25
+
+210 篇可执行知识库与 20 题离线基准里程碑版本：补齐 Flutter/Dart AOT 与 WebView/JSBridge/DeepLink 两篇 Android 实战指南并同步接入 `re_loop` 框架与 DEX 信号路由，将 `ReverseLab-Bench v1` 扩展至 20 题（19 份合成样本，`full_reverselab` **20/20 (100.0%)**、工具面缩减 **63.9%**、约省 **22,594** Schema Token/任务），为 Android Frida 模板补齐 `GCMParameterSpec` nonce 抓取与 `flutter_boringssl_unpin`，并统一 PE 延迟加载导入零依赖回退及 Go 1.27 / MCP 工具链安全边界。
+
+### Added — 210-Article KB, APK Framework Routing, 20-Task Bench & Android Frida Templates
+
+- `feat(kb,core,mcp)`：新增 [kb/apk-reverse/techniques/02-native/07-flutter-dart-aot-reverse.md](kb/apk-reverse/techniques/02-native/07-flutter-dart-aot-reverse.md)（`flutter-dart-aot`）与 [kb/apk-reverse/techniques/01-dex-java/02-webview-jsbridge-deeplink-audit.md](kb/apk-reverse/techniques/01-dex-java/02-webview-jsbridge-deeplink-audit.md)（`webview-jsbridge`），将知识库扩充至 **210 篇**（`apk-reverse` 26 篇）；在 [reverselab_core/re_loop/_signals.py](reverselab_core/re_loop/_signals.py) 接入 Flutter / Unity / React Native / Cordova / Xamarin 框架与 DEX WebView 信号路由；为 [reverselab_mcp/tools/unpack_intake/_buffers.py](reverselab_mcp/tools/unpack_intake/_buffers.py) 增加 128 MiB sidecar 上限与布尔守卫，在 [_parser.py](reverselab_mcp/tools/unpack_intake/_parser.py) 支持 `GCMParameterSpec` / `crypto_nonce` / `nonce_hex`（commit `6adb777`）
+- `feat(bench,mcp)`：将 [reverselab_core/bench/](reverselab_core/bench/__init__.py) `ReverseLab-Bench v1` 从 18 题扩充至 **20 题**（19 份零依赖合成样本），新增 `xapk_flutter_split_bundle` 与 `sectionless_elf_pt_dynamic`（`full_reverselab` **20/20 (100.0%)**、均分 **1.0000**、工具缩减 **63.9%**、约省 **22,594** Schema Token/任务）；在 [reverselab_mcp/tools/android_mumu/_frida_template_catalog.py](reverselab_mcp/tools/android_mumu/_frida_template_catalog.py) 为 `crypto_key_iv` 补充 `GCMParameterSpec` nonce 抓取并新增 `flutter_boringssl_unpin` 模板；在 [reverselab_mcp/tools/android_mumu/_recipes.py](reverselab_mcp/tools/android_mumu/_recipes.py) 为全部 5 个 recipe 增加整数/布尔参数守卫与微秒时间戳（commit `84633bd`）
+
+### Fixed — Unified PE Delay-Import Fallback, Analysis Notes/Rizin Guards & Go 1.27 Runtime Filter
+
+- `fix(core,mcp)`：在 [reverselab_mcp/tools/debug_scripts.py](reverselab_mcp/tools/debug_scripts.py)、[procmon_filters.py](reverselab_mcp/tools/procmon_filters.py) 与 [crypto_unpack.py](reverselab_mcp/tools/crypto_unpack.py) 统一 `resolve_file()` 前置边界校验与零依赖 `inspect_pe()` + `delay_imports` 回退；修复 [analysis_notes.py](reverselab_mcp/tools/analysis_notes.py) 跨 schema `counts`/`address`/`size`、`libname=None`、布尔守卫及 Markdown 表格转义；加固 [rizin_write.py](reverselab_mcp/tools/rizin_write.py) 目录覆盖拒绝与超时/偏移守卫；优化 [reverselab_core/adapters/go.py](reverselab_core/adapters/go.py) Go 1.27 运行时符号过滤（`runtime/`、`_.`、`crypto/internal/`、`crypto/fips140`）并消除 [apk.py](reverselab_core/adapters/apk.py) 冗余 `str()` 类型警告（commit `128060a`）
+
 ## [3.4.1] - 2026-12-24
 
 安全加固与精度修复补丁版本：增强 PyInstaller 防解压炸弹与签名样本解析、扩展加密求解与回放脚手架（`AES-GCM` / `ChaCha20` / `SHA-384`）及 ELF/DLL 内存雕刻，修复 Go `buildinfo`/`pclntab`/WASM 检测、跨后端十六进制地址 Diff、Ghidra 函数精确匹配、紧凑 AOB 匹配、Sigma YAML 数字字符串引号、Patch 报告转义与 Autopilot 清单安全边界，并将 PE 延迟加载导入表同步传播至 IOC 与零依赖初筛回退。
