@@ -132,10 +132,22 @@ def _pe_fallback_envelopes(pe_data: dict[str, Any], target: Path) -> dict[str, A
         }
         for sec in (pe_data.get("sections") or [])
     ]
-    rz_imports = [
+    rz_imports: list[dict[str, Any]] = [
         {"libname": str(imp.get("dll") or ""), "name": str(imp.get("name") or "")}
         for imp in (pe_data.get("imports_flat") or [])
     ]
+    seen_imports = {(e["libname"].lower(), e["name"].lower()) for e in rz_imports}
+    delay_imports = pe_data.get("delay_imports")
+    if isinstance(delay_imports, dict):
+        for dll, funcs in delay_imports.items():
+            if not isinstance(funcs, list):
+                continue
+            for fn in funcs:
+                pair = (str(dll).lower(), str(fn).lower())
+                if pair in seen_imports:
+                    continue
+                seen_imports.add(pair)
+                rz_imports.append({"libname": str(dll), "name": str(fn), "delay_load": True})
     strings_list = [str(s) for s in (pe_data.get("strings") or [])]
     note = f"zero-dependency fallback via reverselab_core.pe_inspect on {target.name}"
 

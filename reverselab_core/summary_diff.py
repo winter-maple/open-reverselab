@@ -12,11 +12,19 @@ import re
 from typing import Any
 
 _AUTO_NAME_RE = re.compile(r"^(?:FUN_|sub_|j_|thunk_FUN_)[0-9A-Fa-f]+$")
+_HEX_ADDR_RE = re.compile(r"^(?:0x)?[0-9a-f]+$")
 _SECURITY_SIGNAL_RE = re.compile(
     r"(?:bounds|overflow|check|valid|auth|verify|token|jwt|sign|hmac|aes|crypt|decrypt|"
     r"memcpy|strcpy|sprintf|strncpy|snprintf|strlen|alloc|free|sandbox|priv|admin|permission)",
     re.IGNORECASE,
 )
+
+
+def _normalize_addr_token(raw: str) -> str:
+    cleaned = raw.strip().lower()
+    if _HEX_ADDR_RE.fullmatch(cleaned):
+        return f"0x{int(cleaned, 16):x}"
+    return cleaned
 
 
 def _normalize_func_key(fn: dict[str, Any]) -> tuple[str, bool]:
@@ -26,7 +34,7 @@ def _normalize_func_key(fn: dict[str, Any]) -> tuple[str, bool]:
         return f"name:{name}", True
     addr = str(fn.get("entry") or fn.get("address") or "").strip().lower()
     if addr:
-        return f"addr:{addr}", False
+        return f"addr:{_normalize_addr_token(addr)}", False
     return f"name:{name or 'unknown'}", False
 
 
@@ -34,6 +42,8 @@ def _extract_func_size(fn: dict[str, Any]) -> int:
     raw = fn.get("size")
     if raw is None:
         raw = fn.get("body_size")
+    if isinstance(raw, bool):
+        return 0
     try:
         return int(raw or 0)
     except (TypeError, ValueError):
@@ -124,6 +134,7 @@ def _score_function_change(
     removed_calls: list[str],
     added_strings: list[str],
     decompile_changed: bool,
+    removed_strings: list[str] | None = None,
 ) -> tuple[int, list[str]]:
     score = 0
     reasons: list[str] = []
@@ -136,11 +147,14 @@ def _score_function_change(
     if added_strings:
         score += 2
         reasons.append(f"added_strings:{len(added_strings)}")
+    if removed_strings:
+        score += 2
+        reasons.append(f"removed_strings:{len(removed_strings)}")
     if abs(size_delta) >= 16:
         score += 1
         reasons.append(f"size_delta:{size_delta:+d}")
 
-    signal_corpus = " ".join([name, *added_calls, *removed_calls, *added_strings])
+    signal_corpus = " ".join([name, *added_calls, *removed_calls, *added_strings, *(removed_strings or ())])
     if _SECURITY_SIGNAL_RE.search(signal_corpus):
         score += 4
         reasons.append("security_relevant_signal")
@@ -154,6 +168,8 @@ def diff_static_summaries(
     max_items: int = 100,
 ) -> dict[str, Any]:
     """Compute structured behavioral & security-patch diff between two static summaries."""
+    if isinstance(max_items, bool):
+        raise ValueError("max_items must be an integer")
     limit = max(1, min(500, max_items))
     before_funcs = [f for f in (before.get("functions") or []) if isinstance(f, dict)]
     after_funcs = [f for f in (after.get("functions") or []) if isinstance(f, dict)]
@@ -231,6 +247,7 @@ def diff_static_summaries(
             removed_calls=removed_calls,
             added_strings=added_strs,
             decompile_changed=decompile_changed,
+            removed_strings=removed_strs,
         )
         modified_functions.append(
             {

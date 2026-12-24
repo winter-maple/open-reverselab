@@ -2089,3 +2089,68 @@ def test_phase19_ghidra_exact_match_compact_aob_md_escape_and_sigma_yaml_nums(
         rendered = f"val: {_sigma_rules._yaml_scalar(raw_num)}\n"
         assert yaml_mod.safe_load(rendered)["val"] == raw_num
     assert yaml_mod.safe_load(f"val: {_sigma_rules._yaml_scalar(42)}\n")["val"] == 42
+
+
+def test_phase20_evidence_size_cap_triage_delay_imports_and_autopilot_hardening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+
+    from reverselab_mcp import evidence_ledger
+    from reverselab_mcp.tools import _triage_format, workflow
+    from reverselab_mcp.tools.workflow import _autopilot
+
+    # 1. evidence_ledger._load_source_data rejects oversized summaries
+    big_summary = tmp_path / "exports" / "windows" / "ghidra" / "big-ghidra-summary.json"
+    big_summary.parent.mkdir(parents=True, exist_ok=True)
+    big_summary.write_text('{"functions":[],"imports":[],"strings":[]}', encoding="utf-8")
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "GHIDRA_EXPORTS_DIR", big_summary.parent)
+    monkeypatch.setattr(evidence_ledger, "_MAX_SUMMARY_BYTES", 16)
+    with pytest.raises(ToolError, match="exceeds max supported size"):
+        evidence_ledger._load_source_data(str(big_summary))
+
+    # 2. _pe_fallback_envelopes merges deduplicated delay_imports with delay_load=True
+    pe_data = {
+        "is_pe": True,
+        "bits": 64,
+        "arch": "x64",
+        "imports_flat": [{"dll": "kernel32.dll", "name": "VirtualAlloc"}],
+        "delay_imports": {
+            "kernel32.dll": ["VirtualAlloc"],  # duplicate — must not repeat
+            "winhttp.dll": ["WinHttpSendRequest"],
+        },
+    }
+    envelopes = _triage_format._pe_fallback_envelopes(pe_data, tmp_path / "demo.exe")
+    imps = envelopes["imports"]["stdout"]["imports"]
+    assert len(imps) == 2
+    assert imps[0] == {"libname": "kernel32.dll", "name": "VirtualAlloc"}
+    assert imps[1] == {"libname": "winhttp.dll", "name": "WinHttpSendRequest", "delay_load": True}
+
+    # 3. sample_autopilot_round guards corrupt JSON, bool max_actions, and writes atomic microsecond report
+    reports_dir = tmp_path / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(workflow, "REPORTS_DIR", reports_dir)
+    monkeypatch.setattr(workflow, "DEBUG_SCRIPTS_DIR", tmp_path / "scripts" / "debug")
+
+    bad_manifest = reports_dir / "bad-battleplan-1.json"
+    bad_manifest.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(ToolError, match="invalid battleplan manifest JSON"):
+        _autopilot.sample_autopilot_round(str(bad_manifest))
+
+    good_manifest = reports_dir / "demo-battleplan-1.json"
+    good_manifest.write_text(
+        json.dumps({"sample_path": str(tmp_path / "demo.exe"), "summary_path": "", "steps": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ToolError, match="max_actions must be an integer"):
+        _autopilot.sample_autopilot_round(str(good_manifest), max_actions=True)
+
+    monkeypatch.setattr(_autopilot, "_execute_action", lambda action: {"status": "skipped"})
+    res = _autopilot.sample_autopilot_round(str(good_manifest), max_actions=1, execute=True)
+    report_path = Path(res["output_path"])
+    assert report_path.is_file()
+    assert re.search(r"-autopilot-\d{8}-\d{6}-\d{6}\.json$", report_path.name)
+    assert list(reports_dir.glob("*.tmp.*")) == []

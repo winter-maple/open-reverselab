@@ -112,3 +112,55 @@ func main() { CustomBackdoorCheck() }
     assert res["architecture"] in ("x64", "x86", "arm64")
     assert res["function_statistics"]["total_extracted"] > 0
     assert any("CustomBackdoorCheck" in f for f in res["user_functions"])
+
+
+def test_go_decoy_buildinfo_strict_pclntab_pad_wasm_format_and_stdlib_filter(tmp_path):
+    import struct
+
+    buildinfo_magic = go_inspect.BUILDINFO_MAGIC
+    # 1. Decoy buildinfo headers (bad ptr_size + bogus inline payload) followed by valid inline header
+    decoy_bad_ptr = buildinfo_magic + bytes([0x20, 0x02]) + b"\x00" * 16
+    decoy_bad_inline = (
+        buildinfo_magic
+        + bytes([8, 2])
+        + b"\x00" * 16
+        + bytes([4])
+        + b"junk"
+        + bytes([0])
+    )
+    ver = b"go1.27.4"
+    mod = b"path\texample.com/real\n"
+    real_inline = (
+        buildinfo_magic
+        + bytes([8, 2])
+        + b"\x00" * 16
+        + bytes([len(ver)])
+        + ver
+        + bytes([len(mod)])
+        + mod
+    )
+    # 2. WASM container with inline buildinfo
+    wasm_path = tmp_path / "app.wasm"
+    wasm_path.write_bytes(b"\x00asm\x01\x00\x00\x00" + decoy_bad_ptr + decoy_bad_inline + real_inline)
+    res = inspect_go_binary(str(wasm_path))
+    assert res["is_go"] is True
+    assert res["format"] == "wasm"
+    assert res["architecture"] == "wasm32"
+    assert res["compiler_version"] == "go1.27.4"
+    assert res["module_path"] == "example.com/real"
+
+    # 3. pclntab candidate with non-zero pad bytes must be rejected
+    fake_pclntab = bytearray(256)
+    struct.pack_into("<IHBB", fake_pclntab, 0, 0xFFFFFFF1, 1, 1, 8)  # pad=1 (invalid)
+    struct.pack_into("<QQQQQQQQ", fake_pclntab, 8, 1, 1, 0, 72, 128, 160, 192, 224)
+    fake_pclntab[72:88] = b"main.fakeFunc\x00\x00\x00"
+    names, meta = go_inspect.parse_pclntab_functions(bytes(fake_pclntab))
+    assert names == []
+    assert meta is None
+
+    # 4. Runtime/stdlib filter removes asm helpers and math/*
+    user_funcs, runtime_funcs = go_inspect.classify_functions(
+        ["countbody", "indexbytebody", "math/bits.TrailingZeros", "main.DecryptConfig"]
+    )
+    assert user_funcs == ["main.DecryptConfig"]
+    assert set(runtime_funcs) == {"countbody", "indexbytebody", "math/bits.TrailingZeros"}

@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ...errors import ToolError
 from ...paths import anchor_path, ensure_under
 from ...registry import _tool
 from ...profiles import PE_ONLY
@@ -25,6 +26,8 @@ from ._steps import (
     _dict_stdout,
     _safe_step,
 )
+
+_MAX_MANIFEST_BYTES = 32 * 1024 * 1024
 
 
 def _pkg() -> Any:
@@ -50,7 +53,18 @@ def _load_manifest(manifest_path: str = "") -> tuple[Path, dict[str, Any]]:
             raise FileNotFoundError(f"manifest not found: {path}")
     else:
         path = _latest_manifest()
-    data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    try:
+        st_size = path.stat().st_size
+    except OSError as exc:
+        raise ToolError(f"failed to stat battleplan manifest {path.name}: {exc}") from exc
+    if st_size > _MAX_MANIFEST_BYTES:
+        raise ToolError(
+            f"battleplan manifest exceeds max supported size ({st_size} > {_MAX_MANIFEST_BYTES} bytes): {path.name}"
+        )
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"invalid battleplan manifest JSON in {path.name}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"manifest root is not an object: {path}")
     return path, data
@@ -150,7 +164,7 @@ def _focus_functions_from_summary(summary_path: str, behaviors: list[str], limit
 
 def _autopilot_report_path(sample_path: str) -> Path:
     _pkg().REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     return _pkg().REPORTS_DIR / f"{slug(Path(sample_path).stem)}-autopilot-{stamp}.json"
 
 
@@ -378,6 +392,8 @@ def sample_autopilot_round(
 execute=False（默认）只规划、列出将要执行的动作，不产生副作用；execute=True 才真的执行
 （含拉起 Ghidra、写脚本文件）。需要 manifest 已存在 —— 先用 sample_full_workup 生成第一份。
 循环调用本工具即可多轮推进，每轮的动作数由 max_actions 限制。"""
+    if isinstance(max_actions, bool):
+        raise ToolError("max_actions must be an integer")
     resolved_manifest, manifest = _load_manifest(manifest_path)
     action_queue = _build_action_queue(manifest, max_actions)
     executed: list[dict[str, Any]] = []
@@ -439,7 +455,15 @@ execute=False（默认）只规划、列出将要执行的动作，不产生副�
     }
     if execute:
         output_path = _autopilot_report_path(str(manifest.get("sample_path", "sample")))
-        output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp_report = output_path.with_name(
+            f".{output_path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+        )
+        try:
+            tmp_report.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_report, output_path)
+        except BaseException:
+            tmp_report.unlink(missing_ok=True)
+            raise
         payload["output_path"] = str(output_path)
     else:
         payload["output_path"] = ""

@@ -23,6 +23,7 @@ from .utils import slug
 
 EVIDENCE_DIR = REVERSE_ROOT / "exports" / "evidence"
 MAX_EVIDENCE_RECORDS = 500
+_MAX_SUMMARY_BYTES = 128 * 1024 * 1024
 _BARE_EVIDENCE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -203,6 +204,14 @@ def _load_source_data(source_ref: str) -> tuple[str, dict[str, Any]]:
         raise ToolError(f"Evidence or summary not found for reference: {source_ref}") from exc
 
     if summary_candidate.is_file():
+        try:
+            st_size = summary_candidate.stat().st_size
+        except OSError as exc:
+            raise ToolError(f"failed to stat summary {summary_candidate.name}: {exc}") from exc
+        if st_size > _MAX_SUMMARY_BYTES:
+            raise ToolError(
+                f"summary JSON exceeds max supported size ({st_size} > {_MAX_SUMMARY_BYTES} bytes): {summary_candidate.name}"
+            )
         try:
             data = json.loads(summary_candidate.read_text(encoding="utf-8", errors="replace"))
         except json.JSONDecodeError as exc:

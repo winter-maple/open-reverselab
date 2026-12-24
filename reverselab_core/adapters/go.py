@@ -114,24 +114,31 @@ def parse_module_text(text: str) -> dict[str, Any]:
 
 
 def parse_go_buildinfo(data: bytes) -> dict[str, Any] | None:
-    pos = data.find(BUILDINFO_MAGIC)
-    if pos == -1 or pos + 32 > len(data):
-        return None
+    fallback: dict[str, Any] | None = None
+    idx = 0
+    while True:
+        pos = data.find(BUILDINFO_MAGIC, idx)
+        if pos == -1:
+            break
+        idx = pos + 1
+        if pos + 32 > len(data):
+            continue
 
-    ptr_size = data[pos + 14]
-    flags = data[pos + 15]
-    if ptr_size not in (4, 8):
-        return None
+        ptr_size = data[pos + 14]
+        flags = data[pos + 15]
+        if ptr_size not in (4, 8):
+            continue
 
-    encoding = "inline" if (flags & 2) != 0 else "pointer"
-    go_version: str | None = None
-    module_info: dict[str, Any] = {}
+        encoding = "inline" if (flags & 2) != 0 else "pointer"
+        go_version: str | None = None
+        module_info: dict[str, Any] = {}
 
-    if encoding == "inline":
-        curr = pos + 32
-        v_len, v_n = read_uleb128(data, curr)
-        curr += v_n
-        if curr + v_len <= len(data):
+        if encoding == "inline":
+            curr = pos + 32
+            v_len, v_n = read_uleb128(data, curr)
+            curr += v_n
+            if not (1 <= v_len <= 256) or curr + v_len > len(data):
+                continue
             go_version = data[curr : curr + v_len].decode("utf-8", errors="replace")
             curr += v_len
             m_len, m_n = read_uleb128(data, curr)
@@ -147,21 +154,39 @@ def parse_go_buildinfo(data: bytes) -> dict[str, Any] | None:
                     module_info = parse_module_text(
                         mod_bytes.decode("utf-8", errors="replace")
                     )
-    else:
+            if (
+                not go_version.startswith("go")
+                and not module_info.get("module_path")
+                and not module_info.get("build_settings")
+            ):
+                continue
+            return {
+                "header_offset": pos,
+                "ptr_size": ptr_size,
+                "encoding": encoding,
+                "go_version": go_version,
+                "module_info": module_info,
+            }
+
         start_search = pos + 16
         end_search = min(len(data), pos + 1024)
         sample = data[start_search:end_search]
         match = re.search(rb"go1\.[0-9]+(\.[0-9]+)?", sample)
         if match:
             go_version = match.group(0).decode("ascii", errors="ignore")
+        entry = {
+            "header_offset": pos,
+            "ptr_size": ptr_size,
+            "encoding": encoding,
+            "go_version": go_version,
+            "module_info": module_info,
+        }
+        if go_version:
+            return entry
+        if fallback is None:
+            fallback = entry
 
-    return {
-        "header_offset": pos,
-        "ptr_size": ptr_size,
-        "encoding": encoding,
-        "go_version": go_version,
-        "module_info": module_info,
-    }
+    return fallback
 
 
 def _extract_pclntab_names(
@@ -202,11 +227,13 @@ def parse_pclntab_functions(data: bytes) -> tuple[list[str], dict[str, Any] | No
             if pos % 4 != 0 or pos + 64 > len(data):
                 continue
 
-            _magic_val, _pad, min_lc, ptr_size = struct.unpack_from("<IHBB", data, pos)
-            if ptr_size not in (4, 8) or min_lc not in (1, 2, 4):
+            _magic_val, pad, min_lc, ptr_size = struct.unpack_from("<IHBB", data, pos)
+            if pad != 0 or ptr_size not in (4, 8) or min_lc not in (1, 2, 4):
                 continue
 
             if ver_tag in ("go1.18", "go1.18-1.19", "go1.20+"):
+                if pos + 8 + 8 * ptr_size > len(data):
+                    continue
                 fmt = "<QQQQQQQQ" if ptr_size == 8 else "<IIIIIIII"
                 try:
                     (
@@ -243,6 +270,8 @@ def parse_pclntab_functions(data: bytes) -> tuple[list[str], dict[str, Any] | No
                     return raw_names, meta
 
             elif ver_tag in ("go1.16", "go1.16-1.17"):
+                if pos + 8 + 7 * ptr_size > len(data):
+                    continue
                 fmt = "<QQQQQQQ" if ptr_size == 8 else "<IIIIIII"
                 try:
                     (
@@ -341,6 +370,7 @@ def classify_functions(all_funcs: list[str]) -> tuple[list[str], list[str]]:
         "os.",
         "fmt.",
         "math.",
+        "math/",
         "strconv.",
         "strings.",
         "unicode.",
@@ -354,7 +384,16 @@ def classify_functions(all_funcs: list[str]) -> tuple[list[str], list[str]]:
         "type:.eq.",
     )
     for fn in all_funcs:
-        if fn.startswith(runtime_prefixes) or fn in ("cmpbody", "memeqbody"):
+        if fn.startswith(runtime_prefixes) or fn in {
+            "cmpbody",
+            "memeqbody",
+            "countbody",
+            "indexbody",
+            "indexbytebody",
+            "aeshashbody",
+            "memclrNoHeapPointers",
+            "memmove",
+        }:
             runtime_funcs.append(fn)
         else:
             user_funcs.append(fn)
@@ -438,6 +477,9 @@ def inspect_go_binary(
                     arch = next(iter(arches))
                 else:
                     arch = "universal"
+    elif data.startswith(b"\x00asm\x01\x00\x00\x00"):
+        fmt = "wasm"
+        arch = "wasm32"
 
     build_info = parse_go_buildinfo(data)
     func_names, pcln_meta = parse_pclntab_functions(data)

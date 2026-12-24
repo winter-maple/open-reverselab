@@ -1256,3 +1256,49 @@ def test_elf_sectionless_pt_dynamic_fallback(tmp_path: Path) -> None:
     assert res["checksec"]["runpath"] == "$ORIGIN"
     assert res["checksec"]["stripped"] is True
 
+
+def test_diff_static_summaries_cross_backend_hex_addr_and_removed_strings():
+    from reverselab_core.summary_diff import diff_static_summaries
+
+    before = {
+        "export_schema": "reverselab-ida-summary-v1",
+        "program": {"name": "a.exe"},
+        "functions": [
+            {
+                "name": "sub_401000",
+                "address": "0x401000",
+                "size": True,
+                "string_refs": ["hardcoded_auth_token_debug"],
+            }
+        ],
+        "imports": [],
+        "strings": [],
+    }
+    after = {
+        "export_schema": "reverselab-ghidra-summary-v2",
+        "program": {"name": "b.exe"},
+        "functions": [
+            {
+                "name": "FUN_00401000",
+                "entry": "00401000",
+                "body_size": 0,
+                "string_refs": [],
+            }
+        ],
+        "imports": [],
+        "strings": [],
+    }
+
+    diff = diff_static_summaries(before, after)
+    assert diff["counts"]["added_functions"] == 0
+    assert diff["counts"]["removed_functions"] == 0
+    assert diff["counts"]["modified_functions"] == 1
+    mod = diff["modified_functions"][0]
+    assert mod["size_before"] == 0
+    assert mod["relevance_score"] >= 6
+    assert "removed_strings:1" in mod["reasons"]
+    assert "security_relevant_signal" in mod["reasons"]
+
+    with pytest.raises(ValueError, match="max_items must be an integer"):
+        diff_static_summaries(before, after, max_items=True)
+
