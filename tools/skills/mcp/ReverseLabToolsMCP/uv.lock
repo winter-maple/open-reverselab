@@ -358,7 +358,7 @@ wheels = [
 
 [[package]]
 name = "open-reverselab"
-version = "3.6.0"
+version = "3.7.0"
 source = { editable = "../../../../" }
 
 [package.metadata]
@@ -793,7 +793,7 @@ wheels = [
 
 [[package]]
 name = "reverselab-tools-mcp"
-version = "3.6.0"
+version = "3.7.0"
 source = { virtual = "." }
 dependencies = [
     { name = "mcp" },

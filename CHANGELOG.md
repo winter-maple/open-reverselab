@@ -2,6 +2,19 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.7.0] - 2026-12-25
+
+零依赖初始投递载体与恶意文档引擎（第 13 个内置适配器 `maldoc`：覆盖 Windows LNK、Office OOXML、MS-CFB OLE2/MSI 与 PDF）、138 个 MCP 工具（47 节点 / 98 条产物边）、完整 `open-reverselab case` 命令行反幻觉账本闭环、213 篇可执行知识库与 24 题离线基准（含 3 题纯 CLI 隔离盲测 100% 验证与摩擦修复）版本。
+
+### Added — Zero-Dep Delivery/Maldoc Adapter, Full Case CLI Lifecycle, 213-Article KB & 24-Task Bench
+
+- `feat(core,mcp,kb)`：新增第 **13** 个纯 Python 零依赖原生格式适配器 [reverselab_core/adapters/maldoc.py](reverselab_core/adapters/maldoc.py)（含兼容垫片 [reverselab_core/maldoc_inspect.py](reverselab_core/maldoc_inspect.py) 与 `_binary.py` `LNK_HEADER_PREFIX`/`OLE2_MAGIC`/`PDF_MAGIC`/`is_lnk_magic()`）：覆盖 Windows `.lnk`（MS-SHLLINK 头、`SW_SHOWMINNOACTIVE`、`LinkInfo`、`StringData`、`EnvironmentVariableDataBlock`、`TrackerDataBlock` 主机名与 UUIDv1 MAC 溯源、LOLBins 与 URL）、Office OOXML（`*.rels` `TargetMode="External"` 远程模板注入、`vbaProject.bin` 宏、DDE、ActiveX 与嵌入对象）、MS-CFB OLE2/MSI（带循环链保护的 FAT/目录扇区遍历与 VBA 自动执行/可疑 API 检出）及 PDF（`/JavaScript`/`/OpenAction`/`/Launch`/`/EmbeddedFile`/`/URI`/`/ObjStm`/`/Encrypt`）；注册至 `plugins.py`、`re_loop`（路由至 `windows` 板块）与第 **138** 个 MCP 工具 `inspect_delivery_artifact`（[reverselab_mcp/tools/native_formats.py](reverselab_mcp/tools/native_formats.py)，归属 `SHARED_BINARY_ANALYSIS`，接线图扩至 **47 节点 / 98 条边**）；扩充 `kb/windows/` 至 6 篇（新增 [lnk-shortcut-delivery.md](kb/windows/techniques/lnk-shortcut-delivery.md) 与 [office-ole-ooxml-maldoc.md](kb/windows/techniques/office-ole-ooxml-maldoc.md)，全仓 KB 达 **213 篇**）并同步 `_bundled_kb/` 索引（commit `f637710`）
+- `feat(cli,bench)`：为 `open-reverselab case` 补齐 `--attach-evidence`、`--add-claim`、`--update-claim` 完整命令行反幻觉调查账本闭环；将 `ReverseLab-Bench v1` 扩充至 **24 题**（23 份零依赖合成样本），新增 `lnk_tracker_lolbin_triage` 与 `ooxml_macro_template_injection_audit`（`full_reverselab` **24/24 (100.0%)**、平均工具面 **52.5/138**、缩减 **62.0%**、约省 **22,230** Schema Token/任务）（commit `f637710`）
+
+### Fixed — Pure-CLI Blind-Eval Friction Fixes
+
+- `fix(cli,re_loop,docs)`：针对 3 题纯 CLI 隔离盲测（`Antigravity-Blind-v3.7`：**3/3 (100.0%)**、20/20 检查项全满、0 违规）反馈，为 `open-reverselab case --update-claim` 增加自动推断 `--kind unknown` 能力、补充 `--scope` 与 `--resolution` 选项避免覆盖原 `question`，在 [reverselab_core/re_loop/_runner.py](reverselab_core/re_loop/_runner.py) 中填充 `evidence[].artifact_path` 为实际分析样本路径，并将实测基线记入 [docs/reverselab-bench.md](docs/reverselab-bench.md)（commit `28b3ba7`）
+
 ## [3.6.0] - 2026-12-25
 
 零依赖 JVM `.class`/JAR/WAR/Spring Boot 静态分析引擎（第 12 个内置适配器）、137 个 MCP 工具（46 节点 / 96 条产物边）、211 篇可执行知识库与 22 题离线基准（含 22/22 隔离盲测外部 Agent 基线及盲测摩擦日志驱动的 5 项核心缺陷修复）版本。
