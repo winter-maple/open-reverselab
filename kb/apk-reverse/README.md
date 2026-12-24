@@ -1,6 +1,6 @@
-# APK Reverse 逆向工程知识库 — Android 逆向 24 篇
+# APK Reverse 逆向工程知识库 — Android 逆向 26 篇
 
-APK/DEX/SO 逆向技术库，共 **8 类、24 篇正文**。
+APK/DEX/SO 逆向技术库，共 **8 类、26 篇正文**。
 
 ## 入口
 

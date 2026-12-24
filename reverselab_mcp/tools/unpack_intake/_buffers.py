@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ...errors import ToolError
 from ...paths import ensure_child_path, ensure_under
 from ...registry import _tool
 from ...profiles import SHARED_BINARY_ANALYSIS
@@ -13,6 +14,7 @@ from ...utils import slug
 from .. import triage
 from ._carve import carve_payloads_from_dump
 from ._common import (
+    MAX_UNPACK_SOURCE_BYTES,
     _entropy,
     _exports_root,
     _load_json,
@@ -51,6 +53,14 @@ def _buffer_bytes(message: dict[str, Any], source: Path, data: dict[str, Any] | 
         for base_dir in _sidecar_dirs(source, data):
             candidate = (base_dir / data_file).resolve()
             if candidate.is_file() and candidate.parent == base_dir:
+                try:
+                    size = candidate.stat().st_size
+                except OSError as exc:
+                    raise ToolError(f"failed to stat sidecar buffer {candidate.name}: {exc}") from exc
+                if size > MAX_UNPACK_SOURCE_BYTES:
+                    raise ToolError(
+                        f"sidecar buffer exceeds max supported size ({size} > {MAX_UNPACK_SOURCE_BYTES} bytes): {candidate.name}"
+                    )
                 return candidate.read_bytes()
     data_hex = str(message.get("data_hex", "")).strip()
     if data_hex:
@@ -74,6 +84,8 @@ def extract_frida_buffers(
     max_buffers: int = 50,
 ) -> dict[str, Any]:
     """从 Frida JSON 的 data_hex 消息中落盘二进制 buffer，并可自动 carve PE/DEX payload。"""
+    if isinstance(max_buffers, bool):
+        raise ToolError("max_buffers must be an integer")
     source, data = _load_json(result_json_path)
     messages = _messages_from_result(data)
     safe_subdir = slug(output_subdir) if output_subdir.strip() else slug(source.stem)

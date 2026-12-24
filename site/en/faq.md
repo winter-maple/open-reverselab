@@ -9,12 +9,12 @@ Answers to common questions about the ReverseLab project, its MCP tools, the kno
 
 ## 1. What is ReverseLab?
 
-ReverseLab is an open-source reverse engineering lab that combines a knowledge base of **208 in-depth technical articles**, **100+ MCP (Model Context Protocol) automation tools**, and end-to-end automated workflows for CTF / APK / PE analysis. The project follows a "conventions as contracts" design and is built for AI-agent-assisted analysis.
+ReverseLab is an open-source reverse engineering lab that combines a knowledge base of **210 in-depth technical articles**, **100+ MCP (Model Context Protocol) automation tools**, and end-to-end automated workflows for CTF / APK / PE analysis. The project follows a "conventions as contracts" design and is built for AI-agent-assisted analysis.
 
 ## 2. Which areas does the ReverseLab knowledge base cover?
 
 - **CTF Website** (25 categories, 118 articles): JWT / SQLi / SSRF / XSS / CVE / DoS / Payment / Paywall / Signature attacks / API / OAuth / Cloud-native / IAM
-- **APK Reverse** (8 categories, 24 articles): DEX / Native / JNI / IL2CPP / Frida / Pinning / Unpacking / VMP / Repackaging
+- **APK Reverse** (8 categories, 26 articles): DEX / Native / JNI / IL2CPP / Frida / Pinning / Unpacking / VMP / Repackaging
 - **PE Reverse** (10 categories, 33 articles): Ghidra static analysis / x64dbg dynamic debugging / TLS Callbacks / API Resolvers / VMP virtualization / IOC / YARA / Sigma / Patch / AV evasion
 - **General** (11 categories, 29 articles): Linux kernel exploitation / crypto algorithm identification / PRNG cracking / game cheating and anti-cheat / protocol reversing / firmware / hardware
 - **Windows** (4 articles): Windows platform specifics — config injection / persistence / component hijacking / Native Messaging

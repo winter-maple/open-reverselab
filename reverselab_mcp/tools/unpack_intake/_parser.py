@@ -99,7 +99,7 @@ def _crypto_evidence_from_messages(
         if data_hex:
             if role in {"crypto_key", "crypto_key_blob"}:
                 keys.append(item)
-            elif role == "crypto_iv":
+            elif role in {"crypto_iv", "crypto_nonce"}:
                 ivs.append(item)
             elif role in {"crypto_input", "mac_input", "digest_input"}:
                 inputs.append(item)
@@ -109,7 +109,7 @@ def _crypto_evidence_from_messages(
         flat_key_hex = _hex_from_payload(payload, "key_hex")
         if flat_key_hex:
             keys.append({**item, "role": "crypto_key", "hex": flat_key_hex})
-        flat_iv_hex = _hex_from_payload(payload, "iv_hex")
+        flat_iv_hex = _hex_from_payload(payload, "iv_hex", "nonce_hex")
         if flat_iv_hex:
             ivs.append({**item, "role": "crypto_iv", "hex": flat_iv_hex})
         flat_input_hex = _hex_from_payload(payload, "input_hex", "plaintext_hex")
@@ -122,7 +122,7 @@ def _crypto_evidence_from_messages(
         key_hex = _hex_from_payload(payload, "key_hex_preview")
         if key_hex:
             keys.append({**item, "role": "crypto_key_preview", "hex": key_hex})
-        iv_hex = _hex_from_payload(payload, "iv_hex_preview")
+        iv_hex = _hex_from_payload(payload, "iv_hex_preview", "nonce_hex_preview")
         if iv_hex:
             ivs.append({**item, "role": "crypto_iv_preview", "hex": iv_hex})
 
@@ -152,7 +152,7 @@ def parse_android_crypto_unpack_result(result_json_path: str, output_path: str =
     for payload in payloads:
         if "error" in payload:
             errors.append(payload)
-        if _event_matches(payload, ["secretkeyspec", "ivparameterspec"]):
+        if _event_matches(payload, ["secretkeyspec", "ivparameterspec", "gcmparameterspec"]):
             key_iv.append(payload)
         if _event_matches(payload, ["cipher", "messagedigest", "mac."]):
             crypto_ops.append(payload)
@@ -186,7 +186,7 @@ def parse_android_crypto_unpack_result(result_json_path: str, output_path: str =
     parsed: dict[str, Any] = {
         "source_path": str(source),
         "message_payload_count": len(payloads),
-        "key_iv": _dedupe(key_iv, ["event", "algorithm", "key_hex_preview", "iv_hex_preview"])[:200],
+        "key_iv": _dedupe(key_iv, ["event", "algorithm", "key_hex_preview", "iv_hex_preview", "nonce_hex_preview"])[:200],
         "crypto_ops": crypto_ops[:300],
         "dex_loaders": dex_loaders[:200],
         "native_loaders": native_loaders[:200],

@@ -337,8 +337,10 @@ AndroidManifest → exported provider → data leak → CVE
 6. 有多 dex / ClassLoader / 加固? → Packer 路径 → switch to Frida spawn
 7. 启动即闪退 / 环境判定? → Root 检测路径 → 先观察 File.exists/Runtime.exec/
    SystemProperties/openat，再按证据类型选绕过层（Java hook / Zygisk / DenyList）
-8. 目标是 patch? → 从 Smali 入口 → Inject → Repack → Sign
-9. 目标只是分析? → 从任意分叉进入 → Decrypted Data → Report
+8. 有 `libflutter.so` / `libapp.so`? → Flutter/Dart AOT 路径 → `blutter` + BoringSSL Unpinning
+9. 有导出 `BROWSABLE` DeepLink 或 `addJavascriptInterface`? → WebView/JSBridge 路径
+10. 目标是 patch? → 从 Smali 入口 → Inject → Repack → Sign
+11. 目标只是分析? → 从任意分叉进入 → Decrypted Data → Report
 
 不要线性思考 "APK→jadx→report"
 而要网状思考 "APK → jadx → crypto → Frida → dump → re-analyze → patch → repack"
@@ -360,7 +362,7 @@ Evidence: 包名、组件、偏移、hook 输出、dump 路径、patch diff、�
 
 ## 板块分类入口
 
-- [APK 逆向完整目录（8 类 / 24 篇）](README.md)
+- [APK 逆向完整目录（8 类 / 26 篇）](README.md)
 - [DEX/Java 与 Smali（`01-dex-java`）](01-dex-java/01-smali-injection.md) · [Native / IL2CPP（`02-native`）](02-native/01-il2cpp-offset-discovery.md) · [Manifest 与入口追踪（`03-manifest`）](03-manifest/01-entry-point-tracing.md)
 - [加密识别（`04-crypto`）](04-crypto/01-game-encryption-patterns.md) · [网络与协议 Hook（`05-network`）](05-network/01-game-protocol-hook.md) · [Frida 动态调试（`06-dynamic`）](06-dynamic/01-memory-rw-hook.md)
 - [壳与 VMP（`07-packer`）](07-packer/01-obfuscation-detection.md) · [SO 注入与重打包（`08-patch-repack`）](08-patch-repack/01-so-injection-repack.md)

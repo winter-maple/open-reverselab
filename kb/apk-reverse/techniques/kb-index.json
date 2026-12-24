@@ -570,6 +570,47 @@
         "06-dynamic/04-root-magisk-zygisk-detection.md"
       ],
       "priority": 10
+    },
+    {
+      "id": "flutter-dart-aot",
+      "signals": [
+        "Flutter",
+        "Dart",
+        "blutter",
+        "libapp.so",
+        "libflutter.so",
+        "flutter_assets",
+        "_kDartIsolateSnapshotInstructions",
+        "ssl_verify_peer_cert",
+        "session_verify_cert_chain",
+        "reFlutter",
+        "Dart AOT"
+      ],
+      "files": [
+        "02-native/07-flutter-dart-aot-reverse.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "webview-jsbridge",
+      "signals": [
+        "WebView",
+        "JSBridge",
+        "addJavascriptInterface",
+        "JavascriptInterface",
+        "shouldOverrideUrlLoading",
+        "setAllowFileAccessFromFileURLs",
+        "setAllowUniversalAccessFromFileURLs",
+        "onReceivedSslError",
+        "DeepLink",
+        "setWebContentsDebuggingEnabled",
+        "WebView 漏洞",
+        "WebView JSBridge"
+      ],
+      "files": [
+        "01-dex-java/02-webview-jsbridge-deeplink-audit.md"
+      ],
+      "priority": 10
     }
   ]
 }

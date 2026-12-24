@@ -2154,3 +2154,83 @@ def test_phase20_evidence_size_cap_triage_delay_imports_and_autopilot_hardening(
     assert report_path.is_file()
     assert re.search(r"-autopilot-\d{8}-\d{6}-\d{6}\.json$", report_path.name)
     assert list(reports_dir.glob("*.tmp.*")) == []
+
+
+def test_phase22_unpack_buffers_cap_and_gcm_nonce_parser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp import config as mcp_config
+    from reverselab_mcp.tools.unpack_intake import _buffers, _parser, _solver
+
+    aes_mod = pytest.importorskip("Crypto.Cipher.AES")
+
+    monkeypatch.setattr(mcp_config, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(_solver, "_unpack_exports_dir", lambda: tmp_path / "exports" / "unpack")
+    monkeypatch.setattr(
+        "reverselab_mcp.tools.unpack_intake._common.UNPACK_EXPORTS_DIR",
+        tmp_path / "exports" / "unpack",
+    )
+
+    samples = tmp_path / "samples"
+    samples.mkdir(parents=True, exist_ok=True)
+
+    # 1. Sidecar buffer size cap & bool max_buffers guard
+    trace_json = samples / "trace.json"
+    trace_json.write_text("{}", encoding="utf-8")
+    sidecar = samples / "trace.buf0000.bin"
+    sidecar.write_bytes(b"A" * 64)
+    monkeypatch.setattr(_buffers, "MAX_UNPACK_SOURCE_BYTES", 32)
+    with pytest.raises(ToolError, match="sidecar buffer exceeds max supported size"):
+        _buffers._buffer_bytes({"data_file": "trace.buf0000.bin"}, trace_json, {})
+    with pytest.raises(ToolError, match="max_buffers must be an integer"):
+        _buffers.extract_frida_buffers(str(trace_json), max_buffers=True)
+
+    # 2. _crypto_evidence_from_messages extracts nonce_hex, nonce_hex_preview & crypto_nonce
+    nonce_12 = b"\x11" * 12
+    ev = _parser._crypto_evidence_from_messages(
+        [
+            {"payload": {"event": "Cipher.init", "algorithm_hint": "AES-GCM", "nonce_hex": nonce_12.hex()}},
+            {"payload": {"event": "GCMParameterSpec", "nonce_hex_preview": (b"\x22" * 12).hex()}},
+            {"payload": {"buffer_role": "crypto_nonce"}, "data_hex": (b"\x33" * 12).hex()},
+        ]
+    )
+    iv_hexes = {item["hex"] for item in ev["ivs"]}
+    assert {nonce_12.hex(), (b"\x22" * 12).hex(), (b"\x33" * 12).hex()} <= iv_hexes
+
+    # 3. End-to-end JSONL AES-GCM solve using flat nonce_hex field
+    key16 = b"G" * 16
+    pt = b"gcm-jsonl-nonce-secret!"
+    ct, tag = aes_mod.new(key16, aes_mod.MODE_GCM, nonce=nonce_12).encrypt_and_digest(pt)
+    jsonl_file = samples / "gcm_trace.jsonl"
+    jsonl_file.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "event": "GCMParameterSpec",
+                        "algorithm_hint": "AES-GCM",
+                        "key_hex": key16.hex(),
+                        "nonce_hex": nonce_12.hex(),
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "Cipher.doFinal",
+                        "algorithm_hint": "AES-GCM",
+                        "input_hex": (ct + tag).hex(),
+                        "output_hex": pt.hex(),
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    solved = _solver.solve_crypto_from_evidence(str(jsonl_file), carve_matches=False)
+    assert solved["match_count"] >= 1
+    assert any(m["label"] == "AES-GCM-tag" for m in solved["matches"])
+
+    # 4. parse_android_crypto_unpack_result captures GCMParameterSpec in key_iv
+    parsed = _parser.parse_android_crypto_unpack_result(str(jsonl_file))
+    assert any(item.get("event") == "GCMParameterSpec" for item in parsed["key_iv"])

@@ -512,3 +512,40 @@ def test_re_loop_signals_surface_xapk_codedirectory_and_delay_imports() -> None:
     assert any("delay_imports=3" in c["text"] for c in pe_claims)
     assert any("delay-loaded DLL" in a for a in pe_actions)
 
+
+def test_re_loop_apk_routes_flutter_and_webview_signals() -> None:
+    from reverselab_core.re_loop._signals import _mine_signals_and_claims, _route_kb_signals
+
+    fl_sigs, fl_claims, fl_actions = _mine_signals_and_claims(
+        "apk",
+        {
+            "format": "apk",
+            "manifest": {"package": "com.example.flutterapp"},
+            "frameworks": [{"name": "Flutter", "matched_indicators": ["libflutter.so", "libapp.so"]}],
+        },
+    )
+    assert any("Flutter (Dart AOT)" in c["text"] for c in fl_claims)
+    assert any("blutter" in a for a in fl_actions)
+    fl_routed = _route_kb_signals(fl_sigs, ROOT)
+    assert any(h["id"] == "flutter-dart-aot" for h in fl_routed)
+
+    wv_sigs, _wv_claims, wv_actions = _mine_signals_and_claims(
+        "apk",
+        {
+            "format": "apk",
+            "manifest": {"package": "com.example.hybrid"},
+            "frameworks": [],
+            "dex_files": [
+                {
+                    "name": "classes.dex",
+                    "valid_dex": True,
+                    "sample_classes": ["Lcom/example/hybrid/BridgeWebView;"],
+                    "interesting_strings": ["addJavascriptInterface"],
+                }
+            ],
+        },
+    )
+    assert any("JavascriptInterface" in a for a in wv_actions)
+    wv_routed = _route_kb_signals(wv_sigs, ROOT)
+    assert any(h["id"] == "webview-jsbridge" for h in wv_routed)
+

@@ -28,7 +28,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 ReverseLab is an opinionated, runnable attack-knowledge base for reverse engineers, security researchers, CTF players, and AI Agents. Every article is structured as **`Scenario → Input signal → Method → Attack chain → MCP tool mapping`**, so a human or an Agent can pick up at any entry signal and walk the chain to evidence.
 
 - **5 boards** spanning web, mobile, Windows, and cross-domain reverse work.
-- **208 articles** organized by attack surface, not by tooling.
+- **210 articles** organized by attack surface, not by tooling.
 - **136 MCP tools** exposed through `reverse_lab_tools` across 7 slim pruning profiles (up to 92.6% tool-surface reduction) — `re_autopilot_run`, `triage_apk`, `triage_elf`, `triage_macho`, `inspect_rust_binary`, `inspect_firmware_image`, `inspect_python_bundle`, `diff_static_summaries`, `case_*`, Frida, IDA/Ghidra, Rizin, YARA/Sigma, `kb_router`, … all callable from Claude Code, Codex, or any MCP-aware Agent.
 - **Directory-as-convention**: every artifact has a fixed home (`samples/`, `exports/`, `patches/`, `kb/`, `reports/`). Drop-in a sample, follow the chain, ship the report.
 
@@ -79,9 +79,9 @@ Reproducible 18-task offline synthetic benchmark ([docs/reverselab-bench.md](doc
 ## Knowledge at a glance
 
 ```
-kb/                                208 articles, 5 boards
+kb/                                210 articles, 5 boards
 ├── ctf-website/techniques/        25 categories, 118 articles — Web attack surface
-├── apk-reverse/techniques/         8 categories,  24 articles — Android reverse
+├── apk-reverse/techniques/         8 categories,  26 articles — Android reverse
 ├── pe-reverse/techniques/         10 categories,  33 articles — Windows PE / binary
 ├── general/techniques/            11 categories,  29 articles — Crypto · Protocol · Cheat · Kernel · Languages · Firmware · Hardware · Radio · AI
 └── windows/techniques/             4 articles — config injection · persistence · component abuse

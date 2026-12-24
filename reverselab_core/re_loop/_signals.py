@@ -84,6 +84,86 @@ def _mine_signals_and_claims(
             if any(lib.get("java_jni_exports") for lib in (findings.get("native_libs") or [])):
                 _sig("apk-reverse", "JNI Native so Frida", "native", "medium", "Native JNI exports detected in bundled .so libraries")
                 actions.append("Analyze native .so JNI exports with static_headless_analyze or Frida Interceptor hooks.")
+            has_hybrid_sig = False
+            for fw in findings.get("frameworks") or []:
+                if not isinstance(fw, dict):
+                    continue
+                fw_name = str(fw.get("name") or "")
+                if fw_name == "Flutter":
+                    claims.append(
+                        {"text": "APK uses Flutter (Dart AOT) framework (libflutter.so/libapp.so)", "confidence": "high"}
+                    )
+                    _sig(
+                        "apk-reverse",
+                        "Flutter Dart blutter libapp.so",
+                        "framework_flutter",
+                        "medium",
+                        "Flutter/Dart AOT framework libraries detected",
+                    )
+                    actions.append(
+                        "Recover Dart AOT symbols from libapp.so with blutter and hook libflutter.so BoringSSL verify callbacks for TLS inspection."
+                    )
+                elif fw_name.startswith("Unity"):
+                    claims.append({"text": f"APK uses {fw_name} framework", "confidence": "high"})
+                    _sig(
+                        "apk-reverse",
+                        "IL2CPP Unity libil2cpp.so global-metadata.dat",
+                        "framework_unity",
+                        "medium",
+                        f"{fw_name} runtime libraries detected",
+                    )
+                    actions.append(
+                        "Extract Unity metadata (libil2cpp.so / global-metadata.dat or managed assemblies) to recover class/method offsets."
+                    )
+                elif fw_name in {"React Native", "Cordova / Capacitor"}:
+                    has_hybrid_sig = True
+                    claims.append({"text": f"APK uses {fw_name} hybrid framework", "confidence": "high"})
+                    _sig(
+                        "apk-reverse",
+                        "WebView JSBridge JavaScript",
+                        "framework_hybrid",
+                        "medium",
+                        f"{fw_name} hybrid/JS runtime detected",
+                    )
+                    actions.append(
+                        "Inspect bundled JavaScript assets (index.android.bundle / assets/www) and WebView/JSBridge interfaces."
+                    )
+                elif fw_name == "Xamarin / .NET MAUI":
+                    claims.append({"text": f"APK uses {fw_name} framework", "confidence": "high"})
+                    _sig(
+                        "pe-reverse",
+                        ".NET C# dnSpy ilspycmd",
+                        "framework_dotnet",
+                        "medium",
+                        f"{fw_name} managed runtime detected",
+                    )
+                    actions.append(
+                        "Extract bundled .NET assemblies from assemblies/ and decompile with ilspycmd/dnSpy."
+                    )
+            if not has_hybrid_sig:
+                dex_tokens = ("webview", "addjavascriptinterface", "javascriptinterface")
+                found_webview = False
+                for dex in findings.get("dex_files") or []:
+                    if not isinstance(dex, dict) or not dex.get("valid_dex", True):
+                        continue
+                    haystack = [
+                        *(str(c).lower() for c in (dex.get("sample_classes") or [])),
+                        *(str(s).lower() for s in (dex.get("interesting_strings") or [])),
+                    ]
+                    if any(tok in item for item in haystack for tok in dex_tokens):
+                        found_webview = True
+                        break
+                if found_webview:
+                    _sig(
+                        "apk-reverse",
+                        "WebView JSBridge addJavascriptInterface",
+                        "webview",
+                        "medium",
+                        "Android WebView/JSBridge markers found in DEX metadata",
+                    )
+                    actions.append(
+                        "Audit WebView settings, @JavascriptInterface bridges, and exported DeepLink intent filters."
+                    )
 
     elif adapter_name == "elf":
         cs = findings.get("checksec") or {}

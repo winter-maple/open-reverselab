@@ -2,13 +2,14 @@
 
 APK/DEX/SO 逆向技术库。覆盖静态分析、Frida 动态验证、脱壳、Patch 与重打包。
 
-## 完整目录（8 类 / 24 篇）
+## 完整目录（8 类 / 26 篇）
 
-### 01-dex-java — DEX/Java（1）
+### 01-dex-java — DEX/Java（2）
 
 - [`01-dex-java/01-smali-injection.md`](01-dex-java/01-smali-injection.md) — Smali 代码注入与 DEX 修改
+- [`01-dex-java/02-webview-jsbridge-deeplink-audit.md`](01-dex-java/02-webview-jsbridge-deeplink-audit.md) — WebView、JSBridge 与 DeepLink 攻击面分析
 
-### 02-native — Native/SO（6）
+### 02-native — Native/SO（7）
 
 - [`02-native/01-il2cpp-offset-discovery.md`](02-native/01-il2cpp-offset-discovery.md) — Unity IL2CPP 静态逆向与偏移发现
 - [`02-native/02-pointer-chain-patterns.md`](02-native/02-pointer-chain-patterns.md) — 指针链遍历模式
@@ -16,6 +17,7 @@ APK/DEX/SO 逆向技术库。覆盖静态分析、Frida 动态验证、脱壳、
 - [`02-native/04-kernel-procfs-driver.md`](02-native/04-kernel-procfs-driver.md) — Kernel Driver 注入：proc 节点读写
 - [`02-native/05-virt-phys-memory.md`](02-native/05-virt-phys-memory.md) — 虚拟地址 → 物理地址转换
 - [`02-native/06-jni-register-natives-tracing.md`](02-native/06-jni-register-natives-tracing.md) — JNI RegisterNatives 追踪与 Native 入口还原
+- [`02-native/07-flutter-dart-aot-reverse.md`](02-native/07-flutter-dart-aot-reverse.md) — Flutter / Dart AOT 逆向与 BoringSSL Unpinning
 
 ### 03-manifest — Manifest/入口（1）
 
