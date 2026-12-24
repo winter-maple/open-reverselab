@@ -167,6 +167,11 @@ def _parse_pattern(pattern: str) -> tuple[list[int], list[bool]]:
     tokens = pattern.replace(",", " ").split()
     if not tokens:
         raise ToolError("pattern is required")
+    if len(tokens) == 1 and len(tokens[0]) > 2 and len(tokens[0]) % 2 == 0:
+        raw = tokens[0]
+        pairs = [raw[i:i + 2] for i in range(0, len(raw), 2)]
+        if all(p == "??" or all(ch in "0123456789abcdefABCDEF" for ch in p) for p in pairs):
+            tokens = pairs
     values = []
     masks = []
     for token in tokens:
@@ -210,6 +215,8 @@ def search_pattern(path: str, pattern: str, start_offset: int = 0, max_matches: 
     source = resolve_file(path)
     if isinstance(start_offset, bool) or start_offset < 0:
         raise ToolError("start_offset must be a non-negative integer")
+    if isinstance(max_matches, bool):
+        raise ToolError("max_matches must be an integer")
     values, masks = _parse_pattern(pattern)
     pattern_len = len(values)
     pattern_re = _compile_pattern_regex(values, masks)

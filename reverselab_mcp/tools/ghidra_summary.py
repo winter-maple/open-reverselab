@@ -43,6 +43,7 @@ REQUIRED_SUMMARY_KEYS = ("functions", "imports", "strings")
 _SUMMARY_CACHE_LOCK = threading.Lock()
 _SUMMARY_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
 _SUMMARY_CACHE_MAX = 32
+_MAX_SUMMARY_BYTES = 128 * 1024 * 1024
 
 
 def _int_arg(value: Any, name: str) -> int:
@@ -90,6 +91,10 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
     cache_key: tuple[str, int, int] | None = None
     try:
         st = path.stat()
+        if st.st_size > _MAX_SUMMARY_BYTES:
+            raise ToolError(
+                f"summary JSON exceeds max supported size ({st.st_size} > {_MAX_SUMMARY_BYTES} bytes): {path.name}"
+            )
         cache_key = (str(path.resolve()), st.st_mtime_ns, st.st_size)
     except OSError:
         cache_key = None
@@ -100,7 +105,10 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
             if cached is not None:
                 return path, copy.deepcopy(cached)
 
-    data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"invalid summary JSON in {path.name}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"summary JSON root is not an object: {path}")
 
@@ -231,6 +239,8 @@ def ghidra_summary_function_detail(
     normalized_name = name.lower().strip()
     if not normalized_address and not normalized_name:
         raise ToolError("at least one of address or name is required")
+    matched: dict[str, Any] | None = None
+    fallback_match: dict[str, Any] | None = None
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -242,11 +252,23 @@ def ghidra_summary_function_detail(
                     continue
             elif entry_norm != normalized_address:
                 continue
-        if normalized_name and normalized_name not in item_name:
+        if normalized_name:
+            if item_name == normalized_name:
+                matched = item
+                break
+            if normalized_name in item_name and fallback_match is None:
+                fallback_match = item
             continue
-        result = dict(item)
+        matched = item
+        break
+
+    if matched is None:
+        matched = fallback_match
+    if matched is not None:
+        result = dict(matched)
         if not include_decompile:
             result.pop("decompile", None)
+            result.pop("decompile_preview", None)
         else:
             decompile = result.get("decompile")
             if isinstance(decompile, dict):
@@ -255,6 +277,11 @@ def ghidra_summary_function_detail(
                     decompile = dict(decompile)
                     decompile["preview"] = preview[:safe_max_chars] + "..."
                     result["decompile"] = decompile
+            elif isinstance(decompile, str) and len(decompile) > safe_max_chars:
+                result["decompile"] = decompile[:safe_max_chars] + "..."
+            top_preview = result.get("decompile_preview")
+            if isinstance(top_preview, str) and len(top_preview) > safe_max_chars:
+                result["decompile_preview"] = top_preview[:safe_max_chars] + "..."
         return {
             "summary_path": str(path),
             "query": {"address": address, "name": name},

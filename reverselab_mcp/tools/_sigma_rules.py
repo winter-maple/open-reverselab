@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import uuid
 from datetime import datetime
 from pathlib import PureWindowsPath
@@ -29,6 +30,7 @@ COMMON_IMAGE_NAMES = {
 }
 
 _YAML_RESERVED = frozenset({"true", "false", "null", "yes", "no", "on", "off", "~"})
+_YAML_NUM_RE = re.compile(r"^[+-]?(?:0[xXoObB][0-9A-Fa-f_]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$")
 
 
 def _safe_text(value: Any) -> str:
@@ -83,6 +85,7 @@ def _yaml_scalar(value: Any) -> str:
         text == ""
         or text.strip() != text
         or text.lower() in _YAML_RESERVED
+        or (isinstance(value, str) and bool(_YAML_NUM_RE.match(text)))
         or text[0] in {"'", "-", "?", ":", "@", "`", "|", ">", "!", "%", "&", "*", "{", "}", "[", "]", "#", ","}
         or any(ch in text for ch in "\\:#{}[]&,*>!%@`\"'\n\r\t\x00")
     ):

@@ -38,17 +38,28 @@ def _parse_int_or_none(value: Any) -> int | None:
         return None
 
 
+def _md_cell(value: Any) -> str:
+    return (
+        str(value)
+        .replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("`", "'")
+        .replace("|", r"\|")
+    )
+
+
 def _record_line(record: dict[str, Any]) -> str:
-    action = record.get("action", "")
-    op = record.get("operation_id", "")
-    source = record.get("source_path", "")
-    destination = record.get("destination_path", "")
+    action = _md_cell(record.get("action", ""))
+    op = _md_cell(record.get("operation_id", ""))
+    source = _md_cell(record.get("source_path", ""))
+    destination = _md_cell(record.get("destination_path", ""))
     offset: Any = record.get("file_offset", record.get("offset", ""))
-    old_bytes = record.get("old_bytes_hex", "")
-    new_bytes = record.get("new_bytes_hex", "")
+    old_bytes = _md_cell(record.get("old_bytes_hex", ""))
+    new_bytes = _md_cell(record.get("new_bytes_hex", ""))
     address: Any = record.get("address")
-    address_type = record.get("address_type", "")
-    section = record.get("section", "")
+    address_type = _md_cell(record.get("address_type", ""))
+    section = _md_cell(record.get("section", ""))
     details = []
     addr_int = _parse_int_or_none(address)
     if addr_int is not None:

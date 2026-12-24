@@ -1976,3 +1976,116 @@ def test_carve_elf_and_dll_replay_parity_and_ioc_fixes(
     )
     assert "wss://c2.example.invalid/beacon" in {i["value"] for i in found["urls"].values()}
     assert "c2.example.invalid" in {i["value"] for i in found["domains"].values()}
+
+
+def test_phase19_ghidra_exact_match_compact_aob_md_escape_and_sigma_yaml_nums(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reverselab_mcp.tools import _sigma_rules, mutations, patch_reports
+
+    ghidra_dir = tmp_path / "exports" / "windows" / "ghidra"
+    ghidra_dir.mkdir(parents=True)
+    monkeypatch.setattr(mcp_paths, "REVERSE_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_paths, "DATA_ROOT", None)
+    monkeypatch.setattr(mcp_paths, "ALLOWED_ROOTS", [tmp_path])
+    monkeypatch.setattr(mcp_paths, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+    monkeypatch.setattr(ghidra_summary, "GHIDRA_EXPORTS_DIR", ghidra_dir)
+
+    # 1. Corrupt summary JSON raises ToolError; exact name match beats substring; decompile_preview handled
+    bad_summary = ghidra_dir / "bad-ghidra-summary.json"
+    bad_summary.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(ToolError, match="invalid summary JSON"):
+        ghidra_summary.load_summary(str(bad_summary))
+
+    good_summary = ghidra_dir / "exact-ghidra-summary.json"
+    good_summary.write_text(
+        json.dumps(
+            {
+                "export_schema": "reverselab-ghidra-summary-v2",
+                "program": {"name": "demo.exe"},
+                "functions": [
+                    {
+                        "name": "init_helper",
+                        "entry": "0x140001000",
+                        "decompile_preview": "void init_helper() { }",
+                    },
+                    {
+                        "name": "init",
+                        "entry": "0x140002000",
+                        "decompile_preview": "int init() { return 1234567890; }",
+                    },
+                    {
+                        "name": "str_decomp",
+                        "entry": "0x140003000",
+                        "decompile": "void str_decomp() { return; }",
+                    },
+                ],
+                "imports": [],
+                "strings": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    detail = ghidra_summary.ghidra_summary_function_detail(
+        str(good_summary), name="init", max_decompile_chars=12
+    )
+    assert detail["function"]["name"] == "init"
+    assert detail["function"]["decompile_preview"] == "int init() {..."
+
+    no_decomp = ghidra_summary.ghidra_summary_function_detail(
+        str(good_summary), name="init", include_decompile=False
+    )
+    assert "decompile_preview" not in no_decomp["function"]
+
+    str_decomp = ghidra_summary.ghidra_summary_function_detail(
+        str(good_summary), name="str_decomp", max_decompile_chars=10
+    )
+    assert str_decomp["function"]["decompile"] == "void str_d..."
+
+    # 2. Compact hex/AOB pattern parsing & search_pattern bool guard
+    values, masks = mutations._parse_pattern("488B??90")
+    assert values == [0x48, 0x8B, 0, 0x90]
+    assert masks == [True, True, False, True]
+    for bad_pat in ("909", "4?", "488G"):
+        with pytest.raises(ToolError, match="invalid pattern token"):
+            mutations._parse_pattern(bad_pat)
+
+    blob = tmp_path / "sample.bin"
+    blob.write_bytes(b"\x00\x48\x8B\xAA\x90\xFF")
+    found_aob = mutations.search_pattern(str(blob), "488B??90")
+    assert found_aob["matches_returned"] == 1
+    assert found_aob["matches"][0]["offset"] == 1
+    assert found_aob["matches"][0]["matched_bytes_hex"] == "488BAA90"
+    with pytest.raises(ToolError, match="integer"):
+        mutations.search_pattern(str(blob), "488B", max_matches=True)
+
+    # 3. Patch report Markdown table cell escaping
+    line = patch_reports._record_line(
+        {
+            "action": "patch_bytes",
+            "operation_id": "op|1",
+            "source_path": "a`b\nc.exe",
+            "destination_path": "d\r\ne.exe",
+            "offset": 16,
+            "section": ".text|raw",
+            "old_bytes_hex": "90",
+            "new_bytes_hex": "CC",
+        }
+    )
+    assert "\n" not in line
+    assert "\r" not in line
+    assert r"op\|1" in line
+    assert "a'b c.exe" in line
+    assert "d e.exe" in line
+    assert r".text\|raw" in line
+
+    # 4. Sigma YAML scalar quotes numeric-looking strings, keeps real numbers unquoted
+    for raw_num in ("0123", "0x10", "1.5", "+42", "1e5"):
+        assert _sigma_rules._yaml_scalar(raw_num) == json.dumps(raw_num)
+    assert _sigma_rules._yaml_scalar(42) == "42"
+    assert _sigma_rules._yaml_scalar(1.5) == "1.5"
+    yaml_mod = pytest.importorskip("yaml")
+    for raw_num in ("0123", "0x10", "1.5", "+42", "1e5"):
+        rendered = f"val: {_sigma_rules._yaml_scalar(raw_num)}\n"
+        assert yaml_mod.safe_load(rendered)["val"] == raw_num
+    assert yaml_mod.safe_load(f"val: {_sigma_rules._yaml_scalar(42)}\n")["val"] == 42
