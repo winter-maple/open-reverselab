@@ -259,3 +259,88 @@ def test_command_argv_blocks_python_bat_shim_with_cmd_metachars(tmp_path, monkey
         monkeypatch.setattr(ai_toolcheck.shutil, "which", lambda cmd, path=None: str(bat_shim))
     with pytest.raises(ValueError, match="cmd.exe"):
         ai_toolcheck.command_argv("python", ["ok&calc"], search_path=str(tmp_path))
+
+
+def test_one_line_handles_small_and_zero_limits() -> None:
+    assert ai_toolcheck.one_line("abcdef", limit=3) == "abc"
+    assert ai_toolcheck.one_line("abcdef", limit=1) == "a"
+    assert ai_toolcheck.one_line("abcdef", limit=0) == ""
+    assert ai_toolcheck.one_line("abcdef", limit=4) == "a..."
+
+
+def test_check_command_rejects_bool_zero_timeout_and_missing_command(monkeypatch) -> None:
+    monkeypatch.setattr(ai_toolcheck.subprocess, "Popen", lambda *a, **kw: pytest.fail("unexpected launch"))
+    for bad_timeout in (0, False, True):
+        res = ai_toolcheck.check_command(
+            {"command": sys.executable},
+            {"type": "command", "timeout_ms": bad_timeout},
+        )
+        assert res["status"] == "FAIL"
+        assert "timeout_ms" in res["detail"]
+
+    for bad_cmd in (None, "", "   ", 123):
+        res = ai_toolcheck.check_command({"command": bad_cmd}, {"type": "command"})
+        assert res["status"] == "FAIL"
+        assert "command" in res["detail"]
+
+
+def test_gui_skip_preserves_metadata_render_md_flattens_newlines_and_bad_registry(tmp_path) -> None:
+    gui_tool = {
+        "id": "windows.demo_gui",
+        "board": "windows",
+        "name": "Demo GUI",
+        "launch_mode": "gui",
+        "ai_callable": False,
+        "command": "tools/windows/demo.exe",
+        "safe_probe": {"type": "command"},
+    }
+    res = ai_toolcheck.check_tool(gui_tool)
+    assert res["status"] == "SKIPPED"
+    assert res["id"] == "windows.demo_gui"
+    assert res["board"] == "windows"
+    assert res["name"] == "Demo GUI"
+    assert res["launch_mode"] == "gui"
+    assert res["ai_callable"] is False
+
+    # Non-dict registry returns 1 cleanly
+    bad_reg = tmp_path / "bad_reg.json"
+    bad_reg.write_text("[]", encoding="utf-8")
+    assert ai_toolcheck.main(["--registry", str(bad_reg), "--out-dir", str(tmp_path / "out_bad")]) == 1
+
+    # Mixed registry skips non-dict tool entries and places GUI skip under real board
+    mixed_reg = tmp_path / "mixed_reg.json"
+    mixed_reg.write_text(json.dumps({"tools": ["invalid", None, gui_tool]}), encoding="utf-8")
+    out_dir = tmp_path / "out_ok"
+    assert ai_toolcheck.main(["--registry", str(mixed_reg), "--out-dir", str(out_dir)]) == 0
+    report = json.loads(next(out_dir.glob("ai_toolcheck_*.json")).read_text(encoding="utf-8"))
+    assert "windows" in report["boards"]
+    assert "unknown" not in report["boards"]
+
+    # render_md flattens CR/LF and escapes pipes
+    md = ai_toolcheck.render_md(
+        {
+            "time": "2026-01-01T00:00:00+00:00",
+            "registry": "tools/ai-tool-registry.json",
+            "overall": "FAIL",
+            "found": 0,
+            "warn": 0,
+            "bad": 1,
+            "boards": {"misc": {"FAIL": 1}},
+            "results": [
+                {
+                    "status": "FAIL",
+                    "board": "misc",
+                    "id": "misc.nl",
+                    "launch_mode": "cli",
+                    "ai_callable": True,
+                    "detail": "line1\r\nline2|pipe",
+                    "path": "a\nb|c",
+                }
+            ],
+            "suggestions": [{"name": "Tool", "status": "FAIL", "suggestion": "fix\nnow|please"}],
+        }
+    )
+    assert "line1 line2\\|pipe" in md
+    assert "a b\\|c" in md
+    assert "fix now\\|please" in md
+

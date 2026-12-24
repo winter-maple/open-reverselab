@@ -33,6 +33,8 @@ RUST_QUICK_MARKERS: tuple[bytes, ...] = (
     b"RUST_BACKTRACE",
     b"core::panicking::",
     b"/cargo/registry/src/",
+    b"/.cargo/registry/src/",
+    b"\\.cargo\\registry\\src\\",
     b"rustc ",
 )
 

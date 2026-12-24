@@ -209,7 +209,7 @@ def _build_entropy_map(data: bytes) -> tuple[list[dict[str, Any]], list[dict[str
     n = len(data)
     if n == 0:
         return [], []
-    block_size = max(1024, min(65536, (n + 63) // 64))
+    block_size = max(1024, (n + 63) // 64)
     blocks: list[dict[str, Any]] = []
     high_entropy_regions: list[dict[str, Any]] = []
 

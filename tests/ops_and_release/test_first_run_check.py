@@ -110,3 +110,34 @@ def test_env_snapshot_timeout_and_sqlmap_non_interactive(monkeypatch):
 
     monkeypatch.setattr(mod.subprocess, "run", _raise_timeout)
     assert mod._run_short(["slow"]) == "探测超时"
+
+
+def test_first_run_check_handles_malformed_mcp_json_shapes(tmp_path, monkeypatch):
+    mod = load_module()
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    for rel in mod.REQUIRED_ROOT_FILES:
+        (tmp_path / rel).write_text("{}", encoding="utf-8")
+    for rel in mod.REQUIRED_DIRS:
+        (tmp_path / rel).mkdir(parents=True, exist_ok=True)
+
+    mcp_path = tmp_path / ".mcp.json"
+
+    # Non-object root JSON
+    mcp_path.write_text("[]", encoding="utf-8")
+    checks = mod.collect_checks(tmp_path)
+    assert any(c.name == ".mcp.json parse" and c.level == "FAIL" for c in checks)
+
+    # Non-object mcpServers
+    mcp_path.write_text('{"mcpServers": []}', encoding="utf-8")
+    checks = mod.collect_checks(tmp_path)
+    assert any(c.name == "MCP reverse_lab_tools" and c.level == "FAIL" for c in checks)
+
+    # Bool command and non-list args
+    mcp_path.write_text(
+        '{"mcpServers": {"reverse_lab_tools": {"command": true, "args": "not-a-list"}}}',
+        encoding="utf-8",
+    )
+    checks = mod.collect_checks(tmp_path)
+    assert any(c.name == "MCP command" and c.level == "FAIL" for c in checks)
+    assert any(c.name == "MCP args" and c.level == "FAIL" for c in checks)
+

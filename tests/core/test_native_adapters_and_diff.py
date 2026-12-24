@@ -760,3 +760,43 @@ def test_diff_static_summaries_real_ida_v1_vs_ghidra_v2_schema_fields():
     assert "security_relevant_signal" in mod["reasons"]
     assert diff["added_imports"] == ["msvcrt.dll!strncpy"]
     assert diff["removed_imports"] == ["msvcrt.dll!strcpy"]
+
+
+def test_firmware_entropy_scans_past_4mib_and_rust_dot_cargo_and_java_class(tmp_path) -> None:
+    import random
+
+    from reverselab_core.adapters.firmware import inspect_firmware_image
+    from reverselab_core.adapters.rust import inspect_rust_binary
+
+    # Firmware > 4 MiB with unexplained high-entropy partition starting at 0x400000
+    rng = random.Random(2026)
+    fw_path = tmp_path / "large_router.fw"
+    blob = (b"\x00" * (4 * 1024 * 1024)) + bytes(rng.getrandbits(8) for _ in range(512 * 1024))
+    fw_path.write_bytes(blob)
+    fw = inspect_firmware_image(fw_path)
+    assert len(fw["entropy_blocks"]) <= 64
+    assert fw["unexplained_high_entropy_count"] >= 1
+    assert any(reg["offset"] >= 4 * 1024 * 1024 for reg in fw["high_entropy_regions"])
+
+    # Rust binary with standard .cargo POSIX + Windows paths and Windows rustc library path
+    rust_path = tmp_path / "dot_cargo.elf"
+    rust_path.write_bytes(
+        b"\x7fELF"
+        + b"\x00" * 60
+        + b"RUST_BACKTRACE\x00"
+        + b"/opt/build/.cargo/registry/src/index.crates.io-123/tokio-1.40.0/src/lib.rs\x00"
+        + b"C:\\build\\.cargo\\registry\\src\\index.crates.io-123\\ring-0.17.8\\src\\lib.rs\x00"
+        + b"C:\\rustc\\0123456789abcdef0123456789abcdef01234567\\library\\core\\src\\panicking.rs\x00"
+    )
+    rust = inspect_rust_binary(rust_path)
+    assert rust["is_rust"] is True
+    assert rust["container"] == "elf"
+    crate_names = {c["name"] for c in rust["crates"]}
+    assert {"tokio", "ring"} <= crate_names
+    assert "core" in rust["stdlib_components"]
+
+    # Java .class magic (0xCAFEBABE, version 61) must not be classified as Mach-O Fat
+    class_path = tmp_path / "Hello.class"
+    class_path.write_bytes(struct.pack(">IHH", 0xCAFEBABE, 0, 61) + b"\x00" * 32)
+    assert inspect_rust_binary(class_path)["container"] == "unknown"
+

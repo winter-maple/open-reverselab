@@ -11,20 +11,21 @@ from __future__ import annotations
 
 import hashlib
 import re
+import struct
 from pathlib import Path
 from typing import Any
 
 _MAX_FILE_BYTES = 128 * 1024 * 1024
 
 _RUSTC_VER_RE = re.compile(rb"rustc\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)(?:\s+\(([0-9a-f]{7,40}))?")
-_RUSTC_PATH_RE = re.compile(rb"/rustc/([0-9a-f]{40})/library/([A-Za-z0-9_-]+)")
+_RUSTC_PATH_RE = re.compile(rb"[/\\]rustc[/\\]([0-9a-f]{40})[/\\]library[/\\]([A-Za-z0-9_-]+)")
 _CARGO_REGISTRY_RE = re.compile(
-    rb"(?:[/\\]cargo[/\\]registry[/\\]src[/\\][^/\\\x00\r\n]+[/\\])"
+    rb"(?:[/\\]\.?cargo[/\\]registry[/\\]src[/\\][^/\\\x00\r\n]+[/\\])"
     rb"([A-Za-z0-9_][A-Za-z0-9_-]{0,63})-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.+]+)?)"
     rb"[/\\]"
 )
 _CARGO_GIT_RE = re.compile(
-    rb"(?:[/\\]cargo[/\\]git[/\\]checkouts[/\\])([A-Za-z0-9_][A-Za-z0-9_-]{0,63})-[0-9a-f]{8,16}[/\\]"
+    rb"(?:[/\\]\.?cargo[/\\]git[/\\]checkouts[/\\])([A-Za-z0-9_][A-Za-z0-9_-]{0,63})-[0-9a-f]{8,16}[/\\]"
 )
 _LOCAL_RS_PATH_RE = re.compile(rb"\b(?:src|crates[/\\][A-Za-z0-9_-]+[/\\]src)[/\\][A-Za-z0-9_./\\-]{1,120}\.rs\b")
 
@@ -68,13 +69,19 @@ def _detect_container(head: bytes) -> str:
         return "pe"
     if head.startswith(b"\x7fELF"):
         return "elf"
+    if head[:4] == b"\xca\xfe\xba\xbe":
+        # Distinguish Java .class (version >= 45) from Mach-O Fat (small nfat_arch)
+        if len(head) >= 8 and struct.unpack_from(">I", head, 4)[0] >= 45:
+            return "unknown"
+        return "macho"
     if head[:4] in (
         b"\xfe\xed\xfa\xce",
         b"\xfe\xed\xfa\xcf",
         b"\xce\xfa\xed\xfe",
         b"\xcf\xfa\xed\xfe",
-        b"\xca\xfe\xba\xbe",
         b"\xca\xfe\xba\xbf",
+        b"\xbe\xba\xfe\xca",
+        b"\xbf\xba\xfe\xca",
     ):
         return "macho"
     return "unknown"

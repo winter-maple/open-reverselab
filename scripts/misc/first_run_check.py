@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, UTC
 from pathlib import Path
@@ -62,9 +64,12 @@ class Check:
 
 def _load_json(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     try:
-        return json.loads(path.read_text(encoding="utf-8")), None
+        parsed = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:
         return None, str(exc)
+    if not isinstance(parsed, dict):
+        return None, f"expected JSON object, got {type(parsed).__name__}"
+    return parsed, None
 
 
 def collect_checks(cwd: Path | None = None) -> list[Check]:
@@ -141,7 +146,8 @@ def collect_checks(cwd: Path | None = None) -> list[Check]:
         checks.append(Check("FAIL", ".mcp.json parse", mcp_error, "Fix the JSON syntax in `.mcp.json`."))
         return checks
 
-    servers = (mcp_config or {}).get("mcpServers", {})
+    raw_servers = (mcp_config or {}).get("mcpServers")
+    servers = raw_servers if isinstance(raw_servers, dict) else {}
     reverse_lab_tools = servers.get(MCP_NAME)
     if not isinstance(reverse_lab_tools, dict):
         checks.append(
@@ -155,13 +161,14 @@ def collect_checks(cwd: Path | None = None) -> list[Check]:
         return checks
 
     checks.append(Check("PASS", "MCP reverse_lab_tools", "configured in .mcp.json"))
-    command = reverse_lab_tools.get("command")
-    args = reverse_lab_tools.get("args", [])
+    raw_command = reverse_lab_tools.get("command")
+    command = raw_command.strip() if isinstance(raw_command, str) and raw_command.strip() else ""
+    raw_args = reverse_lab_tools.get("args", [])
     checks.append(
         Check(
             "PASS" if command else "FAIL",
             "MCP command",
-            str(command) if command else "missing command",
+            command if command else "missing or invalid command",
             "Set `mcpServers.reverse_lab_tools.command` in `.mcp.json`.",
         )
     )
@@ -181,7 +188,7 @@ def collect_checks(cwd: Path | None = None) -> list[Check]:
             "Run `git submodule update --init --recursive` if future versions move this to a submodule; otherwise re-clone.",
         )
     )
-    if command and shutil.which(str(command)) is None:
+    if command and shutil.which(command) is None:
         checks.append(
             Check(
                 "WARN",
@@ -191,20 +198,30 @@ def collect_checks(cwd: Path | None = None) -> list[Check]:
             )
         )
     elif command:
-        checks.append(Check("PASS", f"{command} in PATH", shutil.which(str(command)) or "found"))
+        checks.append(Check("PASS", f"{command} in PATH", shutil.which(command) or "found"))
 
-    args_text = " ".join(str(arg) for arg in args)
-    if MCP_ENTRY.replace("\\", "/") in args_text.replace("\\", "/"):
-        checks.append(Check("PASS", "MCP args", "entry script is referenced"))
-    else:
+    if not isinstance(raw_args, list):
         checks.append(
             Check(
                 "FAIL",
                 "MCP args",
-                f"{MCP_ENTRY} is not referenced",
+                "args must be a JSON array",
                 "Restore the default `args` array in `.mcp.json`.",
             )
         )
+    else:
+        args_text = " ".join(str(arg) for arg in raw_args)
+        if MCP_ENTRY.replace("\\", "/") in args_text.replace("\\", "/"):
+            checks.append(Check("PASS", "MCP args", "entry script is referenced"))
+        else:
+            checks.append(
+                Check(
+                    "FAIL",
+                    "MCP args",
+                    f"{MCP_ENTRY} is not referenced",
+                    "Restore the default `args` array in `.mcp.json`.",
+                )
+            )
 
     return checks
 
@@ -247,7 +264,13 @@ def build_payload(checks: list[Check], report_path: Path = DEFAULT_REPORT) -> di
 
 def write_report(payload: dict[str, Any], report_path: Path = DEFAULT_REPORT) -> Path:
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp = report_path.with_name(f".{report_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, report_path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return report_path
 
 

@@ -11,10 +11,14 @@ from pathlib import Path
 
 
 def xor_encrypt(data: bytes, key: bytes) -> bytes:
+    if not key:
+        raise ValueError("encryption key must not be empty")
     return bytes(b ^ key[i % len(key)] for i, b in enumerate(data))
 
 
 def rc4_encrypt(data: bytes, key: bytes) -> bytes:
+    if not key:
+        raise ValueError("encryption key must not be empty")
     S = list(range(256))
     j = 0
     for i in range(256):
@@ -31,6 +35,8 @@ def rc4_encrypt(data: bytes, key: bytes) -> bytes:
 
 
 def custom_sbox_encrypt(data: bytes, sbox: bytes) -> bytes:
+    if len(sbox) < 256:
+        raise ValueError("sbox must contain at least 256 bytes")
     result = bytearray()
     for i, b in enumerate(data):
         result.append(sbox[b] ^ sbox[i % len(sbox)])
@@ -83,9 +89,15 @@ def main(argv: list[str] | None = None) -> int:
     in_file = args.in_file
     key_str = args.key if args.key is not None else os.urandom(16).hex()
     key = _parse_key(key_str)
+    if not key:
+        raise ValueError("encryption key must not be empty")
     layers = [layer.strip().lower() for layer in args.layers.split(",") if layer.strip()]
     if not layers:
         raise ValueError("at least one encryption layer is required")
+    valid_layers = {"xor", "rc4", "sbox"}
+    for layer in layers:
+        if layer not in valid_layers:
+            raise ValueError(f"Unknown encryption layer: {layer!r}")
 
     with open(in_file, "rb") as f:
         data = f.read()
@@ -98,19 +110,17 @@ def main(argv: list[str] | None = None) -> int:
     for layer in layers:
         if layer == "xor":
             data = xor_encrypt(data, key)
-            print(f"    XOR   → {len(data)} bytes")
+            print(f"    XOR   -> {len(data)} bytes")
         elif layer == "rc4":
             data = rc4_encrypt(data, key)
-            print(f"    RC4   → {len(data)} bytes")
+            print(f"    RC4   -> {len(data)} bytes")
         elif layer == "sbox":
             sbox = generate_sbox(key)
             data = custom_sbox_encrypt(data, sbox)
             sbox_file = f"{base}_sbox.bin"
             with open(sbox_file, "wb") as f:
                 f.write(sbox)
-            print(f"    S-Box → {len(data)} bytes (sbox → {sbox_file})")
-        else:
-            raise ValueError(f"Unknown encryption layer: {layer!r}")
+            print(f"    S-Box -> {len(data)} bytes (sbox -> {sbox_file})")
 
     with open(f"{base}_encrypted.c", "w", encoding="utf-8", newline="\n") as f:
         f.write(to_c_array(data, "encrypted_shellcode"))

@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -211,7 +212,13 @@ def sha256_file(path: Path) -> str:
 
 def one_line(text: str, limit: int = 260) -> str:
     text = " ".join((text or "").replace("\r", "\n").split())
-    return text[: limit - 3] + "..." if len(text) > limit else text
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    if limit <= 3:
+        return text[:limit]
+    return text[: limit - 3] + "..."
 
 
 def decode_process_output(data: bytes | None) -> str:
@@ -416,7 +423,10 @@ def _probe_output(sink: TextIO, required: str, rejected: str) -> tuple[str, str]
 
 
 def check_command(tool: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]:
-    command = str(tool["command"])
+    raw_cmd = tool.get("command")
+    if not isinstance(raw_cmd, str) or not raw_cmd.strip():
+        return {"status": "FAIL", "detail": "invalid tool command", "path": ""}
+    command = raw_cmd
     command_path = repo_path(command)
     args = probe.get("args", tool.get("args") or [])
     codes = probe.get("expected_exit_codes", [0])
@@ -433,8 +443,11 @@ def check_command(tool: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]
             return invalid(field)
     required = " ".join(probe.get("output_contains", "").split())
     rejected = " ".join(probe.get("output_not_contains", "").split())
+    raw_timeout = 10000 if probe.get("timeout_ms") is None else probe.get("timeout_ms")
+    if isinstance(raw_timeout, bool):
+        return invalid("timeout_ms")
     try:
-        timeout = int(probe.get("timeout_ms") or 10000) / 1000.0
+        timeout = int(raw_timeout) / 1000.0
     except (ValueError, TypeError, OverflowError):
         return invalid("timeout_ms")
     if timeout <= 0:
@@ -495,7 +508,8 @@ def check_command(tool: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]
 
 
 def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
-    probe = tool.get("safe_probe") or {}
+    raw_probe = tool.get("safe_probe")
+    probe = raw_probe if isinstance(raw_probe, dict) else {}
     ptype = probe.get("type")
     if not _platform_allowed(tool):
         return {
@@ -510,6 +524,11 @@ def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
         }
     if tool.get("launch_mode") == "gui" and ptype != "file":
         return {
+            "id": tool.get("id"),
+            "board": tool.get("board"),
+            "name": tool.get("name"),
+            "launch_mode": tool.get("launch_mode"),
+            "ai_callable": bool(tool.get("ai_callable")),
             "status": "SKIPPED",
             "detail": "GUI entry has no file-only safe probe; not launched by design",
             "path": tool.get("command", ""),
@@ -530,6 +549,10 @@ def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _md_cell(value: Any) -> str:
+    return " ".join(str(value if value is not None else "").replace("\r", "\n").split()).replace("|", "\\|")
+
+
 def render_md(payload: dict[str, Any]) -> str:
     lines = [
         "# ReverseLab AI Toolcheck",
@@ -548,7 +571,7 @@ def render_md(payload: dict[str, Any]) -> str:
     ]
     for board, counts in sorted(payload["boards"].items()):
         lines.append(
-            f"| {board} | {counts.get('FOUND', 0)} | {counts.get('FOUND_WITH_WARN', 0)} | "
+            f"| {_md_cell(board)} | {counts.get('FOUND', 0)} | {counts.get('FOUND_WITH_WARN', 0)} | "
             f"{counts.get('MISSING', 0)} | {counts.get('FAIL', 0)} | "
             f"{counts.get('TIMEOUT', 0)} | {counts.get('SKIPPED', 0)} |"
         )
@@ -560,10 +583,10 @@ def render_md(payload: dict[str, Any]) -> str:
         "|---|---|---|---|---:|---|---|",
     ]
     for r in payload["results"]:
-        detail = str(r.get("detail", "")).replace("|", "\\|")
-        path = str(r.get("path", "")).replace("|", "\\|")
+        detail = _md_cell(r.get("detail", ""))
+        path = _md_cell(r.get("path", ""))
         lines.append(
-            f"| {r.get('status')} | {r.get('board')} | {r.get('id')} | {r.get('launch_mode')} | {r.get('ai_callable')} | {detail} | `{path}` |"
+            f"| {r.get('status')} | {_md_cell(r.get('board'))} | {_md_cell(r.get('id'))} | {r.get('launch_mode')} | {r.get('ai_callable')} | {detail} | `{path}` |"
         )
     lines += [
         "",
@@ -579,8 +602,8 @@ def render_md(payload: dict[str, Any]) -> str:
             "|---|---:|---|",
         ]
         for s in suggestions:
-            suggestion = str(s.get("suggestion", "")).replace("|", "\\|")
-            lines.append(f"| {s.get('name') or s.get('id')} | {s.get('status')} | {suggestion} |")
+            suggestion = _md_cell(s.get("suggestion", ""))
+            lines.append(f"| {_md_cell(s.get('name') or s.get('id'))} | {s.get('status')} | {suggestion} |")
     else:
         lines += ["所有工具状态正常，无需处理。"]
     lines += [
@@ -607,12 +630,20 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
 
     registry_path = Path(args.registry)
-    registry = (
-        load_tool_registry(ROOT)
-        if registry_path.resolve() == REGISTRY.resolve()
-        else json.loads(registry_path.read_text(encoding="utf-8"))
-    )
-    tools = registry.get("tools") or []
+    try:
+        registry = (
+            load_tool_registry(ROOT)
+            if registry_path.resolve() == REGISTRY.resolve()
+            else json.loads(registry_path.read_text(encoding="utf-8"))
+        )
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"[error] failed to load registry {registry_path}: {exc}", file=sys.stderr)
+        return 1
+    if not isinstance(registry, dict):
+        print(f"[error] registry must be a JSON object: {registry_path}", file=sys.stderr)
+        return 1
+    raw_tools = registry.get("tools")
+    tools = [t for t in raw_tools if isinstance(t, dict)] if isinstance(raw_tools, list) else []
     if args.board:
         boards = set(args.board)
         tools = [t for t in tools if t.get("board") in boards]
@@ -647,8 +678,17 @@ def main(argv: list[str]) -> int:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_path = out_dir / f"ai_toolcheck_{stamp}.json"
     md_path = out_dir / f"ai_toolcheck_{stamp}.md"
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    md_path.write_text(render_md(payload), encoding="utf-8")
+    for target, content in (
+        (json_path, json.dumps(payload, ensure_ascii=False, indent=2)),
+        (md_path, render_md(payload)),
+    ):
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     summary = {
         "Overall": overall,

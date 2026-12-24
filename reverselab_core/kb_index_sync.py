@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -48,17 +50,30 @@ def parse_article_frontmatter(path: Path) -> dict[str, Any]:
     return parse_frontmatter(text)
 
 
+def _iter_str_list(raw: Any, *, allow_scalar: bool = False) -> list[str]:
+    if isinstance(raw, list):
+        return [value.strip() for value in raw if isinstance(value, str) and value.strip()]
+    if allow_scalar and isinstance(raw, str) and raw.strip():
+        return [raw.strip()]
+    return []
+
+
+def _atomic_write_text(path: Path, content: str, *, newline: str | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8", newline=newline)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def collect_article_signals(path: Path) -> tuple[list[str], list[str]]:
     """Return ``(curated_signals, derived_keywords)`` from article frontmatter."""
     fm = parse_article_frontmatter(path)
-    curated: list[str] = []
-    keywords: list[str] = []
-    for value in fm.get("signals") or []:
-        if isinstance(value, str) and value.strip():
-            curated.append(value.strip())
-    for value in fm.get("keywords") or []:
-        if isinstance(value, str) and value.strip():
-            keywords.append(value.strip())
+    curated = _iter_str_list(fm.get("signals"), allow_scalar=True)
+    keywords = _iter_str_list(fm.get("keywords"), allow_scalar=True)
     return curated, keywords
 
 
@@ -94,7 +109,8 @@ def merge_entry(entry: dict[str, Any], techniques_dir: Path, board: str) -> tupl
     dropped: list[str] = []
     signals: list[str] = []
     seen: set[str] = set()
-    for raw_sig in entry.get("signals") or []:
+    raw_signals = entry.get("signals")
+    for raw_sig in raw_signals if isinstance(raw_signals, list) else []:
         if not isinstance(raw_sig, str) or not raw_sig.strip():
             continue
         key = normalize_signal(raw_sig)
@@ -102,7 +118,8 @@ def merge_entry(entry: dict[str, Any], techniques_dir: Path, board: str) -> tupl
             seen.add(key)
             signals.append(raw_sig.strip())
 
-    for rel in entry.get("files") or []:
+    raw_files = entry.get("files")
+    for rel in raw_files if isinstance(raw_files, list) else []:
         if not isinstance(rel, str):
             continue
         if ".." in rel:
@@ -181,8 +198,7 @@ def mirror_bundled_kb_index(board: str, index_path: Path, root: Path, *, check: 
     if bundled_norm == source_norm:
         return False
     if not check:
-        bundled_path.parent.mkdir(parents=True, exist_ok=True)
-        bundled_path.write_text(source_norm, encoding="utf-8", newline="\n")
+        _atomic_write_text(bundled_path, source_norm, newline="\n")
     return True
 
 
@@ -192,15 +208,22 @@ def rebuild_board(board: str, *, root: Path, kb_root: Path | None = None, write:
     techniques_dir = resolved_kb_root / board / "techniques"
     index_path = techniques_dir / "kb-index.json"
     data = json.loads(index_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"kb-index.json must be a JSON object: {index_path}")
+    raw_entries = data.get("entries")
+    if not isinstance(raw_entries, list):
+        raise ValueError(f"kb-index.json 'entries' must be a list: {index_path}")
 
-    before_signals = sum(len(e.get("signals") or []) for e in data["entries"])
+    entries = [e for e in raw_entries if isinstance(e, dict)]
+    before_signals = sum(len(e.get("signals") or []) for e in entries if isinstance(e.get("signals"), list))
     dropped_total: list[str] = []
     removed_entries: list[str] = []
     empty_entries: list[str] = []
 
     new_entries = []
-    for entry in data["entries"]:
-        had_files = bool(entry.get("files"))
+    for entry in entries:
+        raw_entry_files = entry.get("files")
+        had_files = isinstance(raw_entry_files, list) and bool(raw_entry_files)
         new_entry, dropped = merge_entry(entry, techniques_dir, board)
         dropped_total.extend(f"{entry.get('id')} -> {d}" for d in dropped)
         if not new_entry["files"]:
@@ -214,7 +237,7 @@ def rebuild_board(board: str, *, root: Path, kb_root: Path | None = None, write:
     after_signals = sum(len(e.get("signals") or []) for e in data["entries"])
 
     if write:
-        index_path.write_text(dump_kb_index(data), encoding="utf-8")
+        _atomic_write_text(index_path, dump_kb_index(data))
         mirror_bundled_kb_index(board, index_path, root, check=False)
 
     return {
@@ -236,12 +259,18 @@ def sync_board(board: str, *, root: Path, check: bool = False) -> int:
         return 0
     raw = index_path.read_text(encoding="utf-8")
     data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"kb-index.json must be a JSON object: {index_path}")
+    raw_entries = data.get("entries")
+    if not isinstance(raw_entries, list):
+        raise ValueError(f"kb-index.json 'entries' must be a list: {index_path}")
     added_total = 0
 
-    for entry in data.get("entries", []):
+    for entry in raw_entries:
         if not isinstance(entry, dict):
             continue
-        existing_raw = list(entry.get("signals") or [])
+        raw_signals = entry.get("signals")
+        existing_raw = list(raw_signals) if isinstance(raw_signals, list) else []
         existing: list[str] = []
         lower_seen: set[str] = set()
         for s in existing_raw:
@@ -255,7 +284,8 @@ def sync_board(board: str, *, root: Path, check: bool = False) -> int:
                 added_total += 1  # flag duplicate case-variant signals in --check too
 
         candidates: list[str] = list(EXTRA_BOARD_SIGNALS.get((board, str(entry.get("id", ""))), []))
-        for rel in entry.get("files") or []:
+        raw_files = entry.get("files")
+        for rel in raw_files if isinstance(raw_files, list) else []:
             if not isinstance(rel, str):
                 continue
             md_path = tech_dir / rel
@@ -271,7 +301,7 @@ def sync_board(board: str, *, root: Path, check: bool = False) -> int:
         entry["signals"] = existing
 
     if added_total and not check:
-        index_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(index_path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
     if mirror_bundled_kb_index(board, index_path, root, check=check):
         added_total += 1

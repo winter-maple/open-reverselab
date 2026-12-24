@@ -393,3 +393,38 @@ def test_phase4_boards_http_safety_stdio_and_kb_index_sync(tmp_path: Path) -> No
     assert mirror_bundled_kb_index("general", src_index, tmp_path, check=False) is True
     assert mirror_bundled_kb_index("general", src_index, tmp_path, check=True) is False
 
+
+def test_kb_index_sync_handles_scalar_signals_and_malformed_index(tmp_path: Path) -> None:
+    from reverselab_core.kb_index_sync import collect_article_signals, rebuild_board, sync_board
+
+    article = tmp_path / "sample.md"
+    article.write_text(
+        "---\nsignals: \"frida\"\nkeywords: 42\n---\n# Body\n",
+        encoding="utf-8",
+    )
+    curated, keywords = collect_article_signals(article)
+    assert curated == ["frida"]
+    assert keywords == []
+
+    tech_dir = tmp_path / "kb" / "general" / "techniques"
+    tech_dir.mkdir(parents=True)
+    index_path = tech_dir / "kb-index.json"
+
+    # Non-object kb-index.json raises ValueError cleanly
+    index_path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON object"):
+        rebuild_board("general", root=tmp_path)
+    with pytest.raises(ValueError, match="JSON object"):
+        sync_board("general", root=tmp_path)
+
+    # Non-list signals/files inside entries are tolerated
+    (tech_dir / "sample.md").write_text("---\nsignals:\n  - ghidra\n---\n", encoding="utf-8")
+    index_path.write_text(
+        json.dumps({"board": "general", "entries": ["bad", {"id": "e1", "signals": "oops", "files": ["sample.md"]}]}),
+        encoding="utf-8",
+    )
+    res = rebuild_board("general", root=tmp_path, write=True)
+    assert res["entries"] == 1
+    assert sync_board("general", root=tmp_path, check=True) == 0
+
+

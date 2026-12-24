@@ -174,3 +174,42 @@ def test_docs_wording_and_casing_consistency():
 
     codex_text = (ROOT / "CODEX.md").read_text(encoding="utf-8")
     assert "open-reverseLab" not in codex_text
+
+
+def test_av_evasion_input_validation_and_ascii_output(tmp_path, capsys):
+    import pytest
+
+    enc = load_script_module("scripts/windows/av-evasion/shellcode-encrypt.py", "sc_enc_val")
+    patch = load_script_module("scripts/windows/av-evasion/shellcode-patch.py", "sc_patch_val")
+
+    with pytest.raises(ValueError, match="empty"):
+        enc.xor_encrypt(b"abc", b"")
+    with pytest.raises(ValueError, match="empty"):
+        enc.rc4_encrypt(b"abc", b"")
+    with pytest.raises(ValueError, match="256"):
+        enc.custom_sbox_encrypt(b"abc", b"\x00" * 10)
+
+    raw_file = tmp_path / "sample.bin"
+    raw_file.write_bytes(b"\x90" * 8)
+
+    with pytest.raises(ValueError, match="empty"):
+        enc.main([str(raw_file), ""])
+
+    # Unknown layer after sbox must fail before writing _sbox.bin
+    with pytest.raises(ValueError, match="Unknown encryption layer"):
+        enc.main([str(raw_file), "deadbeef", "--layers", "sbox,bogus"])
+    assert not (tmp_path / "sample_sbox.bin").exists()
+
+    # Valid run emits ASCII -> and no Unicode arrow
+    assert enc.main([str(raw_file), "deadbeef", "--layers", "xor,rc4,sbox"]) == 0
+    out = capsys.readouterr().out
+    assert "->" in out
+    assert "\u2192" not in out
+
+    # Invalid junk densities rejected cleanly
+    for bad_density in (-0.1, 1.5, float("nan"), True):
+        with pytest.raises(ValueError, match="density"):
+            patch.inject_junk(b"\x90" * 4, bad_density)
+    with pytest.raises(ValueError, match="density"):
+        patch.main([str(raw_file), "1.5"])
+

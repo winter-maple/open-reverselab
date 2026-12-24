@@ -4,6 +4,7 @@ Shellcode Patch — 同义指令替换 + 花指令注入
 破坏杀软静态特征码匹配。
 """
 import argparse
+import math
 import random
 import sys
 from pathlib import Path
@@ -35,6 +36,8 @@ def patch_synonyms(data: bytes) -> bytes:
 
 def inject_junk(data: bytes, density: float = 0.02) -> bytes:
     """按 density 比例随机插入花指令。跳过 call/jmp/ret 附近。"""
+    if isinstance(density, bool) or not math.isfinite(density) or not (0.0 <= density <= 1.0):
+        raise ValueError(f"density must be between 0.0 and 1.0, got {density!r}")
     result = bytearray()
     for b in data:
         result.append(b)
@@ -58,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     in_file = args.in_file
     density = args.density
+    if isinstance(density, bool) or not math.isfinite(density) or not (0.0 <= density <= 1.0):
+        raise ValueError(f"density must be between 0.0 and 1.0, got {density!r}")
     with open(in_file, "rb") as f:
         data = f.read()
     print(f"[*] Input:  {len(data)} bytes")
