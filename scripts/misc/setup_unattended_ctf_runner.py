@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 
@@ -74,11 +76,21 @@ LEGACY_ALLOW_RULES = {
 }
 
 
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def write_text(path: Path, content: str, overwrite: bool) -> str:
     if path.exists() and not overwrite:
         return "exists"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    _atomic_write_text(path, content)
     return "written"
 
 
@@ -98,25 +110,29 @@ def merge_claude_settings(path: Path, defaults: dict, overwrite: bool) -> str:
     if not isinstance(perms, dict):
         perms = {}
         current["permissions"] = perms
+    raw_allow = perms.get("allow")
+    existing_allow = raw_allow if isinstance(raw_allow, list) else []
     allow = [
         rule
-        for rule in (perms.get("allow") or [])
+        for rule in existing_allow
         if not (isinstance(rule, str) and rule in LEGACY_ALLOW_RULES)
     ]
     for rule in defaults["permissions"]["allow"]:
         if rule not in allow:
             allow.append(rule)
     perms["allow"] = allow
-    perms.setdefault("deny", [])
+    if not isinstance(perms.get("deny"), list):
+        perms["deny"] = []
 
-    servers = list(current.get("enabledMcpjsonServers") or [])
+    raw_servers = current.get("enabledMcpjsonServers")
+    servers = list(raw_servers) if isinstance(raw_servers, list) else []
     for srv in defaults.get("enabledMcpjsonServers", []):
         if srv not in servers:
             servers.append(srv)
     current["enabledMcpjsonServers"] = servers
     current.setdefault("enableAllProjectMcpServers", True)
 
-    path.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_text(path, json.dumps(current, ensure_ascii=False, indent=2) + "\n")
     return "merged"
 
 
@@ -124,7 +140,7 @@ def ensure_gitignore_entries(overwrite: bool) -> str:
     gitignore = ROOT / ".gitignore"
     entries = [".codex/", ".claude/settings.local.json"]
     if not gitignore.exists():
-        gitignore.write_text("\n".join(entries) + "\n", encoding="utf-8")
+        _atomic_write_text(gitignore, "\n".join(entries) + "\n")
         return "written"
 
     text = gitignore.read_text(encoding="utf-8")
@@ -134,7 +150,7 @@ def ensure_gitignore_entries(overwrite: bool) -> str:
             text = text.rstrip() + "\n" + entry + "\n"
             changed = True
     if changed and overwrite:
-        gitignore.write_text(text, encoding="utf-8")
+        _atomic_write_text(gitignore, text)
         return "updated"
     return "ok" if not changed else "needs-update"
 
@@ -160,8 +176,7 @@ def merge_runner_extras(path: Path, overwrite: bool) -> str:
     """Add approval/sandbox/MCP while preserving model_instructions_file and other keys."""
     if not path.exists():
         # configure script should have created it; create minimal if needed
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('model_instructions_file = "../CODEX.md"\n', encoding="utf-8")
+        _atomic_write_text(path, 'model_instructions_file = "../CODEX.md"\n')
 
     before = path.read_text(encoding="utf-8")
     text = before
@@ -176,7 +191,7 @@ def merge_runner_extras(path: Path, overwrite: bool) -> str:
 
     if text == before and path.exists() and not overwrite:
         return "unchanged"
-    path.write_text(text, encoding="utf-8")
+    _atomic_write_text(path, text)
     return "updated" if before else "written"
 
 

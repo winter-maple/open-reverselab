@@ -27,7 +27,13 @@ def _probe_binary(env_var: str, names: list[str]) -> dict[str, Any]:
     explicit = os.environ.get(env_var, "").strip()
     if explicit:
         found = Path(explicit).expanduser()
-        return {"available": found.is_file(), "path": str(found), "source": f"env:{env_var}"}
+        if found.is_file():
+            return {"available": True, "path": str(found), "source": f"env:{env_var}"}
+        if os.sep not in explicit and "/" not in explicit and "\\" not in explicit:
+            hit = shutil.which(explicit)
+            if hit:
+                return {"available": True, "path": hit, "source": f"env:{env_var}"}
+        return {"available": False, "path": str(found), "source": f"env:{env_var}"}
     for name in names:
         hit = shutil.which(name)
         if hit:

@@ -486,3 +486,28 @@ def test_check_without_baseline_short_circuits_before_snapshot(tmp_path, monkeyp
 
     assert code == 0
     assert report["overall"] == "NO-BASELINE"
+
+
+def test_group_counts_exclude_bool_and_check_survives_corrupt_file_entry(tmp_path, monkeypatch, capsys):
+    watched = _isolate(monkeypatch, tmp_path)
+    (watched / "a.bin").write_bytes(b"x")
+    watch.MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    watch.MANIFEST.write_text(
+        json.dumps(
+            {
+                "schema": 3,
+                "groups": ["watched"],
+                "group_counts": {"watched": 1, "bad_bool": True},
+                "files": {"watched/a.bin": "not-a-dict"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert watch.load_group_counts() == {"watched": 1}
+    assert watch.zeroed_groups({"bad_bool": True}, {}, min_files=1) == []
+
+    code, report = _run(capsys, "--check", "--no-update")
+    assert code == 0
+    assert report["size_changed_count"] == 1
+    assert report["size_changed"] == ["watched/a.bin"]
+

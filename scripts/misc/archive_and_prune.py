@@ -43,6 +43,7 @@ import json
 import os
 import stat
 import subprocess
+import uuid
 import zipfile
 from datetime import datetime
 import sys
@@ -120,15 +121,24 @@ def unlink_reparse_points(links: list[Path]) -> list[str]:
 def create_archive(root: Path, files: list[Path], dirs: list[Path], dest: Path) -> None:
     """Zip `files` plus empty directories. Hidden files are included."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        for path in files:
-            archive.write(path, path.relative_to(root).as_posix())
-        # Preserve empty directories; `writestr` on a trailing-slash name does it.
-        for path in dirs:
-            with os.scandir(path) as it:
-                has_child = any(True for _ in it)
-            if not has_child:
-                archive.writestr(path.relative_to(root).as_posix() + "/", b"")
+    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            for path in files:
+                archive.write(path, path.relative_to(root).as_posix())
+            # Preserve empty directories; `writestr` on a trailing-slash name does it.
+            for path in dirs:
+                try:
+                    with os.scandir(path) as it:
+                        has_child = any(True for _ in it)
+                except OSError:
+                    continue
+                if not has_child:
+                    archive.writestr(path.relative_to(root).as_posix() + "/", b"")
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def verify_archive(dest: Path, expected_files: int, expected_bytes: int) -> list[str]:
@@ -242,6 +252,8 @@ def _find_reparse_ancestor(raw_target: Path, repo_root: Path) -> Path | None:
 
 def resolve_target(raw: str) -> tuple[Path | None, str | None]:
     """Validate the target and return (absolute_path, error)."""
+    if not raw or not raw.strip() or "\x00" in raw:
+        return None, "invalid target path"
     target = Path(raw)
     if not target.is_absolute():
         target = ROOT / target
@@ -260,6 +272,8 @@ def resolve_target(raw: str) -> tuple[Path | None, str | None]:
         return None, f"refusing to prune outside the repository: {target}"
     if not target.exists():
         return None, f"target does not exist: {target}"
+    if not target.is_dir():
+        return None, f"target must be a directory: {target}"
     return target, None
 
 

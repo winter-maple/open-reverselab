@@ -433,3 +433,40 @@ def test_fingerprint_cve_pipeline_enforces_cross_stage_nvd_rate_limit_and_offlin
     assert list(pipe_out.glob("fingerprint_cve_*.json"))
     assert list(pipe_out.glob("fingerprint_cve_*.md"))
 
+
+def test_fingerprint_cve_pipeline_validation_and_md_escaping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fp_mod = load_script_module("scripts/ctf-website/fingerprint_cve_pipeline.py", "fp_pipeline_b27_test")
+
+    scalar_fp = tmp_path / "scalar.json"
+    scalar_fp.write_text(json.dumps({"fingerprints": "oops"}), encoding="utf-8")
+    assert fp_mod.load_fingerprints(scalar_fp) == []
+
+    blank_fp = tmp_path / "blank.json"
+    blank_fp.write_text(json.dumps({"fingerprints": ["   ", "", "demo 1.0"]}), encoding="utf-8")
+    loaded = fp_mod.load_fingerprints(blank_fp)
+    assert [fp.product for fp in loaded] == ["demo"]
+
+    with pytest.raises(ValueError, match="timeout"):
+        fp_mod.fetch_json("http://example.invalid/", timeout=0)
+    with pytest.raises(ValueError, match="timeout"):
+        fp_mod.fetch_json("http://example.invalid/", timeout=False)
+
+    monkeypatch.setattr(
+        fp_mod,
+        "nvd_keyword_search",
+        lambda fp, limit=20: ["bad", None, {"cve": {"id": "CVE-2026-0001", "descriptions": ["bad"]}}],
+    )
+    monkeypatch.setattr(fp_mod.time, "sleep", lambda _s: None)
+    fp_mod.reset_nvd_rate_limiter()
+    assert fp_mod.collect_candidate_cves(loaded, per_fp_limit=5, min_score=0) != {}
+
+    assert fp_mod.enrich_cves({"CVE-2026-0001": {}, "CVE-2026-0002": {}}, tmp_path, max_cves=-1, no_network=True) == []
+
+    md = fp_mod.render_pipeline_md(
+        [fp_mod.Fingerprint(product="a|b", version="1\n2", vendor="v", evidence="e\r\nf")],
+        {"CVE-2026-0001": {"score": 20, "reasons": ["r1|r2"]}},
+        {"json": "out.json"},
+    )
+    assert "a\\|b" in md and "1 2" in md and "e f" in md and "r1\\|r2" in md
+
+

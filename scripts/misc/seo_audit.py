@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -170,7 +172,14 @@ def check_doc_counts() -> list[str]:
         payload = json.loads(proc.stdout)
     except json.JSONDecodeError:
         return [f"doc-counts: checker failed to emit JSON (exit {proc.returncode})"]
-    return [f"doc-counts: {f}" for f in payload.get("failures", [])]
+    if not isinstance(payload, dict):
+        return [f"doc-counts: checker emitted non-object JSON (exit {proc.returncode})"]
+    raw_failures = payload.get("failures")
+    if raw_failures is not None and not isinstance(raw_failures, list):
+        return [f"doc-counts: checker emitted invalid failures field (exit {proc.returncode})"]
+    if proc.returncode != 0 and not raw_failures:
+        return [f"doc-counts: checker exited {proc.returncode} without reporting failures"]
+    return [f"doc-counts: {f}" for f in (raw_failures or [])]
 
 
 def main() -> int:
@@ -205,7 +214,13 @@ def main() -> int:
     if args.json_path:
         out = Path(args.json_path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, out)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     return 0 if total_failures == 0 else 1
 

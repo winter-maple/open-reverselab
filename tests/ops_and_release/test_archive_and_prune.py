@@ -187,3 +187,18 @@ def test_resolve_target_rejects_reparse_ancestor_and_dangling_junction_unlinks(t
     external.rmdir()
     assert prune.unlink_reparse_points([junc]) == []
     assert not prune.is_reparse_point(junc) and not junc.exists()
+
+
+def test_resolve_target_rejects_regular_file_and_invalid_strings(tmp_path, monkeypatch):
+    monkeypatch.setattr(prune, "ROOT", tmp_path)
+    sample_file = tmp_path / "samples" / "single.bin"
+    sample_file.parent.mkdir(parents=True)
+    sample_file.write_bytes(b"data")
+
+    resolved, err = prune.resolve_target("samples/single.bin")
+    assert resolved is None and err and "must be a directory" in err
+
+    for bad in ("", "   ", "samples/bad\x00name"):
+        res, bad_err = prune.resolve_target(bad)
+        assert res is None and bad_err and "invalid target path" in bad_err
+

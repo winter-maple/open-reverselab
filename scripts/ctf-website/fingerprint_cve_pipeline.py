@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -35,6 +36,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, UTC
 from pathlib import Path
@@ -105,6 +107,8 @@ def fetch_json(
     timeout: float = 30.0,
     extra_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive number")
     url_err = validate_http_url(url)
     if url_err:
         raise ValueError(url_err)
@@ -117,7 +121,10 @@ def fetch_json(
         raw = resp.read(MAX_JSON_BYTES + 1)
         if len(raw) > MAX_JSON_BYTES:
             raise ValueError(f"response from {url} exceeded {MAX_JSON_BYTES} bytes")
-        return json.loads(raw.decode("utf-8", errors="replace"))
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(parsed, dict):
+            raise ValueError(f"expected JSON object from {url}, got {type(parsed).__name__}")
+        return parsed
 
 
 def load_fingerprints(path: Path) -> list[Fingerprint]:
@@ -125,10 +132,13 @@ def load_fingerprints(path: Path) -> list[Fingerprint]:
     if path.suffix.lower() == ".json":
         data = json.loads(text)
         rows = data.get("fingerprints") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            return []
         fps: list[Fingerprint] = []
-        for row in rows or []:
+        for row in rows:
             if isinstance(row, str):
-                fps.append(parse_line(row))
+                if row.strip():
+                    fps.append(parse_line(row))
             elif isinstance(row, dict):
                 product = str(row.get("product") or row.get("name") or "").strip()
                 if not product:
@@ -163,13 +173,15 @@ def nvd_keyword_search(fp: Fingerprint, limit: int = 20) -> list[dict[str, Any]]
     api_key = os.environ.get("NVD_API_KEY", "").strip()
     extra_headers = {"apiKey": api_key} if api_key else None
     data = fetch_json(url, extra_headers=extra_headers)
-    return data.get("vulnerabilities") or []
+    raw_vulns = data.get("vulnerabilities")
+    return raw_vulns if isinstance(raw_vulns, list) else []
 
 
 def best_description(cve_obj: dict[str, Any]) -> str:
-    for d in cve_obj.get("descriptions") or []:
-        if d.get("lang") == "en":
-            return d.get("value") or ""
+    raw_descs = cve_obj.get("descriptions")
+    for d in raw_descs if isinstance(raw_descs, list) else []:
+        if isinstance(d, dict) and d.get("lang") == "en":
+            return str(d.get("value") or "")
     return ""
 
 
@@ -210,7 +222,10 @@ def collect_candidate_cves(fps: list[Fingerprint], per_fp_limit: int, min_score:
         finally:
             _mark_nvd_request()
         for item in vulns:
-            cve_obj = item.get("cve") or {}
+            if not isinstance(item, dict):
+                continue
+            raw_cve = item.get("cve")
+            cve_obj = raw_cve if isinstance(raw_cve, dict) else {}
             cve_id = str(cve_obj.get("id") or "").strip().upper()
             if not cve_id or not CVE_ID_RE.fullmatch(cve_id):
                 continue
@@ -232,6 +247,7 @@ def run(cmd: list[str], cwd: Path = ROOT) -> None:
 
 
 def enrich_cves(candidates: dict[str, dict[str, Any]], out_dir: Path, max_cves: int, no_network: bool = False) -> list[str]:
+    max_cves = max(0, max_cves)
     cves = list(candidates.keys())[:max_cves]
     for cve in cves:
         target = out_dir / f"{cve}.json"
@@ -251,6 +267,10 @@ def enrich_cves(candidates: dict[str, dict[str, Any]], out_dir: Path, max_cves: 
     return cves
 
 
+def _md_cell(value: Any) -> str:
+    return " ".join(str(value if value is not None else "").replace("\r", "\n").split()).replace("|", "\\|")
+
+
 def render_pipeline_md(fps: list[Fingerprint], candidates: dict[str, dict[str, Any]], outputs: dict[str, str]) -> str:
     lines: list[str] = []
     lines.append("# Fingerprint to Multi-CVE Chain Pipeline")
@@ -262,14 +282,16 @@ def render_pipeline_md(fps: list[Fingerprint], candidates: dict[str, dict[str, A
     lines.append("| Product | Version | Vendor | Evidence |")
     lines.append("|---|---|---|---|")
     for fp in fps:
-        lines.append(f"| {fp.product} | {fp.version} | {fp.vendor} | {fp.evidence} |")
+        lines.append(
+            f"| {_md_cell(fp.product)} | {_md_cell(fp.version)} | {_md_cell(fp.vendor)} | {_md_cell(fp.evidence)} |"
+        )
     lines.append("")
     lines.append("## Candidate CVEs")
     lines.append("")
     lines.append("| CVE | Score | Reasons |")
     lines.append("|---|---:|---|")
     for cve, entry in candidates.items():
-        lines.append(f"| {cve} | {entry['score']} | {', '.join(entry['reasons'])} |")
+        lines.append(f"| {_md_cell(cve)} | {entry['score']} | {_md_cell(', '.join(entry['reasons']))} |")
     lines.append("")
     lines.append("## Outputs")
     lines.append("")
@@ -296,6 +318,10 @@ def main() -> int:
     ap.add_argument("--min-score", type=int, default=20)
     ap.add_argument("--no-network", action="store_true")
     args = ap.parse_args()
+    if args.per_fingerprint_limit <= 0:
+        ap.error("--per-fingerprint-limit must be >= 1")
+    if args.max_cves < 0:
+        ap.error("--max-cves must be >= 0")
 
     fps = load_fingerprints(Path(args.fingerprints))
     if not fps:
@@ -334,8 +360,17 @@ def main() -> int:
         "enriched_cves": cves,
         "outputs": {"cve_out": str(cve_out), "graph_out": str(graph_out), "chain_out": str(chain_out)},
     }
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    md_path.write_text(render_pipeline_md(fps, candidates, {"json": str(json_path), "cve_out": str(cve_out), "graph_out": str(graph_out), "chain_out": str(chain_out)}), encoding="utf-8")
+    for target, content in (
+        (json_path, json.dumps(payload, ensure_ascii=False, indent=2)),
+        (md_path, render_pipeline_md(fps, candidates, {"json": str(json_path), "cve_out": str(cve_out), "graph_out": str(graph_out), "chain_out": str(chain_out)})),
+    ):
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     print(f"[OK] pipeline JSON: {json_path}")
     print(f"[OK] pipeline MD:   {md_path}")

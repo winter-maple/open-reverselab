@@ -389,3 +389,17 @@ def test_detect_evasion_indicators_colon_macs_valid_ipv4_and_missing_file(tmp_pa
     assert res["camouflage_counts"]["ipv4"] == 1
     assert evasion.main([str(tmp_path / "missing.bin")]) == 2
 
+
+def test_verify_engines_probe_binary_resolves_bare_env_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    verify = load_script_module("scripts/misc/verify_engines.py", "verify_engines_b27")
+
+    monkeypatch.setenv("TSHARK_COMMAND", "demo-tshark")
+    monkeypatch.setattr(verify.shutil, "which", lambda name: "/usr/bin/demo-tshark" if name == "demo-tshark" else None)
+    found = verify._probe_binary("TSHARK_COMMAND", ["tshark"])
+    assert found["available"] is True and found["source"] == "env:TSHARK_COMMAND"
+
+    monkeypatch.setenv("TSHARK_COMMAND", "missing/path/tshark")
+    missing = verify._probe_binary("TSHARK_COMMAND", ["tshark"])
+    assert missing["available"] is False and missing["source"] == "env:TSHARK_COMMAND"
+
+

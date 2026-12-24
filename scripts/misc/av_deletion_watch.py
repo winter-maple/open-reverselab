@@ -207,7 +207,7 @@ def load_group_counts() -> dict[str, int]:
     counts = _load_payload().get("group_counts")
     if not isinstance(counts, dict):
         return {}
-    return {k: v for k, v in counts.items() if isinstance(k, str) and isinstance(v, int)}
+    return {k: v for k, v in counts.items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)}
 
 
 def _groups_from_keys(files: dict[str, dict[str, int]]) -> list[str]:
@@ -301,7 +301,7 @@ def zeroed_groups(
     return [
         f"{g} ({n} -> 0)"
         for g, n in sorted(prev_counts.items())
-        if n >= min_files and curr_counts.get(g, 0) == 0
+        if isinstance(n, int) and not isinstance(n, bool) and n >= min_files and curr_counts.get(g, 0) == 0
     ]
 
 def main() -> int:
@@ -379,7 +379,7 @@ def main() -> int:
     # 大小变化不算删除，但同样值得知道（截断/半写）。
     changed = sorted(
         key for key in set(previous) & set(current)
-        if previous[key].get("size") != current[key].get("size")
+        if not isinstance(previous[key], dict) or previous[key].get("size") != current[key].get("size")
     )
 
     result = {

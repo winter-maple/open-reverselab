@@ -625,3 +625,24 @@ def test_exapool_dedupes_keys_guards_bools_and_handles_non_dict_results(tmp_path
         0.0,
     )
     assert "pages=0" in contents_out
+
+
+def test_seo_audit_check_doc_counts_rejects_bad_json_and_silent_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    seo = load_script_module("scripts/misc/seo_audit.py", "seo_audit_b27")
+
+    monkeypatch.setattr(
+        seo.subprocess,
+        "run",
+        lambda *a, **kw: types.SimpleNamespace(returncode=1, stdout="[]"),
+    )
+    assert any("non-object JSON" in msg for msg in seo.check_doc_counts())
+
+    monkeypatch.setattr(
+        seo.subprocess,
+        "run",
+        lambda *a, **kw: types.SimpleNamespace(returncode=1, stdout='{"failures": []}'),
+    )
+    assert any("exited 1 without reporting failures" in msg for msg in seo.check_doc_counts())
+

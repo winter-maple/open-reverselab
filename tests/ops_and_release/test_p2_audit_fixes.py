@@ -372,3 +372,27 @@ def test_configure_codex_model_instructions_produces_valid_toml():
     parsed = tomllib.loads(updated)
     assert parsed["model_instructions_file"] == "../CODEX.md"
     assert parsed["approval_policy"] == "never"
+
+
+def test_setup_unattended_ctf_runner_handles_scalar_permission_fields(tmp_path):
+    settings_path = tmp_path / ".claude" / "settings.local.json"
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(
+        json.dumps(
+            {
+                "permissions": {"allow": "Bash(*)", "deny": "bad"},
+                "enabledMcpjsonServers": "reverse_lab_tools",
+            }
+        ),
+        encoding="utf-8",
+    )
+    status = setup_unattended_ctf_runner.merge_claude_settings(
+        settings_path, setup_unattended_ctf_runner.CLAUDE_SETTINGS, True
+    )
+    assert status == "merged"
+    merged = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert isinstance(merged["permissions"]["allow"], list)
+    assert "Bash(*)" in merged["permissions"]["allow"]
+    assert merged["permissions"]["deny"] == []
+    assert merged["enabledMcpjsonServers"] == ["reverse_lab_tools"]
+
