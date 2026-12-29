@@ -2,6 +2,23 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.9.0] - 2026-12-29
+
+零执行多阶段混淆脚本 Stager 去混淆引擎（第 14 个内置适配器 `script_stager` / 第 139 个 MCP 工具 `inspect_script_artifact`，接线图扩至 48 节点 / 100 条边）、纯 Python `.NET` ECMA-335 `#~` 元数据表 / `ImplMap` P/Invoke / `#US` UTF-16LE 用户字符串解析与 `dotnet_list_types` 零依赖自动回退、214 篇可执行知识库与 26 题 `ReverseLab-Bench v1` 基准（含 2 题纯 CLI 隔离盲测 100% 评分与 4 项摩擦驱动修复）版本。
+
+### Added — Zero-Execution Multi-Stage Script Stager Deobfuscation Engine (`script_stager`)
+
+- `feat(core,mcp,kb)`：新增第 **14** 个纯 Python 零依赖原生静态适配器 [reverselab_core/adapters/script_stager.py](reverselab_core/adapters/script_stager.py)（含兼容垫片 [reverselab_core/script_stager_inspect.py](reverselab_core/script_stager_inspect.py)）：全程零执行、有界防解压炸弹，覆盖 PowerShell（`.ps1`/`.psm1`/`.psd1`：`-EncodedCommand` UTF-16LE Base64、`FromBase64String`、GZip/Deflate、反引号清理、拼接、`-f` 格式化、`[char[]]`/`[byte[]]` 与 `-bxor`）、Windows Batch（`.bat`/`.cmd`：`^` 转义剥离与 `%var:~start,len%` 静态环境变量切片求值）、HTA/VBScript（`.hta`/`.vbs`/`.wsf`：`<hta:application>`/`<script>` 块、`Chr()`/`ChrW()`、`StrReverse()`、COM 对象）、JScript（`.js`：`String.fromCharCode`、`\xHH`/`\uHHHH`、`ActiveXObject`）与 Shell（`.sh`/`.bash`：`base64 -d`、`curl|sh`、`/dev/tcp/` 反弹 shell），自动提取多阶段解码层、内嵌 PE/ELF/ZIP 载荷、8 类行为信号、网络/注册表/路径/LOLBins IOC（含凭据脱敏）与显式 `unknowns`；注册至 `plugins.py`、`re_loop` 与第 **139** 个 MCP 工具 `inspect_script_artifact`（[reverselab_mcp/tools/native_formats.py](reverselab_mcp/tools/native_formats.py)，接线图扩至 **48 节点 / 100 条边**，调整 `analyze_electron_app` 归属 `GENERAL_ONLY` 保持 8 档 Profile 严格递增且每档裁剪 ≥50.4%）；新增第 **214** 篇 KB 文章 [kb/windows/techniques/script-stager-deobfuscation.md](kb/windows/techniques/script-stager-deobfuscation.md) 并同步 `_bundled_kb/` 索引
+
+### Added — Zero-Dependency `.NET` ECMA-335 Metadata Parser & `dotnet_list_types` Fallback
+
+- `feat(core,mcp,kb)`：新增纯 Python 零依赖 ECMA-335 元数据表与堆解析器 [reverselab_core/adapters/pe/dotnet.py](reverselab_core/adapters/pe/dotnet.py)，精确解析 BSJB 流头、`#~`/`#-` 压缩元数据表（`Module`、`TypeRef`、`TypeDef` 类/接口/结构体/枚举/委托分类、`MethodDef`、`ModuleRef`、`ImplMap` P/Invoke 原生 DLL 导入、`Assembly`、`AssemblyRef`、`ManifestResource`）、`#US` UTF-16LE 用户字符串堆与 8 类常见 `.NET` 混淆/打包器标记（经真实 Windows `.NET Framework 4.0` `System.Net.Http.dll` / `System.Security.dll` / `mscorlib.dll` 实测校验）；集成至 `inspect_pe_bytes()`（将可疑 P/Invoke 传播至 `suspicious_imports` 且不影响标准 `imphash`）、`inspect_dotnet_metadata_bytes()`、`re_loop` 与 MCP `dotnet_metadata` / `dotnet_list_types`（缺 `ilspycmd` 且未显式指定非法 `ILSPYCMD_COMMAND` 时自动零依赖回退至 ECMA-335 `TypeDef` 枚举，返回 `fallback_used=True`）
+
+### Added & Fixed — 26-Task ReverseLab-Bench, Pure-CLI Blind Eval & Friction Fixes
+
+- `feat(bench,test)`：将 `ReverseLab-Bench v1` 扩充至 **26 题**（25 份零依赖合成样本），新增 `script_stager_multilayer_deobf`（AV-safe 3 阶段 Batch→PowerShell→GZip 合成样本）与 `dotnet_ecma335_pinvoke_us_audit`（`full_reverselab` **26/26 (100.0%)**、平均工具面 **54.1/139**、缩减 **61.1%**、约省 **22,074** Schema Token/任务）；扩充全 14 适配器对抗性畸形输入与解压炸弹回归矩阵
+- `fix(core,cli,re_loop)`：根据纯 CLI 隔离盲测（`Antigravity-Blind-v3.9`：**2/2 (100.0%)**、17/17 检查项全满、0 违规，见 [docs/reverselab-bench.md](docs/reverselab-bench.md)）摩擦日志完成 4 项修复：修复 `script_stager.py` BFS 深度号二次递增导致 `decoded_layers` 从 `depth=1` 跳至 `depth=3` 的缺陷；增强人类可读 `open-reverselab inspect` 展示 `.NET` ECMA-335 摘要、`script_stager` IP/注册表/COM 及具体 `unknowns` 作用域；增强人类可读 `auto`/`case` 直接输出 `evidence_ids` 与 `kb_hits`，并在 `re_loop` 补齐脚本持久化与 `.NET` 混淆器二级 KB 路由
+
 ## [3.8.0] - 2026-12-25
 
 四类结构化 MCP 产物版本契约全面收口与零克隆全链路 CLI 闭环版本：为 IOC 产物（`reverselab-ioc-v1` / `reverselab-ioc-refined-v1`）、工作流总控 Manifest（`reverselab-workup-manifest-v1`）与 Frida 加解密结果（`reverselab-frida-crypto-v1`）补齐显式 `export_schema` 与 fail-closed 消费校验，并在 `validate_metadata_consistency()` 中强制校验产物边格式自洽；新增纯 Python 零依赖 IOC/YARA/Sigma 引擎（`reverselab_core/ioc.py`）与 Copy-on-Write 二进制/PE 补丁引擎（`reverselab_core/patch.py`），将 `open-reverselab` CLI 扩充至 11 个子命令（新增 `ioc` / `patch`，增强 `diff --case` 确定性 `ev_diff_*` 入账与 `case` 结构化 `--json` 错误及 `--report --json`），并消除 Windows 实时防病毒对合成 LNK 夹具的误报阻断。
