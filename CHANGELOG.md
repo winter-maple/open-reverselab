@@ -2,6 +2,24 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.11.0] - 2026-12-29
+
+PE 资源目录（`.rsrc`：`RT_VERSION` 伪装检测、`RT_MANIFEST` UAC 提权、`RT_RCDATA` 高熵/内嵌载荷）与纯 Python Authenticode PKCS#7 ASN.1 DER 签名取证（含证书表尾部填充膨胀异常检出）、零依赖通用载荷提取引擎（[reverselab_core/carve.py](reverselab_core/carve.py) 与第 14 个零克隆 CLI 子命令 `open-reverselab carve`，支持原始 `PE`/`ELF`/`DEX`/`Mach-O`/`ZIP` + `zlib`/`gzip` 防炸弹解压 + 零误报单字节 XOR 还原，并升级 MCP `carve_payloads_from_dump` 接入 50 节点 / 107 边接线图）、第 15 个零依赖内置适配器 Windows Minidump（`MDMP` 内存/崩溃取证与 RWX/无模块可执行区检测）、217 篇可执行知识库与 30 题里程碑 `ReverseLab-Bench v1` 基准（含 2 题纯 CLI 隔离盲测 100% 评分与 3 项摩擦驱动修复）版本。
+
+### Added — PE `.rsrc` Resource Directory & Pure-Python Authenticode PKCS#7 DER Parser
+
+- `feat(core)`：新增纯 Python 零依赖 PE 资源目录解析器 [reverselab_core/adapters/pe/resources.py](reverselab_core/adapters/pe/resources.py)（带防环/深度边界的 3 级资源树遍历、`RT_VERSION` `VS_FIXEDFILEINFO` + UTF-16LE `StringFileInfo` 解析与 `OriginalFilename` 磁盘文件名伪装检出、`RT_MANIFEST` 安全 XML 解析 `execution_level`/`uiAccess`/`autoElevate`、`RT_RCDATA` 及自定义资源高熵与魔数嗅探）与 Authenticode 安全目录解析器 [reverselab_core/adapters/pe/authenticode.py](reverselab_core/adapters/pe/authenticode.py)（`WIN_CERTIFICATE` + 纯 Python ASN.1 DER TLV 遍历，提取 X.509 叶子签名者 `CN`/`O`、摘要算法与时间戳 OID，检出 `cert_table_padding_bloat`、`malformed_der`、`non_pkcs7_cert_type`、`weak_digest_sha1` 与 `truncated_security_dir`，并经真实 Windows `cmd.exe` / 签名 `python.exe` 验证）；全链路接入 `inspect_pe`、`triage_pe`、`re_loop` 与 `ioc`
+
+### Added — Universal Zero-Dep Payload Carver (`open-reverselab carve`) & 15th Built-in Adapter (`minidump`)
+
+- `feat(core,cli,mcp)`：新增零依赖通用二进制载荷提取引擎 [reverselab_core/carve.py](reverselab_core/carve.py)（支持原始 `PE`/`ELF`/`DEX`/`Mach-O`/`ZIP`、`zlib`/`gzip` 压缩载荷防炸弹解压、基于 `PE\x00\x00^k` + `MZ^k` + `e_lfanew` 关联校验的 C 级快速单字节 XOR 零误报恢复、`--skip-self`、Copy-on-Write 写盘、`--inspect` 自动复检与确定性 `ev_carve_*`），接入第 **14** 个零克隆 CLI 子命令 `open-reverselab carve`；升级 MCP `carve_payloads_from_dump`（[reverselab_mcp/tools/unpack_intake/_carve.py](reverselab_mcp/tools/unpack_intake/_carve.py)）复用核心引擎并新增 `decode_xor`/`decompress_zlib`/`kinds`/`evidence_id` 与 `MDMP` 自动元数据分析，同时将其接入 [artifact_edges.py](reverselab_mcp/artifact_edges.py)（保持 **140** 个 MCP 工具与 8 档 Profile ≥50.0% 裁剪不变量，接线图扩至 **50 节点 / 107 条边**）
+- `feat(core,kb)`：新增第 **15** 个纯 Python 零依赖原生静态适配器 Windows Minidump (`MDMP`) 内存与崩溃取证引擎 [reverselab_core/adapters/minidump.py](reverselab_core/adapters/minidump.py)（含兼容垫片 [reverselab_core/minidump_inspect.py](reverselab_core/minidump_inspect.py)）：解析 `SystemInfoStream`、`MiscInfoStream`（PID）、`ExceptionStream`、`ModuleListStream` / `UnloadedModuleListStream`（检出 `\Users\Public\` / `\Temp\` / `\AppData\` 可疑模块）、`ThreadListStream`、`MemoryInfoListStream`（检出 `PAGE_EXECUTE_READWRITE` RWX 与无模块映射 `MEM_PRIVATE` 可执行区）与 `MemoryList`/`Memory64List` 内存自动 Carve（按模块区间标注 `is_unbacked_injection`）；注册至 `plugins.py`、`re_loop`、`ioc.py`（支持 `MDMP` YARA 魔数）与 `batch_scan.py`；新增第 **216–217** 篇 KB 文章 [03-pe-resources-authenticode.md](kb/pe-reverse/techniques/02-pe-structure/03-pe-resources-authenticode.md) 与 [04-minidump-forensics-and-carving.md](kb/pe-reverse/techniques/05-crypto-unpack/04-minidump-forensics-and-carving.md) 并同步 `_bundled_kb/` 索引
+
+### Added & Fixed — 30-Task ReverseLab-Bench Milestone, Pure-CLI Blind Eval & Friction Fixes
+
+- `feat(bench,test)`：将 `ReverseLab-Bench v1` 扩充至 **30 题**里程碑（30 份零依赖合成样本），新增 `pe_resources_authenticode_masquerade` 与 `minidump_rwx_and_xor_zlib_carving`（`full_reverselab` **30/30 (100.0%)**、平均工具面 **56.9/140**、缩减 **59.4%**、约省 **21,606** Schema Token/任务）；新增 [tests/core/test_pe_resources_authenticode_minidump_carve.py](tests/core/test_pe_resources_authenticode_minidump_carve.py) 并扩充全 15 适配器 + Carver 对抗性畸形输入矩阵
+- `fix(core,cli)`：根据纯 CLI 隔离盲测（`Antigravity-Blind-v3.11`：**2/2 (100.0%)**、20/20 检查项全满、0 违规，见 [docs/reverselab-bench.md](docs/reverselab-bench.md)）摩擦日志完成 3 项质量修复：在 `ioc.py` 过滤标准 XML 命名空间主机（`schemas.microsoft.com`、`schemas.openxmlformats.org`、`www.w3.org` 等）及 `version="x.y.z.w"` 版本四元组以消除 PE `RT_MANIFEST` 误报 IOC；增强人类可读 `open-reverselab inspect` 展示 PE `auto_elevate` / `suspicious_resources` 明细与 Minidump `suspicious_modules` / `carved_payloads` 摘要；在 `carve.py` `--inspect` PE 摘要中补齐 `delay_import_count`
+
 ## [3.10.0] - 2026-12-29
 
 全 14 类原生样本直出 `reverselab-ioc-v1` 与格式感知 YARA/Sigma、防 NTFS Junction 穿透目录级多载体批量初筛与跨样本 IOC 活动关联（`open-reverselab scan` 与第 140 个 MCP 工具 `scan_sample_directory`，接线图扩至 49 节点 / 105 条边）、零依赖 Frida JSON/JSONL 加密轨迹求解与独立回放 CLI（`open-reverselab crypto`，CLI 扩至 13 子命令并实现 100% 基准纯 CLI 覆盖）、215 篇可执行知识库与 28 题 `ReverseLab-Bench v1` 基准（含 2 题纯 CLI 盲测 100% 评分与 3 项摩擦驱动质量修复）版本。

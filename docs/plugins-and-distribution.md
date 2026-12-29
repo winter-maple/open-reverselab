@@ -1,6 +1,6 @@
 # Zero-Clone Distribution (`uvx` / PyPI) & Plugin Architecture
 
-Open-ReverseLab v3.10 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
+Open-ReverseLab v3.11 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
 
 ## 1. Zero-Clone CLI Usage (`open-reverselab` / `uvx`)
 
@@ -15,6 +15,7 @@ uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab s
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab diff v1_summary.json v2_summary.json --case demo-case
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab ioc sample.exe --yara rule.yar --sigma rule.yml --case demo-case
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab crypto frida_trace.jsonl --replay replay.py --case demo-case
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab carve crash.dmp --xor --zlib --out-dir carved/ --inspect --case demo-case
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab patch sample.exe --rva 0x2083 --hex 9090 --verify-orig 740A -o patched.exe --case demo-case
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab bench --ablation
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab case demo-case --create --report --json
@@ -61,7 +62,7 @@ def get_adapter() -> AdapterPlugin:
     )
 ```
 
-Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `pe`, `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`, `wasm`, `pcap`, `java_jar`, `maldoc`, `script_stager`). The wheel also bundles synchronized `kb-index.json` routing indices under `reverselab_core/_bundled_kb/` and packages `reverselab_mcp` so `open-reverselab auto`, `bench`, and `mcp --list-profiles` work without cloning the repository.
+Discovery is fault-isolated: broken third-party packages are reported in `discover_adapter_plugins()["errors"]` and never crash built-in adapters (`apk`, `elf`, `pe`, `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`, `wasm`, `pcap`, `java_jar`, `maldoc`, `script_stager`, `minidump`). The wheel also bundles synchronized `kb-index.json` routing indices under `reverselab_core/_bundled_kb/` and packages `reverselab_mcp` so `open-reverselab auto`, `bench`, and `mcp --list-profiles` work without cloning the repository.
 
 ## 3. Writing an Opt-In MCP Tool Plugin (`reverselab.mcp_tools`)
 
