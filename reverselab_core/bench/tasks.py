@@ -19,6 +19,7 @@ from .fixtures import (
     build_java_spring_jar_fixture,
     build_lnk_delivery_fixture,
     build_macho_arm64_fixture,
+    build_minidump_carve_fixture,
     build_ooxml_maldoc_fixture,
     build_patch_diff_summaries,
     build_pcapng_capture_fixture,
@@ -26,6 +27,7 @@ from .fixtures import (
     build_pe_dotnet_ecma335_fixture,
     build_pe_dotnet_fixture,
     build_pe_rich_packed_fixture,
+    build_pe_rsrc_authenticode_fixture,
     build_pyc_fixture,
     build_pyinstaller_fixture,
     build_rust_binary_fixture,
@@ -114,6 +116,8 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         ),
         "samples/campaign_incident/stage1.bat": build_script_stager_fixture(),
         "samples/campaign_incident/beacon.pcapng": build_campaign_pcapng_fixture(),
+        "samples/bench_svchost_lookalike.exe": build_pe_rsrc_authenticode_fixture(),
+        "samples/bench_crash.dmp": build_minidump_carve_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -488,69 +492,39 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
         _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
 
-    elif tid == "script_stager_multilayer_deobf":
-        _check("language", ans.get("language") == gt["language"])
-        layers = ans.get("decoded_layer_count")
-        _check("decoded_layer_count", _is_int(layers) and layers >= gt["min_decoded_layer_count"])
-        obfs = set(_norm_str_list(ans.get("obfuscation_techniques")))
-        _check("obfuscation_techniques", all(x in obfs for x in gt["required_obfuscation_techniques"]))
-        behs = set(_norm_str_list(ans.get("behavior_categories")))
-        _check("behavior_categories", all(x in behs for x in gt["required_behavior_categories"]))
-        urls = set(_norm_str_list(ans.get("urls")))
-        _check("urls", all(x in urls for x in gt["required_urls"]))
-        ips = set(_norm_str_list(ans.get("ips")))
-        _check("ips", all(x in ips for x in gt["required_ips"]))
-        regs = _norm_str_list(ans.get("registry_keys"))
-        _check(
-            "registry_keys",
-            all(any(sub.lower() in r.lower() for r in regs) for sub in gt["required_registry_substrings"]),
-        )
-        lols = {x.lower() for x in _norm_str_list(ans.get("lolbins"))}
-        _check("lolbins", all(x.lower() in lols for x in gt["required_lolbins"]))
-        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
-        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+    elif tid == "pe_resources_authenticode_masquerade":
+        _check("original_filename", ans.get("original_filename") == gt["original_filename"])
+        _check("masquerade_suspected", ans.get("masquerade_suspected") is gt["masquerade_suspected"])
+        _check("execution_level", ans.get("execution_level") == gt["execution_level"])
+        _check("auto_elevate", ans.get("auto_elevate") is gt["auto_elevate"])
+        scnt = ans.get("suspicious_resource_count")
+        _check("suspicious_resource_count", _is_int(scnt) and scnt >= gt["min_suspicious_resource_count"])
+        _check("signer_cn", ans.get("signer_cn") == gt["signer_cn"])
+        algs = set(_norm_str_list(ans.get("digest_algorithms")))
+        _check("digest_algorithms", all(x in algs for x in gt["required_digest_algorithms"]))
+        pad = ans.get("trailing_padding_bytes")
+        _check("trailing_padding_bytes", _is_int(pad) and pad >= gt["min_trailing_padding_bytes"])
+        anoms = _norm_str_list(ans.get("auth_anomalies"))
+        _check("auth_anomalies", any(a.startswith(gt["required_auth_anomaly_prefix"]) for a in anoms))
         _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
 
-    elif tid == "dotnet_ecma335_pinvoke_us_audit":
-        _check("assembly_name", ans.get("assembly_name") == gt["assembly_name"])
-        _check("assembly_version", ans.get("assembly_version") == gt["assembly_version"])
-        tnames = set(_norm_str_list(ans.get("type_names")))
-        _check("type_names", all(x in tnames for x in gt["required_type_names"]))
-        pairs = {x.lower() for x in _norm_str_list(ans.get("pinvoke_pairs"))}
-        _check("pinvoke_pairs", all(x.lower() in pairs for x in gt["required_pinvoke_pairs"]))
-        us = set(_norm_str_list(ans.get("user_strings")))
-        _check("user_strings", all(x in us for x in gt["required_user_strings"]))
-        obfs = set(_norm_str_list(ans.get("obfuscators")))
-        _check("obfuscators", all(x in obfs for x in gt["required_obfuscators"]))
+    elif tid == "minidump_rwx_and_xor_zlib_carving":
+        _check("arch", ans.get("arch") == gt["arch"])
+        _check("pid", _is_int(ans.get("pid")) and ans.get("pid") == gt["pid"])
+        _check("exception_code_name", ans.get("exception_code_name") == gt["exception_code_name"])
+        smods = {x.lower() for x in _norm_str_list(ans.get("suspicious_modules"))}
+        _check("suspicious_modules", all(x.lower() in smods for x in gt["required_suspicious_modules"]))
+        rcnt = ans.get("rwx_region_count")
+        _check("rwx_region_count", _is_int(rcnt) and rcnt >= gt["min_rwx_region_count"])
+        ucnt = ans.get("unbacked_exec_count")
+        _check("unbacked_exec_count", _is_int(ucnt) and ucnt >= gt["min_unbacked_exec_count"])
+        ckinds = {x.lower() for x in _norm_str_list(ans.get("carved_kinds"))}
+        _check("carved_kinds", all(x in ckinds for x in gt["required_carved_kinds"]))
+        cencs = {x.lower() for x in _norm_str_list(ans.get("carved_encodings"))}
+        _check("carved_encodings", all(x in cencs for x in gt["required_carved_encodings"]))
+        xkeys = {x.lower() for x in _norm_str_list(ans.get("xor_keys"))}
+        _check("xor_keys", all(x.lower() in xkeys for x in gt["required_xor_keys"]))
         _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
-
-    elif tid == "campaign_multi_artifact_correlation":
-        cnt = ans.get("artifacts_analyzed")
-        _check("artifacts_analyzed", _is_int(cnt) and cnt == gt["artifacts_analyzed"])
-        adaps = set(_norm_str_list(ans.get("adapters_used")))
-        _check("adapters_used", all(x in adaps for x in gt["required_adapters"]))
-        sdom = {x.lower() for x in _norm_str_list(ans.get("shared_domains"))}
-        _check("shared_domains", all(x.lower() in sdom for x in gt["required_shared_domains"]))
-        sips = set(_norm_str_list(ans.get("shared_ips")))
-        _check("shared_ips", all(x in sips for x in gt["required_shared_ips"]))
-        slol = {x.lower() for x in _norm_str_list(ans.get("shared_lolbins"))}
-        _check("shared_lolbins", all(x.lower() in slol for x in gt["required_shared_lolbins"]))
-        pcnt = ans.get("related_pair_count")
-        _check("related_pair_count", _is_int(pcnt) and pcnt >= gt["min_related_pair_count"])
-        _check("yara_valid", ans.get("yara_valid") is True)
-        _check("sigma_valid", ans.get("sigma_valid") is True)
-        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
-
-    elif tid == "artifact_direct_ioc_and_crypto_cli":
-        iurls = set(_norm_str_list(ans.get("ioc_urls")))
-        _check("ioc_urls", all(x in iurls for x in gt["required_ioc_urls"]))
-        iimps = set(_norm_str_list(ans.get("ioc_imports")))
-        _check("ioc_imports", all(x in iimps for x in gt["required_ioc_imports"]))
-        _check("yara_valid", ans.get("yara_valid") is True)
-        _check("sigma_valid", ans.get("sigma_valid") is True)
-        _check("crypto_algorithm", str(ans.get("crypto_algorithm") or "").lower() == gt["crypto_algorithm"])
-        _check("crypto_digest_hex", str(ans.get("crypto_digest_hex") or "").lower() == gt["crypto_digest_hex"])
-        _check("replay_verified", ans.get("replay_verified") is True)
 
     passed_checks = sum(1 for c in checks if c["passed"])
     total_checks = len(checks)

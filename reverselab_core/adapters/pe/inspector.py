@@ -11,6 +11,8 @@ from typing import Any
 
 from ..._binary import shannon_entropy, u16_le, u32_le, u64_le
 from .address import _section_for_rva, coff_string_table_bounds, resolve_coff_section_name
+from .authenticode import parse_authenticode
+from .resources import parse_pe_resources
 from .tables import (
     _SUSPICIOUS_API_GROUPS,
     _parse_clr_metadata,
@@ -234,11 +236,15 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
             if fn_name not in bucket:
                 bucket.append(fn_name)
     sec_dir_off, sec_dir_size = data_dirs[4]
-    authenticode = {
-        "present": sec_dir_off > 0 and sec_dir_size > 0 and sec_dir_off < file_size,
-        "offset": sec_dir_off if sec_dir_off > 0 and sec_dir_size > 0 else 0,
-        "size": sec_dir_size if sec_dir_off > 0 and sec_dir_size > 0 else 0,
-    }
+    authenticode = parse_authenticode(data, sec_dir_off, sec_dir_size)
+    resources = parse_pe_resources(
+        data,
+        data_dirs[2][0],
+        data_dirs[2][1],
+        sections,
+        size_of_headers,
+        sample_name=name,
+    )
     pdb_path = _parse_pdb_path(data, data_dirs[6][0], data_dirs[6][1], sections, size_of_headers)
     tls_callbacks = _parse_tls_callbacks(
         data, data_dirs[9][0], data_dirs[9][1], sections, size_of_headers, image_base, is_64=is_64
@@ -336,6 +342,26 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
                 "detail": "Native PE exposes zero static imports; possible dynamic API resolution (PEB walk / API hashing) or packed IAT.",
             }
         )
+    if authenticode.get("anomalies"):
+        unknowns.append(
+            {
+                "scope": "pe_authenticode",
+                "detail": (
+                    f"Authenticode security directory anomalies detected ({', '.join(authenticode['anomalies'])}); "
+                    "verify cryptographic signature chain offline and inspect trailing padding bytes for hidden payloads."
+                ),
+            }
+        )
+    if resources.get("suspicious_resources"):
+        unknowns.append(
+            {
+                "scope": "pe_resources",
+                "detail": (
+                    f"{len(resources['suspicious_resources'])} suspicious/high-entropy or embedded-payload resource(s) "
+                    "detected in .rsrc; carve and inspect extracted payloads with open-reverselab carve."
+                ),
+            }
+        )
 
     return {
         "is_pe": True,
@@ -379,6 +405,7 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         "tls_callbacks": tls_callbacks,
         "pdb_path": pdb_path,
         "authenticode": authenticode,
+        "resources": resources,
         "overlay": overlay,
         "is_managed": is_managed,
         "clr_version": clr_version,

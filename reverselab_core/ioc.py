@@ -203,6 +203,21 @@ _COMMON_DLLS = frozenset(
     }
 )
 _DOMAIN_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+_BENIGN_SCHEMA_HOSTS = frozenset(
+    {
+        "schemas.microsoft.com",
+        "schemas.openxmlformats.org",
+        "schemas.xmlsoap.org",
+        "www.w3.org",
+        "w3.org",
+        "purl.org",
+        "ns.adobe.com",
+    }
+)
+_VERSION_QUAD_PREFIX_RE = re.compile(
+    r"(?:fileversion|productversion|manifestversion|assemblyversion|version|ver|build|release)\s*[:=]\s*['\"]?$",
+    re.IGNORECASE,
+)
 _HIGH_SIGNAL_LIBS = frozenset(
     {
         "advapi32.dll",
@@ -255,6 +270,10 @@ def _normalize_url(url: str) -> str:
 
 def _is_valid_domain(host: str) -> bool:
     return bool(host and _DOMAIN_LABEL_RE.fullmatch(host))
+
+
+def _is_benign_schema_host(host: str) -> bool:
+    return host.strip().lower() in _BENIGN_SCHEMA_HOSTS
 
 
 def _is_template_url(url: str) -> bool:
@@ -425,8 +444,10 @@ def _scan_text_sources(
             url = _normalize_url(raw)
             if _is_template_url(url):
                 continue
-            _push_match(store, "urls", url, stype, sref)
             host = _url_host(url)
+            if host and _is_benign_schema_host(host):
+                continue
+            _push_match(store, "urls", url, stype, sref)
             if host and not _is_ip_literal(host):
                 _push_match(store, "domains", host, stype, sref)
 
@@ -436,9 +457,14 @@ def _scan_text_sources(
             if domain:
                 _push_match(store, "domains", domain, stype, sref)
 
-        for raw in IPV4_RE.findall(text):
-            if _valid_ipv4(raw):
-                _push_match(store, "ipv4s", raw, stype, sref)
+        for match in IPV4_RE.finditer(text):
+            raw = match.group(0)
+            if not _valid_ipv4(raw):
+                continue
+            prefix = text[max(0, match.start() - 32) : match.start()]
+            if _VERSION_QUAD_PREFIX_RE.search(prefix):
+                continue
+            _push_match(store, "ipv4s", raw, stype, sref)
 
         for raw in REGISTRY_RE.findall(text):
             _push_match(store, "registry_paths", raw.rstrip(").,;]`"), stype, sref)
@@ -593,14 +619,14 @@ def extract_iocs_from_adapter_findings(
     # 1. Generic list-of-strings / direct IOC fields shared across adapters
     for u in findings.get("urls") or []:
         url = _normalize_url(str(u))
-        if url and not _is_template_url(url):
+        host = _url_host(url) if url else ""
+        if url and not _is_template_url(url) and not (host and _is_benign_schema_host(host)):
             _push_match(found, "urls", url, f"adapter:{adapter_name}", "urls")
-            host = _url_host(url)
             if host and not _is_ip_literal(host):
                 _push_match(found, "domains", host, f"adapter:{adapter_name}", "urls")
     for d in findings.get("domains") or []:
         dom = str(d).strip()
-        if _is_valid_domain(dom) and not _is_ip_literal(dom):
+        if _is_valid_domain(dom) and not _is_ip_literal(dom) and not _is_benign_schema_host(dom):
             _push_match(found, "domains", dom, f"adapter:{adapter_name}", "domains")
     for ip in findings.get("ips") or []:
         ip_s = str(ip).strip()
@@ -647,6 +673,26 @@ def extract_iocs_from_adapter_findings(
                 _add_tag(str(cat))
         if findings.get("has_syscall_stub"):
             _add_tag("direct_syscall")
+        rsrc = findings.get("resources") if isinstance(findings.get("resources"), dict) else {}
+        if rsrc.get("masquerade_suspected"):
+            _add_tag("masquerading")
+        if rsrc.get("suspicious_resources"):
+            _add_tag("embedded_resource_payload")
+        auth = findings.get("authenticode") if isinstance(findings.get("authenticode"), dict) else {}
+        if auth.get("anomalies"):
+            _add_tag("authenticode_anomaly")
+
+    elif adapter_name == "minidump":
+        fmt = "minidump"
+        for idx, s in enumerate(findings.get("high_signal_strings") or []):
+            _add_text("minidump_string", f"mstr:{idx}", s)
+        for idx, mod in enumerate(findings.get("suspicious_modules") or []):
+            if isinstance(mod, dict) and mod.get("path"):
+                _add_text("minidump_suspicious_module", f"mod:{idx}", mod["path"])
+        if findings.get("rwx_regions") or findings.get("unbacked_exec_regions"):
+            _add_tag("rwx_unbacked_memory")
+        if findings.get("carved_payloads"):
+            _add_tag("injected_payload")
 
     elif adapter_name == "script_stager":
         for cat in findings.get("behavior_categories") or []:
@@ -984,6 +1030,7 @@ def render_yara_stub(
         "msi": "uint32(0) == 0xE011CFD0",
         "pdf": "uint32(0) == 0x46445025",
         "wasm": "uint32(0) == 0x6D736100",
+        "minidump": "uint32(0) == 0x504D444D",
     }
 
     lines: list[str] = []

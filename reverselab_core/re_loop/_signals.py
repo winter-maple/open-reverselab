@@ -360,6 +360,73 @@ def _mine_signals_and_claims(
             if findings.get("has_syscall_stub") or findings.get("anti_debug_markers"):
                 _sig("pe-reverse", "反调试 direct syscall", "evasion", "high", "PE anti-debug or direct syscall stub indicators detected")
                 actions.append("Run static_headless_analyze -> extract_iocs_from_summary -> make_yara_stub / make_sigma_stub.")
+            rsrc = findings.get("resources") if isinstance(findings.get("resources"), dict) else {}
+            auth = findings.get("authenticode") if isinstance(findings.get("authenticode"), dict) else {}
+            if rsrc.get("masquerade_suspected"):
+                claims.append(
+                    {
+                        "text": f"PE RT_VERSION masquerading suspected: {rsrc.get('masquerade_detail', '')}",
+                        "confidence": "high",
+                    }
+                )
+                _sig(
+                    "pe-reverse",
+                    "PE resources RT_VERSION Authenticode masquerade",
+                    "pe_resources_authenticode",
+                    "high",
+                    str(rsrc.get("masquerade_detail") or "PE RT_VERSION OriginalFilename mismatch"),
+                )
+                actions.append("Verify PE RT_VERSION OriginalFilename vs on-disk filename and compare against authentic vendor hashes.")
+            rsrc_manifest = rsrc.get("manifest") if isinstance(rsrc.get("manifest"), dict) else {}
+            if rsrc_manifest.get("execution_level") in {"requireAdministrator", "highestAvailable"} or rsrc_manifest.get("auto_elevate"):
+                claims.append(
+                    {
+                        "text": (
+                            f"PE RT_MANIFEST privilege request: execution_level={rsrc_manifest.get('execution_level', '')!r}, "
+                            f"auto_elevate={bool(rsrc_manifest.get('auto_elevate'))}"
+                        ),
+                        "confidence": "high",
+                    }
+                )
+            if rsrc.get("suspicious_resources"):
+                _sig(
+                    "pe-reverse",
+                    "PE resources RT_RCDATA embedded payload Authenticode",
+                    "pe_resources_authenticode",
+                    "high",
+                    f"{len(rsrc['suspicious_resources'])} high-entropy or embedded-payload PE resource(s) detected",
+                )
+                actions.append("Carve and inspect embedded/high-entropy .rsrc payloads via open-reverselab carve --xor --zlib --skip-self.")
+            if auth.get("present"):
+                if auth.get("anomalies"):
+                    anom_str = ", ".join(str(a) for a in auth["anomalies"])
+                    claims.append(
+                        {
+                            "text": (
+                                f"PE Authenticode PKCS#7 present (signer={auth.get('signer_cn') or 'unknown'}) "
+                                f"with anomalies: {anom_str}"
+                            ),
+                            "confidence": "high",
+                        }
+                    )
+                    _sig(
+                        "pe-reverse",
+                        "PE Authenticode PKCS#7 padding bloat cert_table_padding_bloat",
+                        "pe_resources_authenticode",
+                        "high",
+                        f"PE Authenticode anomalies detected: {anom_str}",
+                    )
+                    actions.append("Audit Authenticode PKCS#7 trailing padding bytes for hidden payloads and validate certificate trust offline.")
+                elif auth.get("signer_cn"):
+                    claims.append(
+                        {
+                            "text": (
+                                f"PE Authenticode signer={auth['signer_cn']!r} "
+                                f"(algs={auth.get('digest_algorithms') or []}, timestamp={bool(auth.get('has_timestamp'))})"
+                            ),
+                            "confidence": "high",
+                        }
+                    )
             if len(signals) == pe_sig_count_before:
                 _sig("pe-reverse", "PE header import table", "pe_structure", "low", "Standard PE header and import table extracted")
                 actions.append("Run static_headless_analyze to build a function-level call graph and decompilation summary.")
@@ -613,6 +680,55 @@ def _mine_signals_and_claims(
                 )
             if not actions:
                 actions.append("Review extracted script indicators, COM objects, and LOLBins.")
+
+    elif adapter_name == "minidump":
+        if findings.get("is_minidump"):
+            sys_info = findings.get("system_info") if isinstance(findings.get("system_info"), dict) else {}
+            misc = findings.get("misc_info") if isinstance(findings.get("misc_info"), dict) else {}
+            exc = findings.get("exception") if isinstance(findings.get("exception"), dict) else {}
+            rwx = findings.get("rwx_regions") or []
+            unbacked_exec = findings.get("unbacked_exec_regions") or []
+            carved = findings.get("carved_payloads") or []
+            susp_mods = findings.get("suspicious_modules") or []
+            claims.append(
+                {
+                    "text": (
+                        f"Windows Minidump (arch={sys_info.get('arch', 'unknown')}, os={sys_info.get('os_version', '')}, "
+                        f"pid={misc.get('pid', 'unknown')}, modules={findings.get('module_count', 0)}, "
+                        f"rwx_regions={len(rwx)}, unbacked_exec={len(unbacked_exec)}, carved_payloads={len(carved)})"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            _sig(
+                "pe-reverse",
+                "Minidump MDMP RWX memory carving XOR zlib",
+                "minidump_forensics",
+                "high" if findings.get("risk_level") == "high" else "medium",
+                f"Windows Minidump parsed (rwx={len(rwx)}, unbacked_exec={len(unbacked_exec)}, carved={len(carved)})",
+            )
+            if exc:
+                claims.append(
+                    {
+                        "text": f"Minidump exception {exc.get('code_name', '')} @ {exc.get('address_hex', '')} (tid={exc.get('thread_id')})",
+                        "confidence": "high",
+                    }
+                )
+            if susp_mods:
+                mod_names = ", ".join(str(m.get("name") or "") for m in susp_mods[:6])
+                claims.append(
+                    {
+                        "text": f"Minidump loaded suspicious module(s) from user-writable/temp paths: {mod_names}",
+                        "confidence": "high",
+                    }
+                )
+                actions.append(f"Extract and analyze suspicious module(s) ({mod_names}) loaded from user-writable paths.")
+            if rwx or unbacked_exec or carved:
+                actions.append(
+                    "Run open-reverselab carve <dump> --xor --zlib --out-dir carved/ --inspect (or carve_payloads_from_dump) to extract injected PE/ELF/DEX payloads."
+                )
+            if not actions:
+                actions.append("Inspect loaded module list, exception address, and thread stacks in WinDbg or IDA/Ghidra.")
 
     return signals, claims, actions
 

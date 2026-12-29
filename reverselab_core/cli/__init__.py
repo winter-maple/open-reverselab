@@ -8,6 +8,7 @@ from ..bench import ABLATION_PRESETS
 from ._commands import (
     _cmd_auto,
     _cmd_bench,
+    _cmd_carve,
     _cmd_case,
     _cmd_crypto,
     _cmd_diff,
@@ -30,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE(.NET)/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP/Java/Maldoc/Script artifacts")
+    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE(.NET)/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP/Java/Maldoc/Script/Minidump artifacts")
     p_ins.add_argument("path", help="path to binary/archive")
     p_ins.add_argument("--adapter", default="", help="explicit adapter name (auto-detected if omitted)")
     p_ins.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
@@ -81,6 +82,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_cry.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
     p_cry.add_argument("--json", action="store_true", help="emit JSON output")
     p_cry.set_defaults(func=_cmd_crypto)
+
+    p_carve = sub.add_parser("carve", help="carve embedded raw, zlib/gzip-compressed, or single-byte XOR PE/ELF/DEX/Mach-O/ZIP payloads")
+    p_carve.add_argument("source", help="path to memory dump, minidump (.dmp), decrypted buffer, or container binary")
+    p_carve.add_argument("-o", "--out-dir", dest="out_dir", default="", help="optional output directory to write carved payloads (CoW)")
+    p_carve.add_argument("--kinds", default="", help="comma-separated payload types (pe,elf,dex,macho,zip)")
+    p_carve.add_argument("--xor", dest="decode_xor", action="store_true", help="enable single-byte XOR recovery (0x01..0xFF) for PE/ELF/DEX")
+    p_carve.add_argument("--zlib", dest="decompress_zlib", action="store_true", help="enable zlib/gzip stream decompression carving")
+    p_carve.add_argument("--skip-self", dest="skip_self", action="store_true", help="skip payload header starting at offset 0 (useful when carving outer containers)")
+    p_carve.add_argument("--min-size", dest="min_size", type=int, default=256, help="minimum carved payload size in bytes (default: 256)")
+    p_carve.add_argument("--max-candidates", dest="max_candidates", type=int, default=25, help="maximum carved payloads to return (default: 25)")
+    p_carve.add_argument("--inspect", dest="auto_inspect", action="store_true", help="automatically inspect carved payloads with built-in adapters")
+    p_carve.add_argument("--case", default="", help="optional case slug to attach carve evidence_id")
+    p_carve.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
+    p_carve.add_argument("--json", action="store_true", help="emit JSON output")
+    p_carve.set_defaults(func=_cmd_carve)
 
     p_patch = sub.add_parser("patch", help="apply Copy-on-Write (CoW) byte patch to a binary/PE without modifying original")
     p_patch.add_argument("sample", help="path to input binary or PE sample (never modified in place)")
@@ -182,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
 __all__ = [
     "_cmd_auto",
     "_cmd_bench",
+    "_cmd_carve",
     "_cmd_case",
     "_cmd_crypto",
     "_cmd_diff",

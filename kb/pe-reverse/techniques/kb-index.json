@@ -869,6 +869,53 @@
         "06-ioc-extraction/03-multi-artifact-campaign-correlation.md"
       ],
       "priority": 9
+    },
+    {
+      "id": "pe-resources-authenticode",
+      "signals": [
+        "pe resources",
+        "rt_version",
+        "rt_manifest",
+        "rt_rcdata",
+        "vs_versioninfo",
+        "originalfilename",
+        "masquerade",
+        "authenticode",
+        "win_certificate",
+        "pkcs7",
+        "cert_table_padding_bloat",
+        "autoelevate",
+        "资源目录",
+        "数字签名",
+        "证书填充"
+      ],
+      "files": [
+        "02-pe-structure/03-pe-resources-authenticode.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "minidump-carving",
+      "signals": [
+        "minidump",
+        "mdmp",
+        "rwx",
+        "page_execute_readwrite",
+        "unbacked memory",
+        "mem_private",
+        "memory carving",
+        "xor carve",
+        "zlib carve",
+        "procdump",
+        "reflective dll",
+        "内存转储",
+        "载荷提取",
+        "无文件注入"
+      ],
+      "files": [
+        "05-crypto-unpack/04-minidump-forensics-and-carving.md"
+      ],
+      "priority": 10
     }
   ]
 }

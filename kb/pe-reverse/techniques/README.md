@@ -2,16 +2,17 @@
 
 Windows PE/二进制逆向技术库。覆盖 triage、静态/动态分析、脱壳、IOC、检测规则、Patch 与许可证/keygen。
 
-## 完整目录（10 类 / 34 篇）
+## 完整目录（10 类 / 37 篇）
 
 ### 01-triage — 初筛（1）
 
 - [`01-triage/01-aob-signature-scan.md`](01-triage/01-aob-signature-scan.md) — AOB 特征码扫描
 
-### 02-pe-structure — PE 结构（2）
+### 02-pe-structure — PE 结构（3）
 
 - [`02-pe-structure/01-pe-header-parsing.md`](02-pe-structure/01-pe-header-parsing.md) — PE 头解析与节区定位
 - [`02-pe-structure/02-tls-callback-analysis.md`](02-pe-structure/02-tls-callback-analysis.md) — TLS Callback 定位与早期执行链
+- [`02-pe-structure/03-pe-resources-authenticode.md`](02-pe-structure/03-pe-resources-authenticode.md) — PE 资源目录（.rsrc）与 Authenticode PKCS#7 签名取证分析
 
 ### 03-static-analysis — 静态分析（7）
 
@@ -34,11 +35,12 @@ Windows PE/二进制逆向技术库。覆盖 triage、静态/动态分析、脱�
 - [`04-dynamic-analysis/07-direct-syscall.md`](04-dynamic-analysis/07-direct-syscall.md) — Direct Syscall：绕过用户态 Hook
 - [`04-dynamic-analysis/08-procmon-patterns.md`](04-dynamic-analysis/08-procmon-patterns.md) — Procmon 行为监控与过滤
 
-### 05-crypto-unpack — 加密/脱壳（3）
+### 05-crypto-unpack — 加密/脱壳（4）
 
 - [`05-crypto-unpack/01-pe-unpack-dump.md`](05-crypto-unpack/01-pe-unpack-dump.md) — PE 脱壳与内存 Dump
 - [`05-crypto-unpack/02-vmp-virtualization-analysis.md`](05-crypto-unpack/02-vmp-virtualization-analysis.md) — VMP 虚拟化原理与 VM Entry 定位
 - [`05-crypto-unpack/03-vmp-devirtualization-toolchain.md`](05-crypto-unpack/03-vmp-devirtualization-toolchain.md) — VMP 去虚拟化工具链（Devirtualization）
+- [`05-crypto-unpack/04-minidump-forensics-and-carving.md`](05-crypto-unpack/04-minidump-forensics-and-carving.md) — Windows Minidump（MDMP）内存取证与多层 XOR/Zlib 载荷提取
 
 ### 06-ioc-extraction — IOC 提取（3）
 

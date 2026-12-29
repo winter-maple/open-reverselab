@@ -17,6 +17,7 @@ from ..adapters import (
     inspect_firmware_image,
     inspect_java_archive,
     inspect_macho,
+    inspect_minidump,
     inspect_pcap,
     inspect_pe,
     inspect_python_bundle,
@@ -28,6 +29,7 @@ from ..adapters import (
 )
 from ..batch_scan import scan_directory
 from ..boards import resolve_kb_board_dirs
+from ..carve import carve_payloads_file
 from ..case_ledger import attach_evidence, render_case_report, upsert_claim
 from ..crypto_solve import render_crypto_replay_script, solve_crypto_trace_file
 from ..ioc import extract_iocs_from_artifact, render_sigma_stub, render_yara_stub
@@ -668,6 +670,56 @@ def _solve_reference_task(
             ),
         }
         return {"answers": ans, "evidence_ids": [str(ioc_res["evidence_id"]), str(cry_res["evidence_id"])]}
+
+    if tid == "pe_resources_authenticode_masquerade":
+        pe_data = inspect_pe(workspace / "samples/bench_svchost_lookalike.exe")
+        rsrc = pe_data.get("resources") or {}
+        vinfo = rsrc.get("version_info") or {}
+        mft = rsrc.get("manifest") or {}
+        auth = pe_data.get("authenticode") or {}
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir(
+            "PE resources RT_VERSION Authenticode PKCS#7 padding bloat masquerade",
+            "pe-reverse",
+            dirs["pe-reverse"],
+        )
+        ans = {
+            "original_filename": str(vinfo.get("OriginalFilename") or ""),
+            "masquerade_suspected": bool(rsrc.get("masquerade_suspected")),
+            "execution_level": str(mft.get("execution_level") or ""),
+            "auto_elevate": bool(mft.get("auto_elevate")),
+            "suspicious_resource_count": len(rsrc.get("suspicious_resources") or []),
+            "signer_cn": str(auth.get("signer_cn") or ""),
+            "digest_algorithms": [str(a) for a in auth.get("digest_algorithms") or []],
+            "trailing_padding_bytes": int(auth.get("trailing_padding_bytes") or 0),
+            "auth_anomalies": [str(a) for a in auth.get("anomalies") or []],
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"pe": pe_data, "kb": ans["kb_top3"]})]}
+
+    if tid == "minidump_rwx_and_xor_zlib_carving":
+        dmp_path = workspace / "samples/bench_crash.dmp"
+        md_data = inspect_minidump(dmp_path)
+        carve_res = carve_payloads_file(dmp_path, decode_xor=True, decompress_zlib=True)
+        sys_info = md_data.get("system_info") or {}
+        misc = md_data.get("misc_info") or {}
+        exc = md_data.get("exception") or {}
+        cands = carve_res.get("candidates") or []
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("Minidump MDMP RWX memory carving XOR zlib", "pe-reverse", dirs["pe-reverse"])
+        ans = {
+            "arch": str(sys_info.get("arch") or ""),
+            "pid": int(misc.get("pid") or 0),
+            "exception_code_name": str(exc.get("code_name") or ""),
+            "suspicious_modules": [str(m.get("name") or "") for m in md_data.get("suspicious_modules") or []],
+            "rwx_region_count": len(md_data.get("rwx_regions") or []),
+            "unbacked_exec_count": len(md_data.get("unbacked_exec_regions") or []),
+            "carved_kinds": sorted({str(c.get("kind") or "") for c in cands if c.get("kind")}),
+            "carved_encodings": sorted({str(c.get("encoding") or "") for c in cands if c.get("encoding")}),
+            "xor_keys": sorted({str(c.get("xor_key") or "") for c in cands if c.get("xor_key")}),
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, md_data), str(carve_res["evidence_id"])]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import socket
 import struct
+import zlib
 
 # Deterministic synthetic .NET PE branch stub (RVA 0x2080, file offset 0x280):
 #   test rax, rax ; jz +0x0a ; mov eax, 1 ; ret
@@ -848,5 +849,334 @@ def build_pe_dotnet_ecma335_fixture() -> bytes:
     struct.pack_into("<IHHIIIII", buf, raw_text_off, 72, 2, 5, meta_rva, len(meta), 0x00000001, 0x06000001, 0)
     buf[meta_off : meta_off + len(meta)] = meta
     return bytes(buf)
+
+
+def _der_tlv(tag: int, body: bytes) -> bytes:
+    n = len(body)
+    if n < 0x80:
+        ln = bytes([n])
+    elif n < 0x100:
+        ln = bytes([0x81, n])
+    else:
+        ln = bytes([0x82, (n >> 8) & 0xFF, n & 0xFF])
+    return bytes([tag]) + ln + body
+
+
+def _der_oid(oid_str: str) -> bytes:
+    parts = [int(x) for x in oid_str.split(".")]
+    out = bytearray([parts[0] * 40 + parts[1]])
+    for val in parts[2:]:
+        if val == 0:
+            out.append(0)
+            continue
+        chunks: list[int] = []
+        while val > 0:
+            chunks.append(val & 0x7F)
+            val >>= 7
+        chunks.reverse()
+        for i, c in enumerate(chunks):
+            out.append(c | 0x80 if i < len(chunks) - 1 else c)
+    return _der_tlv(0x06, bytes(out))
+
+
+def _der_rdn(oid_str: str, value: str) -> bytes:
+    return _der_tlv(0x31, _der_tlv(0x30, _der_oid(oid_str) + _der_tlv(0x0C, value.encode("utf-8"))))
+
+
+def _build_vs_versioninfo_blob(pairs: list[tuple[str, str]]) -> bytes:
+    def _pad4(b: bytearray) -> None:
+        while len(b) % 4 != 0:
+            b.append(0)
+
+    def _str_node(key: str, value: str) -> bytes:
+        k_raw = key.encode("utf-16-le") + b"\x00\x00"
+        v_raw = value.encode("utf-16-le") + b"\x00\x00"
+        body = bytearray(6)
+        body.extend(k_raw)
+        _pad4(body)
+        body.extend(v_raw)
+        struct.pack_into("<HHH", body, 0, len(body), len(value) + 1, 1)
+        return bytes(body)
+
+    st_body = bytearray(6)
+    st_body.extend("040904B0".encode("utf-16-le") + b"\x00\x00")
+    _pad4(st_body)
+    for k, v in pairs:
+        st_body.extend(_str_node(k, v))
+        _pad4(st_body)
+    struct.pack_into("<HHH", st_body, 0, len(st_body), 0, 1)
+
+    sfi_body = bytearray(6)
+    sfi_body.extend("StringFileInfo".encode("utf-16-le") + b"\x00\x00")
+    _pad4(sfi_body)
+    sfi_body.extend(st_body)
+    struct.pack_into("<HHH", sfi_body, 0, len(sfi_body), 0, 1)
+
+    fixed = struct.pack(
+        "<IIIIIIIIIIIII",
+        0xFEEF04BD,
+        0x00010000,
+        (3 << 16) | 1,
+        (4 << 16) | 159,
+        (3 << 16) | 1,
+        (4 << 16) | 159,
+        0x3F,
+        0,
+        0x40004,
+        1,
+        0,
+        0,
+        0,
+    )
+    root = bytearray(6)
+    root.extend("VS_VERSION_INFO".encode("utf-16-le") + b"\x00\x00")
+    _pad4(root)
+    root.extend(fixed)
+    _pad4(root)
+    root.extend(sfi_body)
+    struct.pack_into("<HHH", root, 0, len(root), len(fixed), 0)
+    return bytes(root)
+
+
+def build_pe_rsrc_authenticode_fixture() -> bytes:
+    """Build a PE32+ with RT_VERSION masquerade, RT_MANIFEST UAC, high-entropy RT_RCDATA, and padded Authenticode DER."""
+    version_blob = _build_vs_versioninfo_blob(
+        [
+            ("CompanyName", "BenchLab QA"),
+            ("FileDescription", "Synthetic Masquerade Probe"),
+            ("FileVersion", "3.1.4.159"),
+            ("OriginalFilename", "bench_mimic_tool.exe"),
+            ("ProductName", "Bench Suite"),
+        ]
+    )
+    manifest_blob = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\n'
+        b'  <assemblyIdentity name="BenchLab.MasqueradeProbe" version="3.1.4.0"/>\n'
+        b'  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>\n'
+        b'    <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>\n'
+        b"  </requestedPrivileges></security></trustInfo>\n"
+        b'  <application xmlns="urn:schemas-microsoft-com:asm.v3">'
+        b'<windowsSettings><autoElevate xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</autoElevate></windowsSettings>'
+        b"</application>\n"
+        b"</assembly>\n"
+    )
+    rcdata_blob = b"".join(hashlib.sha256(f"bench-rsrc-rcdata-{i}".encode("ascii")).digest() for i in range(16))
+
+    # Build 3-level .rsrc directory for 3 types: RT_RCDATA(10), RT_VERSION(16), RT_MANIFEST(24)
+    rsrc_rva = 0x3000
+    rsrc = bytearray()
+
+    def _dir_hdr(num_id: int) -> bytes:
+        return struct.pack("<IIHHHH", 0, 0, 0, 0, 0, num_id)
+
+    # Layout offsets inside .rsrc:
+    # 0x000: root dir (16 + 3*8 = 40 bytes)
+    # 0x040: type0 (RT_RCDATA=10) lvl1 dir (24B), 0x060: lvl2 dir (24B), 0x080: data entry (16B)
+    # 0x0A0: type1 (RT_VERSION=16) lvl1 dir (24B), 0x0C0: lvl2 dir (24B), 0x0E0: data entry (16B)
+    # 0x100: type2 (RT_MANIFEST=24) lvl1 dir (24B), 0x120: lvl2 dir (24B), 0x140: data entry (16B)
+    # 0x180+: resource blobs
+    rsrc.extend(b"\x00" * 0x180)
+    data_specs = [
+        (10, 101, 0x040, 0x060, 0x080, rcdata_blob),
+        (16, 1, 0x0A0, 0x0C0, 0x0E0, version_blob),
+        (24, 1, 0x100, 0x120, 0x140, manifest_blob),
+    ]
+    rsrc[0:16] = _dir_hdr(len(data_specs))
+    for idx, (type_id, name_id, l1_off, l2_off, leaf_off, payload) in enumerate(data_specs):
+        while len(rsrc) % 16 != 0:
+            rsrc.append(0)
+        blob_rel = len(rsrc)
+        rsrc.extend(payload)
+        struct.pack_into("<II", rsrc, 16 + idx * 8, type_id, 0x80000000 | l1_off)
+        rsrc[l1_off : l1_off + 16] = _dir_hdr(1)
+        struct.pack_into("<II", rsrc, l1_off + 16, name_id, 0x80000000 | l2_off)
+        rsrc[l2_off : l2_off + 16] = _dir_hdr(1)
+        struct.pack_into("<II", rsrc, l2_off + 16, 0x0409, leaf_off)
+        struct.pack_into("<IIII", rsrc, leaf_off, rsrc_rva + blob_rel, len(payload), 0, 0)
+
+    rsrc_raw_size = ((len(rsrc) + 0x1FF) // 0x200) * 0x200
+    rsrc.extend(b"\x00" * (rsrc_raw_size - len(rsrc)))
+
+    # Build minimal valid ASN.1 DER PKCS#7 ContentInfo with X.509 leaf cert + 64B trailing bloat
+    sha256_alg = _der_tlv(0x30, _der_oid("2.16.840.1.101.3.4.2.1") + _der_tlv(0x05, b""))
+    issuer = _der_tlv(0x30, _der_rdn("2.5.4.10", "BenchLab Security") + _der_rdn("2.5.4.3", "Bench Root CA"))
+    subject = _der_tlv(0x30, _der_rdn("2.5.4.10", "BenchLab Security") + _der_rdn("2.5.4.3", "Bench Test Publisher"))
+    validity = _der_tlv(0x30, _der_tlv(0x17, b"260101000000Z") + _der_tlv(0x17, b"301231235959Z"))
+    tbs = _der_tlv(
+        0x30,
+        _der_tlv(0xA0, _der_tlv(0x02, b"\x02"))
+        + _der_tlv(0x02, b"\x12\x34\x56\x78")
+        + sha256_alg
+        + issuer
+        + validity
+        + subject
+        + _der_tlv(0x30, sha256_alg + _der_tlv(0x03, b"\x00\x01\x02")),
+    )
+    cert_der = _der_tlv(0x30, tbs + sha256_alg + _der_tlv(0x03, b"\x00\xaa\xbb"))
+    signed_data = _der_tlv(
+        0x30,
+        _der_tlv(0x02, b"\x01")
+        + _der_tlv(0x31, sha256_alg)
+        + _der_tlv(0x30, _der_oid("1.3.6.1.4.1.311.2.1.4"))
+        + _der_tlv(0xA0, cert_der)
+        + _der_tlv(0x31, b""),
+    )
+    pkcs7_der = _der_tlv(0x30, _der_oid("1.2.840.113549.1.7.2") + _der_tlv(0xA0, signed_data))
+    trailing_pad = (b"\x00" * 48) + b"BENCH-CERT-PAD\x00\x00"  # 64 bytes bloat
+    cert_body = pkcs7_der + trailing_pad
+    win_cert_len = 8 + len(cert_body)
+    win_cert = struct.pack("<IHH", win_cert_len, 0x0200, 0x0002) + cert_body
+    while len(win_cert) % 8 != 0:
+        win_cert += b"\x00"
+
+    pe_off = 0x80
+    opt_size = 0xF0
+    sec_off = pe_off + 24 + opt_size
+    raw_text_off = 0x200
+    text_rva = 0x2000
+    text_size = 0x200
+    raw_rsrc_off = raw_text_off + text_size
+    cert_file_off = raw_rsrc_off + rsrc_raw_size
+
+    buf = bytearray(cert_file_off + len(win_cert))
+    buf[:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, pe_off)
+    buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 2, 0x67000000, 0, 0, opt_size, 0x0022)
+    opt = pe_off + 24
+    struct.pack_into("<H", buf, opt, 0x20B)
+    struct.pack_into("<I", buf, opt + 16, text_rva)
+    struct.pack_into("<Q", buf, opt + 24, 0x140000000)
+    struct.pack_into("<I", buf, opt + 32, 0x1000)
+    struct.pack_into("<I", buf, opt + 36, 0x200)
+    struct.pack_into("<I", buf, opt + 56, rsrc_rva + ((rsrc_raw_size + 0xFFF) & ~0xFFF))
+    struct.pack_into("<I", buf, opt + 60, raw_text_off)
+    struct.pack_into("<H", buf, opt + 68, 3)
+    struct.pack_into("<I", buf, opt + 108, 16)
+    struct.pack_into("<II", buf, opt + 112 + 2 * 8, rsrc_rva, len(rsrc))
+    struct.pack_into("<II", buf, opt + 112 + 4 * 8, cert_file_off, len(win_cert))
+
+    buf[sec_off : sec_off + 5] = b".text"
+    struct.pack_into("<IIIIIIHHI", buf, sec_off + 8, text_size, text_rva, text_size, raw_text_off, 0, 0, 0, 0, 0x60000020)
+    buf[sec_off + 40 : sec_off + 45] = b".rsrc"
+    struct.pack_into(
+        "<IIIIIIHHI",
+        buf,
+        sec_off + 48,
+        rsrc_raw_size,
+        rsrc_rva,
+        rsrc_raw_size,
+        raw_rsrc_off,
+        0,
+        0,
+        0,
+        0,
+        0x40000040,
+    )
+    buf[raw_text_off : raw_text_off + 4] = b"\x48\x31\xc0\xc3"
+    buf[raw_rsrc_off : raw_rsrc_off + rsrc_raw_size] = rsrc
+    buf[cert_file_off : cert_file_off + len(win_cert)] = win_cert
+    return bytes(buf)
+
+
+def build_minidump_carve_fixture() -> bytes:
+    """Build a synthetic Windows Minidump (MDMP) with RWX unbacked memory + XOR PE + zlib ELF payloads."""
+    out = bytearray(32)  # MINIDUMP_HEADER reserved
+
+    def _align4() -> None:
+        while len(out) % 4 != 0:
+            out.append(0)
+
+    def _append_mdmp_str(text: str) -> int:
+        _align4()
+        rva = len(out)
+        raw = text.encode("utf-16-le")
+        out.extend(struct.pack("<I", len(raw)))
+        out.extend(raw)
+        out.extend(b"\x00\x00")
+        return rva
+
+    def _append_blob(blob: bytes) -> tuple[int, int]:
+        _align4()
+        rva = len(out)
+        out.extend(blob)
+        return rva, len(blob)
+
+    # Strings
+    csd_rva = _append_mdmp_str("Service Pack 0")
+    mod1_rva = _append_mdmp_str(r"C:\Windows\System32\ntdll.dll")
+    mod2_rva = _append_mdmp_str(r"C:\ProgramData\bench_stage_loader.dll")
+
+    # 1. SystemInfoStream (7): x86_64, Windows 10.0.22621
+    sys_blob = struct.pack("<HHHBBIIIII", 9, 6, 0, 8, 1, 10, 0, 22621, 2, csd_rva) + (b"\x00" * 24)
+    sys_rva, sys_sz = _append_blob(sys_blob)
+
+    # 2. MiscInfoStream (15): PID=4242
+    misc_blob = struct.pack("<IIIIII", 24, 0x3, 4242, 0x67000000, 1, 2)
+    misc_rva, misc_sz = _append_blob(misc_blob)
+
+    # 3. ExceptionStream (6): tid=1337, STATUS_ACCESS_VIOLATION @ 0x20000040000
+    exc_blob = struct.pack("<IIIIQQI", 1337, 0, 0xC0000005, 0, 0, 0x0000020000040000, 0) + (b"\x00" * 120)
+    exc_rva, exc_sz = _append_blob(exc_blob)
+
+    # 4. ModuleListStream (4): 2 modules (108B each)
+    mod_buf = bytearray(struct.pack("<I", 2))
+    for base_va, msize, name_rva in (
+        (0x00007FF800000000, 0x200000, mod1_rva),
+        (0x0000000180000000, 0x20000, mod2_rva),
+    ):
+        entry = bytearray(108)
+        struct.pack_into("<QIIII", entry, 0, base_va, msize, 0, 0x67000000, name_rva)
+        struct.pack_into("<III", entry, 24, 0xFEEF04BD, 0x00010000, (10 << 16) | 0)
+        mod_buf.extend(entry)
+    mod_rva, mod_sz = _append_blob(bytes(mod_buf))
+
+    # 5. MemoryInfoListStream (16): 2 regions (backed RX image + unbacked RWX private)
+    mi_buf = bytearray(struct.pack("<IIQ", 16, 48, 2))
+    # Region 1: ntdll RX MEM_IMAGE
+    mi_buf.extend(
+        struct.pack("<QQIIQIIII", 0x00007FF800000000, 0x00007FF800000000, 0x20, 0, 0x200000, 0x1000, 0x20, 0x1000000, 0)
+    )
+    # Region 2: unbacked RWX MEM_PRIVATE
+    mi_buf.extend(
+        struct.pack("<QQIIQIIII", 0x0000020000040000, 0x0000020000040000, 0x40, 0, 0x10000, 0x1000, 0x40, 0x20000, 0)
+    )
+    mi_rva, mi_sz = _append_blob(bytes(mi_buf))
+
+    # 6. MemoryListStream (5): captured unbacked RWX memory region with XOR(0x5A) PE + zlib ELF + C2 URL
+    inner_pe = build_pe_delay_nb10_fixture()
+    xor_pe = bytes(b ^ 0x5A for b in inner_pe)
+    inner_elf = build_elf64_fixture()
+    zlib_elf = zlib.compress(inner_elf, level=6)
+    mem_payload = (
+        b"BENCH-MDMP-REGION\x00https://dump-c2.example.invalid/stage3\x00"
+        + (b"\x90" * 32)
+        + xor_pe
+        + (b"\x00" * 32)
+        + zlib_elf
+        + (b"\x00" * 16)
+    )
+    mem_data_rva, mem_data_sz = _append_blob(mem_payload)
+    mlist_blob = struct.pack("<IQII", 1, 0x0000020000040000, mem_data_sz, mem_data_rva)
+    mlist_rva, mlist_sz = _append_blob(mlist_blob)
+
+    # Stream Directory
+    streams = [
+        (7, sys_sz, sys_rva),
+        (15, misc_sz, misc_rva),
+        (6, exc_sz, exc_rva),
+        (4, mod_sz, mod_rva),
+        (16, mi_sz, mi_rva),
+        (5, mlist_sz, mlist_rva),
+    ]
+    _align4()
+    dir_rva = len(out)
+    for st, ssz, srva in streams:
+        out.extend(struct.pack("<III", st, ssz, srva))
+
+    # Patch 32-byte MINIDUMP_HEADER (Flags = MiniDumpWithFullMemory | MiniDumpWithFullMemoryInfo)
+    struct.pack_into("<4sHHIIIIQ", out, 0, b"MDMP", 0xA793, 0, len(streams), dir_rva, 0, 0x67000000, 0x00000802)
+    return bytes(out)
 
 

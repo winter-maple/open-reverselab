@@ -59,6 +59,12 @@ LNK_HEADER_PREFIX: bytes = (
     b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
 )
 PDF_MAGIC: bytes = b"%PDF-"
+MDMP_MAGIC: bytes = b"MDMP"
+
+
+def is_minidump_magic(data: bytes) -> bool:
+    """Return True if `data` starts with the Windows Minidump (`MDMP`) header magic."""
+    return len(data) >= 32 and data[:4] == MDMP_MAGIC
 
 
 def is_lnk_magic(data: bytes) -> bool:

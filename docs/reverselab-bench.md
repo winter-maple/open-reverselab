@@ -4,12 +4,12 @@
 
 ## Design Goals
 
-1. **Zero real malware & zero private data**: All 28 synthetic binary/archive/script/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
+1. **Zero real malware & zero private data**: All 30 synthetic binary/archive/script/dump/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
 2. **Zero heavy external dependencies**: Runs in < 1 second offline on Windows/Linux/macOS without IDA, Ghidra, Frida, MuMu, or third-party packages.
 3. **Quantitative ablation**: Measures the exact contribution of each architectural pillar (zero-dep native adapters, KB attack-network router, Case Investigation Ledger anti-hallucination guard, and slim MCP profiles).
 4. **External Agent / LLM pluggability**: Exports clean agent-facing workspaces (`tasks.json` + `submission_template.json` with zero ground-truth leakage) and grades any external agent's structured output objectively.
 
-## 28-Task Suite Coverage
+## 30-Task Suite Coverage
 
 | # | Task ID | Domain | Tier | Profile | Evaluated Capabilities |
 |---:|---|---|---|---|---|
@@ -41,6 +41,8 @@
 | 26 | `dotnet_ecma335_pinvoke_us_audit` | `pe` | L2 | `pe` | Zero-dep `.NET` ECMA-335 `#~` tables (`Assembly`/`TypeDef`), `ImplMap` P/Invoke, `#US` UTF-16LE user strings, obfuscators & `pe-reverse` KB routing |
 | 27 | `campaign_multi_artifact_correlation` | `detection` | L3 | `pe` | Junction-safe multi-artifact directory scan (`lure.lnk` + `stage1.bat` + `beacon.pcapng`), cross-file IOC correlation, merged YARA/Sigma & `pe-reverse` KB routing |
 | 28 | `artifact_direct_ioc_and_crypto_cli` | `crypto` | L3 | `pe` | Direct raw-artifact `reverselab-ioc-v1` + PE YARA/Sigma from `.NET` ECMA-335 PE & zero-dep CLI Frida crypto trace solving + standalone replay verification |
+| 29 | `pe_resources_authenticode_masquerade` | `pe` | L2 | `pe` | PE `.rsrc` (`RT_VERSION` masquerading, `RT_MANIFEST` UAC/`autoElevate`, high-entropy `RT_RCDATA`), Authenticode PKCS#7 ASN.1 DER padding bloat & `pe-reverse` KB routing |
+| 30 | `minidump_rwx_and_xor_zlib_carving` | `pe` | L3 | `pe` | Windows Minidump (`MDMP`) RWX/unbacked memory forensics, suspicious user-writable modules, single-byte XOR PE + zlib ELF carving & `pe-reverse` KB routing |
 
 ## 5 Built-in Ablation Presets
 
@@ -53,6 +55,19 @@
 | `unprofiled_all_tools` | Replaces slim board profiles with `all` (140 tools) to quantify schema token overhead |
 
 ## Blind External Agent Baselines
+
+### Targeted 2-Task Pure-CLI Blind Evaluation (v3.11)
+
+An isolated zero-ground-truth subagent solved the two new `v3.11` tasks (`pe_resources_authenticode_masquerade`, `minidump_rwx_and_xor_zlib_carving`) strictly via the zero-clone CLI (`open-reverselab inspect|carve|auto|ioc|kb|case`):
+
+| Evaluator | Scope | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Blind AI Agent (`Antigravity-Blind-v3.11`) | 2 tasks (pure CLI) | **2/2 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **70.0/140** | **50.0%** |
+
+- **Concrete engineering & UX fixes driven by the v3.11 pure-CLI friction log**:
+  1. Filtered standard XML namespace hosts (`schemas.microsoft.com`, `schemas.openxmlformats.org`, `www.w3.org`, `ns.adobe.com`, etc.) and `version="x.y.z.w"` version quads in `ioc.py` to eliminate PE `RT_MANIFEST` false-positive URL/domain/IPv4 IOCs.
+  2. Enriched human-readable `open-reverselab inspect` output to print PE `auto_elevate` + `suspicious_resources` details and Minidump `suspicious_modules` + `carved_payloads` summaries directly without requiring `--json`.
+  3. Added `delay_import_count` to `carve.py` `--inspect` PE summaries so delay-loaded suspicious imports are unambiguous when static IAT `import_count == 0`.
 
 ### Targeted 2-Task Pure-CLI Blind Evaluation (v3.10)
 
@@ -140,7 +155,7 @@ python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.js
 ## Module Layout
 
 - [reverselab_core/bench/fixtures.py](../reverselab_core/bench/fixtures.py): Deterministic synthetic binary/archive/trace builders
-- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 28-task catalog, workspace materializer, and objective grader
+- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 30-task catalog, workspace materializer, and objective grader
 - [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
 - [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
 - [tests/core/test_reverselab_bench.py](../tests/core/test_reverselab_bench.py): Regression and ablation invariant tests

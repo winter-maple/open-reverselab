@@ -17,12 +17,15 @@ from .maldoc import (
     inspect_delivery_artifact_bytes,
     is_lnk_magic,
 )
+from .minidump import inspect_minidump, inspect_minidump_bytes
 from .pcap import inspect_pcap, inspect_pcap_bytes
 from .pe import (
     address_to_offset,
     inspect_dotnet_metadata_bytes,
     inspect_pe,
     inspect_pe_bytes,
+    parse_authenticode,
+    parse_pe_resources,
     pe_info,
     pe_info_bytes,
     rva_to_file_offset,
@@ -63,6 +66,8 @@ __all__ = [
     "inspect_java_archive",
     "inspect_java_class_bytes",
     "inspect_macho",
+    "inspect_minidump",
+    "inspect_minidump_bytes",
     "inspect_pcap",
     "inspect_pcap_bytes",
     "inspect_pe",
@@ -76,6 +81,8 @@ __all__ = [
     "is_java_class_magic",
     "is_lnk_magic",
     "is_script_stager_bytes",
+    "parse_authenticode",
+    "parse_pe_resources",
     "pe_info",
     "pe_info_bytes",
     "render_gdb_breakpoint_script",

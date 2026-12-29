@@ -1,4 +1,4 @@
-"""Adversarial & malformed-input hardening tests across all 14 zero-dependency adapters."""
+"""Adversarial & malformed-input hardening tests across all 15 zero-dependency adapters."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from reverselab_core.adapters import (
     inspect_go_binary,
     inspect_java_archive,
     inspect_macho,
+    inspect_minidump,
     inspect_pcap,
     inspect_pcap_bytes,
     inspect_pe,
@@ -35,6 +36,7 @@ from reverselab_core.adapters import (
     pe_info_bytes,
     rva_to_file_offset,
 )
+from reverselab_core.carve import carve_payloads_bytes
 from reverselab_core.plugins import detect_adapter_for_file, get_builtin_adapters
 from reverselab_core.re_loop import run_autonomous_re_loop
 
@@ -59,6 +61,7 @@ _HOSTILE_STUBS: list[tuple[str, bytes]] = [
     ("uimage_magic", b"\x27\x05\x19\x56"),
     ("squashfs_magic", b"hsqs"),
     ("pyinstaller_cookie", b"MEI\x0c\x0b\x0a\x0b\x0e"),
+    ("mdmp_magic", b"MDMP" + b"\xff" * 28),
 ]
 
 
@@ -113,9 +116,13 @@ def test_universal_crash_freedom_matrix(tmp_path: Path, label: str, payload: byt
         inspect_go_binary,
         inspect_wasm,
         inspect_pcap,
+        inspect_minidump,
     ):
         res = fn(target)
         assert isinstance(res, dict), f"{fn.__name__} failed on {label}"
+
+    carved = carve_payloads_bytes(payload, decode_xor=True, decompress_zlib=True)
+    assert isinstance(carved, dict) and carved["candidate_count"] == 0
 
     for strict_fn in (
         inspect_elf,

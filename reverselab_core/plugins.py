@@ -29,6 +29,7 @@ from ._binary import (
     WASM_MAGIC as _WASM_MAGIC,
     is_java_class_magic as _is_java_class_magic,
     is_lnk_magic as _is_lnk_magic,
+    is_minidump_magic as _is_minidump_magic,
     read_head_and_tail,
 )
 from .adapters import (
@@ -41,6 +42,7 @@ from .adapters import (
     inspect_go_binary,
     inspect_java_archive,
     inspect_macho,
+    inspect_minidump,
     inspect_pcap,
     inspect_pe,
     inspect_python_bundle,
@@ -231,6 +233,15 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             source="builtin",
             priority=59,
         ),
+        AdapterPlugin(
+            name="minidump",
+            formats=(".dmp", ".mdmp"),
+            inspect_fn=inspect_minidump,
+            description="Zero-dependency Windows Minidump (MDMP) module, exception, RWX memory & in-memory payload carver",
+            version="builtin",
+            source="builtin",
+            priority=60,
+        ),
     )
 
 
@@ -418,6 +429,9 @@ def detect_adapter_for_file(
 
         if _is_lnk_magic(head) and "maldoc" in registry:
             return registry["maldoc"]
+
+        if _is_minidump_magic(head) and "minidump" in registry:
+            return registry["minidump"]
 
         if len(head) >= 8 and head[:8] == _OLE2_MAGIC and "maldoc" in registry:
             return registry["maldoc"]

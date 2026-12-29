@@ -23,6 +23,7 @@ from ..bench import (
     run_benchmark,
 )
 from ..boards import KB_BOARDS, resolve_kb_board, resolve_kb_board_dirs
+from ..carve import carve_payloads_file
 from ..case_ledger import (
     attach_evidence,
     ensure_case_ledger,
@@ -160,6 +161,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "is_java_agent",
             "is_delivery_artifact",
             "is_script_artifact",
+            "is_minidump",
             "language",
             "risk_level",
             "has_macros",
@@ -209,6 +211,64 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                 print(f"  dotnet_pinvokes: {pv}")
             if dn.get("obfuscators"):
                 print(f"  dotnet_obfuscators: {dn['obfuscators']}")
+        rsrc = findings.get("resources")
+        if isinstance(rsrc, dict) and rsrc.get("present"):
+            vinfo = rsrc.get("version_info") if isinstance(rsrc.get("version_info"), dict) else {}
+            mft = rsrc.get("manifest") if isinstance(rsrc.get("manifest"), dict) else {}
+            susp_rsrc = rsrc.get("suspicious_resources") or []
+            print(
+                f"  pe_resources: count={rsrc.get('entry_count', 0)}, "
+                f"orig_filename={vinfo.get('OriginalFilename', '')!r}, "
+                f"masquerade={bool(rsrc.get('masquerade_suspected'))}, "
+                f"uac={mft.get('execution_level', '')!r}, "
+                f"auto_elevate={bool(mft.get('auto_elevate'))}, "
+                f"suspicious={len(susp_rsrc)}"
+            )
+            if susp_rsrc:
+                preview = [
+                    f"{s.get('type', '')}/{s.get('name', '')}({','.join(s.get('reasons') or [])})"
+                    for s in susp_rsrc[:6]
+                    if isinstance(s, dict)
+                ]
+                print(f"  suspicious_resources: {preview}")
+        auth = findings.get("authenticode")
+        if isinstance(auth, dict) and auth.get("present"):
+            print(
+                f"  authenticode: signer={auth.get('signer_cn', '')!r}, "
+                f"certs={auth.get('certificate_count', 0)}, "
+                f"algs={auth.get('digest_algorithms') or []}, "
+                f"padding={auth.get('trailing_padding_bytes', 0)}B, "
+                f"anomalies={auth.get('anomalies') or []}"
+            )
+        if findings.get("is_minidump"):
+            sys_i = findings.get("system_info") if isinstance(findings.get("system_info"), dict) else {}
+            misc_i = findings.get("misc_info") if isinstance(findings.get("misc_info"), dict) else {}
+            exc_i = findings.get("exception") if isinstance(findings.get("exception"), dict) else {}
+            susp_mods = findings.get("suspicious_modules") or []
+            carved_pl = findings.get("carved_payloads") or []
+            print(
+                f"  minidump: arch={sys_i.get('arch', '')}, os={sys_i.get('os_version', '')}, "
+                f"pid={misc_i.get('pid', '')}, modules={findings.get('module_count', 0)} "
+                f"(suspicious={len(susp_mods)}), "
+                f"rwx={len(findings.get('rwx_regions') or [])}, "
+                f"unbacked_exec={len(findings.get('unbacked_exec_regions') or [])}, "
+                f"carved={len(carved_pl)}"
+            )
+            if exc_i:
+                print(f"  exception: {exc_i.get('code_name', '')} @ {exc_i.get('address_hex', '')} (tid={exc_i.get('thread_id')})")
+            if susp_mods:
+                print(f"  suspicious_modules: {[str(m.get('name') or m.get('path') or '') for m in susp_mods[:8]]}")
+            if carved_pl:
+                c_prev = [
+                    (
+                        f"{c.get('kind', '')}/{c.get('encoding', '')}"
+                        + (f":{c.get('xor_key')}" if c.get("xor_key") else "")
+                        + f"@{c.get('memory_va_hex') or c.get('file_offset_hex', '')}"
+                    )
+                    for c in carved_pl[:8]
+                    if isinstance(c, dict)
+                ]
+                print(f"  carved_payloads: {c_prev}")
         if isinstance(findings.get("manifest"), dict) and findings["manifest"].get("package"):
             print(f"  package: {findings['manifest']['package']}")
         unknowns = findings.get("unknowns")
@@ -503,6 +563,60 @@ def _cmd_crypto(args: argparse.Namespace) -> int:
     if "case_attachment" in solved:
         print(f"  case:       {solved['case_attachment']['case']} ({solved['case_attachment']['manifest_path']})")
     return 0 if solved["solved"] else 1
+
+
+def _cmd_carve(args: argparse.Namespace) -> int:
+    try:
+        kinds_list = [k.strip().lower() for k in str(getattr(args, "kinds", "") or "").split(",") if k.strip()] or None
+        result = carve_payloads_file(
+            args.source,
+            kinds=kinds_list,
+            decode_xor=bool(getattr(args, "decode_xor", False)),
+            decompress_zlib=bool(getattr(args, "decompress_zlib", False)),
+            skip_offset_zero=bool(getattr(args, "skip_self", False)),
+            min_size=int(getattr(args, "min_size", 256)),
+            max_candidates=int(getattr(args, "max_candidates", 25)),
+            output_dir=str(getattr(args, "out_dir", "") or "").strip() or None,
+            auto_inspect=bool(getattr(args, "auto_inspect", False)),
+        )
+        case_slug = str(getattr(args, "case", "") or "").strip()
+        if case_slug:
+            summary_text = (
+                f"Carved {result['candidate_count']} payload(s) from {result['source_name']} "
+                f"(by_kind={result['by_kind']}, by_encoding={result['by_encoding']})"
+            )
+            first_carved = next((c["carved_path"] for c in result["candidates"] if c.get("carved_path")), "")
+            result["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="general",
+                target=result["source_name"],
+                evidence_id=str(result["evidence_id"]),
+                operation="carve_payloads",
+                summary=summary_text,
+                artifact_path=first_carved or str(result.get("source_path") or ""),
+            )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        return _emit_error(args, str(exc))
+
+    if args.json:
+        _print_json(result)
+        return 0
+
+    print(
+        f"Payload Carver [{result['evidence_id']}] source={result['source_name']} "
+        f"candidates={result['candidate_count']} by_kind={result['by_kind']} by_encoding={result['by_encoding']}"
+    )
+    for idx, cand in enumerate(result["candidates"][:20], start=1):
+        enc_lbl = f"{cand['encoding']}:{cand['xor_key']}" if cand.get("xor_key") else cand["encoding"]
+        dest_suffix = f" -> {cand['carved_path']}" if cand.get("carved_path") else ""
+        print(
+            f"  {idx:2d}. [{cand['kind']:5s} | {enc_lbl:20s}] off={cand['offset_hex']} "
+            f"size={cand['size']} sha256={cand['sha256'][:16]}...{dest_suffix}"
+        )
+    if "case_attachment" in result:
+        print(f"  case: {result['case_attachment']['case']} ({result['case_attachment']['manifest_path']})")
+    return 0
 
 
 def _cmd_patch(args: argparse.Namespace) -> int:

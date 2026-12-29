@@ -272,6 +272,17 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
             "packed_indicators": ["packer section name(s): UPX0"],
             "has_syscall_stub": True,
             "anti_debug_markers": ["IsDebuggerPresent"],
+            "resources": {
+                "masquerade_suspected": True,
+                "masquerade_detail": "OriginalFilename mismatch",
+                "manifest": {"execution_level": "requireAdministrator", "auto_elevate": True},
+                "suspicious_resources": [{"type": "RT_RCDATA", "name": "101"}],
+            },
+            "authenticode": {
+                "present": True,
+                "signer_cn": "Bench Publisher",
+                "anomalies": ["cert_table_padding_bloat:64B"],
+            },
         },
         "wasm": {
             "is_wasm": True,
@@ -332,6 +343,19 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
             "urls": ["https://stage2.example.invalid/sync/manifest.json"],
             "ips": ["198.51.100.88"],
             "embedded_payloads": [],
+        },
+        "minidump": {
+            "is_minidump": True,
+            "format": "minidump",
+            "system_info": {"arch": "x86_64", "os_version": "10.0.22621"},
+            "misc_info": {"pid": 4242},
+            "exception": {"code_name": "STATUS_ACCESS_VIOLATION", "address_hex": "0x20000040000", "thread_id": 1337},
+            "module_count": 2,
+            "suspicious_modules": [{"name": "bench_stage_loader.dll", "path": r"C:\ProgramData\bench_stage_loader.dll"}],
+            "rwx_regions": [{"base_address_hex": "0x20000040000", "protect": "PAGE_EXECUTE_READWRITE"}],
+            "unbacked_exec_regions": [{"base_address_hex": "0x20000040000"}],
+            "carved_payloads": [{"kind": "pe", "encoding": "xor_single_byte", "xor_key": "0x5a"}],
+            "risk_level": "high",
         },
     }
 

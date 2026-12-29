@@ -975,6 +975,88 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "replay_verified": True,
         },
     ),
+    BenchTask(
+        task_id="pe_resources_authenticode_masquerade",
+        title="PE .rsrc (RT_VERSION masquerade, RT_MANIFEST UAC, RT_RCDATA) & Authenticode PKCS#7 padding audit",
+        domain="pe",
+        tier="L2",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_svchost_lookalike.exe without external OpenSSL/signtool: extract RT_VERSION "
+            "OriginalFilename and masquerade_suspected flag, RT_MANIFEST execution_level and auto_elevate, "
+            "suspicious high-entropy RT_RCDATA resource presence, Authenticode PKCS#7 signer_cn, digest_algorithms, "
+            "trailing_padding_bytes, and anomaly tags, then route the signal through pe-reverse KB for top-3 IDs."
+        ),
+        artifact_files=("samples/bench_svchost_lookalike.exe",),
+        answer_schema={
+            "original_filename": "str",
+            "masquerade_suspected": "bool",
+            "execution_level": "str",
+            "auto_elevate": "bool",
+            "suspicious_resource_count": "int",
+            "signer_cn": "str",
+            "digest_algorithms": "list[str]",
+            "trailing_padding_bytes": "int",
+            "auth_anomalies": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "original_filename": "bench_mimic_tool.exe",
+            "masquerade_suspected": True,
+            "execution_level": "requireAdministrator",
+            "auto_elevate": True,
+            "min_suspicious_resource_count": 1,
+            "signer_cn": "Bench Test Publisher",
+            "required_digest_algorithms": ["SHA-256"],
+            "min_trailing_padding_bytes": 64,
+            "required_auth_anomaly_prefix": "cert_table_padding_bloat",
+            "expected_kb_id": "pe-resources-authenticode",
+        },
+    ),
+    BenchTask(
+        task_id="minidump_rwx_and_xor_zlib_carving",
+        title="Windows Minidump (MDMP) RWX memory forensics & multi-layer XOR/zlib payload carving",
+        domain="pe",
+        tier="L3",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_crash.dmp without WinDbg: recover target arch, PID, exception_code_name, "
+            "suspicious user-writable module names, RWX/unbacked executable memory region counts, then carve "
+            "hidden payloads using XOR + zlib decoding to report carved_kinds, carved_encodings, xor_keys, "
+            "and route the Minidump/carving signal through the pe-reverse KB for top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_crash.dmp",),
+        answer_schema={
+            "arch": "str",
+            "pid": "int",
+            "exception_code_name": "str",
+            "suspicious_modules": "list[str]",
+            "rwx_region_count": "int",
+            "unbacked_exec_count": "int",
+            "carved_kinds": "list[str]",
+            "carved_encodings": "list[str]",
+            "xor_keys": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "arch": "x86_64",
+            "pid": 4242,
+            "exception_code_name": "STATUS_ACCESS_VIOLATION",
+            "required_suspicious_modules": ["bench_stage_loader.dll"],
+            "min_rwx_region_count": 1,
+            "min_unbacked_exec_count": 1,
+            "required_carved_kinds": ["pe", "elf"],
+            "required_carved_encodings": ["xor_single_byte", "zlib"],
+            "required_xor_keys": ["0x5a"],
+            "expected_kb_id": "minidump-carving",
+        },
+    ),
 )
 
 BENCH_TASK_MAP: dict[str, BenchTask] = {t.task_id: t for t in BENCH_TASKS}

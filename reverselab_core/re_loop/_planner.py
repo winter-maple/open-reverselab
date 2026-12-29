@@ -28,6 +28,7 @@ _ADAPTER_TO_BOARD: dict[str, str] = {
     "java_jar": "general",
     "maldoc": "windows",
     "script_stager": "windows",
+    "minidump": "windows",
 }
 
 
