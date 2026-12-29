@@ -8,7 +8,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 ---
 
-**An open-source reverse-engineering lab — executable knowledge base, 139 MCP tools, Autonomous RE Loop, Case Investigation Ledger, and zero-clone CLI.**
+**An open-source reverse-engineering lab — executable knowledge base, 140 MCP tools, Autonomous RE Loop, Case Investigation Ledger, and zero-clone CLI.**
 
 *From an input signal to an evidence chain, every step is runnable.*
 
@@ -28,32 +28,32 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 ReverseLab is an opinionated, runnable attack-knowledge base for reverse engineers, security researchers, CTF players, and AI Agents. Every article is structured as **`Scenario → Input signal → Method → Attack chain → MCP tool mapping`**, so a human or an Agent can pick up at any entry signal and walk the chain to evidence.
 
 - **5 boards** spanning web, mobile, Windows, and cross-domain reverse work.
-- **214 articles** organized by attack surface, not by tooling.
-- **139 MCP tools** exposed through `reverse_lab_tools` across 7 slim pruning profiles (up to 92.8% tool-surface reduction) — `re_autopilot_run`, `triage_apk`, `triage_elf`, `triage_macho`, `inspect_rust_binary`, `inspect_firmware_image`, `inspect_java_archive`, `inspect_delivery_artifact`, `inspect_script_artifact`, `inspect_python_bundle`, `dotnet_metadata` / `dotnet_list_types`, `diff_static_summaries`, `case_*`, Frida, IDA/Ghidra, Rizin, YARA/Sigma, `kb_router`, … all callable from Claude Code, Codex, or any MCP-aware Agent.
+- **215 articles** organized by attack surface, not by tooling.
+- **140 MCP tools** exposed through `reverse_lab_tools` across 7 slim pruning profiles (up to 92.9% tool-surface reduction) — `re_autopilot_run`, `triage_apk`, `triage_elf`, `triage_macho`, `inspect_rust_binary`, `inspect_firmware_image`, `inspect_java_archive`, `inspect_delivery_artifact`, `inspect_script_artifact`, `inspect_python_bundle`, `scan_sample_directory`, `dotnet_metadata` / `dotnet_list_types`, `diff_static_summaries`, `case_*`, Frida, IDA/Ghidra, Rizin, YARA/Sigma, `kb_router`, … all callable from Claude Code, Codex, or any MCP-aware Agent.
 - **Directory-as-convention**: every artifact has a fixed home (`samples/`, `exports/`, `patches/`, `kb/`, `reports/`). Drop-in a sample, follow the chain, ship the report.
 
 The lab is built to be run, not browsed. If a step can't be executed, it doesn't belong in the KB.
 
-## Architecture & Benchmarks (v3.9)
+## Architecture & Benchmarks (v3.10)
 
 Open-ReverseLab pairs **zero-heavy-dependency native engines** (80% of triage & analysis works offline out of the box) with **progressive enhancement** when heavy backends (IDA Pro, Ghidra, Frida, MuMu) are present, governed by four platform pillars:
 
 1. **Universal Binary Autonomous RE Loop** — One-shot zero-dependency closed loop (`re_autopilot_run` MCP tool / `open-reverselab auto <sample>`) chaining container + layered toolchain detection (`ELF + Rust`, `APK/XAPK`, `Mach-O/IPA`, `Java/JAR/Spring Boot`, `Windows LNK/OOXML/OLE2/PDF`, `PowerShell/Batch/HTA/VBS/JScript/Shell Stagers`, `Firmware`, `Electron`, `Python`, `Go`, `PE/.NET ECMA-335`), deterministic signal mining, multi-board KB attack-network routing, Case Ledger persistence, checkpointed resume (`DONE | CONTINUE`), and Markdown provenance reporting.
 2. **Case Investigation Ledger (Anti-Hallucination Guard)** — Cross-session `ai_manifest.json` ledger (`case_state`, `case_attach_evidence`, `case_record_claim`, `case_export_report`, plus full CLI `open-reverselab case --attach-evidence/--add-claim/--update-claim` with structured JSON errors & `--report --json`) enforcing that `confirmed` hypotheses and `resolved` unknowns **must cite a registered `evidence_id`**, emitting Markdown provenance reports.
-3. **Zero-Dependency Native Adapters & Cross-Version Patch Diff** — 14 pure-Python static engines for PE/.NET (including delay-load imports, NB10 PDB, and full ECMA-335 `#~` tables / `ImplMap` P/Invoke / `#US` UTF-16LE user strings with zero-dep `dotnet_list_types` fallback), ELF32/64 (`checksec` + sectionless `PT_DYNAMIC` + GDB script), Mach-O/Universal Fat/iOS IPA (FairPlay + CodeDirectory signing flags + XML/DER entitlements), Rust (`rustc`/crates/panic sites), Firmware binwalk-lite (U-Boot/SquashFS/DTB/entropy map), Android APK/XAPK/AXML/DEX/JNI, Java `.class`/JAR/WAR/Spring Boot (JVMS constant-pool sinks, Java Agent, dependencies), Windows LNK/OOXML/OLE2/MSI/PDF delivery artifacts (TrackerDataBlock forensics, remote template injection, VBA macro hooks, PDF actions), multi-stage Script Stagers (`script_stager`: zero-execution static deobfuscation for PowerShell/Batch/VBScript/HTA/JScript/Shell), non-executing `.pyc` / PyInstaller CArchive+PYZ, Electron ASAR, Go, PCAP, WASM, plus cross-backend IDA/Ghidra static summary security-patch diffing ([docs/static-analysis-backends.md](docs/static-analysis-backends.md)).
-4. **Zero-Clone CLI, Versioned Artifact Contracts & Plugins** — Run all 11 subcommands (`open-reverselab auto|inspect|diff|ioc|patch|case|kb|bench|plugins|profile|mcp`) via `uvx` for an end-to-end zero-dependency loop (including `reverselab-ioc-v1` + YARA/Sigma stubs, Copy-on-Write PE RVA/VA/offset patching, and `diff --case` evidence attachment), backed by fail-closed `export_schema` versioning across all 4 structured MCP artifact families (`summary`, `ioc`, `workup-manifest`, `frida-crypto`), Python `entry_points` plugins ([docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)), [docs/architecture.md](docs/architecture.md), and the 48-node / 100-edge interactive tool graph.
+3. **Zero-Dependency Native Adapters, Campaign Correlation & Cross-Version Patch Diff** — 14 pure-Python static engines for PE/.NET (including delay-load imports, NB10 PDB, and full ECMA-335 `#~` tables / `ImplMap` P/Invoke / `#US` UTF-16LE user strings with zero-dep `dotnet_list_types` fallback), ELF32/64 (`checksec` + sectionless `PT_DYNAMIC` + GDB script), Mach-O/Universal Fat/iOS IPA (FairPlay + CodeDirectory signing flags + XML/DER entitlements), Rust (`rustc`/crates/panic sites), Firmware binwalk-lite (U-Boot/SquashFS/DTB/entropy map), Android APK/XAPK/AXML/DEX/JNI, Java `.class`/JAR/WAR/Spring Boot (JVMS constant-pool sinks, Java Agent, dependencies), Windows LNK/OOXML/OLE2/MSI/PDF delivery artifacts (TrackerDataBlock forensics, remote template injection, VBA macro hooks, PDF actions), multi-stage Script Stagers (`script_stager`: zero-execution static deobfuscation for PowerShell/Batch/VBScript/HTA/JScript/Shell), non-executing `.pyc` / PyInstaller CArchive+PYZ, Electron ASAR, Go, PCAP, WASM, plus junction-safe multi-artifact campaign directory scanning (`scan_sample_directory` / `open-reverselab scan`), universal direct-artifact `reverselab-ioc-v1` + format-aware YARA/Sigma generation, zero-dep Frida crypto trace solving & replay (`open-reverselab crypto`), and cross-backend IDA/Ghidra static summary security-patch diffing ([docs/static-analysis-backends.md](docs/static-analysis-backends.md)).
+4. **Zero-Clone CLI, Versioned Artifact Contracts & Plugins** — Run all 13 subcommands (`open-reverselab auto|inspect|diff|ioc|scan|crypto|patch|case|kb|bench|plugins|profile|mcp`) via `uvx` for a 100% zero-dependency loop (covering direct-artifact `reverselab-ioc-v1` + format-aware YARA/Sigma stubs, multi-artifact campaign correlation, Frida crypto trace solving + replay generation, Copy-on-Write PE RVA/VA/offset patching, and `diff --case` evidence attachment), backed by fail-closed `export_schema` versioning across all 4 structured MCP artifact families (`summary`, `ioc`, `workup-manifest`, `frida-crypto`), Python `entry_points` plugins ([docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)), [docs/architecture.md](docs/architecture.md), and the 49-node / 105-edge interactive tool graph.
 
 ### ReverseLab-Bench v1 Ablation (`python scripts/misc/run_bench.py --ablation`)
 
-Reproducible 26-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar (including 22/22 full & 2/2 `v3.9` pure-CLI blind external agent baselines):
+Reproducible 28-task offline synthetic benchmark ([docs/reverselab-bench.md](docs/reverselab-bench.md)) quantifying each architectural pillar (including 22/22 full & `v3.10` pure-CLI blind external agent baselines):
 
 | Preset | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction | Est. Tokens Saved/Task |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `full_reverselab` | **26/26 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **54.1** | **61.1%** | **22,074** |
-| `no_native_adapters` | 4/26 (15.4%) | 0.1538 | 15.4% | 100.0% | 0 | 54.1 | 61.1% | 22,074 |
-| `no_kb` | 19/26 (73.1%) | 0.7308 | 73.1% | 100.0% | 0 | 54.1 | 61.1% | 22,074 |
-| `no_ledger_guard` | 25/26 (96.2%) | 0.9615 | 96.2% | **0.0%** | **2** | 54.1 | 61.1% | 22,074 |
-| `unprofiled_all_tools` | 26/26 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 139.0 | **0.0%** | **0** |
+| `full_reverselab` | **28/28 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **55.9** | **60.1%** | **21,866** |
+| `no_native_adapters` | 4/28 (14.3%) | 0.1429 | 14.3% | 100.0% | 0 | 55.9 | 60.1% | 21,866 |
+| `no_kb` | 20/28 (71.4%) | 0.7143 | 71.4% | 100.0% | 0 | 55.9 | 60.1% | 21,866 |
+| `no_ledger_guard` | 27/28 (96.4%) | 0.9643 | 96.4% | **0.0%** | **2** | 55.9 | 60.1% | 21,866 |
+| `unprofiled_all_tools` | 28/28 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 140.0 | **0.0%** | **0** |
 
 ## Who is this for
 
@@ -79,10 +79,10 @@ Reproducible 26-task offline synthetic benchmark ([docs/reverselab-bench.md](doc
 ## Knowledge at a glance
 
 ```
-kb/                                214 articles, 5 boards
+kb/                                215 articles, 5 boards
 ├── ctf-website/techniques/        25 categories, 118 articles — Web attack surface
 ├── apk-reverse/techniques/         8 categories,  26 articles — Android reverse
-├── pe-reverse/techniques/         10 categories,  33 articles — Windows PE / binary
+├── pe-reverse/techniques/         10 categories,  34 articles — Windows PE / binary
 ├── general/techniques/            11 categories,  30 articles — Crypto · Protocol · Cheat · Kernel · Languages · Firmware · Hardware · Radio · AI
 └── windows/techniques/             6 articles — config injection · persistence · component abuse · LNK/OOXML/OLE2/PDF delivery
 ```

@@ -1,6 +1,6 @@
 # Open-ReverseLab Architecture Guide
 
-This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2`, expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an expanded benchmark suite, hardened in `v3.4` with XAPK split-APK bundles, AXML resource-map fallback, PE delay-load imports/NB10 PDB, Mach-O CodeDirectory signing metadata, and sectionless ELF `PT_DYNAMIC` fallback, extended in `v3.5` with a 210-article KB, APK framework routing, and a 20-task benchmark catalog, expanded in `v3.6` with the zero-dependency JVM `.class`/JAR/WAR/Spring Boot adapter (`java_jar` / `inspect_java_archive`), extended in `v3.7` with the zero-dependency initial-access delivery/maldoc engine (`maldoc` / `inspect_delivery_artifact`), full CLI Case Ledger lifecycle, 213 KB articles, 138 MCP tools, and a 24-task benchmark catalog, hardened in `v3.8` with fail-closed `export_schema` versioning across all four structured MCP artifact families (`summary`, `ioc`, `workup-manifest`, `frida-crypto`), edge format validation in `validate_metadata_consistency()`, and an end-to-end 11-subcommand zero-clone CLI loop (`ioc`, `patch`, `diff --case`, structured `case --json` errors & `--report --json`), and expanded in `v3.9` with the zero-execution multi-layer script stager deobfuscation adapter (`script_stager` / `inspect_script_artifact`, 14th built-in adapter & 139th MCP tool), pure-Python `.NET` ECMA-335 `#~`/`ImplMap`/`#US` parsing with automatic `dotnet_list_types` fallback, 214 KB articles, and a 26-task benchmark catalog.
+This document summarizes the modular layout, design invariants, and developer workflow introduced across `v3.2`, expanded in `v3.3` with zero-dependency WASM/PCAP adapters, inline MCP metadata, and an expanded benchmark suite, hardened in `v3.4` with XAPK split-APK bundles, AXML resource-map fallback, PE delay-load imports/NB10 PDB, Mach-O CodeDirectory signing metadata, and sectionless ELF `PT_DYNAMIC` fallback, extended in `v3.5` with a 210-article KB, APK framework routing, and a 20-task benchmark catalog, expanded in `v3.6` with the zero-dependency JVM `.class`/JAR/WAR/Spring Boot adapter (`java_jar` / `inspect_java_archive`), extended in `v3.7` with the zero-dependency initial-access delivery/maldoc engine (`maldoc` / `inspect_delivery_artifact`), full CLI Case Ledger lifecycle, 213 KB articles, 138 MCP tools, and a 24-task benchmark catalog, hardened in `v3.8` with fail-closed `export_schema` versioning across all four structured MCP artifact families (`summary`, `ioc`, `workup-manifest`, `frida-crypto`), edge format validation in `validate_metadata_consistency()`, and an end-to-end 11-subcommand zero-clone CLI loop (`ioc`, `patch`, `diff --case`, structured `case --json` errors & `--report --json`), expanded in `v3.9` with the zero-execution multi-layer script stager deobfuscation adapter (`script_stager` / `inspect_script_artifact`, 14th built-in adapter & 139th MCP tool), pure-Python `.NET` ECMA-335 `#~`/`ImplMap`/`#US` parsing with automatic `dotnet_list_types` fallback, 214 KB articles, and a 26-task benchmark catalog, and expanded in `v3.10` with universal direct-artifact `reverselab-ioc-v1` + format-aware YARA/Sigma extraction across all 14 adapters, a junction-safe multi-artifact batch scanner & campaign IOC correlator (`reverselab_core/batch_scan.py`, `open-reverselab scan`, 140th MCP tool `scan_sample_directory`), a zero-dependency Frida JSON/JSONL crypto trace solver & replay generator (`reverselab_core/crypto_solve.py`, `open-reverselab crypto`, 13 CLI subcommands total), 215 KB articles, and a 28-task benchmark catalog.
 
 ## 1. Layered Module Layout
 
@@ -10,8 +10,8 @@ This document summarizes the modular layout, design invariants, and developer wo
 | **Native format adapters (14)** | [reverselab_core/adapters/](../reverselab_core/adapters/__init__.py) | `apk`, `elf`, `pe` (`address`/`tables`/`dotnet`/`inspector`), `macho`, `rust`, `firmware`, `python_bundle`, `electron`, `go`, `wasm`, `pcap`, `java_jar`, `maldoc`, `script_stager` |
 | **Autonomous RE loop** | [reverselab_core/re_loop/](../reverselab_core/re_loop/__init__.py) | Target planner (`_planner.py`), deterministic signal mining + KB routing (`_signals.py`), checkpointed runner (`_runner.py`) |
 | **Workspace & helpers** | [reverselab_core/workspace.py](../reverselab_core/workspace.py) | `WorkspacePaths`, `discover_workspace_root`, `is_linked_worktree`; paired with `stdio.py`, `http_safety.py`, `kb_index_sync.py`, `boards.py` |
-| **Offline benchmark** | [reverselab_core/bench/](../reverselab_core/bench/__init__.py) | 26-task deterministic synthetic benchmark & 5-preset ablation harness (`_fixtures_binary`, `_fixtures_bundles`, `_task_catalog`, `_solvers`, `_render`) |
-| **CLI (`open-reverselab`)** | [reverselab_core/cli/](../reverselab_core/cli/__init__.py) | `auto`, `inspect`, `diff`, `ioc`, `patch`, `case`, `kb`, `bench`, `plugins`, `profile`, `mcp` |
+| **Offline benchmark** | [reverselab_core/bench/](../reverselab_core/bench/__init__.py) | 28-task deterministic synthetic benchmark & 5-preset ablation harness (`_fixtures_binary`, `_fixtures_bundles`, `_task_catalog`, `_solvers`, `_render`) |
+| **CLI (`open-reverselab`)** | [reverselab_core/cli/](../reverselab_core/cli/__init__.py) | `auto`, `inspect`, `scan`, `diff`, `ioc`, `crypto`, `patch`, `case`, `kb`, `bench`, `plugins`, `profile`, `mcp` |
 | **MCP server (top-level)** | [reverselab_mcp/](../reverselab_mcp/__init__.py) | `server.py`, `registry.py`, `effects.py`, `profiles.py`, `artifact_edges.py`, `contracts/metadata.py` unified facade |
 | **MCP tool modules** | [reverselab_mcp/tools/](../reverselab_mcp/tools/__init__.py) | Auto-discovered via `pkgutil.iter_modules` (`load_all_tools()`), modular subpackages: `android_mumu/`, `toolbox/`, `unpack_intake/`, `web_ctf/`, `workflow/`, plus `evidence_views.py` |
 | **Standalone proxy tools** | `tools/proxy_pool/`, `tools/mitmproxy_capture/`, `tools/proxy-pipeline/` | Script-loadable modular CLI utilities with unique sibling module prefixes (`_pool_*`, `_mitm_*`, `_pipe_*`) |
@@ -26,7 +26,7 @@ This document summarizes the modular layout, design invariants, and developer wo
    - Heavy external tools (IDA Pro, Ghidra, `diec`, `rz-bin`, `ilspycmd`, `tshark`/`capinfos`, WABT) enhance output when present.
    - When absent from `PATH`, `triage_pe`, `dotnet_list_types`, `wasm_info`, `pcap_summary`, and `pcap_extract_http` automatically fall back to the pure-Python adapters (`fallback_used=True`, `missing_external_tools=[...]`). Explicit invalid environment overrides (`TSHARK_COMMAND`, `CAPINFOS_COMMAND`, `WASM_OBJDUMP`, `WASM2WAT`, `ILSPYCMD_COMMAND`) always **fail closed** with `error.kind = "missing_engine"`.
 2. **Unified MCP contract metadata (Single Source of Truth)**:
-   - All 139 tools declare `effects=` and `profiles=` inline on their `@_tool(...)` decorator in `reverselab_mcp/tools/`.
+   - All 140 tools declare `effects=` and `profiles=` inline on their `@_tool(...)` decorator in `reverselab_mcp/tools/`.
    - `effects.EFFECTS` and `profiles.TOOL_PROFILES` are derived mechanically via `load_inline_effects()` / `load_inline_profiles()` (AST evaluation, zero execution), and runtime imports populate `_INLINE_EFFECTS` / `_INLINE_PROFILES` identically. Annotations derive mechanically from effects.
    - [reverselab_mcp/contracts/metadata.py](../reverselab_mcp/contracts/metadata.py) aggregates `ToolMetadata` (`effects`, `annotations`, `profiles`, `consumes`, `produces`) and exposes `validate_metadata_consistency()`.
 3. **Anti-hallucination evidence ledger**:
@@ -49,7 +49,7 @@ python scripts/misc/prepush_check.py
 # Inspect MCP profiles and tool counts from the CLI
 open-reverselab profile --list
 
-# Run the 26-task offline ReverseLab-Bench ablation study
+# Run the 28-task offline ReverseLab-Bench ablation study
 python scripts/misc/run_bench.py --ablation
 
 # Check and sync generated KB/site docs (llms.txt, sidebar, mcp-server-tools.json, counts)
@@ -60,6 +60,6 @@ python scripts/misc/sync_generated_docs.py --check
 ## 4. Related Docs
 
 - [plugins-and-distribution.md](plugins-and-distribution.md) — `entry_points` plugins, zero-clone CLI (`uvx`), and PyPI OIDC publishing
-- [reverselab-bench.md](reverselab-bench.md) — 26-task benchmark catalog and ablation protocol
+- [reverselab-bench.md](reverselab-bench.md) — 28-task benchmark catalog and ablation protocol
 - [static-analysis-backends.md](static-analysis-backends.md) — IDA-first + Ghidra fallback static summary contract
 - [mcp-metadata-layer.md](mcp-metadata-layer.md) — MCP effect annotations, output schemas, and artifact edge graph

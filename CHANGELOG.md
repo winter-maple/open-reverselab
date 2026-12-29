@@ -2,6 +2,21 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.10.0] - 2026-12-29
+
+全 14 类原生样本直出 `reverselab-ioc-v1` 与格式感知 YARA/Sigma、防 NTFS Junction 穿透目录级多载体批量初筛与跨样本 IOC 活动关联（`open-reverselab scan` 与第 140 个 MCP 工具 `scan_sample_directory`，接线图扩至 49 节点 / 105 条边）、零依赖 Frida JSON/JSONL 加密轨迹求解与独立回放 CLI（`open-reverselab crypto`，CLI 扩至 13 子命令并实现 100% 基准纯 CLI 覆盖）、215 篇可执行知识库与 28 题 `ReverseLab-Bench v1` 基准（含 2 题纯 CLI 盲测 100% 评分与 3 项摩擦驱动质量修复）版本。
+
+### Added — Universal Direct-Artifact IOC Extraction, Junction-Safe Batch Campaign Scanner & Zero-Dep Crypto CLI
+
+- `feat(core,cli)`：扩展 [reverselab_core/ioc.py](reverselab_core/ioc.py) 新增 `extract_iocs_from_adapter_findings()`、`extract_iocs_from_artifact()` 与 `merge_ioc_payloads()`，支持直接从全部 14 个零依赖原生适配器、原始样本（PE/.NET ECMA-335、脚本 Stager、LNK/OOXML/OLE2/PDF、PCAPNG、JAR、APK、ELF 等）及 `inspect --json` 结果抽取统一 `reverselab-ioc-v1`，并升级 `render_yara_stub()`（按格式选择 PE/ELF/ZIP/LNK/OLE2/PDF/WASM 魔数或脚本大小条件）与 `render_sigma_stub()`（新增 LOLBin `process_creation` 规则）
+- `feat(core,cli,mcp,kb)`：新增防符号链接与 NTFS Junction 穿透（基于 `reverselab_core/winlinks.py`）的目录级批量扫描与跨样本 IOC 关联引擎 [reverselab_core/batch_scan.py](reverselab_core/batch_scan.py)（`scan_directory()`、`render_campaign_markdown()`），接入 CLI `open-reverselab scan` 与第 **140** 个 MCP 工具 `scan_sample_directory`（[reverselab_mcp/tools/native_formats.py](reverselab_mcp/tools/native_formats.py)，8 档 Profile 保持 `10 < 29 < 30 < 62 < 63 < 70 < 84 < 140` 且每档裁剪 ≥50.0%；[artifact_edges.py](reverselab_mcp/artifact_edges.py) 新增 5 条边直连 `inspect_analysis_view` / `case_attach_evidence` / `refine_ioc_sources` / `make_yara_stub` / `make_sigma_stub`，接线图扩至 **49 节点 / 105 条边**）；新增第 **215** 篇 KB 文章 [kb/pe-reverse/techniques/06-ioc-extraction/03-multi-artifact-campaign-correlation.md](kb/pe-reverse/techniques/06-ioc-extraction/03-multi-artifact-campaign-correlation.md) 并同步 `_bundled_kb/` 索引
+- `feat(core,cli)`：新增零依赖 Frida JSON/JSONL 加密轨迹求解与独立 Python 回放脚本生成器 [reverselab_core/crypto_solve.py](reverselab_core/crypto_solve.py)（纯标准库覆盖 MD5/SHA1/SHA256/SHA384/SHA512、HMAC-*、单/重复键 XOR、RC4，装有 `pycryptodome` 时渐进增强 AES-ECB/CBC/GCM 与 ChaCha20；内置 `noise` 降权与 `algorithm_hint` 优先排序），接入 CLI `open-reverselab crypto`（`open-reverselab` 扩至 **13 个子命令**）
+
+### Added & Fixed — 28-Task ReverseLab-Bench, Pure-CLI Blind Eval & Signal-Quality Fixes
+
+- `feat(bench,test)`：将 `ReverseLab-Bench v1` 扩充至 **28 题**（28 份零依赖合成样本），新增 `campaign_multi_artifact_correlation` 与 `artifact_direct_ioc_and_crypto_cli`（`full_reverselab` **28/28 (100.0%)**、平均工具面 **55.9/140**、缩减 **60.1%**、约省 **21,866** Schema Token/任务）；新增 [tests/core/test_campaign_scan_direct_ioc_and_crypto_cli.py](tests/core/test_campaign_scan_direct_ioc_and_crypto_cli.py) 覆盖目录防穿透、MCP `scan_sample_directory` → `refine_ioc_sources` → YARA/Sigma 端到端链路与生成回放脚本子进程实跑校验
+- `fix(core,cli)`：根据纯 CLI 隔离盲测（`Antigravity-Blind-v3.10`：**2/2 (100.0%)**、16/16 检查项全满、0 违规，见 [docs/reverselab-bench.md](docs/reverselab-bench.md)）摩擦日志完成 3 项质量修复：在 `script_stager.py` 与 `ioc.py` 过滤格式化模板占位符 URL/域名（如 `https://{0}/...` 与 `{0}`，同时保留 `[REDACTED]@` 脱敏 URL）；在 `ioc.py` `_COMMON_DLLS` 补齐 `winhttp.dll`/`wininet.dll`/`ws2_32.dll` 等系统 DLL 以消除 Sigma `image_load` 噪音（保留非标准嵌入 DLL）；优化 `ioc`、`scan`、`crypto` 人类可读输出展示 `top_imports`、`adapters_used`、`Related File Pairs`、`matches` 计数与 `input_hex`
+
 ## [3.9.0] - 2026-12-29
 
 零执行多阶段混淆脚本 Stager 去混淆引擎（第 14 个内置适配器 `script_stager` / 第 139 个 MCP 工具 `inspect_script_artifact`，接线图扩至 48 节点 / 100 条边）、纯 Python `.NET` ECMA-335 `#~` 元数据表 / `ImplMap` P/Invoke / `#US` UTF-16LE 用户字符串解析与 `dotnet_list_types` 零依赖自动回退、214 篇可执行知识库与 26 题 `ReverseLab-Bench v1` 基准（含 2 题纯 CLI 隔离盲测 100% 评分与 4 项摩擦驱动修复）版本。
