@@ -320,6 +320,19 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
             "urls": ["https://lure.example.invalid/stage2.ps1"],
             "tracker": {"machine_id": "builder-win11", "mac_address": "de:ad:be:ef:12:34"},
         },
+        "script_stager": {
+            "is_script_artifact": True,
+            "format": "batch",
+            "language": "batch",
+            "risk_level": "high",
+            "decoded_layer_count": 2,
+            "obfuscation_techniques": ["batch_env_slicing", "ps_encoded_command"],
+            "behavior_categories": ["download_cradle", "persistence"],
+            "lolbins": ["powershell"],
+            "urls": ["https://stage2.example.invalid/sync/manifest.json"],
+            "ips": ["198.51.100.88"],
+            "embedded_payloads": [],
+        },
     }
 
     from reverselab_core.plugins import get_builtin_adapters

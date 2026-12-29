@@ -25,3 +25,4 @@ PE/二进制样本的逆向分析（壳、脱壳、VMP、Hook、patch）见
 
 - [`lnk-shortcut-delivery.md`](lnk-shortcut-delivery.md) — Windows LNK 快捷方式（MS-SHLLINK）投递载体与 TrackerDataBlock 溯源逆向
 - [`office-ole-ooxml-maldoc.md`](office-ole-ooxml-maldoc.md) — Office OOXML/OLE2 恶意文档、MSI 与 PDF 静态逆向初筛
+- [`script-stager-deobfuscation.md`](script-stager-deobfuscation.md) — Windows 混淆脚本与多阶段 Stager（PowerShell/Batch/HTA/VBS/JScript）静态去混淆逆向

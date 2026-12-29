@@ -21,6 +21,7 @@ from ..adapters import (
     inspect_pe,
     inspect_python_bundle,
     inspect_rust_binary,
+    inspect_script_artifact,
     inspect_wasm,
     render_gdb_breakpoint_script,
     rva_to_offset,
@@ -571,6 +572,49 @@ def _solve_reference_task(
             "kb_top3": [h["id"] for h in kb_hits[:3]],
         }
         return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"ooxml": d_data, "kb": ans["kb_top3"]})]}
+
+    if tid == "script_stager_multilayer_deobf":
+        s_data = inspect_script_artifact(workspace / "samples/bench_stager.bat")
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("PowerShell Batch HTA VBScript 脚本 去混淆 Stager AMSI", "windows", dirs["windows"])
+        ans = {
+            "language": str(s_data.get("language") or ""),
+            "decoded_layer_count": int(s_data.get("decoded_layer_count") or 0),
+            "obfuscation_techniques": [str(x) for x in s_data.get("obfuscation_techniques") or []],
+            "behavior_categories": [str(x) for x in s_data.get("behavior_categories") or []],
+            "urls": [str(u) for u in s_data.get("urls") or []],
+            "ips": [str(ip) for ip in s_data.get("ips") or []],
+            "registry_keys": [str(rk) for rk in s_data.get("registry_keys") or []],
+            "lolbins": [str(lb) for lb in s_data.get("lolbins") or []],
+            "unknown_scopes": [str(u.get("scope") or "") for u in s_data.get("unknowns") or [] if isinstance(u, dict)],
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"script": s_data, "kb": ans["kb_top3"]})]}
+
+    if tid == "dotnet_ecma335_pinvoke_us_audit":
+        pe_data = inspect_pe(workspace / "samples/bench_dotnet_ecma335.exe")
+        dn = pe_data.get("dotnet") or {}
+        asm = dn.get("assembly") or {}
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir(".NET C# dnSpy ilspycmd", "pe-reverse", dirs["pe-reverse"])
+        ans = {
+            "assembly_name": str(asm.get("name") or ""),
+            "assembly_version": str(asm.get("version") or ""),
+            "type_names": [
+                str(td.get("full_name") or "")
+                for td in dn.get("type_defs") or []
+                if isinstance(td, dict)
+            ],
+            "pinvoke_pairs": [
+                f"{pv.get('dll', '')}!{pv.get('import_name', '')}"
+                for pv in dn.get("pinvoke_imports") or []
+                if isinstance(pv, dict)
+            ],
+            "user_strings": [str(s) for s in dn.get("user_strings") or []],
+            "obfuscators": [str(o) for o in dn.get("obfuscators") or []],
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"pe": pe_data, "kb": ans["kb_top3"]})]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

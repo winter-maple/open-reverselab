@@ -153,5 +153,6 @@ Evidence: 配置原文、注册表导出、进程树截图、文件哈希、时�
 | 浏览器 Native Messaging | 已收录 | [`browser-native-messaging.md`](browser-native-messaging.md) |
 | LNK 快捷方式投递与溯源 | 已收录 | [`lnk-shortcut-delivery.md`](lnk-shortcut-delivery.md) |
 | Office OOXML/OLE2/MSI/PDF 恶意文档 | 已收录 | [`office-ole-ooxml-maldoc.md`](office-ole-ooxml-maldoc.md) |
+| 混淆脚本与多阶段 Stager 去混淆 | 已收录 | [`script-stager-deobfuscation.md`](script-stager-deobfuscation.md) |
 
-全部 6 条主路径均已落盘正文并纳入 `kb-index.json`（参见 [板块目录](README.md)）。
+全部 7 条主路径均已落盘正文并纳入 `kb-index.json`（参见 [板块目录](README.md)）。

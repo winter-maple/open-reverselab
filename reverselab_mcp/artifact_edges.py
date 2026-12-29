@@ -355,6 +355,16 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "将 LNK/Office/OLE2/PDF 初始投递载体静态分析证据挂载至 Case 调查账本",
     ),
     ArtifactEdge(
+        "inspect_script_artifact", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览脚本 Stager 的 decoded_layers、embedded_payloads 与 indicators",
+    ),
+    ArtifactEdge(
+        "inspect_script_artifact", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 PowerShell/Batch/VBScript/HTA/JScript/Shell 脚本去混淆与行为证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
         "triage_pe", "markdown_path",
         "workspace_read_text", "path",
         "write_markdown=True 时读取落盘的 PE 初筛 Markdown 报告",

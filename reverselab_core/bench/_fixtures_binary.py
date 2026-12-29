@@ -654,3 +654,148 @@ def build_pe_delay_nb10_fixture() -> bytes:
     buf[0x580 : 0x580 + 17] = b"\x00\x00RegSetValueExW\x00"
     return bytes(buf)
 
+
+def build_pe_dotnet_ecma335_fixture() -> bytes:
+    """Build a valid PE32+ .NET assembly with ECMA-335 #~ tables, ImplMap P/Invoke, and #US user strings."""
+    # Build #Strings heap (UTF-8 NUL-terminated; offset 0 is empty string)
+    str_heap = bytearray(b"\x00")
+    str_offsets: dict[str, int] = {}
+
+    def _add_str(text: str) -> int:
+        if text not in str_offsets:
+            str_offsets[text] = len(str_heap)
+            str_heap.extend(text.encode("utf-8") + b"\x00")
+        return str_offsets[text]
+
+    s_mod = _add_str("BenchAgent.exe")
+    s_sys = _add_str("System")
+    s_obj = _add_str("Object")
+    s_val = _add_str("ValueType")
+    s_enum = _add_str("Enum")
+    s_module_td = _add_str("<Module>")
+    s_ns = _add_str("BenchApp")
+    s_cls = _add_str("LicenseValidator")
+    s_iface = _add_str("IKeyProvider")
+    s_struct = _add_str("PacketHeader")
+    s_enum_td = _add_str("AuthMode")
+    s_main = _add_str("Main")
+    s_va = _add_str("VirtualAlloc")
+    s_wh = _add_str("WinHttpSendRequest")
+    s_k32 = _add_str("kernel32.dll")
+    s_whdll = _add_str("winhttp.dll")
+    s_asm = _add_str("BenchAgent")
+    s_mscorlib = _add_str("mscorlib")
+    s_nethttp = _add_str("System.Net.Http")
+    s_res = _add_str("costura.demo.dll.compressed")
+    while len(str_heap) % 4 != 0:
+        str_heap.append(0)
+
+    # Build #US heap (UTF-16LE entries with compressed byte length + trailing flag)
+    us_heap = bytearray(b"\x00")
+    for literal in (
+        "https://license.example.invalid/v2/check",
+        "BENCH-DOTNET-ECMA335-TOKEN",
+    ):
+        u16 = literal.encode("utf-16-le")
+        entry_len = len(u16) + 1
+        us_heap.append(entry_len)
+        us_heap.extend(u16)
+        us_heap.append(0x00)
+    while len(us_heap) % 4 != 0:
+        us_heap.append(0)
+
+    # Build #~ compressed metadata tables stream
+    present_tables = (0x00, 0x01, 0x02, 0x06, 0x1A, 0x1C, 0x20, 0x23, 0x28)
+    valid_mask = 0
+    for tid in present_tables:
+        valid_mask |= 1 << tid
+    counts = (1, 3, 5, 3, 2, 2, 1, 2, 1)
+
+    tbl = bytearray()
+    tbl.extend(struct.pack("<IBBBBQQ", 0, 2, 0, 0x00, 1, valid_mask, 0))
+    for c in counts:
+        tbl.extend(struct.pack("<I", c))
+    # 0x00 Module (1)
+    tbl.extend(struct.pack("<HHHHH", 0, s_mod, 1, 0, 0))
+    # 0x01 TypeRef (3)
+    tbl.extend(struct.pack("<HHH", 0, s_obj, s_sys))
+    tbl.extend(struct.pack("<HHH", 0, s_val, s_sys))
+    tbl.extend(struct.pack("<HHH", 0, s_enum, s_sys))
+    # 0x02 TypeDef (5)
+    tbl.extend(struct.pack("<IHHHHH", 0x00000000, s_module_td, 0, 0, 1, 1))
+    tbl.extend(struct.pack("<IHHHHH", 0x00100001, s_cls, s_ns, (1 << 2) | 1, 1, 1))
+    tbl.extend(struct.pack("<IHHHHH", 0x000000A1, s_iface, s_ns, 0, 1, 1))
+    tbl.extend(struct.pack("<IHHHHH", 0x00100109, s_struct, s_ns, (2 << 2) | 1, 1, 1))
+    tbl.extend(struct.pack("<IHHHHH", 0x00100101, s_enum_td, s_ns, (3 << 2) | 1, 1, 1))
+    # 0x06 MethodDef (3)
+    tbl.extend(struct.pack("<IHHHHH", 0x2050, 0, 0x0016, s_main, 0, 1))
+    tbl.extend(struct.pack("<IHHHHH", 0, 0, 0x2016, s_va, 0, 1))
+    tbl.extend(struct.pack("<IHHHHH", 0, 0, 0x2016, s_wh, 0, 1))
+    # 0x1A ModuleRef (2)
+    tbl.extend(struct.pack("<HH", s_k32, s_whdll))
+    # 0x1C ImplMap (2): MemberForwarded = (MethodDefRow << 1) | 1
+    tbl.extend(struct.pack("<HHHH", 0x0100, (2 << 1) | 1, s_va, 1))
+    tbl.extend(struct.pack("<HHHH", 0x0100, (3 << 1) | 1, s_wh, 2))
+    # 0x20 Assembly (1)
+    tbl.extend(struct.pack("<IHHHHIHHH", 0x00008004, 2, 4, 1, 0, 1, 0, s_asm, 0))
+    # 0x23 AssemblyRef (2)
+    tbl.extend(struct.pack("<HHHHIHHHH", 4, 0, 0, 0, 0, 0, s_mscorlib, 0, 0))
+    tbl.extend(struct.pack("<HHHHIHHHH", 4, 0, 0, 0, 0, 0, s_nethttp, 0, 0))
+    # 0x28 ManifestResource (1)
+    tbl.extend(struct.pack("<IIHH", 0, 1, s_res, 0))
+    while len(tbl) % 4 != 0:
+        tbl.append(0)
+
+    # Assemble BSJB metadata root
+    ver = b"v4.0.30319\x00\x00"
+    stream_specs = (
+        (b"#~\x00\x00", bytes(tbl)),
+        (b"#Strings\x00\x00\x00\x00", bytes(str_heap)),
+        (b"#US\x00", bytes(us_heap)),
+    )
+    hdr_len = 16 + len(ver) + 4 + sum(8 + len(nm) for nm, _ in stream_specs)
+    meta = bytearray()
+    meta.extend(b"BSJB")
+    meta.extend(struct.pack("<HHII", 1, 1, 0, len(ver)))
+    meta.extend(ver)
+    meta.extend(struct.pack("<HH", 0, len(stream_specs)))
+    cur_off = hdr_len
+    for nm, payload in stream_specs:
+        meta.extend(struct.pack("<II", cur_off, len(payload)))
+        meta.extend(nm)
+        cur_off += len(payload)
+    for _nm, payload in stream_specs:
+        meta.extend(payload)
+
+    # Wrap in valid PE32+ image
+    pe_off = 0x80
+    opt_size = 0xF0
+    sec_off = pe_off + 24 + opt_size
+    raw_text_off = 0x200
+    text_rva = 0x2000
+    text_size = max(0x800, ((0x100 + len(meta) + 0x1FF) // 0x200) * 0x200)
+    buf = bytearray(raw_text_off + text_size)
+    buf[:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, pe_off)
+    buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 1, 0, 0, 0, opt_size, 0x0022)
+    opt = pe_off + 24
+    struct.pack_into("<H", buf, opt, 0x20B)
+    struct.pack_into("<Q", buf, opt + 24, 0x140000000)
+    struct.pack_into("<I", buf, opt + 32, 0x1000)
+    struct.pack_into("<I", buf, opt + 36, 0x200)
+    struct.pack_into("<I", buf, opt + 56, 0x4000)
+    struct.pack_into("<I", buf, opt + 60, raw_text_off)
+    struct.pack_into("<I", buf, opt + 108, 16)
+    struct.pack_into("<II", buf, opt + 112 + 14 * 8, text_rva, 72)
+
+    buf[sec_off : sec_off + 5] = b".text"
+    struct.pack_into("<IIIIIIHHI", buf, sec_off + 8, text_size, text_rva, text_size, raw_text_off, 0, 0, 0, 0, 0x60000020)
+
+    meta_rva = text_rva + 0x100
+    meta_off = raw_text_off + 0x100
+    struct.pack_into("<IHHIIIII", buf, raw_text_off, 72, 2, 5, meta_rva, len(meta), 0x00000001, 0x06000001, 0)
+    buf[meta_off : meta_off + len(meta)] = meta
+    return bytes(buf)
+
+

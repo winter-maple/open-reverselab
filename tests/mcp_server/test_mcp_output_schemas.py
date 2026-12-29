@@ -192,6 +192,7 @@ SCHEMA_TO_TOOL = {
     "InspectFirmwareImageResult": ("native_formats", "inspect_firmware_image"),
     "InspectJavaArchiveResult": ("native_formats", "inspect_java_archive"),
     "InspectDeliveryArtifactResult": ("native_formats", "inspect_delivery_artifact"),
+    "InspectScriptArtifactResult": ("native_formats", "inspect_script_artifact"),
     "ReAutopilotRunResult": ("case_ledger", "re_autopilot_run"),
 }
 

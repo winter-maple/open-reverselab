@@ -315,7 +315,41 @@ def _mine_signals_and_claims(
                 actions.append("Review delay-loaded DLL imports alongside the primary IAT for deferred API usage.")
             pe_sig_count_before = len(signals)
             if findings.get("is_managed"):
+                dotnet_meta = findings.get("dotnet") if isinstance(findings.get("dotnet"), dict) else {}
                 _sig("pe-reverse", ".NET C# dnSpy ilspycmd", "dotnet", "medium", "Managed .NET PE assembly detected")
+                if dotnet_meta.get("has_tables"):
+                    asm_name = str((dotnet_meta.get("assembly") or {}).get("name") or dotnet_meta.get("module_name") or "")
+                    pinvokes = dotnet_meta.get("pinvoke_imports") or []
+                    obfs = dotnet_meta.get("obfuscators") or []
+                    claims.append(
+                        {
+                            "text": (
+                                f".NET ECMA-335 metadata parsed (assembly={asm_name or 'unnamed'}, "
+                                f"types={dotnet_meta.get('type_count', 0)}, methods={dotnet_meta.get('method_count', 0)}, "
+                                f"pinvokes={len(pinvokes)}, user_strings={dotnet_meta.get('user_string_count', 0)}, "
+                                f"obfuscators={obfs})"
+                            ),
+                            "confidence": "high",
+                        }
+                    )
+                    if pinvokes:
+                        pv_preview = ", ".join(
+                            f"{p.get('dll', '')}!{p.get('import_name', '')}" for p in pinvokes[:6]
+                        )
+                        actions.append(
+                            f"Audit .NET P/Invoke native calls ({pv_preview}) and cross-check managed callers with dotnet_list_types / dotnet_decompile_type."
+                        )
+                    if obfs:
+                        _sig(
+                            "pe-reverse",
+                            "脱壳 加壳 packer",
+                            "dotnet_obfuscation",
+                            "medium",
+                            f".NET obfuscator/packer markers detected: {', '.join(obfs)}",
+                        )
+                        actions.append(
+                            f".NET obfuscator/packer indicators detected ({', '.join(obfs)}); dump decrypted runtime assemblies if IL decompilation is obscured."
+                        )
                 actions.append("Run dotnet_metadata / dotnet_list_types / dotnet_decompile_type to inspect managed IL logic.")
             if findings.get("tls_callbacks"):
                 _sig("pe-reverse", "TLS Callback", "tls_callback", "high", f"{len(findings['tls_callbacks'])} PE TLS callback(s) detected")
@@ -505,6 +539,80 @@ def _mine_signals_and_claims(
                 actions.append("Decompress PDF FlateDecode/ObjStm streams and extract embedded JavaScript or files for static audit.")
             if not actions:
                 actions.append("Review extracted indicators and URLs, and inspect any dropped second-stage binaries.")
+
+    elif adapter_name == "script_stager":
+        if findings.get("is_script_artifact"):
+            lang = str(findings.get("language") or findings.get("format") or "unknown")
+            risk = str(findings.get("risk_level") or "low")
+            obf_techs = [str(t) for t in (findings.get("obfuscation_techniques") or [])]
+            behaviors = [str(b) for b in (findings.get("behavior_categories") or [])]
+            lolbins = [str(x) for x in (findings.get("lolbins") or [])]
+            layers = int(findings.get("decoded_layer_count") or 0)
+            embeds = findings.get("embedded_payloads") or []
+            claims.append(
+                {
+                    "text": (
+                        f"Script stager ({lang}) risk={risk}, decoded_layers={layers}, "
+                        f"obfuscation={obf_techs}, behaviors={behaviors}, "
+                        f"urls={len(findings.get('urls') or [])}, ips={len(findings.get('ips') or [])}, "
+                        f"lolbins={lolbins}"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            if lang in {"powershell", "batch", "vbscript", "hta", "jscript"}:
+                _sig(
+                    "windows",
+                    "PowerShell Batch HTA VBScript 脚本 去混淆 Stager AMSI",
+                    "script_stager",
+                    "high" if risk == "high" else "medium",
+                    f"Windows script stager ({lang}) analyzed (layers={layers}, behaviors={behaviors})",
+                )
+            else:
+                _sig(
+                    "general",
+                    "Shell 脚本 协议 载荷",
+                    "shell_stager",
+                    "high" if risk == "high" else "medium",
+                    f"Shell script stager analyzed (layers={layers}, behaviors={behaviors})",
+                )
+            if "persistence" in behaviors and lang in {"powershell", "batch", "vbscript", "hta", "jscript"}:
+                _sig(
+                    "windows",
+                    "persistence run key schtasks 持久化",
+                    "script_persistence",
+                    "medium",
+                    "Windows script stager contains host persistence markers (Run key / scheduled task / startup)",
+                )
+            if "amsi_etw_bypass" in behaviors or "memory_injection" in behaviors:
+                _sig(
+                    "pe-reverse",
+                    "AMSI 反调试 注入 VirtualAlloc",
+                    "script_evasion_injection",
+                    "high",
+                    "Script stager contains AMSI/ETW bypass or in-memory injection API markers",
+                )
+            if any(str(ep.get("magic") or "") == "pe" for ep in embeds if isinstance(ep, dict)):
+                _sig(
+                    "pe-reverse",
+                    "脱壳 PE header import table",
+                    "embedded_pe_payload",
+                    "high",
+                    "Script stager statically decoded an embedded PE payload",
+                )
+                actions.append(
+                    "Extract statically decoded PE payload from decoded_layers and inspect with triage_pe / static_headless_analyze."
+                )
+            if "download_cradle" in behaviors or findings.get("urls"):
+                actions.append(
+                    "Do not fetch remote stage URLs on host; capture or analyze remote second-stage payloads inside an isolated sandbox."
+                )
+            if "dynamic_execution" in behaviors or obf_techs:
+                actions.append(
+                    "Inspect decoded_layers via inspect_analysis_view and validate dynamic evaluation with PowerShell ScriptBlock Logging (Event 4104) if needed."
+                )
+            if not actions:
+                actions.append("Review extracted script indicators, COM objects, and LOLBins.")
 
     return signals, claims, actions
 

@@ -60,6 +60,12 @@
       "signals": ["office", "ooxml", "ole2", "vba", "macro", "docm", "xlsm", "docx", "msi", "pdf", "remote template", "template injection", "dde", "ms-msdt", "恶意文档", "宏病毒", "模板注入", "PDF 逆向"],
       "files": ["office-ole-ooxml-maldoc.md"],
       "priority": 9
+    },
+    {
+      "id": "script-stager-deobfuscation",
+      "signals": ["powershell", "ps1", "batch", "bat", "hta", "vbscript", "vbs", "jscript", "encodedcommand", "amsi", "stager", "去混淆", "脚本逆向", "混淆脚本"],
+      "files": ["script-stager-deobfuscation.md"],
+      "priority": 9
     }
   ]
 }

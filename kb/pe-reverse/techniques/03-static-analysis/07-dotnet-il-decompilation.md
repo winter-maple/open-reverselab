@@ -45,7 +45,7 @@ mcp_tools:
 difficulty: "beginner"
 tags: ["dotnet", "csharp", "clr", "ilspy", "pe-reverse"]
 language: "zh-CN"
-last_updated: "2026-12-23"
+last_updated: "2026-12-29"
 related_articles: []
 ---
 # .NET 托管程序集分析：CLR 元数据与 IL 反编译
@@ -64,30 +64,31 @@ related_articles: []
 | 存在混乱 Unicode 名称、反篡改或动态方法解密 | 疑似 ConfuserEx / .NET Reactor 等混淆器 |
 | 嵌入高熵资源或同时出现 x64 `syscall` stub | 混合模式（Mixed-Mode）或托管外衣加载器 |
 
-## 1. 零依赖 CLR 元数据初筛
+## 1. 零依赖 CLR 与 ECMA-335 元数据初筛
 
-无需安装 `ilspycmd` 或 dnSpy，即可确认是否托管程序集、CLR 版本、流表与异常特征：
+无需安装 `ilspycmd` 或 dnSpy，即可确认是否托管程序集、CLR 版本、流表，并零依赖解析 ECMA-335 `#~`/`#-` 元数据表（`Assembly`、`AssemblyRef`、`TypeDef`、`MethodDef`、`ImplMap` P/Invoke 原生调用表）、`#US` UTF-16LE 用户字符串堆及常见混淆器特征（ConfuserEx / Costura.Fody / SmartAssembly / .NET Reactor）：
 
 ```bash
-# 零依赖 PE + CLR BSJB 检查
+# 零依赖 PE + CLR BSJB + ECMA-335 元数据检查
 open-reverselab inspect samples/windows/managed_app.exe --json
 
 # 自动闭环并路由 .NET / 反调试 KB 指导
 open-reverselab auto samples/windows/managed_app.exe --case dotnet-demo
 ```
 
-Python 脚本快速读取 CLR 信息与节区特征：
+Python 脚本快速读取 CLR 信息、ECMA-335 类型/P/Invoke 与 `#US` 用户字符串：
 
 ```python
 from pathlib import Path
 from reverselab_core.pe_inspect import inspect_pe
 
 info = inspect_pe(Path("samples/windows/managed_app.exe"))
-print("is_managed:", info["is_managed"])
-print("clr_version:", info["clr_version"])
-print("clr_streams:", info["clr_streams"])
-print("entry_token:", info["clr_entry_point_token"])
-print("has_syscall_stub:", info["has_syscall_stub"])
+dn = info.get("dotnet") or {}
+print("is_managed:", info["is_managed"], "clr_version:", info["clr_version"])
+print("assembly:", dn.get("assembly"), "type_count:", dn.get("type_count"))
+print("pinvoke_imports:", dn.get("pinvoke_imports"))
+print("user_strings:", (dn.get("user_strings") or [])[:10])
+print("obfuscators:", dn.get("obfuscators"))
 ```
 
 ## 2. 类型枚举、IL 反编译与补丁定位
@@ -146,8 +147,8 @@ ilspycmd -t "MyApp.LicenseChecker" samples/windows/managed_app.exe
 | 分析动作 | MCP 工具 | 说明 |
 |---|---|---|
 | PE 与 CLR 初筛 | `triage_pe` | 含零依赖 PE/CLR 回退，输出节区/导入/反调试特征 |
-| CLR 元数据读取 | `dotnet_metadata` | 零依赖解析 `BSJB` 版本、流表与入口 token |
-| 类型清单枚举 | `dotnet_list_types` | 依赖 `ilspycmd` 枚举命名空间与类型 |
+| CLR 元数据读取 | `dotnet_metadata` | 零依赖解析 `BSJB` 版本、ECMA-335 `#~` 表、`ImplMap` P/Invoke 与 `#US` 用户字符串 |
+| 类型清单枚举 | `dotnet_list_types` | 优先调用 `ilspycmd`，缺引擎时自动回退零依赖 ECMA-335 `TypeDef` 枚举 |
 | 单类型反编译 | `dotnet_decompile_type` | 依赖 `ilspycmd` 还原 C# 源码 |
 | 地址换算 | `pe_address_to_offset` | 将目标 VA/RVA 换算为文件偏移 |
 | 副本字节补丁 | `patch_pe_bytes` | 在样本副本上执行精确字节修改 |

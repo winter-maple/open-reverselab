@@ -30,6 +30,13 @@ from .pe import (
 )
 from .python_bundle import inspect_python_bundle
 from .rust import inspect_rust_binary
+from .script_stager import (
+    SCRIPT_EXTENSIONS,
+    detect_script_language,
+    inspect_script_artifact,
+    inspect_script_artifact_bytes,
+    is_script_stager_bytes,
+)
 from .wasm import inspect_wasm, inspect_wasm_bytes
 
 __all__ = [
@@ -40,7 +47,9 @@ __all__ = [
     "LNK_HEADER_PREFIX",
     "OLE2_MAGIC",
     "PDF_MAGIC",
+    "SCRIPT_EXTENSIONS",
     "address_to_offset",
+    "detect_script_language",
     "inspect_apk",
     "inspect_delivery_artifact",
     "inspect_delivery_artifact_bytes",
@@ -60,10 +69,13 @@ __all__ = [
     "inspect_pe_bytes",
     "inspect_python_bundle",
     "inspect_rust_binary",
+    "inspect_script_artifact",
+    "inspect_script_artifact_bytes",
     "inspect_wasm",
     "inspect_wasm_bytes",
     "is_java_class_magic",
     "is_lnk_magic",
+    "is_script_stager_bytes",
     "pe_info",
     "pe_info_bytes",
     "render_gdb_breakpoint_script",

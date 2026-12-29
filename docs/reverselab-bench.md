@@ -4,12 +4,12 @@
 
 ## Design Goals
 
-1. **Zero real malware & zero private data**: All 23 synthetic binary/archive/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
+1. **Zero real malware & zero private data**: All 25 synthetic binary/archive/script/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
 2. **Zero heavy external dependencies**: Runs in < 1 second offline on Windows/Linux/macOS without IDA, Ghidra, Frida, MuMu, or third-party packages.
 3. **Quantitative ablation**: Measures the exact contribution of each architectural pillar (zero-dep native adapters, KB attack-network router, Case Investigation Ledger anti-hallucination guard, and slim MCP profiles).
 4. **External Agent / LLM pluggability**: Exports clean agent-facing workspaces (`tasks.json` + `submission_template.json` with zero ground-truth leakage) and grades any external agent's structured output objectively.
 
-## 24-Task Suite Coverage
+## 26-Task Suite Coverage
 
 | # | Task ID | Domain | Tier | Profile | Evaluated Capabilities |
 |---:|---|---|---|---|---|
@@ -37,6 +37,8 @@
 | 22 | `pe_delay_import_nb10_triage` | `pe` | L2 | `pe` | PE32+ delay-load import table (`DataDirectory[13]`), suspicious delay-import triage & legacy `NB10` CodeView PDB extraction |
 | 23 | `lnk_tracker_lolbin_triage` | `windows` | L2 | `pe` | Windows MS-SHLLINK `.lnk` hidden PowerShell LOLBin delivery, `TrackerDataBlock` machine/MAC attribution & `windows` KB routing |
 | 24 | `ooxml_macro_template_injection_audit` | `windows` | L2 | `general` | Office OOXML remote template injection (`TargetMode="External"`), OLE2 `vbaProject.bin` macro hooks & `windows` KB routing |
+| 25 | `script_stager_multilayer_deobf` | `windows` | L2 | `pe` | Zero-execution multi-layer Batch/PowerShell/GZip script stager deobfuscation, IOC/persistence extraction & `windows` KB routing |
+| 26 | `dotnet_ecma335_pinvoke_us_audit` | `pe` | L2 | `pe` | Zero-dep `.NET` ECMA-335 `#~` tables (`Assembly`/`TypeDef`), `ImplMap` P/Invoke, `#US` UTF-16LE user strings, obfuscators & `pe-reverse` KB routing |
 
 ## 5 Built-in Ablation Presets
 
@@ -46,9 +48,23 @@
 | `no_native_adapters` | Disables zero-dep binary/format adapters to measure offline coverage drop without heavy engines |
 | `no_kb` | Disables KB attack-network router to measure technique routing recall drop |
 | `no_ledger_guard` | Bypasses Case Ledger anti-hallucination guard to measure ungrounded claim leakage |
-| `unprofiled_all_tools` | Replaces slim board profiles with `all` (138 tools) to quantify schema token overhead |
+| `unprofiled_all_tools` | Replaces slim board profiles with `all` (139 tools) to quantify schema token overhead |
 
 ## Blind External Agent Baselines
+
+### Targeted 2-Task Pure-CLI Blind Evaluation (v3.9)
+
+An isolated zero-ground-truth subagent solved the two new `v3.9` tasks (`script_stager_multilayer_deobf`, `dotnet_ecma335_pinvoke_us_audit`) strictly via the zero-clone CLI (`open-reverselab inspect|auto|kb|case`):
+
+| Evaluator | Scope | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Blind AI Agent (`Antigravity-Blind-v3.9`) | 2 tasks (pure CLI) | **2/2 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **69.0/139** | **50.4%** |
+
+- **Concrete engineering & UX fixes driven by the v3.9 pure-CLI friction log**:
+  1. Fixed `script_stager.py` BFS layer-depth double-increment bug (`decoded_layers` previously jumped from `depth=1` to `depth=3`, skipping `depth=2`; now strictly contiguous `1, 2, ...`).
+  2. Enriched human-readable `open-reverselab inspect` output to display `.NET` ECMA-335 assembly/tables/P/Invoke/obfuscator summaries, `script_stager` IP/registry/COM fields, and concrete `unknowns` scopes.
+  3. Enriched human-readable `open-reverselab auto` and `case` output to print attached `evidence_ids` and top `kb_hits` directly without requiring `--json`, and added secondary `re_loop` KB routing for `script_stager` host persistence and `.NET` obfuscators.
+  4. Updated `inspect` and `auto` CLI `--help` descriptions to explicitly cover `.NET` and script stagers.
 
 ### Targeted 3-Task Pure-CLI Blind Evaluation (v3.7)
 
@@ -93,7 +109,7 @@ An isolated zero-ground-truth evaluation on the exported 18-task pack (`--export
 ## Quick Commands
 
 ```bash
-# 1. Run full reference baseline (24/24 tasks)
+# 1. Run full reference baseline (26/26 tasks)
 python scripts/misc/run_bench.py
 
 # 2. Run 5-preset ablation study and emit Markdown comparison table
@@ -109,7 +125,7 @@ python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.js
 ## Module Layout
 
 - [reverselab_core/bench/fixtures.py](../reverselab_core/bench/fixtures.py): Deterministic synthetic binary/archive/trace builders
-- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 24-task catalog, workspace materializer, and objective grader
+- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 26-task catalog, workspace materializer, and objective grader
 - [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
 - [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
 - [tests/core/test_reverselab_bench.py](../tests/core/test_reverselab_bench.py): Regression and ablation invariant tests

@@ -145,6 +145,8 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "bits",
             "bundle_type",
             "is_pe",
+            "is_managed",
+            "clr_version",
             "is_rust",
             "is_electron",
             "is_go",
@@ -155,9 +157,18 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "is_spring_boot",
             "is_java_agent",
             "is_delivery_artifact",
+            "is_script_artifact",
+            "language",
             "risk_level",
             "has_macros",
+            "decoded_layer_count",
+            "obfuscation_techniques",
+            "behavior_categories",
             "lolbins",
+            "urls",
+            "ips",
+            "registry_keys",
+            "com_objects",
             "main_class",
             "start_class",
             "spring_boot_version",
@@ -182,11 +193,27 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                 print(f"  {key}: {findings[key]}")
         if isinstance(findings.get("checksec"), dict):
             print(f"  checksec: {findings['checksec']}")
+        if isinstance(findings.get("dotnet"), dict) and findings["dotnet"].get("has_tables"):
+            dn = findings["dotnet"]
+            asm = dn.get("assembly") or {}
+            if asm.get("name"):
+                print(f"  dotnet_assembly: {asm.get('name')} v{asm.get('version', '')}")
+            print(
+                f"  dotnet_tables: types={dn.get('type_count', 0)}, methods={dn.get('method_count', 0)}, "
+                f"pinvokes={len(dn.get('pinvoke_imports') or [])}, user_strings={dn.get('user_string_count', 0)}"
+            )
+            if dn.get("pinvoke_imports"):
+                pv = [f"{p.get('dll', '')}!{p.get('import_name', '')}" for p in dn["pinvoke_imports"][:8]]
+                print(f"  dotnet_pinvokes: {pv}")
+            if dn.get("obfuscators"):
+                print(f"  dotnet_obfuscators: {dn['obfuscators']}")
         if isinstance(findings.get("manifest"), dict) and findings["manifest"].get("package"):
             print(f"  package: {findings['manifest']['package']}")
         unknowns = findings.get("unknowns")
         if isinstance(unknowns, list) and unknowns:
-            print(f"  unknowns: {len(unknowns)}")
+            scopes = [str(u.get("scope") or "") for u in unknowns if isinstance(u, dict) and u.get("scope")]
+            scope_suffix = f" ({', '.join(scopes[:6])})" if scopes else ""
+            print(f"  unknowns: {len(unknowns)}{scope_suffix}")
     return 0
 
 
@@ -579,6 +606,13 @@ def _cmd_case(args: argparse.Namespace) -> int:
     else:
         print(f"Case: {slug} ({manifest_path})")
         print(f"  counts: {summary['counts']}")
+        ev_ids = [
+            str(e.get("evidence_id") or e.get("id") or "")
+            for e in (manifest.get("evidence") or [])
+            if isinstance(e, dict) and (e.get("evidence_id") or e.get("id"))
+        ]
+        if ev_ids:
+            print(f"  evidence_ids: {', '.join(ev_ids[:10])}")
     return 0
 
 
@@ -606,6 +640,11 @@ def _cmd_auto(args: argparse.Namespace) -> int:
     print(f"  Target:   {result['target']}")
     print(f"  Adapters: {', '.join(r['adapter'] + ':' + r['status'] for r in result['adapter_runs'])}")
     print(f"  Evidence: {len(result['evidence_ids'])} attached | KB hits: {len(result['kb_hits'])}")
+    if result["evidence_ids"]:
+        print(f"  Ev IDs:   {', '.join(str(e) for e in result['evidence_ids'][:8])}")
+    if result["kb_hits"]:
+        kb_preview = ", ".join(f"{h.get('board', '')}/{h.get('id', '')}" for h in result["kb_hits"][:6])
+        print(f"  KB Top:   {kb_preview}")
     print(f"  Manifest: {result['manifest_path']}")
     if result["report_path"]:
         print(f"  Report:   {result['report_path']}")

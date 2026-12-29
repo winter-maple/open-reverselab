@@ -28,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP/Java/Maldoc or plugin-supported binary")
+    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE(.NET)/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP/Java/Maldoc/Script artifacts")
     p_ins.add_argument("path", help="path to binary/archive")
     p_ins.add_argument("--adapter", default="", help="explicit adapter name (auto-detected if omitted)")
     p_ins.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
@@ -109,8 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_case.add_argument("--json", action="store_true", help="emit JSON output")
     p_case.set_defaults(func=_cmd_case)
 
-    p_auto = sub.add_parser("auto", help="run zero-dependency Autonomous RE Loop on any binary/archive/firmware/WASM/PCAP/Java")
-    p_auto.add_argument("path", help="path to sample binary/APK/IPA/Mach-O/ELF/PE/ASAR/JAR/firmware")
+    p_auto = sub.add_parser("auto", help="run zero-dependency Autonomous RE Loop on any binary/archive/firmware/WASM/PCAP/Java/Maldoc/Script")
+    p_auto.add_argument("path", help="path to sample binary/APK/IPA/Mach-O/ELF/PE(.NET)/ASAR/JAR/Maldoc/Script/firmware")
     p_auto.add_argument("--case", default="", help="explicit case slug (auto-derived from filename if omitted)")
     p_auto.add_argument("--root", default=".", help="workspace root for cases/ and reports/")
     p_auto.add_argument("--adapters", default="", help="optional comma-separated adapter override")

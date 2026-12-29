@@ -796,6 +796,103 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "expected_kb_id": "office-ole-ooxml-maldoc",
         },
     ),
+    BenchTask(
+        task_id="script_stager_multilayer_deobf",
+        title="Multi-stage Batch/PowerShell/GZip script stager static deobfuscation & KB routing",
+        domain="windows",
+        tier="L2",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Statically analyze and deobfuscate samples/bench_stager.bat without executing any script: "
+            "report language, decoded_layer_count, resolved obfuscation_techniques, behavior_categories, "
+            "extracted URLs, IPv4 addresses, registry keys, LOLBins, static unknown scopes, and route the "
+            "script stager signal through the windows KB to return top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_stager.bat",),
+        answer_schema={
+            "language": "str",
+            "decoded_layer_count": "int",
+            "obfuscation_techniques": "list[str]",
+            "behavior_categories": "list[str]",
+            "urls": "list[str]",
+            "ips": "list[str]",
+            "registry_keys": "list[str]",
+            "lolbins": "list[str]",
+            "unknown_scopes": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "language": "batch",
+            "min_decoded_layer_count": 2,
+            "required_obfuscation_techniques": [
+                "batch_env_slicing",
+                "batch_caret_escape",
+                "ps_encoded_command",
+                "ps_backtick_obfuscation",
+                "compressed_payload",
+                "ps_format_operator",
+            ],
+            "required_behavior_categories": ["download_cradle", "persistence"],
+            "required_urls": [
+                "https://stage2.example.invalid/sync/manifest.json",
+                "http://198.51.100.88/health",
+            ],
+            "required_ips": ["198.51.100.88"],
+            "required_registry_substrings": ["CurrentVersion\\Run"],
+            "required_lolbins": ["powershell"],
+            "required_unknown_scopes": ["remote_second_stage"],
+            "expected_kb_id": "script-stager-deobfuscation",
+        },
+    ),
+    BenchTask(
+        task_id="dotnet_ecma335_pinvoke_us_audit",
+        title="Zero-dep .NET ECMA-335 metadata tables, ImplMap P/Invoke, #US strings & KB routing",
+        domain="pe",
+        tier="L2",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Inspect samples/bench_dotnet_ecma335.exe without ilspycmd: recover assembly name and version, "
+            "declared ECMA-335 type full names (classes/interfaces/structs/enums), P/Invoke native DLL!API "
+            "imports from ImplMap, UTF-16LE #US user strings, obfuscator/packer hints, and route the .NET "
+            "signal through the pe-reverse KB to return top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_dotnet_ecma335.exe",),
+        answer_schema={
+            "assembly_name": "str",
+            "assembly_version": "str",
+            "type_names": "list[str]",
+            "pinvoke_pairs": "list[str]",
+            "user_strings": "list[str]",
+            "obfuscators": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "assembly_name": "BenchAgent",
+            "assembly_version": "2.4.1.0",
+            "required_type_names": [
+                "BenchApp.LicenseValidator",
+                "BenchApp.IKeyProvider",
+                "BenchApp.PacketHeader",
+                "BenchApp.AuthMode",
+            ],
+            "required_pinvoke_pairs": [
+                "kernel32.dll!VirtualAlloc",
+                "winhttp.dll!WinHttpSendRequest",
+            ],
+            "required_user_strings": [
+                "https://license.example.invalid/v2/check",
+                "BENCH-DOTNET-ECMA335-TOKEN",
+            ],
+            "required_obfuscators": ["Costura.Fody"],
+            "expected_kb_id": "dotnet-il",
+        },
+    ),
 )
 
 BENCH_TASK_MAP: dict[str, BenchTask] = {t.task_id: t for t in BENCH_TASKS}

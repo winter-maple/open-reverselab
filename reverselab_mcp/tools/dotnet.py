@@ -56,7 +56,11 @@ def dotnet_metadata(path: str) -> dict[str, Any]:
     except (ValueError, struct.error) as exc:
         return fail("dotnet_metadata", kind="invalid_argument", message=str(exc))
 
-    scope = "cli metadata header" if "metadata_root" in parsed else "cli header"
+    scope = (
+        "cli metadata & ecma-335 tables"
+        if (parsed.get("ecma335") or {}).get("has_tables")
+        else ("cli metadata header" if "metadata_root" in parsed else "cli header")
+    )
     return ok(
         "dotnet_metadata",
         target={"path": str(target), "format": "pe"},
@@ -106,17 +110,17 @@ def _run_ilspy(arguments: list[str], operation: str, target: Path) -> dict[str, 
 
 @_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=PE_AND_GENERAL)
 def dotnet_list_types(path: str, kind: str = "classes") -> dict[str, Any]:
-    """调用 ilspycmd 列举 .NET 托管程序集声明的类型（classes/interfaces/structs/enums/delegates）。"""
+    """列举 .NET 托管程序集声明的类型（classes/interfaces/structs/enums/delegates）；缺 ilspycmd 时自动回退零依赖 ECMA-335 元数据表解析。"""
     try:
         target = resolve_file(path)
     except (ToolError, OSError) as exc:
         return fail("dotnet_list_types", kind=envelope_kind_for_error(exc), message=str(exc))
     mapping = {
-        "classes": "c",
-        "interfaces": "i",
-        "structs": "s",
-        "enums": "e",
-        "delegates": "d",
+        "classes": ("c", "class"),
+        "interfaces": ("i", "interface"),
+        "structs": ("s", "struct"),
+        "enums": ("e", "enum"),
+        "delegates": ("d", "delegate"),
     }
     key = (kind or "classes").strip().lower()
     if key not in mapping:
@@ -125,7 +129,46 @@ def dotnet_list_types(path: str, kind: str = "classes") -> dict[str, Any]:
             kind="invalid_argument",
             message=f"kind must be one of: {', '.join(mapping)}",
         )
-    return _run_ilspy(["-l", mapping[key], str(target)], "dotnet_list_types", target)
+    ilspy_flag, ecma_kind = mapping[key]
+    explicit_ilspy = os.environ.get("ILSPYCMD_COMMAND", "").strip()
+    if _ilspycmd() or explicit_ilspy:
+        return _run_ilspy(["-l", ilspy_flag, str(target)], "dotnet_list_types", target)
+
+    # Zero-dependency ECMA-335 `#~` TypeDef fallback when ilspycmd is absent and no explicit override failed
+    try:
+        parsed = inspect_dotnet_metadata_bytes(_read(target))
+    except (OSError, LookupError, ValueError, struct.error):
+        return _run_ilspy(["-l", ilspy_flag, str(target)], "dotnet_list_types", target)
+
+    ecma = parsed.get("ecma335") if isinstance(parsed, dict) else None
+    if not isinstance(ecma, dict) or not ecma.get("has_tables"):
+        return _run_ilspy(["-l", ilspy_flag, str(target)], "dotnet_list_types", target)
+
+    type_defs = ecma.get("type_defs") or []
+    matched = [str(td["full_name"]) for td in type_defs if isinstance(td, dict) and td.get("kind") == ecma_kind]
+    output = "\n".join(matched)
+    return ok(
+        "dotnet_list_types",
+        engine="reverselab_core.adapters.pe.dotnet",
+        target={"path": str(target), "format": "dotnet"},
+        findings={
+            "output": output,
+            "truncated": False,
+            "kind": key,
+            "types": matched,
+            "count": len(matched),
+            "total_type_count": int(ecma.get("type_count") or len(type_defs)),
+            "assembly": ecma.get("assembly") or {},
+            "fallback_used": True,
+            "missing_external_tools": ["ilspycmd"],
+        },
+        coverage=Coverage(
+            scope="ecma-335 typedef table (zero-dep fallback)",
+            complete=True,
+            reason="ilspycmd not installed; listed types via zero-dependency ECMA-335 #~ metadata parser",
+        ),
+        metadata={"fallback_used": True, "missing_external_tools": ["ilspycmd"]},
+    )
 
 
 @_tool(effects=READS_WITH_IDEMPOTENT_PROCESS, profiles=PE_AND_GENERAL)

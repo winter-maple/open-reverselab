@@ -32,6 +32,7 @@ from ._binary import (
     read_head_and_tail,
 )
 from .adapters import (
+    SCRIPT_EXTENSIONS,
     inspect_apk,
     inspect_delivery_artifact,
     inspect_electron_app,
@@ -44,7 +45,9 @@ from .adapters import (
     inspect_pe,
     inspect_python_bundle,
     inspect_rust_binary,
+    inspect_script_artifact,
     inspect_wasm,
+    is_script_stager_bytes,
 )
 
 PLUGIN_API_VERSION = "1"
@@ -218,6 +221,15 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             version="builtin",
             source="builtin",
             priority=60,
+        ),
+        AdapterPlugin(
+            name="script_stager",
+            formats=SCRIPT_EXTENSIONS,
+            inspect_fn=inspect_script_artifact,
+            description="Zero-dependency PowerShell/Batch/VBScript/HTA/JScript/Shell static deobfuscation & stager analyzer",
+            version="builtin",
+            source="builtin",
+            priority=59,
         ),
     )
 
@@ -463,6 +475,9 @@ def detect_adapter_for_file(
 
         if "firmware" in registry and any(head.startswith(m) for m in _FIRMWARE_HEAD_MAGICS):
             return registry["firmware"]
+
+        if "script_stager" in registry and is_script_stager_bytes(head, name=path.name):
+            return registry["script_stager"]
 
     # 3. Fallback to any registered plugin matching file extension by (-priority, name)
     ext_matches = sorted(

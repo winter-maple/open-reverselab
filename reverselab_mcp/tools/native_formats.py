@@ -1,6 +1,6 @@
 """Zero-dependency native format adapters and cross-version static summary diff.
 
-All 9 tools emit `reverselab.envelope.v1` structures, record full payloads into
+All 10 tools emit `reverselab.envelope.v1` structures, record full payloads into
 `evidence_ledger` for paginated view slicing (`inspect_analysis_view`), and can be
 attached directly to any Case Investigation Ledger (`case_attach_evidence`).
 """
@@ -22,6 +22,7 @@ from reverselab_core.adapters import (
     inspect_macho as inspect_macho_core,
     inspect_python_bundle as inspect_python_bundle_core,
     inspect_rust_binary as inspect_rust_binary_core,
+    inspect_script_artifact as inspect_script_artifact_core,
     render_gdb_breakpoint_script,
 )
 from reverselab_core.summary_diff import diff_static_summaries as diff_static_summaries_core
@@ -47,6 +48,7 @@ from ..schemas import (
     InspectJavaArchiveResult,
     InspectPythonBundleResult,
     InspectRustBinaryResult,
+    InspectScriptArtifactResult,
     TriageApkResult,
     TriageElfResult,
     TriageMachoResult,
@@ -592,6 +594,67 @@ def inspect_delivery_artifact(path: str) -> InspectDeliveryArtifactResult:
         "format": fmt,
         "risk_level": str(data.get("risk_level") or "low"),
         "has_macros": bool(data.get("has_macros")),
+        "lolbins": data.get("lolbins") or [],
+        "urls": data.get("urls") or [],
+        "indicators": data.get("indicators") or [],
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
+def inspect_script_artifact(path: str) -> InspectScriptArtifactResult:
+    """零依赖纯静态分析与多阶段去混淆 PowerShell/Batch/VBScript/HTA/JScript/Shell 脚本 Stager，还原编码/压缩层、LOLBins、COM 对象、行为分类与网络/持久化 IOC 并记入证据账本。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_script_artifact_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    lang = str(data.get("language") or data.get("format") or "unknown")
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_script_artifact",
+        data=data,
+        metadata={
+            "language": lang,
+            "risk_level": data.get("risk_level", "low"),
+            "decoded_layer_count": int(data.get("decoded_layer_count") or 0),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "inspect_script_artifact",
+        engine="reverselab_core.script_stager_inspect",
+        target={"path": str(resolved), "format": lang, "sha256": data.get("sha256", "")},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope=f"{lang} script static deobfuscation & indicator extraction",
+            complete=bool(data.get("is_script_artifact")) and len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={"view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='decoded_layers') to inspect unpacked layers."},
+    )
+    result: InspectScriptArtifactResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_script_artifact",
+        "engine": "reverselab_core.script_stager_inspect",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "is_script_artifact": bool(data.get("is_script_artifact")),
+        "language": lang,
+        "risk_level": str(data.get("risk_level") or "low"),
+        "decoded_layer_count": int(data.get("decoded_layer_count") or 0),
+        "obfuscation_techniques": data.get("obfuscation_techniques") or [],
+        "behavior_categories": data.get("behavior_categories") or [],
         "lolbins": data.get("lolbins") or [],
         "urls": data.get("urls") or [],
         "indicators": data.get("indicators") or [],

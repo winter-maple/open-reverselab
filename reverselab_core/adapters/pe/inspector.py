@@ -12,6 +12,7 @@ from typing import Any
 from ..._binary import shannon_entropy, u16_le, u32_le, u64_le
 from .address import _section_for_rva, coff_string_table_bounds, resolve_coff_section_name
 from .tables import (
+    _SUSPICIOUS_API_GROUPS,
     _parse_clr_metadata,
     _parse_delay_imports,
     _parse_exports,
@@ -242,9 +243,18 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
     tls_callbacks = _parse_tls_callbacks(
         data, data_dirs[9][0], data_dirs[9][1], sections, size_of_headers, image_base, is_64=is_64
     )
-    is_managed, clr_version, clr_streams, clr_entry_point_token = _parse_clr_metadata(
+    is_managed, clr_version, clr_streams, clr_entry_point_token, clr_ecma335 = _parse_clr_metadata(
         data, data_dirs[14][0], data_dirs[14][1], sections, size_of_headers
     )
+    if clr_ecma335:
+        for pinv in clr_ecma335.get("pinvoke_imports") or []:
+            imp_name = str(pinv.get("import_name") or "")
+            fn_low = imp_name.lower()
+            for group, api_set in _SUSPICIOUS_API_GROUPS.items():
+                if fn_low in api_set:
+                    bucket = suspicious_imports.setdefault(group, [])
+                    if imp_name not in bucket:
+                        bucket.append(imp_name)
 
     overlay_offset = min(max_raw_end, file_size)
     overlay_size = max(0, file_size - overlay_offset)
@@ -374,6 +384,7 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         "clr_version": clr_version,
         "clr_streams": clr_streams,
         "clr_entry_point_token": clr_entry_point_token,
+        "dotnet": clr_ecma335 if clr_ecma335 else {},
         "has_syscall_stub": has_syscall_stub,
         "anti_debug_markers": anti_debug_markers,
         "strings": strings,

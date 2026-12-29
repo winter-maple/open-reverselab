@@ -378,6 +378,21 @@ class InspectDeliveryArtifactResult(_EnvelopeV1Result):
     indicators: NotRequired[list[str] | None]
 
 
+class InspectScriptArtifactResult(_EnvelopeV1Result):
+    """`inspect_script_artifact` —— 零依赖纯静态 PowerShell/Batch/VBScript/HTA/JScript/Shell 去混淆与 Stager 分析结果。"""
+
+    evidence_id: NotRequired[str | None]
+    is_script_artifact: NotRequired[bool | None]
+    language: NotRequired[str | None]
+    risk_level: NotRequired[str | None]
+    decoded_layer_count: NotRequired[int | None]
+    obfuscation_techniques: NotRequired[list[str] | None]
+    behavior_categories: NotRequired[list[str] | None]
+    lolbins: NotRequired[list[str] | None]
+    urls: NotRequired[list[str] | None]
+    indicators: NotRequired[list[str] | None]
+
+
 class ReAutopilotRunResult(_EnvelopeV1Result):
     """`re_autopilot_run` —— 零依赖通用二进制自治逆向闭环结果。"""
 

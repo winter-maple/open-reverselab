@@ -51,6 +51,7 @@ PE_GENERAL_CTF: frozenset[str] = frozenset({"pe", "general", "ctf"})
 CTF_AND_GENERAL: frozenset[str] = frozenset({"ctf", "general"})
 GENERAL_AND_ANDROID: frozenset[str] = frozenset({"general", "android", "android-full"})
 PE_ONLY: frozenset[str] = frozenset({"pe"})
+GENERAL_ONLY: frozenset[str] = frozenset({"general"})
 ANDROID_CORE: frozenset[str] = frozenset({"android", "android-full"})
 ANDROID_FULL_ONLY: frozenset[str] = frozenset({"android-full"})
 CTF_ONLY: frozenset[str] = frozenset({"ctf"})
@@ -100,6 +101,7 @@ _PROFILE_PRESETS: dict[str, frozenset[str]] = {
     "CTF_AND_GENERAL": CTF_AND_GENERAL,
     "GENERAL_AND_ANDROID": GENERAL_AND_ANDROID,
     "PE_ONLY": PE_ONLY,
+    "GENERAL_ONLY": GENERAL_ONLY,
     "ANDROID_CORE": ANDROID_CORE,
     "ANDROID_FULL_ONLY": ANDROID_FULL_ONLY,
     "CTF_ONLY": CTF_ONLY,

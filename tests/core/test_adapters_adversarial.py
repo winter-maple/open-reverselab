@@ -1,4 +1,4 @@
-"""Adversarial & malformed-input hardening tests across all 13 zero-dependency adapters."""
+"""Adversarial & malformed-input hardening tests across all 14 zero-dependency adapters."""
 
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ from reverselab_core.adapters import (
     inspect_pe_bytes,
     inspect_python_bundle,
     inspect_rust_binary,
+    inspect_script_artifact,
+    inspect_script_artifact_bytes,
     inspect_wasm,
     inspect_wasm_bytes,
     pe_info_bytes,
@@ -115,7 +117,14 @@ def test_universal_crash_freedom_matrix(tmp_path: Path, label: str, payload: byt
         res = fn(target)
         assert isinstance(res, dict), f"{fn.__name__} failed on {label}"
 
-    for strict_fn in (inspect_elf, inspect_apk, inspect_macho, inspect_java_archive, inspect_delivery_artifact):
+    for strict_fn in (
+        inspect_elf,
+        inspect_apk,
+        inspect_macho,
+        inspect_java_archive,
+        inspect_delivery_artifact,
+        inspect_script_artifact,
+    ):
         try:
             res = strict_fn(target)
             assert isinstance(res, dict), f"{strict_fn.__name__} returned non-dict on {label}"
@@ -510,3 +519,45 @@ def test_pyinstaller_zlib_bomb_guard_and_signed_v20_cookie_fallback(tmp_path: Pa
     assert v20_res["bundle_type"] == "pyinstaller"
     assert v20_res["pyinstaller"]["entry_scripts"] == ["app_main"]
     assert v20_res["pyinstaller"]["toc_count"] == 1
+
+
+def test_script_stager_and_dotnet_ecma335_adversarial_bounds() -> None:
+    import base64
+    import gzip
+
+    from reverselab_core.adapters.pe.dotnet import parse_ecma335_metadata
+
+    # 1. Script stager gzip bomb inside FromBase64String is capped safely and flags truncation
+    bomb_gz = gzip.compress(b"A" * (6 * 1024 * 1024), compresslevel=9)
+    bomb_b64 = base64.b64encode(bomb_gz).decode("ascii")
+    ps_bomb = f'$x = [Convert]::FromBase64String("{bomb_b64}")\n'.encode()
+    res_bomb = inspect_script_artifact_bytes(ps_bomb, name="bomb.ps1")
+    assert res_bomb["is_script_artifact"] is True
+    assert any(u["scope"] == "bounded_static_truncation" for u in res_bomb["unknowns"])
+
+    # 2. Cyclic batch variable self-expansion terminates cleanly without memory blowup
+    cyc_bat = (
+        b"@echo off\r\n"
+        b"set a=AAAAAAAAAA\r\n"
+        b"set b=%a%%a%%a%%a%%a%\r\n"
+        b"set c=%b%%b%%b%%b%%b%\r\n"
+        b"echo %c:~-999999,999999% %missing:~0,5%\r\n"
+    )
+    res_cyc = inspect_script_artifact_bytes(cyc_bat, name="cycle.bat")
+    assert res_cyc["is_script_artifact"] is True
+
+    # 3. Malformed ECMA-335 #~ table claiming 0xFFFFFFFF rows & truncated #US compressed uint
+    ver = b"v4.0.30319\x00\x00"
+    bad_tbl = struct.pack("<IBBBBQQI", 0, 2, 0, 0, 1, 1, 0, 0xFFFFFFFF)
+    bad_us = b"\x00\xc0\x7f"  # truncated 4-byte compressed uint
+    hdr_len = 16 + len(ver) + 4 + (8 + 4) + (8 + 4)
+    meta = bytearray(b"BSJB")
+    meta.extend(struct.pack("<HHII", 1, 1, 0, len(ver)))
+    meta.extend(ver)
+    meta.extend(struct.pack("<HH", 0, 2))
+    meta.extend(struct.pack("<II", hdr_len, len(bad_tbl)) + b"#~\x00\x00")
+    meta.extend(struct.pack("<II", hdr_len + len(bad_tbl), len(bad_us)) + b"#US\x00")
+    meta.extend(bad_tbl + bad_us)
+    ecma = parse_ecma335_metadata(bytes(meta), 0, len(ver))
+    assert ecma["has_tables"] is False
+    assert ecma["user_strings"] == []

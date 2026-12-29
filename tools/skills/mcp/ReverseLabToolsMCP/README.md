@@ -26,7 +26,7 @@ uv sync
 
 ## 工具列表
 
-完整工具以服务器实际注册为准（`@_tool()` 共 138 个）。下表按类别列出主要工具：
+完整工具以服务器实际注册为准（`@_tool()` 共 139 个）。下表按类别列出主要工具：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
@@ -39,10 +39,13 @@ uv sync
 | | `die_scan` | Detect It Easy 文件类型识别 |
 | | `pe_address_to_offset` | file offset / RVA / VA 互转 |
 | | `search_pattern` | 十六进制 pattern 搜索（`??` 通配） |
-| **跨语言/应用逆向** | `inspect_go_binary` | Go 二进制免反编译静态初筛（版本/依赖/符号） |
-| | `analyze_electron_app` | Electron ASAR/应用静态架构与 IPC 扫描 |
-| | `inspect_analysis_view` | 分析结果 / Ghidra 摘要分面切片与分页读取 |
-| | `list_evidence_records` | 工作区分析证据账本记录列举 |
+| **跨语言/零依赖原生分析** | `re_autopilot_run` | 通用二进制自治逆向闭环（自动适配→信号路由→Case 账本→Markdown 报告） |
+| | `triage_apk` / `triage_elf` / `triage_macho` | 零依赖纯静态 APK/XAPK/DEX、ELF32/64（checksec/GDB）、Mach-O/IPA 初筛 |
+| | `inspect_java_archive` / `inspect_delivery_artifact` / `inspect_script_artifact` | 零依赖 JVM `.class`/JAR/Spring Boot、Windows LNK/OOXML/OLE2/MSI/PDF 与多阶段脚本 Stager 去混淆 |
+| | `inspect_python_bundle` / `inspect_rust_binary` / `inspect_firmware_image` | 零依赖 `.pyc`/PyInstaller、Rust `rustc`/crate/panic 与固件魔数/熵图扫描 |
+| | `inspect_go_binary` / `analyze_electron_app` / `diff_static_summaries` | Go `pclntab`、Electron ASAR/IPC 与跨后端 IDA/Ghidra 静态摘要补丁差分 |
+| | `inspect_analysis_view` / `list_evidence_records` | 分析结果 / Ghidra 摘要分面切片与工作区证据账本记录列举 |
+| **Case 调查账本** | `case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report` | 跨会话反幻觉调查账本：证据挂载、假设/未知项收敛与 Markdown 溯源报告导出 |
 | **Ghidra** | `ghidra_headless_analyze` | 后台自动分析并导出 JSON 摘要 |
 | | `ghidra_summary_list` / `ghidra_summary_overview` | 摘要列举与总览 |
 | | `ghidra_summary_functions` / `ghidra_summary_function_detail` | 函数过滤与单函数证据 |

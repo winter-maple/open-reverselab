@@ -27,6 +27,7 @@ _ADAPTER_TO_BOARD: dict[str, str] = {
     "pcap": "general",
     "java_jar": "general",
     "maldoc": "windows",
+    "script_stager": "windows",
 }
 
 

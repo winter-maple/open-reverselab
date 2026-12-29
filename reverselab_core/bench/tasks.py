@@ -22,11 +22,13 @@ from .fixtures import (
     build_patch_diff_summaries,
     build_pcapng_capture_fixture,
     build_pe_delay_nb10_fixture,
+    build_pe_dotnet_ecma335_fixture,
     build_pe_dotnet_fixture,
     build_pe_rich_packed_fixture,
     build_pyc_fixture,
     build_pyinstaller_fixture,
     build_rust_binary_fixture,
+    build_script_stager_fixture,
     build_sectionless_elf64_fixture,
     build_wasm_module_fixture,
     build_xapk_flutter_fixture,
@@ -104,6 +106,8 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         "samples/bench_delay_nb10.exe": build_pe_delay_nb10_fixture(),
         "samples/bench_lure.lnk": build_lnk_delivery_fixture(),
         "samples/bench_invoice.docm": build_ooxml_maldoc_fixture(),
+        "samples/bench_stager.bat": build_script_stager_fixture(),
+        "samples/bench_dotnet_ecma335.exe": build_pe_dotnet_ecma335_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -373,6 +377,42 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
         _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
 
+    elif tid == "script_stager_multilayer_deobf":
+        _check("language", ans.get("language") == gt["language"])
+        layers = ans.get("decoded_layer_count")
+        _check("decoded_layer_count", _is_int(layers) and layers >= gt["min_decoded_layer_count"])
+        obfs = set(_norm_str_list(ans.get("obfuscation_techniques")))
+        _check("obfuscation_techniques", all(x in obfs for x in gt["required_obfuscation_techniques"]))
+        behs = set(_norm_str_list(ans.get("behavior_categories")))
+        _check("behavior_categories", all(x in behs for x in gt["required_behavior_categories"]))
+        urls = set(_norm_str_list(ans.get("urls")))
+        _check("urls", all(x in urls for x in gt["required_urls"]))
+        ips = set(_norm_str_list(ans.get("ips")))
+        _check("ips", all(x in ips for x in gt["required_ips"]))
+        regs = _norm_str_list(ans.get("registry_keys"))
+        _check(
+            "registry_keys",
+            all(any(sub.lower() in r.lower() for r in regs) for sub in gt["required_registry_substrings"]),
+        )
+        lols = {x.lower() for x in _norm_str_list(ans.get("lolbins"))}
+        _check("lolbins", all(x.lower() in lols for x in gt["required_lolbins"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "dotnet_ecma335_pinvoke_us_audit":
+        _check("assembly_name", ans.get("assembly_name") == gt["assembly_name"])
+        _check("assembly_version", ans.get("assembly_version") == gt["assembly_version"])
+        tnames = set(_norm_str_list(ans.get("type_names")))
+        _check("type_names", all(x in tnames for x in gt["required_type_names"]))
+        pairs = {x.lower() for x in _norm_str_list(ans.get("pinvoke_pairs"))}
+        _check("pinvoke_pairs", all(x.lower() in pairs for x in gt["required_pinvoke_pairs"]))
+        us = set(_norm_str_list(ans.get("user_strings")))
+        _check("user_strings", all(x in us for x in gt["required_user_strings"]))
+        obfs = set(_norm_str_list(ans.get("obfuscators")))
+        _check("obfuscators", all(x in obfs for x in gt["required_obfuscators"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
     elif tid == "pe_delay_import_nb10_triage":
         _check("is_pe", ans.get("is_pe") is gt["is_pe"])
         _check("import_count", _is_int(ans.get("import_count")) and ans.get("import_count") == gt["import_count"])
@@ -412,6 +452,42 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("external_targets", all(x in exts for x in gt["required_external_targets"]))
         scopes = set(_norm_str_list(ans.get("unknown_scopes")))
         _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "script_stager_multilayer_deobf":
+        _check("language", ans.get("language") == gt["language"])
+        layers = ans.get("decoded_layer_count")
+        _check("decoded_layer_count", _is_int(layers) and layers >= gt["min_decoded_layer_count"])
+        obfs = set(_norm_str_list(ans.get("obfuscation_techniques")))
+        _check("obfuscation_techniques", all(x in obfs for x in gt["required_obfuscation_techniques"]))
+        behs = set(_norm_str_list(ans.get("behavior_categories")))
+        _check("behavior_categories", all(x in behs for x in gt["required_behavior_categories"]))
+        urls = set(_norm_str_list(ans.get("urls")))
+        _check("urls", all(x in urls for x in gt["required_urls"]))
+        ips = set(_norm_str_list(ans.get("ips")))
+        _check("ips", all(x in ips for x in gt["required_ips"]))
+        regs = _norm_str_list(ans.get("registry_keys"))
+        _check(
+            "registry_keys",
+            all(any(sub.lower() in r.lower() for r in regs) for sub in gt["required_registry_substrings"]),
+        )
+        lols = {x.lower() for x in _norm_str_list(ans.get("lolbins"))}
+        _check("lolbins", all(x.lower() in lols for x in gt["required_lolbins"]))
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "dotnet_ecma335_pinvoke_us_audit":
+        _check("assembly_name", ans.get("assembly_name") == gt["assembly_name"])
+        _check("assembly_version", ans.get("assembly_version") == gt["assembly_version"])
+        tnames = set(_norm_str_list(ans.get("type_names")))
+        _check("type_names", all(x in tnames for x in gt["required_type_names"]))
+        pairs = {x.lower() for x in _norm_str_list(ans.get("pinvoke_pairs"))}
+        _check("pinvoke_pairs", all(x.lower() in pairs for x in gt["required_pinvoke_pairs"]))
+        us = set(_norm_str_list(ans.get("user_strings")))
+        _check("user_strings", all(x in us for x in gt["required_user_strings"]))
+        obfs = set(_norm_str_list(ans.get("obfuscators")))
+        _check("obfuscators", all(x in obfs for x in gt["required_obfuscators"]))
         _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
 
     passed_checks = sum(1 for c in checks if c["passed"])

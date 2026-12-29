@@ -8,6 +8,7 @@ from typing import Any
 
 from ..._binary import read_cstr, u16_le, u32_le, u64_le
 from .address import _rva_to_offset, pe_info_bytes, rva_to_file_offset
+from .dotnet import parse_ecma335_metadata
 
 _MAX_IMPORTS_FLAT = 1000
 _MAX_EXPORTS = 512
@@ -479,29 +480,30 @@ def _parse_clr_metadata(
     dd_size: int,
     sections: list[dict[str, Any]],
     size_of_headers: int,
-) -> tuple[bool, str, list[str], str]:
+) -> tuple[bool, str, list[str], str, dict[str, Any]]:
     if dd_rva == 0 or dd_size < 72:
-        return False, "", [], ""
+        return False, "", [], "", {}
     cli_off = _rva_to_offset(dd_rva, sections, size_of_headers)
     if cli_off is None or cli_off + 72 > len(data):
-        return True, "", [], ""
+        return True, "", [], "", {}
 
     meta_rva = u32_le(data, cli_off + 8)
     entry_token = u32_le(data, cli_off + 20)
     entry_token_hex = f"0x{entry_token:08x}" if entry_token else ""
     meta_off = _rva_to_offset(meta_rva, sections, size_of_headers) if meta_rva else None
     if meta_off is None or meta_off + 16 > len(data) or data[meta_off : meta_off + 4] != b"BSJB":
-        return True, "", [], entry_token_hex
+        return True, "", [], entry_token_hex, {}
 
     ver_len = u32_le(data, meta_off + 12)
     ver_end = min(len(data), meta_off + 16 + min(ver_len, 256))
     clr_version = data[meta_off + 16 : ver_end].split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
     streams = _parse_clr_streams(data, meta_off, ver_len)
-    return True, clr_version, streams, entry_token_hex
+    ecma = parse_ecma335_metadata(data, meta_off, ver_len) if 0 < ver_len <= 256 else {}
+    return True, clr_version, streams, entry_token_hex, ecma
 
 
 def inspect_dotnet_metadata_bytes(data: bytes) -> dict[str, Any]:
-    """Inspect .NET CLI header and BSJB metadata root using the canonical PE parser.
+    """Inspect .NET CLI header, BSJB metadata root, and ECMA-335 tables/user strings.
 
     Raises:
         ValueError: Invalid/truncated PE or COM descriptor headers.
@@ -551,6 +553,7 @@ def inspect_dotnet_metadata_bytes(data: bytes) -> dict[str, Any]:
     signature = data[metadata_offset : metadata_offset + 4]
     version = ""
     streams: list[str] = []
+    ecma: dict[str, Any] = {}
     if signature == b"BSJB":
         version_length = u32_le(data, metadata_offset + 12)
         if 0 < version_length <= 256 and metadata_offset + 16 + version_length <= len(data):
@@ -560,8 +563,9 @@ def inspect_dotnet_metadata_bytes(data: bytes) -> dict[str, Any]:
                 .decode("latin-1", errors="replace")
             )
             streams = _parse_clr_streams(data, metadata_offset, version_length)
+            ecma = parse_ecma335_metadata(data, metadata_offset, version_length)
 
-    return {
+    result: dict[str, Any] = {
         "is_managed": signature == b"BSJB",
         "cli_header": {
             "magic": hex(cli_magic),
@@ -577,3 +581,11 @@ def inspect_dotnet_metadata_bytes(data: bytes) -> dict[str, Any]:
         "bits": info["bits"],
         "sections": section_names,
     }
+    if ecma:
+        result["ecma335"] = ecma
+        result["assembly"] = ecma.get("assembly") or {}
+        result["type_count"] = int(ecma.get("type_count") or 0)
+        result["pinvoke_imports"] = ecma.get("pinvoke_imports") or []
+        result["user_strings"] = ecma.get("user_strings") or []
+        result["obfuscators"] = ecma.get("obfuscators") or []
+    return result
