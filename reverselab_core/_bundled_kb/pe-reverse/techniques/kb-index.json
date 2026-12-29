@@ -850,6 +850,25 @@
         "03-static-analysis/07-dotnet-il-decompilation.md"
       ],
       "priority": 9
+    },
+    {
+      "id": "campaign-correlation",
+      "signals": [
+        "campaign correlation",
+        "batch scan",
+        "multi-artifact",
+        "shared infrastructure",
+        "ioc correlation",
+        "imphash cluster",
+        "多样本关联",
+        "批量初筛",
+        "IOC 关联",
+        "攻击活动聚类"
+      ],
+      "files": [
+        "06-ioc-extraction/03-multi-artifact-campaign-correlation.md"
+      ],
+      "priority": 9
     }
   ]
 }

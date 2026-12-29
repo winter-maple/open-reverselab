@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from ..batch_scan import render_campaign_markdown, scan_directory
 from ..bench import (
     BENCH_TASKS,
     export_benchmark_pack,
@@ -30,8 +31,9 @@ from ..case_ledger import (
     summarize_case_ledger,
     upsert_claim,
 )
+from ..crypto_solve import render_crypto_replay_script, solve_crypto_trace_file
 from ..ioc import (
-    extract_iocs_from_summary_file,
+    extract_iocs_from_artifact,
     render_sigma_stub,
     render_yara_stub,
 )
@@ -288,8 +290,9 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 def _cmd_ioc(args: argparse.Namespace) -> int:
     try:
-        payload = extract_iocs_from_summary_file(
+        payload = extract_iocs_from_artifact(
             args.summary_json,
+            adapter_name=str(getattr(args, "adapter", "") or ""),
             sample_name=str(getattr(args, "sample_name", "") or ""),
         )
         written: dict[str, str] = {}
@@ -325,7 +328,8 @@ def _cmd_ioc(args: argparse.Namespace) -> int:
                 evidence_id=str(payload["evidence_id"]),
                 operation="extract_iocs",
                 summary=summary_text,
-                artifact_path=written.get("json_path") or str(payload.get("summary_path") or ""),
+                artifact_path=written.get("json_path")
+                or str(payload.get("summary_path") or payload.get("artifact_path") or ""),
             )
     except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
         return _emit_error(args, str(exc))
@@ -344,11 +348,161 @@ def _cmd_ioc(args: argparse.Namespace) -> int:
         if items:
             preview = ", ".join(str(it["value"]) for it in items[:5])
             print(f"  {cat} ({len(items)}): {preview}")
+    top_imports = payload.get("top_imports") or []
+    if top_imports:
+        imp_preview = ", ".join(
+            f"{it['library']}!{it['name']}" if it.get("library") else str(it["name"])
+            for it in top_imports[:8]
+            if isinstance(it, dict) and it.get("name")
+        )
+        print(f"  top_imports ({len(top_imports)}): {imp_preview}")
     for label, path_str in (payload.get("artifacts") or {}).items():
         print(f"  wrote {label}: {path_str}")
     if "case_attachment" in payload:
         print(f"  attached to case: {payload['case_attachment']['case']} ({payload['case_attachment']['manifest_path']})")
     return 0
+
+
+def _cmd_scan(args: argparse.Namespace) -> int:
+    try:
+        result = scan_directory(
+            args.directory,
+            recursive=not bool(getattr(args, "no_recursive", False)),
+            max_files=int(getattr(args, "max_files", 100)),
+            max_depth=int(getattr(args, "max_depth", 5)),
+            include_entry_points=not bool(getattr(args, "no_plugins", False)),
+            campaign_name=str(getattr(args, "campaign", "") or ""),
+        )
+        written: dict[str, str] = {}
+        merged_ioc = result["merged_ioc"]
+        out_json = str(getattr(args, "output", "") or "").strip()
+        if out_json:
+            saved_json = _atomic_write_text(Path(out_json), json.dumps(merged_ioc, ensure_ascii=False, indent=2) + "\n")
+            written["ioc_json_path"] = str(saved_json)
+        out_yara = str(getattr(args, "yara", "") or "").strip()
+        if out_yara:
+            saved_yara = _atomic_write_text(Path(out_yara), render_yara_stub(merged_ioc))
+            written["yara_path"] = str(saved_yara)
+        out_sigma = str(getattr(args, "sigma", "") or "").strip()
+        if out_sigma:
+            saved_sigma = _atomic_write_text(Path(out_sigma), render_sigma_stub(merged_ioc))
+            written["sigma_path"] = str(saved_sigma)
+        out_report = str(getattr(args, "report", "") or "").strip()
+        if out_report:
+            saved_report = _atomic_write_text(Path(out_report), render_campaign_markdown(result))
+            written["report_path"] = str(saved_report)
+        if written:
+            result["artifacts_written"] = written
+
+        case_slug = str(getattr(args, "case", "") or "").strip()
+        if case_slug:
+            c = result["counts"]
+            summary_text = (
+                f"Campaign scan '{result['campaign']}': analyzed={c['artifacts_analyzed']} artifacts, "
+                f"shared_indicators={c['shared_indicators']}, total_iocs={c['total_merged_iocs']}"
+            )
+            result["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="general",
+                target=str(result["campaign"]),
+                evidence_id=str(result["evidence_id"]),
+                operation="scan_sample_directory",
+                summary=summary_text,
+                artifact_path=written.get("report_path") or written.get("ioc_json_path") or str(result["directory"]),
+                unknowns=result.get("unknowns") if isinstance(result.get("unknowns"), list) else None,
+            )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        return _emit_error(args, str(exc))
+
+    if args.json:
+        _print_json(result)
+        return 0
+
+    c = result["counts"]
+    print(
+        f"Campaign Scan [{result['evidence_id']}] campaign={result['campaign']} "
+        f"analyzed={c['artifacts_analyzed']}/{c['files_seen']} "
+        f"shared_indicators={c['shared_indicators']} total_iocs={c['total_merged_iocs']}"
+    )
+    if c.get("by_adapter"):
+        print(f"  adapters_used: {c['by_adapter']}")
+    for art in result["artifacts"][:15]:
+        print(
+            f"  [{art['risk_level']:6s}] {art['file']} ({art['adapter']}/{art['format']}, "
+            f"iocs={art['ioc_count']}, behaviors={art['behavior_tags']})"
+        )
+    if result["shared_indicators"]:
+        print("  Shared Cross-File Indicators:")
+        for sh in result["shared_indicators"][:10]:
+            print(f"    {sh['category']}: {sh['value']} -> {', '.join(sh['files'])}")
+    if result["related_file_pairs"]:
+        print(f"  Related File Pairs ({len(result['related_file_pairs'])}):")
+        for pair in result["related_file_pairs"][:8]:
+            print(f"    {pair['file_a']} <-> {pair['file_b']} ({pair['shared_count']} shared)")
+    for label, p_str in (result.get("artifacts_written") or {}).items():
+        print(f"  wrote {label}: {p_str}")
+    if "case_attachment" in result:
+        print(f"  attached to case: {result['case_attachment']['case']} ({result['case_attachment']['manifest_path']})")
+    return 0
+
+
+def _cmd_crypto(args: argparse.Namespace) -> int:
+    try:
+        solved = solve_crypto_trace_file(args.trace_file)
+        replay_out = str(getattr(args, "replay", "") or "").strip()
+        if replay_out:
+            script_text = render_crypto_replay_script(solved)
+            saved_replay = _atomic_write_text(Path(replay_out), script_text)
+            solved["replay_script_path"] = str(saved_replay)
+
+        case_slug = str(getattr(args, "case", "") or "").strip()
+        if case_slug:
+            best = solved.get("best_match") or {}
+            summary_text = (
+                f"Crypto trace solve on {Path(solved['trace_path']).name}: "
+                + (
+                    f"verified {best.get('algorithm')} output={str(best.get('output_hex') or '')[:16]}..."
+                    if solved["solved"]
+                    else f"unsolved ({solved['event_count']} events)"
+                )
+            )
+            solved["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="general",
+                target=Path(solved["trace_path"]).name,
+                evidence_id=str(solved["evidence_id"]),
+                operation="solve_crypto_trace",
+                summary=summary_text,
+                artifact_path=str(solved.get("replay_script_path") or solved["trace_path"]),
+                unknowns=solved.get("unknowns") if isinstance(solved.get("unknowns"), list) else None,
+            )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        return _emit_error(args, str(exc))
+
+    if args.json:
+        _print_json(solved)
+        return 0 if solved["solved"] else 1
+
+    best = solved.get("best_match")
+    status = "SOLVED" if solved["solved"] else "UNSOLVED"
+    print(
+        f"Crypto Trace Solver [{status} | {solved['evidence_id']}] "
+        f"events={solved['event_count']} matches={len(solved.get('matches') or [])}"
+    )
+    if isinstance(best, dict):
+        print(f"  best_match: {best['algorithm']} (verified={best['verified']}, stage={best.get('source_stage') or 'default'})")
+        if best.get("key_hex"):
+            print(f"  key_hex:    {best['key_hex']}")
+        if best.get("input_hex"):
+            print(f"  input_hex:  {best['input_hex'][:80]}")
+        print(f"  output_hex: {best['output_hex']}")
+    if solved.get("replay_script_path"):
+        print(f"  replay:     {solved['replay_script_path']}")
+    if "case_attachment" in solved:
+        print(f"  case:       {solved['case_attachment']['case']} ({solved['case_attachment']['manifest_path']})")
+    return 0 if solved["solved"] else 1
 
 
 def _cmd_patch(args: argparse.Namespace) -> int:

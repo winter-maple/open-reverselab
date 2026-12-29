@@ -2,7 +2,7 @@
 
 Windows PE/二进制逆向技术库。覆盖 triage、静态/动态分析、脱壳、IOC、检测规则、Patch 与许可证/keygen。
 
-## 完整目录（10 类 / 33 篇）
+## 完整目录（10 类 / 34 篇）
 
 ### 01-triage — 初筛（1）
 
@@ -40,10 +40,11 @@ Windows PE/二进制逆向技术库。覆盖 triage、静态/动态分析、脱�
 - [`05-crypto-unpack/02-vmp-virtualization-analysis.md`](05-crypto-unpack/02-vmp-virtualization-analysis.md) — VMP 虚拟化原理与 VM Entry 定位
 - [`05-crypto-unpack/03-vmp-devirtualization-toolchain.md`](05-crypto-unpack/03-vmp-devirtualization-toolchain.md) — VMP 去虚拟化工具链（Devirtualization）
 
-### 06-ioc-extraction — IOC 提取（2）
+### 06-ioc-extraction — IOC 提取（3）
 
 - [`06-ioc-extraction/01-ioc-extraction.md`](06-ioc-extraction/01-ioc-extraction.md) — IOC 提取技巧
 - [`06-ioc-extraction/02-persistence-startup-chain.md`](06-ioc-extraction/02-persistence-startup-chain.md) — 持久化与启动链 IOC 提取
+- [`06-ioc-extraction/03-multi-artifact-campaign-correlation.md`](06-ioc-extraction/03-multi-artifact-campaign-correlation.md) — 多载体批量初筛与跨样本 IOC 关联聚类
 
 ### 07-yara-sigma — YARA/Sigma（1）
 

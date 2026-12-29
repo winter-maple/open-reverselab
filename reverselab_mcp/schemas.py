@@ -393,6 +393,17 @@ class InspectScriptArtifactResult(_EnvelopeV1Result):
     indicators: NotRequired[list[str] | None]
 
 
+class ScanSampleDirectoryResult(_EnvelopeV1Result):
+    """`scan_sample_directory` —— 零依赖防 Junction 穿透目录级批量初筛与跨样本 IOC 关联结果。"""
+
+    evidence_id: NotRequired[str | None]
+    campaign: NotRequired[str | None]
+    counts: NotRequired[dict[str, Any] | None]
+    shared_indicators: NotRequired[list[Any] | None]
+    ioc_json_path: NotRequired[str | None]
+    report_path: NotRequired[str | None]
+
+
 class ReAutopilotRunResult(_EnvelopeV1Result):
     """`re_autopilot_run` —— 零依赖通用二进制自治逆向闭环结果。"""
 

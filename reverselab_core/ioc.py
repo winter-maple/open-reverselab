@@ -1,9 +1,11 @@
 """Zero-dependency IOC extraction plus YARA & Sigma detection stub renderers.
 
-Operates directly on isomorphic IDA/Ghidra static summary JSON files
-(`reverselab-ida-summary-v1`, `reverselab-ghidra-summary-v1/v2`, or legacy)
-and emits `reverselab-ioc-v1` payloads compatible with MCP `refine_ioc_sources`,
-`make_yara_stub`, and `make_sigma_stub`.
+Operates on both isomorphic IDA/Ghidra static summary JSON files
+(`reverselab-ida-summary-v1`, `reverselab-ghidra-summary-v1/v2`, or legacy) AND
+all 14 zero-dependency native adapters / raw artifacts (`pe`/`.NET`, `script_stager`,
+`maldoc`, `pcap`, `java_jar`, `apk`, `elf`, `macho`, `rust`, `go`, `python_bundle`,
+`electron`, `firmware`, `wasm`), emitting `reverselab-ioc-v1` payloads compatible
+with MCP `refine_ioc_sources`, `make_yara_stub`, and `make_sigma_stub`.
 """
 
 from __future__ import annotations
@@ -178,14 +180,29 @@ _YAML_NUM_RE = re.compile(r"^[+-]?(?:0[xXoObB][0-9A-Fa-f_]+|\d+(?:\.\d+)?(?:[eE]
 _COMMON_DLLS = frozenset(
     {
         "advapi32.dll",
+        "bcrypt.dll",
         "comdlg32.dll",
+        "crypt32.dll",
         "gdi32.dll",
         "kernel32.dll",
+        "mscoree.dll",
+        "msvcrt.dll",
         "ntdll.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "rpcrt4.dll",
+        "secur32.dll",
         "shell32.dll",
+        "shlwapi.dll",
+        "ucrtbase.dll",
+        "urlmon.dll",
         "user32.dll",
+        "winhttp.dll",
+        "wininet.dll",
+        "ws2_32.dll",
     }
 )
+_DOMAIN_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
 _HIGH_SIGNAL_LIBS = frozenset(
     {
         "advapi32.dll",
@@ -236,11 +253,32 @@ def _normalize_url(url: str) -> str:
     return url.rstrip(").,;]")
 
 
-def _url_host(url: str) -> str:
+def _is_valid_domain(host: str) -> bool:
+    return bool(host and _DOMAIN_LABEL_RE.fullmatch(host))
+
+
+def _is_template_url(url: str) -> bool:
+    probe = url.replace("[REDACTED]@", "")
     try:
-        return (urlparse(url).hostname or "").strip()
+        parsed = urlparse(probe)
+    except ValueError:
+        return True
+    netloc = parsed.netloc or ""
+    if "{" in netloc or "}" in netloc or "$" in netloc or "%" in netloc:
+        return True
+    host = (parsed.hostname or "").strip()
+    return not (host and (_is_ip_literal(host) or _is_valid_domain(host)))
+
+
+def _url_host(url: str) -> str:
+    probe = url.replace("[REDACTED]@", "")
+    try:
+        host = (urlparse(probe).hostname or "").strip()
     except ValueError:
         return ""
+    if _is_ip_literal(host) or _is_valid_domain(host):
+        return host
+    return ""
 
 
 def _push_match(
@@ -366,6 +404,109 @@ def _collect_imports_and_behaviors(summary: dict[str, Any]) -> tuple[list[dict[s
     return import_entries, behavior_tags
 
 
+_REGISTRY_PS_RE = re.compile(
+    r"\b(?:HKEY_[A-Z_]+|HKLM|HKCU|HKCR|HKU|HKCC):\\[^\r\n\"']+",
+    re.IGNORECASE,
+)
+
+
+def _scan_text_sources(
+    text_sources: list[dict[str, str]],
+    *,
+    found: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    store: dict[str, dict[str, Any]] = found if found is not None else {}
+    for src in text_sources:
+        text = src["text"]
+        stype = src["source_type"]
+        sref = src["source_ref"]
+
+        for raw in URL_RE.findall(text):
+            url = _normalize_url(raw)
+            if _is_template_url(url):
+                continue
+            _push_match(store, "urls", url, stype, sref)
+            host = _url_host(url)
+            if host and not _is_ip_literal(host):
+                _push_match(store, "domains", host, stype, sref)
+
+        for raw in EMAIL_RE.findall(text):
+            _push_match(store, "emails", raw, stype, sref)
+            domain = raw.split("@", 1)[-1].strip()
+            if domain:
+                _push_match(store, "domains", domain, stype, sref)
+
+        for raw in IPV4_RE.findall(text):
+            if _valid_ipv4(raw):
+                _push_match(store, "ipv4s", raw, stype, sref)
+
+        for raw in REGISTRY_RE.findall(text):
+            _push_match(store, "registry_paths", raw.rstrip(").,;]`"), stype, sref)
+
+        for raw in _REGISTRY_PS_RE.findall(text):
+            _push_match(store, "registry_paths", raw.replace(":\\", "\\", 1).rstrip(").,;]`"), stype, sref)
+
+        for raw in WIN_PATH_RE.findall(text):
+            _push_match(store, "file_paths", raw.rstrip(").,;]`"), stype, sref)
+
+        for raw in ENV_PATH_RE.findall(text):
+            _push_match(store, "file_paths", raw.rstrip(").,;]`"), stype, sref)
+
+        for raw in DLL_RE.findall(text):
+            _push_match(store, "file_artifacts", raw, stype, sref)
+    return store
+
+
+def _finalize_ioc_payload(
+    *,
+    sample_name: str,
+    program_sha256: str,
+    source_schema: str,
+    artifact_format: str,
+    found: dict[str, dict[str, Any]],
+    import_entries: list[dict[str, Any]],
+    behavior_tags: list[str],
+    text_source_count: int,
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    categories: dict[str, list[dict[str, Any]]] = {
+        cat: sorted(values.values(), key=lambda item: str(item["value"]).lower())
+        for cat, values in sorted(found.items())
+    }
+    counts: dict[str, int] = {cat: len(items) for cat, items in categories.items()}
+    counts["total_iocs"] = sum(len(items) for items in categories.values())
+    counts["imports"] = len(import_entries)
+    counts["text_sources"] = text_source_count
+
+    fp_blob = json.dumps(
+        {
+            "sample_name": sample_name,
+            "categories": {cat: [it["value"] for it in items] for cat, items in categories.items()},
+            "behavior_tags": behavior_tags,
+            "imports": [f"{it['library']}!{it['name']}" for it in import_entries[:30]],
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    ).encode("utf-8")
+    evidence_id = f"ev_ioc_{hashlib.sha256(fp_blob).hexdigest()[:16]}"
+
+    payload: dict[str, Any] = {
+        "export_schema": IOC_EXPORT_SCHEMA,
+        "evidence_id": evidence_id,
+        "sample_name": sample_name,
+        "program_sha256": program_sha256,
+        "source_schema": source_schema,
+        "artifact_format": artifact_format,
+        "behavior_tags": behavior_tags,
+        "categories": categories,
+        "counts": counts,
+        "top_imports": import_entries[:30],
+    }
+    if extra_fields:
+        payload.update(extra_fields)
+    return payload
+
+
 def extract_iocs_from_summary_dict(
     summary: dict[str, Any],
     *,
@@ -390,75 +531,338 @@ def extract_iocs_from_summary_dict(
     program_sha256 = str(program.get("sha256") or summary.get("sha256") or "").strip()
 
     text_sources = _collect_text_sources(summary)
-    found: dict[str, dict[str, Any]] = {}
-    for src in text_sources:
-        text = src["text"]
-        stype = src["source_type"]
-        sref = src["source_ref"]
+    found = _scan_text_sources(text_sources)
+    import_entries, behavior_tags = _collect_imports_and_behaviors(summary)
+    return _finalize_ioc_payload(
+        sample_name=resolved_name,
+        program_sha256=program_sha256,
+        source_schema=schema,
+        artifact_format="pe",
+        found=found,
+        import_entries=import_entries,
+        behavior_tags=behavior_tags,
+        text_source_count=len(text_sources),
+    )
 
-        for raw in URL_RE.findall(text):
-            url = _normalize_url(raw)
-            _push_match(found, "urls", url, stype, sref)
+
+def extract_iocs_from_adapter_findings(
+    adapter_name: str,
+    findings: dict[str, Any],
+    *,
+    sample_name: str = "",
+) -> dict[str, Any]:
+    """Extract unified `reverselab-ioc-v1` IOCs directly from any built-in native adapter output."""
+    if not isinstance(findings, dict):
+        raise ValueError("adapter findings must be a dict")
+    resolved_name = sample_name.strip() or str(findings.get("name") or "").strip() or "sample"
+    sha256 = str(findings.get("sha256") or "").strip()
+    fmt = str(findings.get("format") or findings.get("language") or adapter_name).strip().lower() or adapter_name
+
+    found: dict[str, dict[str, Any]] = {}
+    text_sources: list[dict[str, str]] = []
+    seen_src: set[tuple[str, str]] = set()
+    import_entries: list[dict[str, Any]] = []
+    seen_imp: set[tuple[str, str]] = set()
+    api_names: set[str] = set()
+    extra_tags: list[str] = []
+    lolbins: list[str] = []
+
+    def _add_text(stype: str, sref: str, val: Any) -> None:
+        txt = str(val or "").strip()
+        if not txt:
+            return
+        key = (sref, txt)
+        if key not in seen_src:
+            seen_src.add(key)
+            text_sources.append({"source_type": stype, "source_ref": sref, "text": txt})
+
+    def _add_imp(lib: str, name: str, addr: str = "") -> None:
+        l_clean, n_clean = lib.strip(), name.strip()
+        if not n_clean:
+            return
+        key = (l_clean.lower(), n_clean.lower())
+        if key not in seen_imp:
+            seen_imp.add(key)
+            import_entries.append({"library": l_clean, "name": n_clean, "address": addr})
+            api_names.add(n_clean.lower())
+
+    def _add_tag(tag: str) -> None:
+        if tag and tag not in extra_tags:
+            extra_tags.append(tag)
+
+    # 1. Generic list-of-strings / direct IOC fields shared across adapters
+    for u in findings.get("urls") or []:
+        url = _normalize_url(str(u))
+        if url and not _is_template_url(url):
+            _push_match(found, "urls", url, f"adapter:{adapter_name}", "urls")
             host = _url_host(url)
             if host and not _is_ip_literal(host):
-                _push_match(found, "domains", host, stype, sref)
+                _push_match(found, "domains", host, f"adapter:{adapter_name}", "urls")
+    for d in findings.get("domains") or []:
+        dom = str(d).strip()
+        if _is_valid_domain(dom) and not _is_ip_literal(dom):
+            _push_match(found, "domains", dom, f"adapter:{adapter_name}", "domains")
+    for ip in findings.get("ips") or []:
+        ip_s = str(ip).strip()
+        if _valid_ipv4(ip_s):
+            _push_match(found, "ipv4s", ip_s, f"adapter:{adapter_name}", "ips")
+    for rk in findings.get("registry_keys") or []:
+        rk_s = str(rk).strip().replace(":\\", "\\", 1)
+        if rk_s:
+            _push_match(found, "registry_paths", rk_s, f"adapter:{adapter_name}", "registry_keys")
+    for fp in findings.get("file_paths") or []:
+        fp_s = str(fp).strip()
+        if fp_s:
+            _push_match(found, "file_paths", fp_s, f"adapter:{adapter_name}", "file_paths")
+    for unc in findings.get("unc_paths") or []:
+        unc_s = str(unc).strip()
+        if unc_s:
+            _push_match(found, "file_paths", unc_s, f"adapter:{adapter_name}", "unc_paths")
+    for lb in findings.get("lolbins") or []:
+        lb_s = str(lb).strip().lower()
+        if lb_s and lb_s not in lolbins:
+            lolbins.append(lb_s)
 
-        for raw in EMAIL_RE.findall(text):
-            _push_match(found, "emails", raw, stype, sref)
-            domain = raw.split("@", 1)[-1].strip()
-            if domain:
-                _push_match(found, "domains", domain, stype, sref)
+    # 2. Adapter-specific rich structured extraction
+    if adapter_name == "pe":
+        fmt = "pe"
+        for item in findings.get("imports_flat") or []:
+            if isinstance(item, dict):
+                _add_imp(str(item.get("dll") or ""), str(item.get("name") or ""))
+        for dll, funcs in (findings.get("delay_imports") or {}).items():
+            for fn in funcs or []:
+                _add_imp(str(dll), str(fn), "delay_load")
+        for idx, s in enumerate(findings.get("strings") or []):
+            _add_text("pe_string", f"str:{idx}", s)
+        if findings.get("pdb_path"):
+            _add_text("pe_pdb", "pdb_path", findings["pdb_path"])
+        dn = findings.get("dotnet") if isinstance(findings.get("dotnet"), dict) else {}
+        for pv in dn.get("pinvoke_imports") or []:
+            if isinstance(pv, dict):
+                _add_imp(str(pv.get("dll") or ""), str(pv.get("import_name") or ""), "pinvoke")
+        for idx, us in enumerate(dn.get("user_strings") or []):
+            _add_text("dotnet_user_string", f"us:{idx}", us)
+        for cat in (findings.get("suspicious_imports") or {}):
+            if (findings["suspicious_imports"] or {}).get(cat):
+                _add_tag(str(cat))
+        if findings.get("has_syscall_stub"):
+            _add_tag("direct_syscall")
 
-        for raw in IPV4_RE.findall(text):
-            if _valid_ipv4(raw):
-                _push_match(found, "ipv4s", raw, stype, sref)
+    elif adapter_name == "script_stager":
+        for cat in findings.get("behavior_categories") or []:
+            _add_tag(str(cat))
+        for idx, layer in enumerate(findings.get("decoded_layers") or []):
+            if isinstance(layer, dict) and layer.get("preview"):
+                _add_text("script_layer", f"layer:{idx + 1}", layer["preview"])
+        if findings.get("deobfuscated_preview"):
+            _add_text("script_deobf", "deobfuscated_preview", findings["deobfuscated_preview"])
 
-        for raw in REGISTRY_RE.findall(text):
-            _push_match(found, "registry_paths", raw, stype, sref)
+    elif adapter_name == "maldoc":
+        if findings.get("arguments"):
+            _add_text("maldoc_args", "arguments", findings["arguments"])
+        if findings.get("target_path"):
+            _add_text("maldoc_target", "target_path", findings["target_path"])
+        for idx, rel in enumerate(findings.get("external_relations") or []):
+            if isinstance(rel, dict) and rel.get("target"):
+                _add_text("maldoc_external_rel", f"rel:{idx}", rel["target"])
+        for idx, uri in enumerate(findings.get("pdf_uris") or []):
+            _add_text("pdf_uri", f"uri:{idx}", uri)
+        if findings.get("has_macros"):
+            _add_tag("macro_execution")
+        if findings.get("external_relations"):
+            _add_tag("external_template")
+        if lolbins:
+            _add_tag("process")
 
-        for raw in WIN_PATH_RE.findall(text):
-            _push_match(found, "file_paths", raw.rstrip(").,;]`"), stype, sref)
+    elif adapter_name == "pcap":
+        for idx, req in enumerate(findings.get("http_requests") or []):
+            if isinstance(req, dict):
+                host = str(req.get("http.host") or "").strip()
+                uri = str(req.get("http.request.uri") or "").strip()
+                if host:
+                    if _valid_ipv4(host):
+                        _push_match(found, "ipv4s", host, "pcap_http", f"http_req:{idx}")
+                    elif "." in host:
+                        _push_match(found, "domains", host, "pcap_http", f"http_req:{idx}")
+                    if uri:
+                        _push_match(found, "urls", f"http://{host}{uri}", "pcap_http", f"http_req:{idx}")
+        for idx, q in enumerate(findings.get("dns_queries") or []):
+            dom = str(q).strip()
+            if dom and "." in dom and not _is_ip_literal(dom):
+                _push_match(found, "domains", dom, "pcap_dns", f"dns:{idx}")
+        for idx, sni in enumerate(findings.get("tls_sni") or []):
+            dom = str(sni).strip()
+            if dom and "." in dom and not _is_ip_literal(dom):
+                _push_match(found, "domains", dom, "pcap_tls", f"sni:{idx}")
+        for conv in findings.get("conversations") or []:
+            if isinstance(conv, dict):
+                for side in ("src", "dst"):
+                    ip_s = str(conv.get(side) or "").strip()
+                    if _valid_ipv4(ip_s) and not _is_local_network_indicator(ip_s):
+                        _push_match(found, "ipv4s", ip_s, "pcap_conv", side)
+        _add_tag("network")
 
-        for raw in ENV_PATH_RE.findall(text):
-            _push_match(found, "file_paths", raw.rstrip(").,;]`"), stype, sref)
+    elif adapter_name == "java_jar":
+        for cat in findings.get("sink_categories") or []:
+            _add_tag(str(cat))
+        for idx, s in enumerate(findings.get("interesting_strings") or []):
+            _add_text("java_string", f"jstr:{idx}", s)
 
-        for raw in DLL_RE.findall(text):
-            _push_match(found, "file_artifacts", raw, stype, sref)
+    elif adapter_name == "apk":
+        for d_idx, dex in enumerate(findings.get("dex_files") or []):
+            if isinstance(dex, dict):
+                for s_idx, s in enumerate(dex.get("interesting_strings") or []):
+                    _add_text("apk_dex_string", f"dex{d_idx}:{s_idx}", s)
 
-    categories: dict[str, list[dict[str, Any]]] = {
-        cat: sorted(values.values(), key=lambda item: str(item["value"]).lower())
-        for cat, values in sorted(found.items())
-    }
-    import_entries, behavior_tags = _collect_imports_and_behaviors(summary)
+    elif adapter_name == "elf":
+        for imp in findings.get("dangerous_imports") or []:
+            _add_imp("libc", str(imp))
+        for imp in findings.get("imports") or []:
+            if isinstance(imp, str):
+                _add_imp("", imp)
 
-    counts: dict[str, int] = {cat: len(items) for cat, items in categories.items()}
-    counts["total_iocs"] = sum(len(items) for items in categories.values())
-    counts["imports"] = len(import_entries)
-    counts["text_sources"] = len(text_sources)
+    elif adapter_name == "python_bundle":
+        pyc = findings.get("pyc") if isinstance(findings.get("pyc"), dict) else {}
+        for idx, s in enumerate(pyc.get("const_strings") or []):
+            _add_text("pyc_const", f"const:{idx}", s)
 
-    fp_blob = json.dumps(
-        {
-            "sample_name": resolved_name,
-            "categories": {cat: [it["value"] for it in items] for cat, items in categories.items()},
-            "behavior_tags": behavior_tags,
-            "imports": [f"{it['library']}!{it['name']}" for it in import_entries[:30]],
-        },
-        sort_keys=True,
-        ensure_ascii=False,
-    ).encode("utf-8")
-    evidence_id = f"ev_ioc_{hashlib.sha256(fp_blob).hexdigest()[:16]}"
+    elif adapter_name == "electron":
+        for idx, f_item in enumerate(findings.get("security_findings") or []):
+            if isinstance(f_item, dict):
+                _add_text("electron_finding", f"sec:{idx}", f_item.get("detail") or f_item.get("issue") or "")
 
-    return {
-        "export_schema": IOC_EXPORT_SCHEMA,
-        "evidence_id": evidence_id,
-        "sample_name": resolved_name,
-        "program_sha256": program_sha256,
-        "source_schema": schema,
-        "behavior_tags": behavior_tags,
-        "categories": categories,
-        "counts": counts,
-        "top_imports": import_entries[:30],
-    }
+    elif adapter_name in {"rust", "go", "macho", "firmware", "wasm"}:
+        for key in ("local_sources", "interesting_strings", "strings"):
+            vals = findings.get(key)
+            if isinstance(vals, list):
+                for idx, val in enumerate(vals[:200]):
+                    _add_text(f"{adapter_name}_{key}", f"{key}:{idx}", val)
+
+    _scan_text_sources(text_sources, found=found)
+
+    api_behavior_tags = [
+        tag for tag, markers in BEHAVIOR_API_MARKERS.items() if api_names.intersection(markers)
+    ]
+    merged_tags = list(dict.fromkeys([*api_behavior_tags, *extra_tags]))
+    extra_fields: dict[str, Any] = {"adapter": adapter_name}
+    if lolbins:
+        extra_fields["lolbins"] = sorted(lolbins)
+    if adapter_name == "pe" and findings.get("imphash"):
+        extra_fields["imphash"] = str(findings["imphash"])
+    return _finalize_ioc_payload(
+        sample_name=resolved_name,
+        program_sha256=sha256,
+        source_schema=f"reverselab.adapter.{adapter_name}.v1",
+        artifact_format=fmt,
+        found=found,
+        import_entries=import_entries,
+        behavior_tags=merged_tags,
+        text_source_count=len(text_sources),
+        extra_fields=extra_fields,
+    )
+
+
+def extract_iocs_from_artifact(
+    path: Path | str,
+    *,
+    adapter_name: str = "",
+    sample_name: str = "",
+    include_entry_points: bool = True,
+) -> dict[str, Any]:
+    """Extract `reverselab-ioc-v1` IOCs from an IDA/Ghidra JSON summary, adapter JSON, or raw artifact."""
+    resolved = Path(path).expanduser().resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"input file not found: {resolved}")
+
+    if not adapter_name.strip() and resolved.suffix.lower() == ".json":
+        size = resolved.stat().st_size
+        if size > MAX_SUMMARY_JSON_BYTES:
+            raise ValueError(f"JSON file too large ({size} bytes > {MAX_SUMMARY_JSON_BYTES} bytes): {resolved}")
+        data = json.loads(resolved.read_text(encoding="utf-8", errors="replace"))
+        if not isinstance(data, dict):
+            raise ValueError("JSON root must be an object")
+        if data.get("schema") == "reverselab.adapter_result.v1" and isinstance(data.get("findings"), dict):
+            payload = extract_iocs_from_adapter_findings(
+                str(data.get("adapter") or "unknown"),
+                data["findings"],
+                sample_name=sample_name or Path(str(data.get("path") or resolved.name)).name,
+            )
+            payload["artifact_path"] = str(resolved)
+            return payload
+        payload = extract_iocs_from_summary_dict(data, sample_name=sample_name)
+        payload["summary_path"] = str(resolved)
+        return payload
+
+    from .plugins import inspect_with_adapter
+
+    inspected = inspect_with_adapter(
+        resolved,
+        adapter_name=adapter_name,
+        include_entry_points=include_entry_points,
+    )
+    payload = extract_iocs_from_adapter_findings(
+        str(inspected["adapter"]),
+        inspected["findings"],
+        sample_name=sample_name or resolved.name,
+    )
+    payload["artifact_path"] = str(resolved)
+    return payload
+
+
+def merge_ioc_payloads(
+    payloads: list[dict[str, Any]],
+    *,
+    campaign_name: str = "campaign",
+) -> dict[str, Any]:
+    """Merge multiple `reverselab-ioc-v1` payloads into one unified campaign IOC payload."""
+    found: dict[str, dict[str, Any]] = {}
+    import_entries: list[dict[str, Any]] = []
+    seen_imp: set[tuple[str, str]] = set()
+    behavior_tags: list[str] = []
+    lolbins: list[str] = []
+    text_sources_total = 0
+
+    for pl in payloads:
+        if not isinstance(pl, dict):
+            continue
+        sname = str(pl.get("sample_name") or "sample")
+        text_sources_total += int((pl.get("counts") or {}).get("text_sources") or 0)
+        for tag in pl.get("behavior_tags") or []:
+            t = str(tag).strip()
+            if t and t not in behavior_tags:
+                behavior_tags.append(t)
+        for lb in pl.get("lolbins") or []:
+            l_s = str(lb).strip().lower()
+            if l_s and l_s not in lolbins:
+                lolbins.append(l_s)
+        for imp in pl.get("top_imports") or []:
+            if isinstance(imp, dict):
+                lib = str(imp.get("library") or "").strip()
+                name = str(imp.get("name") or "").strip()
+                if name and (lib.lower(), name.lower()) not in seen_imp:
+                    seen_imp.add((lib.lower(), name.lower()))
+                    import_entries.append({"library": lib, "name": name, "address": imp.get("address", "")})
+        for cat, items in (pl.get("categories") or {}).items():
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if isinstance(item, dict) and item.get("value"):
+                    _push_match(found, str(cat), str(item["value"]), f"sample:{sname}", sname)
+
+    extra: dict[str, Any] = {"merged_sample_count": len(payloads)}
+    if lolbins:
+        extra["lolbins"] = sorted(lolbins)
+    return _finalize_ioc_payload(
+        sample_name=campaign_name,
+        program_sha256="",
+        source_schema="reverselab.campaign.v1",
+        artifact_format="campaign",
+        found=found,
+        import_entries=import_entries,
+        behavior_tags=behavior_tags,
+        text_source_count=text_sources_total,
+        extra_fields=extra,
+    )
 
 
 def extract_iocs_from_summary_file(
@@ -564,16 +968,37 @@ def render_yara_stub(
     selected_imports.sort(key=lambda row: (-row[0], row[1].lower(), row[2].lower()))
     picked_imports = selected_imports[: max(0, max_imports)]
 
-    lines = [
-        'import "pe"',
-        "",
-        f"rule {rname}",
-        "{",
-        "  meta:",
-        '    author = "Open-ReverseLab"',
-        f'    generated = "{datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}"',
-        f'    sample_name = "{_escape_yara_string(sample_name)}"',
-    ]
+    artifact_format = str(ioc_payload.get("artifact_format") or "pe").strip().lower()
+    use_pe_module = artifact_format == "pe"
+    magic_clauses: dict[str, str] = {
+        "pe": "uint16(0) == 0x5A4D",
+        "elf": "uint32(0) == 0x464C457F",
+        "apk": "uint32(0) == 0x04034B50",
+        "xapk": "uint32(0) == 0x04034B50",
+        "jar": "uint32(0) == 0x04034B50",
+        "spring_boot_jar": "uint32(0) == 0x04034B50",
+        "war": "uint32(0) == 0x04034B50",
+        "ooxml": "uint32(0) == 0x04034B50",
+        "lnk": "uint32(0) == 0x0000004C",
+        "ole2": "uint32(0) == 0xE011CFD0",
+        "msi": "uint32(0) == 0xE011CFD0",
+        "pdf": "uint32(0) == 0x46445025",
+        "wasm": "uint32(0) == 0x6D736100",
+    }
+
+    lines: list[str] = []
+    if use_pe_module:
+        lines.extend(['import "pe"', ""])
+    lines.extend(
+        [
+            f"rule {rname}",
+            "{",
+            "  meta:",
+            '    author = "Open-ReverseLab"',
+            f'    generated = "{datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}"',
+            f'    sample_name = "{_escape_yara_string(sample_name)}"',
+        ]
+    )
     if ioc_payload.get("program_sha256"):
         lines.append(f'    sha256 = "{_escape_yara_string(str(ioc_payload["program_sha256"]))}"')
     if ioc_payload.get("evidence_id"):
@@ -587,11 +1012,15 @@ def render_yara_stub(
         for idx, val in enumerate(selected_strings, start=1):
             lines.append(f'    $s{idx} = "{_escape_yara_string(val)}" ascii wide nocase')
 
-    clauses: list[str] = ["uint16(0) == 0x5A4D"]
+    clauses: list[str] = []
+    if artifact_format in magic_clauses:
+        clauses.append(magic_clauses[artifact_format])
+    else:
+        clauses.append("filesize < 16MB")
     if selected_strings:
         threshold = 2 if len(selected_strings) >= 4 else 1
         clauses.append(f"{threshold} of ($s*)")
-    if picked_imports:
+    if use_pe_module and picked_imports:
         checks = [
             f'pe.imports("{_escape_yara_string(lib)}", "{_escape_yara_string(name)}")'
             for _score, lib, name in picked_imports
@@ -823,6 +1252,34 @@ def render_sigma_stub(
             }
         )
 
+    lolbins = [str(lb).strip().lower() for lb in (ioc_payload.get("lolbins") or []) if str(lb).strip()][:8]
+    urls = _cat_values(ioc_payload, "urls")[:6]
+    if lolbins and (urls or domains or reg_paths):
+        cmd_terms = [*urls[:3], *domains[:3], *reg_paths[:2]]
+        rules.append(
+            {
+                "title": f"{title_prefix} - Script/LOLBin CommandLine - {sample_name}",
+                "id": _sigma_rule_id(sample_name, "lolbin_cmdline", lolbins + cmd_terms),
+                "status": "experimental",
+                "description": "Auto-generated LOLBin/script staging command-line rule from static deobfuscation/delivery evidence.",
+                "author": "Open-ReverseLab",
+                "date": today,
+                "logsource": {"product": "windows", "category": "process_creation"},
+                "detection": {
+                    "selection_lolbin": {
+                        "Image|endswith": [f"\\{lb}.exe" for lb in lolbins] if len(lolbins) > 1 else f"\\{lolbins[0]}.exe"
+                    },
+                    "selection_cmd": {
+                        "CommandLine|contains": cmd_terms if len(cmd_terms) > 1 else cmd_terms[0]
+                    },
+                    "condition": "selection_lolbin and selection_cmd",
+                },
+                "falsepositives": ["Legitimate administrative automation referencing similar endpoints."],
+                "level": "high",
+                "tags": ["reverselab.auto_stub", "reverselab.behavior.lolbin"],
+            }
+        )
+
     docs = ["\n".join(_dump_yaml(rule)) for rule in rules]
     return "\n---\n".join(docs) + "\n"
 
@@ -830,8 +1287,11 @@ def render_sigma_stub(
 __all__ = [
     "IOC_EXPORT_SCHEMA",
     "SUMMARY_ACCEPTED_SCHEMAS",
+    "extract_iocs_from_adapter_findings",
+    "extract_iocs_from_artifact",
     "extract_iocs_from_summary_dict",
     "extract_iocs_from_summary_file",
+    "merge_ioc_payloads",
     "render_sigma_stub",
     "render_yara_stub",
 ]

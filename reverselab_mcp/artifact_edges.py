@@ -365,6 +365,37 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "将 PowerShell/Batch/VBScript/HTA/JScript/Shell 脚本去混淆与行为证据挂载至 Case 调查账本",
     ),
     ArtifactEdge(
+        "scan_sample_directory", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览目录级批量初筛的 artifacts、shared_indicators 与 related_file_pairs",
+    ),
+    ArtifactEdge(
+        "scan_sample_directory", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将多样本目录批量初筛与跨文件 IOC 关联证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "scan_sample_directory", "ioc_json_path",
+        "refine_ioc_sources", "ioc_json_path",
+        "目录级合并 IOC（reverselab-ioc-v1）→ 按来源置信度分层",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
+    ),
+    ArtifactEdge(
+        "scan_sample_directory", "ioc_json_path",
+        "make_yara_stub", "ioc_json_path",
+        "目录级合并 IOC（reverselab-ioc-v1）→ 生成团伙/活动级 YARA 规则草案",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
+    ),
+    ArtifactEdge(
+        "scan_sample_directory", "ioc_json_path",
+        "make_sigma_stub", "ioc_json_path",
+        "目录级合并 IOC（reverselab-ioc-v1）→ 生成团伙/活动级 Sigma 规则草案",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
+    ),
+    ArtifactEdge(
         "triage_pe", "markdown_path",
         "workspace_read_text", "path",
         "write_markdown=True 时读取落盘的 PE 初筛 Markdown 报告",

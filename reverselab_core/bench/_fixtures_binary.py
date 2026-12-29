@@ -573,6 +573,57 @@ def build_pcapng_capture_fixture() -> bytes:
     return shb + idb + epbs
 
 
+def build_campaign_pcapng_fixture() -> bytes:
+    """Build a synthetic PCAPNG sharing RFC 2606/5737 infrastructure with the campaign stager/LNK."""
+
+    def _eth_ip(src: str, dst: str, proto: int, l4: bytes) -> bytes:
+        eth = b"\xaa\xbb\xcc\xdd\xee\xff\x11\x22\x33\x44\x55\x66\x08\x00"
+        ip = struct.pack(
+            "!BBHHHBBH4s4s",
+            0x45,
+            0,
+            20 + len(l4),
+            1,
+            0,
+            64,
+            proto,
+            0,
+            socket.inet_aton(src),
+            socket.inet_aton(dst),
+        )
+        return eth + ip + l4
+
+    def _tcp(sp: int, dp: int, payload: bytes) -> bytes:
+        return struct.pack("!HHIIBBHHH", sp, dp, 1, 1, 5 << 4, 0x18, 8192, 0, 0) + payload
+
+    def _udp(sp: int, dp: int, payload: bytes) -> bytes:
+        return struct.pack("!HHHH", sp, dp, 8 + len(payload), 0) + payload
+
+    req = (
+        b"GET /health HTTP/1.1\r\n"
+        b"Host: 198.51.100.88\r\n"
+        b"User-Agent: CampaignProbe/1.0\r\n\r\n"
+    )
+    qname = b"".join(bytes([len(p)]) + p.encode("ascii") for p in "stage2.example.invalid".split(".")) + b"\x00"
+    dns = struct.pack("!HHHHHH", 0x2233, 0x0100, 1, 0, 0, 0) + qname + struct.pack("!HH", 1, 1)
+
+    frames = [
+        _eth_ip("198.51.100.10", "198.51.100.88", 6, _tcp(52100, 80, req)),
+        _eth_ip("198.51.100.10", "198.51.100.53", 17, _udp(53100, 53, dns)),
+    ]
+
+    def _block(btype: int, body: bytes) -> bytes:
+        pad = (-len(body)) % 4
+        padded = body + (b"\x00" * pad)
+        total = 12 + len(padded)
+        return struct.pack("<II", btype, total) + padded + struct.pack("<I", total)
+
+    shb = _block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1))
+    idb = _block(0x00000001, struct.pack("<HHI", 1, 0, 65535))
+    epbs = b"".join(_block(0x00000006, struct.pack("<IIIII", 0, 0, i * 1000, len(f), len(f)) + f) for i, f in enumerate(frames))
+    return shb + idb + epbs
+
+
 def build_sectionless_elf64_fixture() -> bytes:
     """Build a deterministic stripped ELF64 LE ET_DYN x86_64 binary with e_shnum=0 and PT_DYNAMIC."""
     dynstr = b"\x00libc.so.6\x00$ORIGIN\x00"

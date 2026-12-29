@@ -9,6 +9,7 @@ from ._commands import (
     _cmd_auto,
     _cmd_bench,
     _cmd_case,
+    _cmd_crypto,
     _cmd_diff,
     _cmd_inspect,
     _cmd_ioc,
@@ -17,6 +18,7 @@ from ._commands import (
     _cmd_patch,
     _cmd_plugins,
     _cmd_profile,
+    _cmd_scan,
     _print_json,
 )
 
@@ -44,8 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument("--json", action="store_true", help="emit JSON output")
     p_diff.set_defaults(func=_cmd_diff)
 
-    p_ioc = sub.add_parser("ioc", help="extract IOCs and optional YARA/Sigma stubs from an IDA/Ghidra summary JSON")
-    p_ioc.add_argument("summary_json", help="path to static summary JSON file")
+    p_ioc = sub.add_parser("ioc", help="extract IOCs and optional YARA/Sigma stubs from an IDA/Ghidra summary JSON or any supported raw artifact")
+    p_ioc.add_argument("summary_json", metavar="target", help="path to static summary JSON, adapter JSON, or raw sample artifact")
+    p_ioc.add_argument("--adapter", default="", help="optional explicit adapter name when extracting directly from a raw artifact")
     p_ioc.add_argument("--sample-name", dest="sample_name", default="", help="optional sample name override")
     p_ioc.add_argument("-o", "--output", default="", help="optional path to write reverselab-ioc-v1 JSON")
     p_ioc.add_argument("--yara", default="", help="optional output path for YARA detection stub (.yar)")
@@ -54,6 +57,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_ioc.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
     p_ioc.add_argument("--json", action="store_true", help="emit JSON output")
     p_ioc.set_defaults(func=_cmd_ioc)
+
+    p_scan = sub.add_parser("scan", help="junction-safe multi-artifact directory triage & cross-file IOC campaign correlation")
+    p_scan.add_argument("directory", help="directory of dropped samples/artifacts to scan")
+    p_scan.add_argument("--no-recursive", action="store_true", help="scan only top-level directory entries")
+    p_scan.add_argument("--max-files", dest="max_files", type=int, default=100, help="maximum files to inspect (default: 100)")
+    p_scan.add_argument("--max-depth", dest="max_depth", type=int, default=5, help="maximum directory recursion depth")
+    p_scan.add_argument("--campaign", default="", help="optional campaign name label")
+    p_scan.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
+    p_scan.add_argument("-o", "--output", default="", help="optional path to write merged reverselab-ioc-v1 JSON")
+    p_scan.add_argument("--yara", default="", help="optional output path for campaign YARA detection stub (.yar)")
+    p_scan.add_argument("--sigma", default="", help="optional output path for campaign Sigma YAML stub (.yml)")
+    p_scan.add_argument("--report", default="", help="optional output path for Markdown campaign correlation report")
+    p_scan.add_argument("--case", default="", help="optional case slug to attach campaign scan evidence_id")
+    p_scan.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
+    p_scan.add_argument("--json", action="store_true", help="emit JSON output")
+    p_scan.set_defaults(func=_cmd_scan)
+
+    p_cry = sub.add_parser("crypto", help="solve & verify Frida JSON/JSONL crypto traces (MD5/SHA/HMAC/XOR/RC4 + optional AES/ChaCha20)")
+    p_cry.add_argument("trace_file", help="path to Frida crypto trace (.json/.jsonl/.ndjson)")
+    p_cry.add_argument("--replay", default="", help="optional output path for standalone Python replay script (.py)")
+    p_cry.add_argument("--case", default="", help="optional case slug to attach crypto evidence_id")
+    p_cry.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
+    p_cry.add_argument("--json", action="store_true", help="emit JSON output")
+    p_cry.set_defaults(func=_cmd_crypto)
 
     p_patch = sub.add_parser("patch", help="apply Copy-on-Write (CoW) byte patch to a binary/PE without modifying original")
     p_patch.add_argument("sample", help="path to input binary or PE sample (never modified in place)")
@@ -156,6 +183,7 @@ __all__ = [
     "_cmd_auto",
     "_cmd_bench",
     "_cmd_case",
+    "_cmd_crypto",
     "_cmd_diff",
     "_cmd_inspect",
     "_cmd_ioc",
@@ -164,6 +192,7 @@ __all__ = [
     "_cmd_patch",
     "_cmd_plugins",
     "_cmd_profile",
+    "_cmd_scan",
     "_print_json",
     "build_parser",
     "main",

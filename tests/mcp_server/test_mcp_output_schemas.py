@@ -193,6 +193,7 @@ SCHEMA_TO_TOOL = {
     "InspectJavaArchiveResult": ("native_formats", "inspect_java_archive"),
     "InspectDeliveryArtifactResult": ("native_formats", "inspect_delivery_artifact"),
     "InspectScriptArtifactResult": ("native_formats", "inspect_script_artifact"),
+    "ScanSampleDirectoryResult": ("native_formats", "scan_sample_directory"),
     "ReAutopilotRunResult": ("case_ledger", "re_autopilot_run"),
 }
 

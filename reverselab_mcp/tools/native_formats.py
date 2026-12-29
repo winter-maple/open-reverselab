@@ -1,6 +1,6 @@
 """Zero-dependency native format adapters and cross-version static summary diff.
 
-All 10 tools emit `reverselab.envelope.v1` structures, record full payloads into
+All 11 tools emit `reverselab.envelope.v1` structures, record full payloads into
 `evidence_ledger` for paginated view slicing (`inspect_analysis_view`), and can be
 attached directly to any Case Investigation Ledger (`case_attach_evidence`).
 """
@@ -25,13 +25,14 @@ from reverselab_core.adapters import (
     inspect_script_artifact as inspect_script_artifact_core,
     render_gdb_breakpoint_script,
 )
+from reverselab_core.batch_scan import render_campaign_markdown, scan_directory as scan_directory_core
 from reverselab_core.summary_diff import diff_static_summaries as diff_static_summaries_core
 
 from .. import config as mcp_config
 from .. import evidence_ledger
 from ..contracts.envelope import Coverage, ok
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary
+from ..paths import ensure_under, resolve_file, resolve_summary, resolve_target
 from ..registry import _tool
 from ..effects import WRITES_ARTIFACT
 from ..profiles import (
@@ -49,6 +50,7 @@ from ..schemas import (
     InspectPythonBundleResult,
     InspectRustBinaryResult,
     InspectScriptArtifactResult,
+    ScanSampleDirectoryResult,
     TriageApkResult,
     TriageElfResult,
     TriageMachoResult,
@@ -658,5 +660,107 @@ def inspect_script_artifact(path: str) -> InspectScriptArtifactResult:
         "lolbins": data.get("lolbins") or [],
         "urls": data.get("urls") or [],
         "indicators": data.get("indicators") or [],
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
+def scan_sample_directory(
+    directory: str,
+    recursive: bool = True,
+    max_files: int = 100,
+    campaign_name: str = "",
+    write_ioc_json: bool = True,
+    write_report: bool = False,
+) -> ScanSampleDirectoryResult:
+    """零依赖防 Junction 穿透的目录级多样本批量静态初筛与跨文件 IOC 关联分析，输出统一 reverselab-ioc-v1 JSON 并记入证据账本。"""
+    if isinstance(max_files, bool) or isinstance(recursive, int) and not isinstance(recursive, bool):
+        raise ToolError("max_files must be an integer and recursive must be a boolean")
+    if not isinstance(write_ioc_json, bool) or not isinstance(write_report, bool):
+        raise ToolError("write_ioc_json and write_report must be booleans")
+
+    resolved = resolve_target(directory)
+    if not resolved.is_dir():
+        raise ToolError(f"scan target must be a directory: {resolved}")
+
+    try:
+        data = scan_directory_core(
+            resolved,
+            recursive=recursive,
+            max_files=max_files,
+            campaign_name=campaign_name,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    camp_slug = slug(str(data.get("campaign") or resolved.name or "campaign"))
+    ioc_json_path = ""
+    report_path = ""
+    if write_ioc_json:
+        exports_root = mcp_config.REVERSE_ROOT.resolve() / "exports"
+        ioc_dir = exports_root / "windows" / "iocs"
+        ioc_dest = ensure_under(
+            ioc_dir / f"{camp_slug}_campaign_iocs.json",
+            [exports_root],
+            "ioc_json_path",
+        )
+        _atomic_write_text(ioc_dest, json.dumps(data["merged_ioc"], ensure_ascii=False, indent=2) + "\n")
+        ioc_json_path = str(ioc_dest)
+        data["ioc_json_path"] = ioc_json_path
+    if write_report:
+        reports_root = mcp_config.REVERSE_ROOT.resolve() / "reports"
+        rep_dest = ensure_under(
+            reports_root / "general" / f"{camp_slug}_campaign_report.md",
+            [reports_root],
+            "report_path",
+        )
+        _atomic_write_text(rep_dest, render_campaign_markdown(data))
+        report_path = str(rep_dest)
+        data["report_path"] = report_path
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=str(data.get("campaign") or resolved.name),
+        operation="scan_sample_directory",
+        data=data,
+        metadata={
+            "directory": str(resolved),
+            "artifacts_analyzed": int((data.get("counts") or {}).get("artifacts_analyzed") or 0),
+            "shared_indicators": int((data.get("counts") or {}).get("shared_indicators") or 0),
+        },
+    )
+    envelope = ok(
+        "scan_sample_directory",
+        engine="reverselab_core.batch_scan",
+        target={"path": str(resolved), "format": "directory"},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="junction-safe multi-artifact static scan & IOC correlation",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} scan coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={
+            "view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='artifacts') to paginate scanned artifacts."
+        },
+    )
+    result: ScanSampleDirectoryResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "scan_sample_directory",
+        "engine": "reverselab_core.batch_scan",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "campaign": str(data.get("campaign") or ""),
+        "counts": data.get("counts") or {},
+        "shared_indicators": data.get("shared_indicators") or [],
+        "ioc_json_path": ioc_json_path,
+        "report_path": report_path,
     }
     return result

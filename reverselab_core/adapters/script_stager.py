@@ -947,25 +947,37 @@ def _extract_iocs(corpus: str) -> dict[str, list[str]]:
     seen_com: set[str] = set()
 
     for m in _URL_RE.finditer(corpus):
-        u = _sanitize_url(m.group(0))
-        if len(u) < 8 or u in seen_urls:
+        raw_u = m.group(0).rstrip(").,;\"'`]>}")
+        if len(raw_u) < 8:
+            continue
+        try:
+            parsed = urlparse(raw_u)
+            netloc = parsed.netloc or ""
+            host = (parsed.hostname or "").strip().lower()
+        except ValueError:
+            continue
+        if "{" in netloc or "}" in netloc or "$" in netloc:
+            continue
+        is_ip = False
+        try:
+            ipaddress.ip_address(host)
+            is_ip = True
+        except ValueError:
+            is_ip = False
+        if not is_ip and not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", host):
+            continue
+        u = _sanitize_url(raw_u)
+        if u in seen_urls:
             continue
         seen_urls.add(u)
         urls.append(u)
-        try:
-            host = (urlparse(u).hostname or "").strip().lower()
-        except ValueError:
-            host = ""
-        if host:
-            try:
-                ipaddress.ip_address(host)
-                if host not in seen_ips and len(ips) < _MAX_ITEMS:
-                    seen_ips.add(host)
-                    ips.append(host)
-            except ValueError:
-                if "." in host and host not in seen_domains and len(domains) < _MAX_ITEMS:
-                    seen_domains.add(host)
-                    domains.append(host)
+        if is_ip:
+            if host not in seen_ips and len(ips) < _MAX_ITEMS:
+                seen_ips.add(host)
+                ips.append(host)
+        elif host not in seen_domains and len(domains) < _MAX_ITEMS:
+            seen_domains.add(host)
+            domains.append(host)
         if len(urls) >= _MAX_ITEMS:
             break
 

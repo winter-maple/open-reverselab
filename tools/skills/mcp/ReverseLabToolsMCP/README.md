@@ -26,7 +26,7 @@ uv sync
 
 ## 工具列表
 
-完整工具以服务器实际注册为准（`@_tool()` 共 139 个）。下表按类别列出主要工具：
+完整工具以服务器实际注册为准（`@_tool()` 共 140 个）。下表按类别列出主要工具：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
@@ -40,6 +40,7 @@ uv sync
 | | `pe_address_to_offset` | file offset / RVA / VA 互转 |
 | | `search_pattern` | 十六进制 pattern 搜索（`??` 通配） |
 | **跨语言/零依赖原生分析** | `re_autopilot_run` | 通用二进制自治逆向闭环（自动适配→信号路由→Case 账本→Markdown 报告） |
+| | `scan_sample_directory` | 防 Junction 穿透目录级多样本批量静态初筛、跨文件 IOC 关联与合并 `reverselab-ioc-v1` 输出 |
 | | `triage_apk` / `triage_elf` / `triage_macho` | 零依赖纯静态 APK/XAPK/DEX、ELF32/64（checksec/GDB）、Mach-O/IPA 初筛 |
 | | `inspect_java_archive` / `inspect_delivery_artifact` / `inspect_script_artifact` | 零依赖 JVM `.class`/JAR/Spring Boot、Windows LNK/OOXML/OLE2/MSI/PDF 与多阶段脚本 Stager 去混淆 |
 | | `inspect_python_bundle` / `inspect_rust_binary` / `inspect_firmware_image` | 零依赖 `.pyc`/PyInstaller、Rust `rustc`/crate/panic 与固件魔数/熵图扫描 |

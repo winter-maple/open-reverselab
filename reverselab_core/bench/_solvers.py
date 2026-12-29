@@ -26,8 +26,11 @@ from ..adapters import (
     render_gdb_breakpoint_script,
     rva_to_offset,
 )
+from ..batch_scan import scan_directory
 from ..boards import resolve_kb_board_dirs
 from ..case_ledger import attach_evidence, render_case_report, upsert_claim
+from ..crypto_solve import render_crypto_replay_script, solve_crypto_trace_file
+from ..ioc import extract_iocs_from_artifact, render_sigma_stub, render_yara_stub
 from ..kb_search import search_board_dir
 from ..manifest import build_base_manifest
 from ..summary_diff import diff_static_summaries
@@ -615,6 +618,56 @@ def _solve_reference_task(
             "kb_top3": [h["id"] for h in kb_hits[:3]],
         }
         return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, {"pe": pe_data, "kb": ans["kb_top3"]})]}
+
+    if tid == "campaign_multi_artifact_correlation":
+        scan_res = scan_directory(
+            workspace / "samples/campaign_incident",
+            campaign_name="bench-campaign",
+            include_entry_points=False,
+        )
+        shared = scan_res.get("shared_indicators") or []
+        merged_ioc = scan_res["merged_ioc"]
+        yara_txt = render_yara_stub(merged_ioc)
+        sigma_txt = render_sigma_stub(merged_ioc)
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("campaign correlation multi-artifact batch scan IOC 关联", "pe-reverse", dirs["pe-reverse"])
+        ans = {
+            "artifacts_analyzed": int((scan_res.get("counts") or {}).get("artifacts_analyzed") or 0),
+            "adapters_used": sorted({str(a.get("adapter") or "") for a in scan_res.get("artifacts") or []}),
+            "shared_domains": [str(s["value"]) for s in shared if s.get("category") == "domains"],
+            "shared_ips": [str(s["value"]) for s in shared if s.get("category") == "ipv4s"],
+            "shared_lolbins": [str(s["value"]) for s in shared if s.get("category") == "lolbins"],
+            "related_pair_count": len(scan_res.get("related_file_pairs") or []),
+            "yara_valid": ("rule " in yara_txt and "condition:" in yara_txt and "stage2.example.invalid" in yara_txt),
+            "sigma_valid": ("logsource:" in sigma_txt and "detection:" in sigma_txt and "stage2.example.invalid" in sigma_txt),
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [str(scan_res["evidence_id"])]}
+
+    if tid == "artifact_direct_ioc_and_crypto_cli":
+        ioc_res = extract_iocs_from_artifact(
+            workspace / "samples/bench_dotnet_ecma335.exe",
+            include_entry_points=False,
+        )
+        yara_txt = render_yara_stub(ioc_res)
+        sigma_txt = render_sigma_stub(ioc_res)
+        cry_res = solve_crypto_trace_file(workspace / "exports/android/frida_crypto_trace.jsonl")
+        replay_txt = render_crypto_replay_script(cry_res)
+        best = cry_res.get("best_match") or {}
+        ans = {
+            "ioc_urls": [str(it["value"]) for it in (ioc_res.get("categories") or {}).get("urls") or []],
+            "ioc_imports": [str(it["name"]) for it in ioc_res.get("top_imports") or []],
+            "yara_valid": ('import "pe"' in yara_txt and "pe.imports(" in yara_txt and "condition:" in yara_txt),
+            "sigma_valid": ("logsource:" in sigma_txt and "license.example.invalid" in sigma_txt),
+            "crypto_algorithm": str(best.get("algorithm") or ""),
+            "crypto_digest_hex": str(best.get("output_hex") or ""),
+            "replay_verified": (
+                bool(best.get("verified"))
+                and "def reproduce()" in replay_txt
+                and str(best.get("output_hex") or "") in replay_txt
+            ),
+        }
+        return {"answers": ans, "evidence_ids": [str(ioc_res["evidence_id"]), str(cry_res["evidence_id"])]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 
