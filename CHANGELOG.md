@@ -2,6 +2,29 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.11.1] - 2027-01-01
+
+全仓深度对抗式安全审查（`v3.8–v3.11` 全线 + 核心/MCP 安全边界）三波全量收敛加固版本，修复全部 4 项 Critical、28 项 High 与 21 项 Medium 缺陷，并新增 21 组覆盖全部复现场景的 Core + MCP 对抗性回归测试。
+
+### Security & Anti-Hallucination Hardening
+
+- `fix(mcp)`：修复侧文件缓冲区沙箱越界（[unpack_intake/_buffers.py](reverselab_mcp/tools/unpack_intake/_buffers.py) 拒绝 `EXPORTS_ROOT` 自身作为 `frida_run.output_path` 并以 `ensure_child_path` + `is_reparse_point` 限制 `data_file`）；抽取共享 `check_not_protected_ledger_or_audit()`（[paths.py](reverselab_mcp/paths.py)）接入 `workspace_write_text` / `workspace_copy_artifact` / `workspace_move_artifact` / `workspace_delete_artifact` 与 `delete_generated_artifact`，禁止伪造或删除审计日志与证据账本
+- `fix(core,mcp)`：修复 Case 反幻觉双绕过（[case_ledger.py](reverselab_core/case_ledger.py) & [_case_report.py](reverselab_core/_case_report.py)）：自动入账的 `open` 未知项以独立 `origin_evidence_ids` 记录缺口来源，标记 `resolved` 必须绑定新登记的解决证据；`summarize_case_ledger()` 与 `render_case_report()` 复核全部声明并隔离未落地/畸形声明至 `invariant_violations`
+- `fix(core,mcp)`：抽取严格 fail-closed `validate_export_schema()`（[paths.py](reverselab_mcp/paths.py)），在全部结构化产物消费者（`ghidra_summary`、`diff_static_summaries`、`inspect_analysis_view`、`ioc_extract`、`yara_stub`、`sigma_stub`、`unpack_intake`、`workflow/_autopilot` 与核心 `ioc.py`/`summary_diff.py`）中仅对缺失键映射 `"legacy"`，拒绝非字符串/空值/未知 schema 并补齐摘要大小上限
+- `fix(core,mcp)`：加固 Copy-on-Write 补丁与路径安全（[patch.py](reverselab_core/patch.py)、[mutations.py](reverselab_mcp/tools/mutations.py)、[rizin_write.py](reverselab_mcp/tools/rizin_write.py)、[winlinks.py](reverselab_core/winlinks.py)、[batch_scan.py](reverselab_core/batch_scan.py)）：使用 `os.path.samefile` + 剥离 `\\?\` 前缀阻止原地覆盖原样本、以 `copyfile + chmod` 解决只读样本崩溃与 `.tmp` 泄漏、校验多字节 RVA/VA 不跨出 PE 节 `SizeOfRawData`；`scan_directory` 默认拒绝符号链接/Junction 根目录，`has_reparse_ancestor` 锚定相对路径并兼容 `\\?\`；`_safe_resolve` 统一包装 NUL 路径为 `ToolError`
+
+### Fixed — DoS / OOM / ReDoS & Binary / Script / Crypto Accuracy
+
+- `fix(core)`：彻底消除多项 ReDoS/OOM/崩溃隐患：重写 [script_stager.py](reverselab_core/adapters/script_stager.py) `_SHELL_B64_RE`（消除 $O(N^3)$ 回溯）与线性 `<script>`/有界 Batch 变量展开，修复偶数长度 UTF-8/XOR Base64 误判 UTF-16LE 乱码、孤立代理对崩溃、`MZ=` 脚本误判及非法端口 URL/预览凭据脱敏；修复 [ioc.py](reverselab_core/ioc.py) `DLL_RE`/`EMAIL_RE` ReDoS；修复 [pe/dotnet.py](reverselab_core/adapters/pe/dotnet.py) `#Strings` 缺 NUL 无界切片与 32× 流复制放大、解除 200k 行硬中止并支持 `#-` 指针表与 `#US` 容错恢复
+- `fix(core)`：加固 [carve.py](reverselab_core/carve.py)（惰性魔数扫描、zlib 按头预算防 `78 9c` 饿死 `78 da`、64 MiB 解压上限、ZIP64 与 `0x4000` XOR 窗口、`--skip-self` 全扫描器生效）、[minidump.py](reverselab_core/adapters/minidump.py)（`mmap` + 优先扫描 `unbacked_exec`/`rwx` 区域防止系统 DLL 耗尽配额 + `MEM_MAPPED` 检出）、[pe/inspector.py](reverselab_core/adapters/pe/inspector.py) / [tables.py](reverselab_core/adapters/pe/tables.py) / [resources.py](reverselab_core/adapters/pe/resources.py) / [authenticode.py](reverselab_core/adapters/pe/authenticode.py)（`opt_size` 越界守卫、`DataDirectory.Size==0` TLS/IAT 抗绕过、ET 优先 XML 防注释欺骗、`VS_VERSIONINFO` 空键修复、OID VLQ 上限与 X.690 `2.x`/BER 不定长解析、FileAlignment 零填充误报修复）
+- `fix(core,mcp)`：修复 [crypto_solve.py](reverselab_core/crypto_solve.py) 与 [unpack_intake/_solver.py](reverselab_mcp/tools/unpack_intake/_solver.py)（哈希索引消除 $O(N^4)$ DoS、补齐 AES 双向加解密与 AES-CTR/ChaCha20/纯 Python RC4、修正非 `noise` 优先排序、透传 `stage` 并生成可执行 `pycryptodome` 回放脚本）
+
+### Fixed — End-to-End Wiring, Core/MCP Parity & Contracts
+
+- `fix(mcp)`：修复 `android_crypto_unpack_recipe` 落盘顶层 `frida_run` 与下游消费工具字段错配（[unpack_intake/_common.py](reverselab_mcp/tools/unpack_intake/_common.py) & [_buffers.py](reverselab_mcp/tools/unpack_intake/_buffers.py)）；修复 `carve_payloads_from_dump` 未登记 `evidence_ledger` 导致的两条接线图边失效（[_carve.py](reverselab_mcp/tools/unpack_intake/_carve.py) & [artifact_edges.py](reverselab_mcp/artifact_edges.py)）
+- `fix(core,mcp,cli)`：收敛 MCP `ioc_extract` / `yara_stub` / `sigma_stub` 至核心 `reverselab_core/ioc.py` 单一规则源（修复 Sigma YAML 控制字符/Unicode 换行符转义、YARA 128B 规则名上限/非 PE 魔数/P-Invoke 转换与空规则 `false` 守卫、`scan_sample_directory` 静态来源分类、双 `with_suffix()` 覆盖含点样本名、非 PE/活动级 Sigma 规则生成）；统一全 CLI 子命令 `--json` 错误契约、Windows 编码回落、防 `-o` 覆写输入、跨平台 `manifest_lock` 并发锁、`re_loop` 显式 slug 拒绝穿越，以及 Android/dotnet/pcap/profiles/metadata/autopilot/ghidra 契约校验
+- `test(core,mcp)`：新增 [tests/core/test_review_v3_11_hardening.py](tests/core/test_review_v3_11_hardening.py) 与 [tests/mcp_server/test_review_v3_11_mcp_hardening.py](tests/mcp_server/test_review_v3_11_mcp_hardening.py)（21 组全覆盖对抗性回归测试）
+
 ## [3.11.0] - 2026-12-29
 
 PE 资源目录（`.rsrc`：`RT_VERSION` 伪装检测、`RT_MANIFEST` UAC 提权、`RT_RCDATA` 高熵/内嵌载荷）与纯 Python Authenticode PKCS#7 ASN.1 DER 签名取证（含证书表尾部填充膨胀异常检出）、零依赖通用载荷提取引擎（[reverselab_core/carve.py](reverselab_core/carve.py) 与第 14 个零克隆 CLI 子命令 `open-reverselab carve`，支持原始 `PE`/`ELF`/`DEX`/`Mach-O`/`ZIP` + `zlib`/`gzip` 防炸弹解压 + 零误报单字节 XOR 还原，并升级 MCP `carve_payloads_from_dump` 接入 50 节点 / 107 边接线图）、第 15 个零依赖内置适配器 Windows Minidump（`MDMP` 内存/崩溃取证与 RWX/无模块可执行区检测）、217 篇可执行知识库与 30 题里程碑 `ReverseLab-Bench v1` 基准（含 2 题纯 CLI 隔离盲测 100% 评分与 3 项摩擦驱动修复）版本。
