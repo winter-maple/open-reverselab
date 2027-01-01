@@ -8,7 +8,7 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 
 ---
 
-**开源逆向工程 Agent 平台 —— 可执行知识库、142 个 MCP 工具、自治逆向闭环、反幻觉调查账本与零克隆 CLI。**
+**开源逆向工程 Agent 平台 —— 可执行知识库、144 个 MCP 工具、自治逆向闭环、反幻觉调查账本与零克隆 CLI。**
 
 *从入口信号到证据闭环，每一步都能跑。*
 
@@ -28,32 +28,32 @@ Ghidra · Frida · x64dbg · Rizin · PE · APK · Malware Analysis · CTF · Bi
 ReverseLab 是一份「观点鲜明、可直接跑」的逆向工程攻击知识库，面向逆向工程师、安全研究员、CTF 选手与 AI Agent。每篇文章的结构都是 **`场景 → 输入信号 → 方法 → 攻击链 → MCP 工具映射`**，让人或 Agent 都能从任意入口信号出发，沿着攻击链走到证据闭环。
 
 - **5 大板块**，覆盖 Web、移动端、Windows、跨领域逆向。
-- **219 篇文章**，按攻击面而非按工具组织。
-- **142 个 MCP 工具**，通过 `reverse_lab_tools` 按 8 套裁剪 Profile 暴露（工具面最高缩减 93.0%；主力 `pe` 瘦身至 59/142 即 58.5% 裁剪，底层补丁与 Procmon 实时抓取归入 `pe-full`）—— `re_autopilot_run` / `triage_apk` / `triage_elf` / `triage_macho` / `inspect_rust_binary` / `inspect_firmware_image` / `inspect_java_archive` / `inspect_delivery_artifact` / `inspect_script_artifact` / `inspect_python_bundle` / `scan_sample_directory` / `extract_obfuscated_strings` / `diff_binary_artifacts` / `dotnet_metadata` / `dotnet_list_types` / `diff_static_summaries` / `case_*` / Frida / IDA / Ghidra / Rizin / YARA / Sigma / `kb_router` … 均可在 Claude Code、Codex 或任意 MCP 兼容 Agent 中直接调用。
+- **221 篇文章**，按攻击面而非按工具组织。
+- **144 个 MCP 工具**，通过 `reverse_lab_tools` 按 8 套裁剪 Profile 暴露（工具面最高缩减 93.1%；主力 `pe` 保持 60/144 即 58.3% 裁剪，底层补丁与 Procmon 实时抓取归入 `pe-full`）—— `re_autopilot_run` / `triage_apk` / `triage_elf` / `triage_macho` / `inspect_il2cpp_metadata` / `inspect_windows_dfir` / `inspect_rust_binary` / `inspect_firmware_image` / `inspect_java_archive` / `inspect_delivery_artifact` / `inspect_script_artifact` / `inspect_python_bundle` / `scan_sample_directory` / `extract_obfuscated_strings` / `diff_binary_artifacts` / `dotnet_metadata` / `dotnet_list_types` / `diff_static_summaries` / `case_*` / Frida / IDA / Ghidra / Rizin / YARA / Sigma / `kb_router` … 均可在 Claude Code、Codex 或任意 MCP 兼容 Agent 中直接调用。
 - **目录即约定**：每个产物都有固定归宿（`samples/` / `exports/` / `patches/` / `kb/` / `reports/`）。样本丢进去，沿链走完，报告交出来。
 
 实验室是用来「跑」的，不是用来「翻」的。如果某一步不能被执行，它就不该进 KB。
 
-## v3.12 核心架构与实测基准
+## v3.13 核心架构与实测基准
 
 Open-ReverseLab 采用 **「零重依赖原生引擎（开箱完成 80% 核心初筛与分析）+ 重型引擎（IDA / Ghidra / Frida / MuMu）渐进增强」** 架构，围绕四项核心能力构建：
 
-1. **通用二进制自治逆向闭环（Autonomous RE Loop）** —— 通过 MCP 工具 `re_autopilot_run` 或 CLI `open-reverselab auto <sample>` 一键串联容器与多层工具链识别（`ELF + Rust`、`APK/XAPK`、`Mach-O/IPA`、`Java/JAR/Spring Boot`、`Windows LNK/OOXML/OLE2/PDF`、`PowerShell/Batch/HTA/VBS/JScript/Shell 混淆脚本 Stager`、`Windows Minidump MDMP`、`Firmware`、`Electron`、`Python`、`Go`、`PE/.NET ECMA-335 + .rsrc + Authenticode`）、确定性信号挖掘、多板块 KB 攻击网路由、Evidence Ledger / Case 账本落盘、断点续跑（`DONE | CONTINUE`）与 Markdown 溯源报告导出。
-2. **Case Investigation Ledger（跨会话反幻觉调查账本）** —— 在 `ai_manifest.json` 中统一管理证据、假设与未知项（`case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report`，及支持结构化 `--json` 错误与 `--report --json` 的完整 CLI `open-reverselab case --attach-evidence/--add-claim/--update-claim`），硬性约束 `confirmed` 假设与 `resolved` 未知项必须绑定已登记的 `evidence_id`，直接输出带证据溯源表的 Markdown 报告。
-3. **零依赖原生格式适配器、混淆字符串提取、载荷雕刻与原生结构差分** —— 15 个纯 Python 静态引擎覆盖 PE/.NET（延迟加载导入表、NB10 PDB、ECMA-335 `#~`/`ImplMap`/`#US` 及 `dotnet_list_types` 零依赖自动回退、`.rsrc` `RT_VERSION` 伪装检测 / `RT_MANIFEST` UAC / 高熵 `RT_RCDATA` 与 Authenticode PKCS#7 ASN.1 DER 签名及证书填充膨胀异常检出）、Windows Minidump（`MDMP` RWX/无模块内存取证与自动内存 Carve）、ELF32/64（`checksec` + 无节表 `PT_DYNAMIC` + GDB 脚本）、Mach-O / Universal Fat / iOS IPA、Rust、固件 binwalk-lite、Android APK/XAPK/AXML/DEX/JNI、Java `.class`/JAR/WAR/Spring Boot、Windows LNK/OOXML/OLE2/MSI/PDF 投递载体、多阶段混淆脚本 Stager（`script_stager`）、`.pyc`/PyInstaller、Electron ASAR、Go、PCAP、WASM，辅以 FLOSS-lite 混淆/栈/单与多字节循环 XOR/ADD/ROL/Base64 字符串与 C2 配置提取（`open-reverselab strings` / `extract_obfuscated_strings`）、原生二进制直接结构差分（`open-reverselab diff` / `diff_binary_artifacts`）、通用原始/zlib/gzip/单字节 XOR 载荷提取（`open-reverselab carve` / `carve_payloads_from_dump`）、防 Junction 穿透多产物活动扫描关联（`scan_sample_directory` / `open-reverselab scan`）、全 15 适配器直出 `reverselab-ioc-v1` + 格式感知 YARA/Sigma（`ioc --obfuscated`）、零依赖 Frida 密码追踪求解（`open-reverselab crypto`），以及跨后端 IDA/Ghidra 静态摘要补丁差分（见 [docs/static-analysis-backends.md](docs/static-analysis-backends.md)）。
-4. **零克隆全链路 CLI、四类版本化产物契约与插件体系** —— 支持 `uvx` 免克隆运行全部 15 个子命令（`open-reverselab auto|inspect|strings|diff|ioc|scan|crypto|carve|patch|case|kb|bench|plugins|profile|mcp`），零重依赖覆盖静态初筛、混淆/栈字符串与 C2 配置恢复、原生二进制直接结构差分、直出 IOC / 格式感知 YARA / Sigma、多产物活动关联、原始/XOR/zlib 载荷提取、Frida 密码追踪求解与复现、PE RVA/VA/偏移副本 Patch 与 `diff --case` 账本入库；全套 4 类结构化 MCP 产物（静态摘要 / IOC / 工作流 Manifest / Frida 加解密结果）统一实现 `export_schema` fail-closed 契约校验；通过 `reverselab.adapters` / `reverselab.mcp_tools` 免改源码扩展插件（见 [docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)），架构说明见 [docs/architecture.md](docs/architecture.md)，文档站点提供 52 节点 / 115 边交互式工具接线图。
+1. **通用二进制自治逆向闭环（Autonomous RE Loop）** —— 通过 MCP 工具 `re_autopilot_run` 或 CLI `open-reverselab auto <sample>` 一键串联容器与多层工具链识别（`ELF + Rust`、`APK/XAPK`、`Mach-O/IPA`、`Unity IL2CPP global-metadata.dat / Flutter Dart AOT Snapshot`、`Windows DFIR regf/EVTX/Prefetch MAM`、`Java/JAR/Spring Boot`、`Windows LNK/OOXML/OLE2/PDF`、`PowerShell/Batch/HTA/VBS/JScript/Shell 混淆脚本 Stager`、`Windows Minidump MDMP`、`Firmware`、`Electron`、`Python`、`Go`、`PE/.NET ECMA-335 + .rsrc + Authenticode`）、确定性信号挖掘、多板块 KB 攻击网路由、Evidence Ledger / Case 账本落盘、断点续跑（`DONE | CONTINUE`）与 Markdown 溯源报告导出。
+2. **Case Investigation Ledger（跨会话反幻觉调查账本与离线 HTML 报告）** —— 在 `ai_manifest.json` 中统一管理证据、假设与未知项（`case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report(include_html=True)`，及支持 `--report-html`、`--json` 错误与 `inspect --case` 的完整 CLI），硬性约束 `confirmed` 假设与 `resolved` 未知项必须绑定已登记的 `evidence_id`，支持同步导出 Markdown 与单文件离线交互式 HTML 溯源报告（严格 CSP + 全字段 XSS 转义）。
+3. **17 个零依赖原生格式适配器、混淆字符串提取、载荷雕刻与原生结构差分** —— 17 个纯 Python 静态引擎覆盖 Unity IL2CPP `global-metadata.dat`（v16–v31 程序集/类型/方法/字面量与加密头检出）与 Flutter Dart AOT Snapshot（`0xF5F5DCDC`，自动内嵌解析于 APK/XAPK/IPA）、Windows DFIR 二进制取证载体（注册表 `regf` 持久化 + ROT13 `UserAssist`/BAM、`.evtx` BinXML 7045/4104/4688/1102、以及经 Windows `ntdll` 双向实测的 Win10/11 `MAM\x04` XPRESS Huffman Prefetch）、PE/.NET（延迟加载导入表、NB10 PDB、ECMA-335 `#~`/`ImplMap`/`#US` 及 `dotnet_list_types` 自动回退、`.rsrc` `RT_VERSION` 伪装 / `RT_MANIFEST` UAC / 高熵 `RT_RCDATA` 与 Authenticode PKCS#7 ASN.1 DER 签名及填充膨胀检出）、Windows Minidump（`MDMP` RWX/无模块内存取证与自动内存 Carve）、ELF32/64、Mach-O / Universal Fat / iOS IPA、Rust、固件 binwalk-lite、Android APK/XAPK/AXML/DEX/JNI、Java `.class`/JAR/WAR/Spring Boot、Windows LNK/OOXML/OLE2/MSI/PDF 投递载体、多阶段混淆脚本 Stager（`script_stager`）、`.pyc`/PyInstaller、Electron ASAR、Go、PCAP、WASM，辅以 FLOSS-lite 混淆/栈/单与多字节循环 XOR/ADD/ROL/Base64 字符串与 C2 配置提取（`open-reverselab strings` / `extract_obfuscated_strings`）、原生二进制直接结构差分（`open-reverselab diff` / `diff_binary_artifacts`）、通用原始/zlib/gzip/单字节 XOR 载荷提取（`open-reverselab carve` / `carve_payloads_from_dump`）、防 Junction 穿透多产物活动扫描关联（`scan_sample_directory` / `open-reverselab scan`）、全 17 适配器直出 `reverselab-ioc-v1` + 格式感知 YARA/Sigma（`ioc --obfuscated`）、零依赖 Frida 密码追踪求解（`open-reverselab crypto`），以及跨后端 IDA/Ghidra 静态摘要补丁差分（见 [docs/static-analysis-backends.md](docs/static-analysis-backends.md)）。
+4. **零克隆全链路 CLI、四类版本化产物契约与插件体系** —— 支持 `uvx` 免克隆运行全部 15 个子命令（`open-reverselab auto|inspect|strings|diff|ioc|scan|crypto|carve|patch|case|kb|bench|plugins|profile|mcp`），零重依赖覆盖静态初筛（含 `inspect --case` 自动入账）、混淆/栈字符串与 C2 配置恢复、原生二进制直接结构差分、直出 IOC / 格式感知 YARA / Sigma、多产物活动关联、原始/XOR/zlib 载荷提取、Frida 密码追踪求解与复现、PE RVA/VA/偏移副本 Patch 与离线交互式 HTML Case 报告；全套 4 类结构化 MCP 产物（静态摘要 / IOC / 工作流 Manifest / Frida 加解密结果）统一实现 `export_schema` fail-closed 契约校验；通过 `reverselab.adapters` / `reverselab.mcp_tools` 免改源码扩展插件（见 [docs/plugins-and-distribution.md](docs/plugins-and-distribution.md)），架构说明见 [docs/architecture.md](docs/architecture.md)，文档站点提供 54 节点 / 119 边交互式工具接线图。
 
 ### ReverseLab-Bench v1 消融实测（`python scripts/misc/run_bench.py --ablation`）
 
-内置 32 项零重依赖离线合成逆向基准（含 22/22 全量及 `v3.12` 纯 CLI 外部盲测基线，见 [docs/reverselab-bench.md](docs/reverselab-bench.md)），量化验证各模块贡献：
+内置 35 项零重依赖离线合成逆向基准（含首个 **L4** 多阶段事件响应复合链路题及 `v3.13` 纯 CLI 外部盲测基线，见 [docs/reverselab-bench.md](docs/reverselab-bench.md)），量化验证各模块贡献：
 
 | 预设 | 通过率 | 平均分 | 证据落地率 | 幻觉拦截率 | 违规数 | 平均工具面 | 工具缩减 | 约省 Schema Token/任务 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `full_reverselab` | **32/32 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **53.2** | **62.5%** | **23,088** |
-| `no_native_adapters` | 4/32 (12.5%) | 0.1250 | 12.5% | 100.0% | 0 | 53.2 | 62.5% | 23,088 |
-| `no_kb` | 20/32 (62.5%) | 0.6250 | 62.5% | 100.0% | 0 | 53.2 | 62.5% | 23,088 |
-| `no_ledger_guard` | 31/32 (96.9%) | 0.9688 | 96.9% | **0.0%** | **2** | 53.2 | 62.5% | 23,088 |
-| `unprofiled_all_tools` | 32/32 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 142.0 | **0.0%** | **0** |
+| `full_reverselab` | **35/35 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **54.5** | **62.2%** | **23,270** |
+| `no_native_adapters` | 4/35 (11.4%) | 0.1143 | 11.4% | 100.0% | 1 | 54.5 | 62.2% | 23,270 |
+| `no_kb` | 20/35 (57.1%) | 0.5714 | 57.1% | 100.0% | 1 | 54.5 | 62.2% | 23,270 |
+| `no_ledger_guard` | 33/35 (94.3%) | 0.9662 | 94.3% | **0.0%** | **3** | 54.5 | 62.2% | 23,270 |
+| `unprofiled_all_tools` | 35/35 (100.0%) | 1.0000 | 100.0% | 100.0% | 0 | 144.0 | **0.0%** | **0** |
 
 ## 适合谁
 
@@ -79,9 +79,9 @@ Open-ReverseLab 采用 **「零重依赖原生引擎（开箱完成 80% 核心�
 ## 知识库速览
 
 ```
-kb/                                219 篇文章，5 大板块
+kb/                                221 篇文章，5 大板块
 ├── ctf-website/techniques/        25 类 118 篇 —— Web 攻击全表面
-├── apk-reverse/techniques/         8 类  26 篇 —— Android 逆向
+├── apk-reverse/techniques/         8 类  27 篇 —— Android 逆向
 ├── pe-reverse/techniques/         10 类  37 篇 —— Windows PE / 二进制
 ├── general/techniques/            11 类  31 篇 —— 密码学 · 协议 · 作弊 · 内核 · 语言 · 固件 · 硬件 · 射频 · AI
 └── windows/techniques/             7 篇 —— 配置注入 · 持久化 · 组件滥用 · LNK/OOXML/OLE2/PDF 投递载体 · 脚本 Stager

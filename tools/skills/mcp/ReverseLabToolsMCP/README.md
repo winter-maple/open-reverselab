@@ -26,7 +26,7 @@ uv sync
 
 ## 工具列表
 
-完整工具以服务器实际注册为准（`@_tool()` 共 142 个）。下表按类别列出主要工具：
+完整工具以服务器实际注册为准（`@_tool()` 共 144 个）。下表按类别列出主要工具：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
@@ -46,8 +46,9 @@ uv sync
 | | `inspect_python_bundle` / `inspect_rust_binary` / `inspect_firmware_image` | 零依赖 `.pyc`/PyInstaller、Rust `rustc`/crate/panic 与固件魔数/熵图扫描 |
 | | `inspect_go_binary` / `analyze_electron_app` / `diff_static_summaries` | Go `pclntab`、Electron ASAR/IPC 与跨后端 IDA/Ghidra 静态摘要补丁差分 |
 | | `extract_obfuscated_strings` / `diff_binary_artifacts` | 零依赖混淆/栈/XOR/ADD/ROL/Base64 字符串与 C2 配置提取、原生二进制直接结构差分 |
+| | `inspect_il2cpp_metadata` / `inspect_windows_dfir` | 零依赖 Unity IL2CPP `global-metadata.dat` / Flutter Dart AOT Snapshot 与 Windows DFIR (`regf`/`.evtx`/`.pf` `MAM`) 取证解析 |
 | | `inspect_analysis_view` / `list_evidence_records` | 分析结果 / Ghidra 摘要分面切片与工作区证据账本记录列举 |
-| **Case 调查账本** | `case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report` | 跨会话反幻觉调查账本：证据挂载、假设/未知项收敛与 Markdown 溯源报告导出 |
+| **Case 调查账本** | `case_state` / `case_attach_evidence` / `case_record_claim` / `case_export_report` | 跨会话反幻觉调查账本：证据挂载、假设/未知项收敛与 Markdown/离线 HTML 溯源报告导出 |
 | **Ghidra** | `ghidra_headless_analyze` | 后台自动分析并导出 JSON 摘要 |
 | | `ghidra_summary_list` / `ghidra_summary_overview` | 摘要列举与总览 |
 | | `ghidra_summary_functions` / `ghidra_summary_function_detail` | 函数过滤与单函数证据 |
@@ -174,7 +175,7 @@ agent 只能靠字段名猜「`json_path` 和 `ioc_json_path` 是不是一回事
 |---|---|
 | `REVERSELAB_ROOT` | 覆盖仓库根目录（如在 git linked worktree 中指向主检出根目录） |
 | `REVERSELAB_DATA_ROOT` | 覆盖外部数据目录根（NTFS Junction/软链挂载的 `samples`/`exports`/`projects` 等） |
-| `REVERSELAB_MCP_PROFILE` | 覆盖加载的工具集 profile（`core` 10 / `ctf` 29 / `ops` 30 / `pe` 59 / `general` 64 / `android` 65 / `pe-full` 72 / `android-full` 86 / `all` 142） |
+| `REVERSELAB_MCP_PROFILE` | 覆盖加载的工具集 profile（`core` 10 / `ctf` 29 / `ops` 30 / `pe` 60 / `general` 64 / `android` 66 / `pe-full` 73 / `android-full` 87 / `all` 144） |
 | `REVERSELAB_STATIC_BACKEND` | 静态分析默认路由：`auto`（IDA 优先、回落 Ghidra）/ `ida` / `ghidra` |
 | `REVERSELAB_IDA_EXE` / `IDA_HOME` | 显式指定 IDA Pro (`idat`/`ida`) 路径或安装目录 |
 | `ILSPYCMD_COMMAND` / `TSHARK_COMMAND` / `CAPINFOS_COMMAND` / `WASM_OBJDUMP` / `WASM2WAT` | 可选 .NET / PCAP / WASM 外部引擎绝对路径覆盖 |

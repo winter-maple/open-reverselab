@@ -2,6 +2,40 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.13.0] - 2027-01-02
+
+第 16 个零依赖静态引擎 Unity IL2CPP `global-metadata.dat` 与 Flutter Dart AOT Snapshot 解析器（[reverselab_core/adapters/il2cpp.py](reverselab_core/adapters/il2cpp.py)、APK/XAPK/IPA 自动内嵌提取与第 143 个 MCP 工具 `inspect_il2cpp_metadata`）、第 17 个零依赖静态引擎 Windows DFIR 二进制取证载体解析器（[reverselab_core/adapters/win_dfir.py](reverselab_core/adapters/win_dfir.py)，覆盖注册表 `regf` 持久化/ROT13 `UserAssist`/BAM、`.evtx` BinXML 与 Windows 10/11 `MAM\x04` XPRESS Huffman 纯 Python 解压 Prefetch 及第 144 个 MCP 工具 `inspect_windows_dfir`）、单文件离线交互式 HTML Case 溯源报告（[reverselab_core/_case_html.py](reverselab_core/_case_html.py)、`open-reverselab case --report-html` 与 `case_export_report(include_html=True)`）、221 篇可执行知识库与 35 题 `ReverseLab-Bench v1`（引入首个 **L4** 多阶段事件响应复合链路题，`full_reverselab` 35/35、工具面缩减 62.2%，含 3 题纯 CLI 隔离盲测 100% 评分与 6 项摩擦驱动修复）版本。
+
+### Added — Unity IL2CPP `global-metadata.dat` & Flutter Dart AOT Snapshot Engine (`il2cpp` / `inspect_il2cpp_metadata`)
+
+- `feat(core,mcp,kb)`：新增第 **16** 个内置零依赖适配器 [reverselab_core/adapters/il2cpp.py](reverselab_core/adapters/il2cpp.py)（兼容垫片 [reverselab_core/il2cpp_inspect.py](reverselab_core/il2cpp_inspect.py)）：
+  - **Unity IL2CPP `global-metadata.dat`（v16–v31）**：校验 `0xFAB11BAF` 魔数与版本号，对不匹配标准魔数的 `global-metadata.dat` 输出 `encrypted_or_obfuscated=True`、熵值与 `il2cpp_metadata` 覆盖缺口；自适应识别 `Il2CppStringLiteral` 字段顺序并解析用户程序集（`user_assemblies`）、类型定义（`Il2CppTypeDefinition`）与全限定安全相关方法（`Namespace.Type::Method`）及 URL/密钥字面量
+  - **Flutter Dart AOT Snapshot（`libapp.so` / `App`）**：定位 `0xF5F5DCDC` 快照头、提取快照类型（`FullAOT`）、32 位十六进制版本哈希、运行时特性标志（`product`/`null-safety`/`compressed-pointers`）、分离后的用户 `package:` Dart URI 与 BoringSSL TLS 校验线索
+  - 自动集成至 [apk.py](reverselab_core/adapters/apk.py)（APK/XAPK 内嵌 `global-metadata.dat` 与 `libapp.so`）和 [macho.py](reverselab_core/adapters/macho.py)（iOS `.ipa` 内嵌 `global-metadata.dat` 与 `App.framework/App`），并在 `re_loop` 对含 Dart 快照的 `libapp.so` 自动叠加二次分析；注册第 **143** 个 MCP 工具 `inspect_il2cpp_metadata`（`ANDROID_CORE`，`android` Profile 维持 66/144 = 54.2% 裁剪）；新增第 **220** 篇 KB 文章 [kb/apk-reverse/techniques/02-native/08-il2cpp-global-metadata-and-flutter-snapshot.md](kb/apk-reverse/techniques/02-native/08-il2cpp-global-metadata-and-flutter-snapshot.md)
+
+### Added — Windows DFIR Binary Forensic Artifact Engine (`win_dfir` / `inspect_windows_dfir`)
+
+- `feat(core,mcp,kb)`：新增第 **17** 个内置零依赖适配器 [reverselab_core/adapters/win_dfir.py](reverselab_core/adapters/win_dfir.py)（兼容垫片 [reverselab_core/win_dfir_inspect.py](reverselab_core/win_dfir_inspect.py)）：
+  - **Windows 注册表配置单元（`regf`）**：解析基础头序列号与脏状态（`dirty_hive`），有界防环遍历 `hbin` 单元树（`nk`/`vk`/`lf`/`lh`/`li`/`ri`/`db`），自动提取 `Run`/`RunOnce`/`Services`/`IFEO`/`Winlogon`/`AutoRun`/`InprocServer32` 持久化键与 ROT13 解码 `UserAssist`（含运行次数与末次运行时间）、`BAM`/`DAM` 及 `TypedPaths`/`RunMRU` 执行证据
+  - **Windows 事件日志（`ElfFile\x00` `.evtx`）**：解析 64 KiB `ElfChnk\x00` 分块与 `0x00002A2A` 记录头，纯 Python BinXML 解析器兼容 `TemplateInstance` + `SubstitutionArray` 与内联 BinXML 元素，自动关联 `7045`/`4697`/`4104`/`4688`/`1102`/`104`/Sysmon 高危事件及 LOLBin/URL IOC
+  - **Windows Prefetch（`.pf` 原始 `SCCA` v17–v31 与 Win10/11 压缩 `MAM\x04`）**：实现经 Windows `ntdll.dll!RtlCompressBuffer` / `RtlDecompressBufferEx` 双向实测一致的纯 Python `[MS-XCA]` XPRESS Huffman 解压器（16 MiB 有界防护），提取程序名、Prefetch 哈希、运行次数、最多 8 个末次执行时间及可疑用户目录引用路径
+  - 全链路接入 `plugins.py`、`re_loop`、`ioc.py`（含 `il2cpp`/`regf`/`evtx` 格式感知 YARA 魔数）与 `binary_diff.py`；注册第 **144** 个 MCP 工具 `inspect_windows_dfir`（`PE_CORE`，`pe` Profile 维持 60/144 = 58.3% 裁剪，全图扩至 **54 节点 / 119 条边**）；新增第 **221** 篇 KB 文章 [kb/windows/techniques/windows-dfir-artifacts.md](kb/windows/techniques/windows-dfir-artifacts.md)
+
+### Added — Interactive Single-File Offline HTML Case Report (`_case_html.py`)
+
+- `feat(core,cli,mcp)`：新增零外部依赖单文件离线 HTML 调查报告渲染器 [reverselab_core/_case_html.py](reverselab_core/_case_html.py)（`render_case_report_html()`）：内置严格 `Content-Security-Policy`（`default-src 'none'`）与全字段 HTML 转义（防 XSS）、反幻觉完整性状态徽章与隔离告警横幅、KPI 摘要卡片、点击证据 ID 锚点跳转高亮、前端实时搜索/来源过滤、深浅主题切换与打印样式；CLI 扩展 `open-reverselab case <slug> --report-html [path]`（支持原子落盘与 `--json` 输出），MCP `case_export_report` 新增可选参数 `include_html: bool = False` 同步落盘 `.html` 报告
+
+### Added & Fixed — 35-Task ReverseLab-Bench (First L4 Chain), Blind CLI Eval & Friction Fixes
+
+- `feat(bench,test)`：将 `ReverseLab-Bench v1` 扩充至 **35 题**（41 份合成样本），新增 `il2cpp_metadata_c2_and_methods`（L3）、`win_dfir_regf_evtx_prefetch_triage`（L3）及首个 **L4** 多阶段事件响应复合链路题 `l4_multistage_delivery_to_case_html_report`（LNK → Minidump XOR/zlib 雕刻 → 注册表 `regf` + `MAM\x04` Prefetch → 跨文件关联 → Case 反幻觉拦截与离线 HTML 报告）：`full_reverselab` **35/35 (100.0%)**、平均工具面 **54.5/144**（缩减 **62.2%**，约省 **23,270** Schema Token/任务）、0 违规；新增 [tests/core/test_il2cpp_win_dfir_and_case_html.py](tests/core/test_il2cpp_win_dfir_and_case_html.py)
+- `fix(core,cli)`：依据独立纯 CLI 隔离盲测（`Antigravity-Blind-v3.13`：**3/3 (100.0%)**、26/26 检查项全满、0 违规、含首个 L4 复合链路题）摩擦日志完成 6 项精准修复：
+  1. `open-reverselab inspect` 自动生成确定性 `evidence_id`（`ev_inspect_<adapter>_<hash>`）并新增 `--case` / `--root` 直接挂载至 Case 调查账本
+  2. 丰富人类可读 `open-reverselab inspect` 输出：`regf` 打印持久化键值与 ROT13 解码执行项、`.evtx` 打印可疑事件摘要、`lnk` 打印 `show_command`/`target_path`/`arguments`/`tracker`、`minidump` 打印 `high_signal_strings`
+  3. 修正 [reverselab_core/cli/_commands.py](reverselab_core/cli/_commands.py) `_atomic_write_text` 统一以二进制 UTF-8（LF）写盘，使 Windows 下 `html_bytes` 与磁盘实际字节数 100% 精确一致
+  4. 丰富人类可读 `open-reverselab case <slug>` 输出，直接展示已证实/待验证假设、未解未知项与违规计数
+  5. 在 [reverselab_core/batch_scan.py](reverselab_core/batch_scan.py) 将非系统 `file_artifacts`（排除常见系统 DLL/LOLBin）纳入跨文件 IOC 关联，使目录扫描自动串联 `ntuser.hiv` 与 `STAGE_LOADER.pf` 共享的 `stage_loader.exe`
+  6. 在 L4 基准参考求解器中严格接入 `preset.enable_ledger_guard` 消融开关，精确量化未启用反幻觉守卫时的违规泄漏
+
 ## [3.12.0] - 2027-01-02
 
 零依赖混淆字符串与嵌入 C2 配置提取引擎（FLOSS-lite：[reverselab_core/strings_extract.py](reverselab_core/strings_extract.py)、第 15 个零克隆 CLI 子命令 `open-reverselab strings`、`open-reverselab ioc --obfuscated` 与第 141 个 MCP 工具 `extract_obfuscated_strings`）、零依赖原生二进制直接结构差分引擎（[reverselab_core/binary_diff.py](reverselab_core/binary_diff.py)、升级 `open-reverselab diff` 自动支持原始样本对比与第 142 个 MCP 工具 `diff_binary_artifacts`）、`pe` / `pe-full` MCP Profile 分层瘦身（`pe` 由 70/140 50.0% 红线压降至 **59/142 58.5% 裁剪**，接线图扩至 52 节点 / 115 条边）、219 篇可执行知识库与 32 题 `ReverseLab-Bench v1` 基准（`full_reverselab` 32/32、平均工具面降至 53.2 / 缩减 62.5%，含 2 题纯 CLI 隔离盲测 100% 评分与 5 项摩擦驱动修复）版本。
