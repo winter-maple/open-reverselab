@@ -26,6 +26,7 @@ from ._axml import (
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MAX_DEX_READ_BYTES = 16 * 1024 * 1024
 _MAX_SO_SCAN_BYTES = 8 * 1024 * 1024
+_MAX_IL2CPP_META_BYTES = 32 * 1024 * 1024
 _MAX_NESTED_APK_BYTES = 64 * 1024 * 1024
 _MAX_SPLIT_APKS = 16
 _MAX_XAPK_MANIFEST_BYTES = 1024 * 1024
@@ -380,6 +381,7 @@ def _inspect_apk_zip(
     so_entries = [zi for zi in infos if zi.filename.startswith("lib/") and zi.filename.endswith(".so")]
     native_libs: list[dict[str, Any]] = []
     abis: set[str] = set()
+    flutter_snapshot: dict[str, Any] | None = None
     for zi in so_entries[:64]:
         parts = zi.filename.split("/")
         if len(parts) >= 3:
@@ -390,6 +392,62 @@ def _inspect_apk_zip(
             unknowns.append(
                 {"scope": "native", "detail": f"{zi.filename} truncated to {_MAX_SO_SCAN_BYTES} bytes for JNI scan"}
             )
+        if flutter_snapshot is None and zi.filename.lower().endswith("/libapp.so"):
+            from .il2cpp import inspect_il2cpp_metadata_bytes
+
+            try:
+                dart_res = inspect_il2cpp_metadata_bytes(so_bytes, name=zi.filename)
+                if dart_res.get("is_flutter_snapshot"):
+                    flutter_snapshot = {
+                        "source_entry": f"{dex_prefix}:{zi.filename}" if dex_prefix else zi.filename,
+                        **(dart_res.get("flutter_snapshot") or {}),
+                        "urls": dart_res.get("urls") or [],
+                    }
+                    unknowns.extend(dart_res.get("unknowns") or [])
+            except ValueError:
+                pass
+
+    il2cpp_metadata: dict[str, Any] | None = None
+    meta_entry = next(
+        (zi for zi in infos if zi.filename.lower().endswith("global-metadata.dat")),
+        None,
+    )
+    if meta_entry is not None:
+        from .il2cpp import inspect_il2cpp_metadata_bytes
+
+        if meta_entry.file_size > _MAX_IL2CPP_META_BYTES:
+            unknowns.append(
+                {
+                    "scope": "il2cpp_metadata",
+                    "detail": f"{meta_entry.filename} exceeded {_MAX_IL2CPP_META_BYTES} bytes cap",
+                }
+            )
+        else:
+            meta_bytes, meta_exceeded = _read_zip_bounded(zf, meta_entry, _MAX_IL2CPP_META_BYTES)
+            if meta_exceeded:
+                unknowns.append(
+                    {
+                        "scope": "il2cpp_metadata",
+                        "detail": f"{meta_entry.filename} exceeded {_MAX_IL2CPP_META_BYTES} bytes cap",
+                    }
+                )
+            else:
+                try:
+                    il2cpp_res = inspect_il2cpp_metadata_bytes(meta_bytes, name=meta_entry.filename)
+                    il2cpp_metadata = {
+                        "source_entry": f"{dex_prefix}:{meta_entry.filename}" if dex_prefix else meta_entry.filename,
+                        "is_il2cpp_metadata": bool(il2cpp_res.get("is_il2cpp_metadata")),
+                        "encrypted_or_obfuscated": bool(il2cpp_res.get("encrypted_or_obfuscated")),
+                        "metadata_version": il2cpp_res.get("metadata_version"),
+                        "counts": il2cpp_res.get("counts") or {},
+                        "user_assemblies": il2cpp_res.get("user_assemblies") or [],
+                        "suspicious_methods": (il2cpp_res.get("suspicious_methods") or [])[:40],
+                        "high_signal_literals": (il2cpp_res.get("high_signal_literals") or [])[:40],
+                        "urls": il2cpp_res.get("urls") or [],
+                    }
+                    unknowns.extend(il2cpp_res.get("unknowns") or [])
+                except ValueError:
+                    pass
 
     v1_certs = [
         (f"{dex_prefix}:{n}" if dex_prefix else n)
@@ -410,6 +468,8 @@ def _inspect_apk_zip(
         "abis": sorted(abis),
         "dex_files": dex_files,
         "native_libs": native_libs,
+        "il2cpp_metadata": il2cpp_metadata,
+        "flutter_snapshot": flutter_snapshot,
         "unknowns": unknowns,
     }
 
@@ -493,6 +553,8 @@ def _inspect_xapk_bundle(
     combined_abis: set[str] = set()
     combined_packers: list[dict[str, Any]] = []
     combined_frameworks: list[dict[str, Any]] = []
+    il2cpp_metadata: dict[str, Any] | None = None
+    flutter_snapshot: dict[str, Any] | None = None
     v1_certs: list[str] = []
     has_v2_v3 = False
     split_names: list[str] = []
@@ -524,6 +586,10 @@ def _inspect_xapk_bundle(
         combined_abis.update(res["abis"])
         _merge_named_indicators(combined_packers, res["packers"])
         _merge_named_indicators(combined_frameworks, res["frameworks"])
+        if il2cpp_metadata is None and res.get("il2cpp_metadata") is not None:
+            il2cpp_metadata = res["il2cpp_metadata"]
+        if flutter_snapshot is None and res.get("flutter_snapshot") is not None:
+            flutter_snapshot = res["flutter_snapshot"]
         v1_certs.extend(res["signing"]["v1_cert_entries"])
         if res["signing"]["v2_or_v3_sig_block"]:
             has_v2_v3 = True
@@ -578,6 +644,10 @@ def _inspect_xapk_bundle(
     }
     if xapk_manifest:
         out["xapk_manifest"] = xapk_manifest
+    if il2cpp_metadata is not None:
+        out["il2cpp_metadata"] = il2cpp_metadata
+    if flutter_snapshot is not None:
+        out["flutter_snapshot"] = flutter_snapshot
     return out
 
 
@@ -638,7 +708,7 @@ def inspect_apk(path: str | Path) -> dict[str, Any]:
 
         res = _inspect_apk_zip(zf, has_v2_v3=_has_apk_sig_block_v2_v3(target))
 
-    return {
+    out = {
         "is_apk": True,
         "is_dex": False,
         "format": "apk",
@@ -657,3 +727,8 @@ def inspect_apk(path: str | Path) -> dict[str, Any]:
         "native_libs": res["native_libs"],
         "unknowns": res["unknowns"],
     }
+    if res.get("il2cpp_metadata") is not None:
+        out["il2cpp_metadata"] = res["il2cpp_metadata"]
+    if res.get("flutter_snapshot") is not None:
+        out["flutter_snapshot"] = res["flutter_snapshot"]
+    return out

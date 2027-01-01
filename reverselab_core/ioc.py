@@ -846,6 +846,52 @@ def extract_iocs_from_adapter_findings(
             if isinstance(dex, dict):
                 for s_idx, s in enumerate(dex.get("interesting_strings") or []):
                     _add_text("apk_dex_string", f"dex{d_idx}:{s_idx}", s)
+        il2 = findings.get("il2cpp_metadata") if isinstance(findings.get("il2cpp_metadata"), dict) else {}
+        for idx, lit in enumerate(il2.get("high_signal_literals") or []):
+            _add_text("il2cpp_literal", f"il2cpp:{idx}", lit)
+        fsnap = findings.get("flutter_snapshot") if isinstance(findings.get("flutter_snapshot"), dict) else {}
+        for idx, u in enumerate(fsnap.get("urls") or []):
+            _add_text("flutter_url", f"flutter:{idx}", u)
+
+    elif adapter_name == "il2cpp":
+        for idx, lit in enumerate(findings.get("high_signal_literals") or []):
+            _add_text("il2cpp_literal", f"lit:{idx}", lit)
+        for idx, m in enumerate(findings.get("suspicious_methods") or []):
+            _add_text("il2cpp_method", f"method:{idx}", m)
+        if findings.get("encrypted_or_obfuscated"):
+            _add_tag("il2cpp_encrypted_metadata")
+        if findings.get("is_flutter_snapshot"):
+            _add_tag("flutter_dart_aot")
+
+    elif adapter_name == "win_dfir":
+        for rk in findings.get("registry_paths") or []:
+            rk_s = str(rk).strip()
+            if rk_s:
+                _push_match(found, "registry_paths", rk_s, "adapter:win_dfir", "registry_paths")
+        for idx, p_ent in enumerate(findings.get("persistence_entries") or []):
+            if isinstance(p_ent, dict):
+                _add_text("win_dfir_persistence", f"pers:{idx}", p_ent.get("value_data") or "")
+                _add_tag("persistence")
+        for idx, ex in enumerate(findings.get("execution_artifacts") or []):
+            if isinstance(ex, dict):
+                _add_text("win_dfir_exec", f"exec:{idx}", ex.get("decoded_target") or ex.get("executable") or "")
+                _add_tag("execution")
+        for idx, ev in enumerate(findings.get("suspicious_events") or []):
+            if isinstance(ev, dict):
+                ev_data = ev.get("event_data") if isinstance(ev.get("event_data"), dict) else {}
+                for k, v in ev_data.items():
+                    _add_text("win_dfir_evtx", f"ev{ev.get('event_id')}:{idx}:{k}", v)
+                if ev.get("event_id") in (7045, 4697, 4698):
+                    _add_tag("persistence")
+                elif ev.get("event_id") in (1102, 104):
+                    _add_tag("defense_evasion")
+                elif ev.get("event_id") in (4104, 4688, 1):
+                    _add_tag("execution")
+        pf = findings.get("prefetch") if isinstance(findings.get("prefetch"), dict) else {}
+        for idx, sp in enumerate(pf.get("suspicious_paths") or []):
+            _add_text("win_dfir_prefetch", f"pf:{idx}", sp)
+        if lolbins:
+            _add_tag("process")
 
     elif adapter_name == "elf":
         for imp in findings.get("dangerous_imports") or []:
@@ -1223,6 +1269,9 @@ def render_yara_stub(
         "pdf": "uint32(0) == 0x46445025",
         "wasm": "uint32(0) == 0x6D736100",
         "minidump": "uint32(0) == 0x504D444D",
+        "il2cpp_metadata": "uint32(0) == 0xFAB11BAF",
+        "regf": "uint32(0) == 0x66676572",
+        "evtx": "uint32(0) == 0x46666C45",
     }
 
     lines: list[str] = []

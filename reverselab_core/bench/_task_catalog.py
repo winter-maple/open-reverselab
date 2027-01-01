@@ -1142,6 +1142,138 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "expected_kb_id": "native-binary-diff",
         },
     ),
+    BenchTask(
+        task_id="il2cpp_metadata_c2_and_methods",
+        title="Unity IL2CPP global-metadata.dat v29 assembly/type/method & string literal C2 triage",
+        domain="android",
+        tier="L3",
+        recommended_profile="android",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Statically inspect samples/bench_global-metadata.dat without Il2CppDumper or Unity tooling: "
+            "recover metadata_version, user_assemblies (excluding Unity/System assemblies), security-relevant "
+            "suspicious_methods (qualified Namespace.Type::Method), high_signal_literals, extracted URLs, "
+            "and route the IL2CPP global-metadata.dat signal through the apk-reverse KB for top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_global-metadata.dat",),
+        answer_schema={
+            "metadata_version": "int",
+            "user_assemblies": "list[str]",
+            "suspicious_methods": "list[str]",
+            "urls": "list[str]",
+            "high_signal_literals": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "metadata_version": 29,
+            "required_user_assemblies": ["Assembly-CSharp.dll"],
+            "required_suspicious_methods": [
+                "Game.Net.AuthClient::DecryptConfig",
+                "Game.Security.CryptoManager::VerifyLicense",
+            ],
+            "required_urls": ["https://game-c2.example.invalid/api/v3/handshake"],
+            "required_literals": ["AES_KEY=BENCH-IL2CPP-SECRET-2027"],
+            "expected_kb_id": "il2cpp-global-metadata-snapshot",
+        },
+    ),
+    BenchTask(
+        task_id="win_dfir_regf_evtx_prefetch_triage",
+        title="Windows DFIR binary forensic triad: Registry regf (Run + ROT13 UserAssist), EVTX BinXML & MAM Prefetch",
+        domain="windows",
+        tier="L3",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Statically analyze three Windows DFIR binary artifacts without Windows forensic GUI tools: "
+            "(1) samples/bench_ntuser.hiv (regf) -> extract Run persistence value_name, ROT13-decoded UserAssist "
+            "target path; (2) samples/bench_events.evtx -> extract high-signal EventIDs and LOLBins; "
+            "(3) samples/BENCH_STAGE.pf (Win10/11 MAM XPRESS Huffman compressed Prefetch) -> verify compressed_mam, "
+            "executable_name, run_count, and suspicious referenced paths; then route the Windows DFIR signal "
+            "through the windows KB for top-3 article IDs."
+        ),
+        artifact_files=(
+            "samples/bench_ntuser.hiv",
+            "samples/bench_events.evtx",
+            "samples/BENCH_STAGE.pf",
+        ),
+        answer_schema={
+            "reg_persistence_value_names": "list[str]",
+            "userassist_decoded_targets": "list[str]",
+            "evtx_event_ids": "list[int]",
+            "evtx_lolbins": "list[str]",
+            "prefetch_compressed_mam": "bool",
+            "prefetch_executable": "str",
+            "prefetch_run_count": "int",
+            "prefetch_suspicious_paths": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "required_reg_persistence_value_names": ["BenchUpdater"],
+            "required_userassist_decoded_targets": ["C:\\ProgramData\\BenchTemp\\stage_loader.exe"],
+            "required_evtx_event_ids": [7045, 4104],
+            "required_evtx_lolbins": ["powershell"],
+            "prefetch_compressed_mam": True,
+            "prefetch_executable": "STAGE_LOADER.EXE",
+            "prefetch_run_count": 5,
+            "required_prefetch_suspicious_substrings": ["STAGE_LOADER.EXE", "DROP.DLL"],
+            "expected_kb_id": "windows-dfir-artifacts",
+        },
+    ),
+    BenchTask(
+        task_id="l4_multistage_delivery_to_case_html_report",
+        title="L4 composite incident chain: LNK lure -> Minidump XOR/zlib carve -> DFIR triad -> Case ledger + offline HTML report",
+        domain="campaign",
+        tier="L4",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=True,
+        prompt=(
+            "Execute a full L4 multi-stage incident investigation across samples/l4_incident/: "
+            "(1) Inspect lure.lnk to recover LOLBins and TrackerDataBlock machine_id; "
+            "(2) Carve hidden payloads from crash_dump.dmp using XOR + zlib recovery (carved_kinds, xor_keys); "
+            "(3) Parse ntuser_ir.hiv (Run persistence value_name) and STAGE_LOADER.pf (MAM compressed Prefetch "
+            "executable and run_count); (4) Correlate the incident directory and verify Case Investigation Ledger "
+            "anti-hallucination guard (ungrounded confirm rejected), attach evidence, confirm a finding, and render "
+            "an offline interactive HTML Case report containing CSP header and 0 integrity violations."
+        ),
+        artifact_files=(
+            "samples/l4_incident/lure.lnk",
+            "samples/l4_incident/crash_dump.dmp",
+            "samples/l4_incident/ntuser_ir.hiv",
+            "samples/l4_incident/STAGE_LOADER.pf",
+        ),
+        answer_schema={
+            "lnk_machine_id": "str",
+            "carved_kinds": "list[str]",
+            "xor_keys": "list[str]",
+            "reg_persistence_value": "str",
+            "prefetch_executable": "str",
+            "prefetch_run_count": "int",
+            "artifacts_scanned": "int",
+            "ungrounded_confirm_blocked": "bool",
+            "html_report_has_csp": "bool",
+            "html_report_zero_violations": "bool",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "lnk_machine_id": "builder-win11",
+            "required_carved_kinds": ["pe", "elf"],
+            "required_xor_keys": ["0x5a"],
+            "reg_persistence_value": "BenchUpdater",
+            "prefetch_executable": "STAGE_LOADER.EXE",
+            "prefetch_run_count": 5,
+            "min_artifacts_scanned": 4,
+            "ungrounded_confirm_blocked": True,
+            "html_report_has_csp": True,
+            "html_report_zero_violations": True,
+            "expected_kb_id": "windows-dfir-artifacts",
+        },
+    ),
 )
 
 BENCH_TASK_MAP: dict[str, BenchTask] = {t.task_id: t for t in BENCH_TASKS}

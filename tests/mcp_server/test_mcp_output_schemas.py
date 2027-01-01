@@ -196,6 +196,8 @@ SCHEMA_TO_TOOL = {
     "ScanSampleDirectoryResult": ("native_formats", "scan_sample_directory"),
     "ExtractObfuscatedStringsResult": ("native_formats", "extract_obfuscated_strings"),
     "DiffBinaryArtifactsResult": ("native_formats", "diff_binary_artifacts"),
+    "InspectIl2cppMetadataResult": ("native_formats", "inspect_il2cpp_metadata"),
+    "InspectWindowsDfirResult": ("native_formats", "inspect_windows_dfir"),
     "ReAutopilotRunResult": ("case_ledger", "re_autopilot_run"),
 }
 

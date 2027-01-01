@@ -7,6 +7,12 @@ from .electron import AsarArchive, ElectronScanner, inspect_electron_app
 from .elf import inspect_elf, render_gdb_breakpoint_script
 from .firmware import inspect_firmware_image
 from .go import BUILDINFO_MAGIC, inspect_go_binary
+from .il2cpp import (
+    DART_SNAPSHOT_MAGIC,
+    IL2CPP_METADATA_MAGIC,
+    inspect_il2cpp_metadata,
+    inspect_il2cpp_metadata_bytes,
+)
 from .java_jar import JAVA_CLASS_MAGIC, inspect_java_archive, inspect_java_class_bytes, is_java_class_magic
 from .macho import inspect_macho
 from .maldoc import (
@@ -41,17 +47,33 @@ from .script_stager import (
     is_script_stager_bytes,
 )
 from .wasm import inspect_wasm, inspect_wasm_bytes
+from .win_dfir import (
+    EVTX_MAGIC,
+    PREFETCH_MAM_MAGIC,
+    PREFETCH_SCCA_MAGIC,
+    REGF_MAGIC,
+    decompress_xpress_huff,
+    inspect_windows_dfir,
+    inspect_windows_dfir_bytes,
+)
 
 __all__ = [
     "AsarArchive",
     "BUILDINFO_MAGIC",
+    "DART_SNAPSHOT_MAGIC",
+    "EVTX_MAGIC",
     "ElectronScanner",
+    "IL2CPP_METADATA_MAGIC",
     "JAVA_CLASS_MAGIC",
     "LNK_HEADER_PREFIX",
     "OLE2_MAGIC",
     "PDF_MAGIC",
+    "PREFETCH_MAM_MAGIC",
+    "PREFETCH_SCCA_MAGIC",
+    "REGF_MAGIC",
     "SCRIPT_EXTENSIONS",
     "address_to_offset",
+    "decompress_xpress_huff",
     "detect_script_language",
     "inspect_apk",
     "inspect_delivery_artifact",
@@ -63,6 +85,8 @@ __all__ = [
     "inspect_elf",
     "inspect_firmware_image",
     "inspect_go_binary",
+    "inspect_il2cpp_metadata",
+    "inspect_il2cpp_metadata_bytes",
     "inspect_java_archive",
     "inspect_java_class_bytes",
     "inspect_macho",
@@ -78,6 +102,8 @@ __all__ = [
     "inspect_script_artifact_bytes",
     "inspect_wasm",
     "inspect_wasm_bytes",
+    "inspect_windows_dfir",
+    "inspect_windows_dfir_bytes",
     "is_java_class_magic",
     "is_lnk_magic",
     "is_script_stager_bytes",

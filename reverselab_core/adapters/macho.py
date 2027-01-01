@@ -446,6 +446,8 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
     sha256 = hashlib.sha256(raw).hexdigest()
     unknowns: list[dict[str, str]] = []
     ipa_info: dict[str, Any] = {"is_ipa": False}
+    il2cpp_metadata: dict[str, Any] | None = None
+    flutter_snapshot: dict[str, Any] | None = None
 
     binary_bytes = raw
     if raw[:4] == b"PK\x03\x04":
@@ -479,6 +481,55 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
                 if not exec_member or exec_member not in names:
                     raise ValueError(f"IPA main executable not found in archive: {exec_member!r}")
                 binary_bytes = _read_zip_member_bounded(zf, exec_member, _MAX_FILE_BYTES, "main executable")
+
+                meta_member = next(
+                    (n for n in names if n.startswith(f"{app_dir}/") and n.lower().endswith("global-metadata.dat")),
+                    None,
+                )
+                if meta_member is not None:
+                    from .il2cpp import inspect_il2cpp_metadata_bytes
+
+                    try:
+                        meta_bytes = _read_zip_member_bounded(
+                            zf, meta_member, 32 * 1024 * 1024, "IL2CPP global-metadata.dat"
+                        )
+                        il2cpp_res = inspect_il2cpp_metadata_bytes(meta_bytes, name=meta_member)
+                        il2cpp_metadata = {
+                            "source_entry": meta_member,
+                            "is_il2cpp_metadata": bool(il2cpp_res.get("is_il2cpp_metadata")),
+                            "encrypted_or_obfuscated": bool(il2cpp_res.get("encrypted_or_obfuscated")),
+                            "metadata_version": il2cpp_res.get("metadata_version"),
+                            "counts": il2cpp_res.get("counts") or {},
+                            "user_assemblies": il2cpp_res.get("user_assemblies") or [],
+                            "suspicious_methods": (il2cpp_res.get("suspicious_methods") or [])[:40],
+                            "high_signal_literals": (il2cpp_res.get("high_signal_literals") or [])[:40],
+                            "urls": il2cpp_res.get("urls") or [],
+                        }
+                        unknowns.extend(il2cpp_res.get("unknowns") or [])
+                    except ValueError:
+                        pass
+
+                app_fw_member = next(
+                    (n for n in names if n == f"{app_dir}/Frameworks/App.framework/App"),
+                    None,
+                )
+                if app_fw_member is not None:
+                    from .il2cpp import inspect_il2cpp_metadata_bytes
+
+                    try:
+                        fw_bytes = _read_zip_member_bounded(
+                            zf, app_fw_member, 16 * 1024 * 1024, "Flutter App.framework"
+                        )
+                        dart_res = inspect_il2cpp_metadata_bytes(fw_bytes, name=app_fw_member)
+                        if dart_res.get("is_flutter_snapshot"):
+                            flutter_snapshot = {
+                                "source_entry": app_fw_member,
+                                **(dart_res.get("flutter_snapshot") or {}),
+                                "urls": dart_res.get("urls") or [],
+                            }
+                            unknowns.extend(dart_res.get("unknowns") or [])
+                    except ValueError:
+                        pass
         except zipfile.BadZipFile as exc:
             raise ValueError(f"file is not a valid ZIP/IPA: {file_path}") from exc
 
@@ -512,7 +563,7 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
                 }
             )
 
-    return {
+    out: dict[str, Any] = {
         "file": str(file_path),
         "file_size": file_size,
         "sha256": sha256,
@@ -525,3 +576,8 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
         "slices": parsed["slices"],
         "unknowns": unknowns,
     }
+    if il2cpp_metadata is not None:
+        out["il2cpp_metadata"] = il2cpp_metadata
+    if flutter_snapshot is not None:
+        out["flutter_snapshot"] = flutter_snapshot
+    return out

@@ -32,10 +32,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE(.NET)/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP/Java/Maldoc/Script/Minidump artifacts")
+    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE(.NET)/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP/Java/Maldoc/Script/Minidump/IL2CPP/WinDFIR artifacts")
     p_ins.add_argument("path", help="path to binary/archive")
     p_ins.add_argument("--adapter", default="", help="explicit adapter name (auto-detected if omitted)")
     p_ins.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
+    p_ins.add_argument("--case", default="", help="optional case slug to attach inspect evidence_id")
+    p_ins.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
     p_ins.add_argument("--json", action="store_true", help="emit JSON output")
     p_ins.set_defaults(func=_cmd_inspect)
 
@@ -173,10 +175,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_case.add_argument("--evidence-ids", dest="evidence_ids", default="", help="comma-separated registered evidence_ids backing the claim")
     p_case.add_argument("--confidence", default="", choices=("", "low", "medium", "high"), help="optional hypothesis confidence")
     p_case.add_argument("--report", action="store_true", help="render Markdown provenance report")
+    p_case.add_argument(
+        "--report-html",
+        dest="report_html",
+        nargs="?",
+        const="__stdout__",
+        default="",
+        help="render interactive single-file offline HTML provenance report (stdout if no path, or write atomically to file)",
+    )
     p_case.add_argument("--json", action="store_true", help="emit JSON output")
     p_case.set_defaults(func=_cmd_case)
 
-    p_auto = sub.add_parser("auto", help="run zero-dependency Autonomous RE Loop on any binary/archive/firmware/WASM/PCAP/Java/Maldoc/Script")
+    p_auto = sub.add_parser("auto", help="run zero-dependency Autonomous RE Loop on any binary/archive/firmware/WASM/PCAP/Java/Maldoc/Script/IL2CPP/WinDFIR artifact")
     p_auto.add_argument("path", help="path to sample binary/APK/IPA/Mach-O/ELF/PE(.NET)/ASAR/JAR/Maldoc/Script/firmware")
     p_auto.add_argument("--case", default="", help="explicit case slug (auto-derived from filename if omitted)")
     p_auto.add_argument("--root", default=".", help="workspace root for cases/ and reports/")

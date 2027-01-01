@@ -357,6 +357,27 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
             "carved_payloads": [{"kind": "pe", "encoding": "xor_single_byte", "xor_key": "0x5a"}],
             "risk_level": "high",
         },
+        "il2cpp": {
+            "is_il2cpp_metadata": True,
+            "is_flutter_snapshot": False,
+            "encrypted_or_obfuscated": False,
+            "format": "il2cpp_metadata",
+            "metadata_version": 29,
+            "counts": {"images": 2, "type_definitions": 3, "method_definitions": 3, "string_literals": 3},
+            "user_assemblies": ["Assembly-CSharp.dll"],
+            "suspicious_methods": ["Game.Net.AuthClient::DecryptConfig"],
+            "urls": ["https://game-c2.example.invalid/api/v3/handshake"],
+        },
+        "win_dfir": {
+            "is_windows_dfir": True,
+            "artifact_type": "registry_hive",
+            "format": "regf",
+            "risk_level": "high",
+            "registry": {"hive_name": "NTUSER.DAT", "keys_parsed": 10, "values_parsed": 2, "dirty_hive": False},
+            "persistence_entries": [{"value_name": "BenchUpdater", "value_data": "stage_loader.exe"}],
+            "execution_artifacts": [{"source": "userassist", "decoded_target": "stage_loader.exe"}],
+            "lolbins": ["powershell"],
+        },
     }
 
     from reverselab_core.plugins import get_builtin_adapters

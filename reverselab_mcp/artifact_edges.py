@@ -442,6 +442,26 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "write_report=True 时读取原生二进制结构差分 Markdown 报告",
     ),
     ArtifactEdge(
+        "inspect_il2cpp_metadata", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览 Unity IL2CPP 类型/方法/字符串字面量或 Flutter Dart AOT 快照包列表",
+    ),
+    ArtifactEdge(
+        "inspect_il2cpp_metadata", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 Unity IL2CPP 元数据或 Flutter Dart AOT 快照分析证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "inspect_windows_dfir", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览 Windows 注册表持久化、EVTX 可疑事件或 Prefetch 引用文件清单",
+    ),
+    ArtifactEdge(
+        "inspect_windows_dfir", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 Windows DFIR (regf/evtx/prefetch) 取证分析证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
         "triage_pe", "markdown_path",
         "workspace_read_text", "path",
         "write_markdown=True 时读取落盘的 PE 初筛 Markdown 报告",

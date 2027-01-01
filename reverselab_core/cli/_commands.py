@@ -30,6 +30,7 @@ from ..case_ledger import (
     ensure_case_ledger,
     normalize_case_slug,
     render_case_report,
+    render_case_report_html,
     summarize_case_ledger,
     upsert_claim,
 )
@@ -85,7 +86,7 @@ def _atomic_write_text(path: Path, text: str, *, protected_inputs: tuple[Path, .
     resolved.parent.mkdir(parents=True, exist_ok=True)
     tmp = resolved.with_name(f".{resolved.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        tmp.write_text(text, encoding="utf-8")
+        tmp.write_bytes(text.encode("utf-8"))
         os.replace(tmp, resolved)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -149,11 +150,46 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     except (FileNotFoundError, ValueError, OSError) as exc:
         return _emit_error(args, str(exc))
 
+    ev_digest = hashlib.sha256(
+        json.dumps(
+            {"adapter": result["adapter"], "path": Path(result["path"]).name, "findings": result["findings"]},
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    evidence_id = f"ev_inspect_{result['adapter']}_{ev_digest}"
+    result["evidence_id"] = evidence_id
+
+    case_slug = str(getattr(args, "case", "") or "").strip()
+    if case_slug:
+        findings_dict = result["findings"] if isinstance(result.get("findings"), dict) else {}
+        fmt_lbl = str(findings_dict.get("format") or findings_dict.get("artifact_type") or result["adapter"])
+        risk_lbl = str(findings_dict.get("risk_level") or "")
+        summary_text = f"Static {result['adapter']} inspect on {Path(result['path']).name} (format={fmt_lbl}" + (
+            f", risk={risk_lbl})" if risk_lbl else ")"
+        )
+        try:
+            result["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="windows" if result["adapter"] in {"pe", "maldoc", "script_stager", "minidump", "win_dfir"} else (
+                    "android" if result["adapter"] in {"apk", "il2cpp"} else "general"
+                ),
+                target=Path(result["path"]).name,
+                evidence_id=evidence_id,
+                operation=f"inspect_{result['adapter']}",
+                summary=summary_text,
+                artifact_path=str(result["path"]),
+                unknowns=findings_dict.get("unknowns") if isinstance(findings_dict.get("unknowns"), list) else None,
+            )
+        except (ValueError, OSError) as exc:
+            return _emit_error(args, str(exc))
+
     if args.json:
         _print_json(result)
         return 0
 
-    print(f"Adapter: {result['adapter']} ({result['source']}, version={result['version']})")
+    print(f"Adapter: {result['adapter']} ({result['source']}, version={result['version']}) [{evidence_id}]")
     print(f"Target:  {result['path']}")
     findings = result["findings"]
     if isinstance(findings, dict):
@@ -179,6 +215,12 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "is_delivery_artifact",
             "is_script_artifact",
             "is_minidump",
+            "is_il2cpp_metadata",
+            "is_flutter_snapshot",
+            "is_windows_dfir",
+            "artifact_type",
+            "metadata_version",
+            "encrypted_or_obfuscated",
             "language",
             "risk_level",
             "has_macros",
@@ -286,6 +328,79 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                     if isinstance(c, dict)
                 ]
                 print(f"  carved_payloads: {c_prev}")
+            hstrs = findings.get("high_signal_strings") or []
+            if hstrs:
+                print(f"  high_signal_strings: {hstrs[:6]}")
+        if findings.get("is_delivery_artifact") and findings.get("format") == "lnk":
+            if findings.get("show_command"):
+                print(f"  show_command: {findings['show_command']}")
+            if findings.get("target_path"):
+                print(f"  target_path: {findings['target_path']}")
+            if findings.get("arguments"):
+                print(f"  arguments: {str(findings['arguments'])[:180]}")
+            trk = findings.get("tracker") if isinstance(findings.get("tracker"), dict) else {}
+            if trk.get("machine_id") or trk.get("mac_address"):
+                print(f"  tracker: machine_id={trk.get('machine_id', '')!r}, mac={trk.get('mac_address', '')!r}")
+        if findings.get("is_il2cpp_metadata"):
+            cnts = findings.get("counts") or {}
+            print(
+                f"  il2cpp: version=v{findings.get('metadata_version')}, "
+                f"images={cnts.get('images', 0)}, user_assemblies={findings.get('user_assemblies') or []}, "
+                f"types={cnts.get('type_definitions', 0)}, methods={cnts.get('method_definitions', 0)}, "
+                f"literals={cnts.get('string_literals', 0)}"
+            )
+            if findings.get("suspicious_methods"):
+                print(f"  suspicious_methods: {(findings.get('suspicious_methods') or [])[:8]}")
+            if findings.get("high_signal_literals"):
+                print(f"  high_signal_literals: {(findings.get('high_signal_literals') or [])[:6]}")
+        if findings.get("is_flutter_snapshot") and isinstance(findings.get("flutter_snapshot"), dict):
+            fs = findings["flutter_snapshot"]
+            print(
+                f"  flutter_snapshot: kind={fs.get('primary_kind')}, "
+                f"hash={fs.get('primary_version_hash')}, "
+                f"app_packages={fs.get('app_packages') or []}"
+            )
+        if findings.get("is_windows_dfir"):
+            atype = str(findings.get("artifact_type") or "")
+            if atype == "registry_hive" and isinstance(findings.get("registry"), dict):
+                reg = findings["registry"]
+                print(
+                    f"  registry: hive={reg.get('hive_name') or findings.get('name')}, "
+                    f"keys={reg.get('keys_parsed', 0)}, values={reg.get('values_parsed', 0)}, "
+                    f"dirty={bool(reg.get('dirty_hive'))}, "
+                    f"persistence={len(findings.get('persistence_entries') or [])}, "
+                    f"execution_artifacts={len(findings.get('execution_artifacts') or [])}"
+                )
+                for p_ent in (findings.get("persistence_entries") or [])[:6]:
+                    if isinstance(p_ent, dict):
+                        print(f"    persistence: {p_ent.get('value_name', '')} = {str(p_ent.get('value_data', ''))[:160]}")
+                for ex in (findings.get("execution_artifacts") or [])[:6]:
+                    if isinstance(ex, dict):
+                        print(
+                            f"    exec[{ex.get('source', '')}]: {ex.get('decoded_target', '')} "
+                            f"(runs={ex.get('run_count', 0)})"
+                        )
+            elif atype == "evtx" and isinstance(findings.get("evtx"), dict):
+                ev = findings["evtx"]
+                print(
+                    f"  evtx: chunks={ev.get('chunks_parsed', 0)}, records={ev.get('total_records', 0)}, "
+                    f"event_ids={ev.get('event_id_counts') or {}}, "
+                    f"suspicious_events={len(findings.get('suspicious_events') or [])}"
+                )
+                for sev in (findings.get("suspicious_events") or [])[:6]:
+                    if isinstance(sev, dict):
+                        ed = sev.get("event_data") if isinstance(sev.get("event_data"), dict) else {}
+                        ed_prev = ", ".join(f"{k}={str(v)[:80]}" for k, v in list(ed.items())[:3])
+                        print(f"    event[{sev.get('event_id')}]: {sev.get('category', '')} ({ed_prev})")
+            elif atype == "prefetch" and isinstance(findings.get("prefetch"), dict):
+                pf = findings["prefetch"]
+                print(
+                    f"  prefetch: exe={pf.get('executable_name', '')}, v{pf.get('version')}, "
+                    f"mam={bool(pf.get('compressed_mam'))}, runs={pf.get('run_count', 0)}, "
+                    f"hash={pf.get('prefetch_hash', '')}, "
+                    f"referenced_files={pf.get('referenced_file_count', 0)}, "
+                    f"suspicious_paths={pf.get('suspicious_paths') or []}"
+                )
         if isinstance(findings.get("manifest"), dict) and findings["manifest"].get("package"):
             print(f"  package: {findings['manifest']['package']}")
         unknowns = findings.get("unknowns")
@@ -293,6 +408,8 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             scopes = [str(u.get("scope") or "") for u in unknowns if isinstance(u, dict) and u.get("scope")]
             scope_suffix = f" ({', '.join(scopes[:6])})" if scopes else ""
             print(f"  unknowns: {len(unknowns)}{scope_suffix}")
+        if "case_attachment" in result:
+            print(f"  case: {result['case_attachment']['case']} ({result['case_attachment']['manifest_path']})")
     return 0
 
 
@@ -1163,6 +1280,39 @@ def _cmd_case(args: argparse.Namespace) -> int:
                 return _emit_error(args, str(exc))
 
         summary = summarize_case_ledger(manifest)
+        report_html_arg = str(getattr(args, "report_html", "") or "").strip()
+        if report_html_arg:
+            html_doc = render_case_report_html(manifest)
+            if report_html_arg == "__stdout__":
+                if args.json:
+                    payload = {"manifest_path": str(manifest_path), **summary, **mutation_detail, "report_html": html_doc}
+                    if args.report:
+                        payload["report_markdown"] = render_case_report(manifest)
+                    _print_json(payload)
+                else:
+                    print(html_doc, end="")
+                return 0
+            try:
+                saved_html = _atomic_write_text(Path(report_html_arg), html_doc, protected_inputs=(manifest_path,))
+            except (ValueError, OSError) as exc:
+                return _emit_error(args, str(exc))
+            html_bytes = len(html_doc.encode("utf-8"))
+            if args.json:
+                payload = {
+                    "manifest_path": str(manifest_path),
+                    **summary,
+                    **mutation_detail,
+                    "html_report_path": str(saved_html),
+                    "html_bytes": html_bytes,
+                }
+                if args.report:
+                    payload["report_markdown"] = render_case_report(manifest)
+                _print_json(payload)
+            else:
+                if args.report:
+                    print(render_case_report(manifest), end="")
+                print(f"HTML report written: {saved_html} ({html_bytes} bytes)")
+            return 0
         if args.report:
             report_md = render_case_report(manifest)
             if args.json:
@@ -1182,6 +1332,17 @@ def _cmd_case(args: argparse.Namespace) -> int:
             ]
             if ev_ids:
                 print(f"  evidence_ids: {', '.join(ev_ids[:10])}")
+            for hyp in (summary.get("confirmed_hypotheses") or [])[:6]:
+                if isinstance(hyp, dict):
+                    print(f"  [CONFIRMED {hyp.get('id', '-')}] {hyp.get('statement', '')}")
+            for hyp in (summary.get("open_hypotheses") or [])[:4]:
+                if isinstance(hyp, dict):
+                    print(f"  [OPEN {hyp.get('id', '-')}] {hyp.get('statement', '')}")
+            for unk in (summary.get("open_unknowns") or [])[:4]:
+                if isinstance(unk, dict):
+                    print(f"  [UNKNOWN {unk.get('id', '-')}] ({unk.get('scope', 'general')}) {unk.get('question', '')}")
+            if summary.get("invariant_violations"):
+                print(f"  invariant_violations: {len(summary['invariant_violations'])}")
         return 0
 
     try:

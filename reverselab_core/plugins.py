@@ -27,9 +27,11 @@ from ._binary import (
     PDF_MAGIC as _PDF_MAGIC,
     PYINSTALLER_COOKIE_MAGIC as _PYINSTALLER_COOKIE_MAGIC,
     WASM_MAGIC as _WASM_MAGIC,
+    is_il2cpp_metadata_magic as _is_il2cpp_metadata_magic,
     is_java_class_magic as _is_java_class_magic,
     is_lnk_magic as _is_lnk_magic,
     is_minidump_magic as _is_minidump_magic,
+    is_windows_dfir_magic as _is_windows_dfir_magic,
     read_head_and_tail,
 )
 from .adapters import (
@@ -40,6 +42,7 @@ from .adapters import (
     inspect_elf,
     inspect_firmware_image,
     inspect_go_binary,
+    inspect_il2cpp_metadata,
     inspect_java_archive,
     inspect_macho,
     inspect_minidump,
@@ -49,6 +52,7 @@ from .adapters import (
     inspect_rust_binary,
     inspect_script_artifact,
     inspect_wasm,
+    inspect_windows_dfir,
     is_script_stager_bytes,
 )
 
@@ -238,6 +242,24 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             formats=(".dmp", ".mdmp"),
             inspect_fn=inspect_minidump,
             description="Zero-dependency Windows Minidump (MDMP) module, exception, RWX memory & in-memory payload carver",
+            version="builtin",
+            source="builtin",
+            priority=60,
+        ),
+        AdapterPlugin(
+            name="il2cpp",
+            formats=(".dat", ".dartsnap"),
+            inspect_fn=inspect_il2cpp_metadata,
+            description="Zero-dependency Unity IL2CPP global-metadata.dat & Flutter Dart AOT snapshot analyzer",
+            version="builtin",
+            source="builtin",
+            priority=58,
+        ),
+        AdapterPlugin(
+            name="win_dfir",
+            formats=(".evtx", ".pf", ".hiv", ".hve", ".regf"),
+            inspect_fn=inspect_windows_dfir,
+            description="Zero-dependency Windows DFIR Registry hive (regf), Event Log (.evtx) & Prefetch (.pf / MAM) analyzer",
             version="builtin",
             source="builtin",
             priority=60,
@@ -441,6 +463,12 @@ def detect_adapter_for_file(
 
         if _is_minidump_magic(head) and "minidump" in registry:
             return registry["minidump"]
+
+        if _is_windows_dfir_magic(head) and "win_dfir" in registry:
+            return registry["win_dfir"]
+
+        if (_is_il2cpp_metadata_magic(head) or "global-metadata" in path.name.lower()) and "il2cpp" in registry:
+            return registry["il2cpp"]
 
         if len(head) >= 8 and head[:8] == _OLE2_MAGIC and "maldoc" in registry:
             return registry["maldoc"]

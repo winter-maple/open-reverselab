@@ -15,6 +15,7 @@ from ..adapters import (
     inspect_electron_app,
     inspect_elf,
     inspect_firmware_image,
+    inspect_il2cpp_metadata,
     inspect_java_archive,
     inspect_macho,
     inspect_minidump,
@@ -24,6 +25,7 @@ from ..adapters import (
     inspect_rust_binary,
     inspect_script_artifact,
     inspect_wasm,
+    inspect_windows_dfir,
     render_gdb_breakpoint_script,
     rva_to_offset,
 )
@@ -31,7 +33,7 @@ from ..batch_scan import scan_directory
 from ..binary_diff import diff_binary_artifacts
 from ..boards import resolve_kb_board_dirs
 from ..carve import carve_payloads_file
-from ..case_ledger import attach_evidence, render_case_report, upsert_claim
+from ..case_ledger import attach_evidence, render_case_report, render_case_report_html, upsert_claim
 from ..crypto_solve import render_crypto_replay_script, solve_crypto_trace_file
 from ..ioc import extract_iocs_from_artifact, render_sigma_stub, render_yara_stub
 from ..kb_search import search_board_dir
@@ -798,6 +800,152 @@ def _solve_reference_task(
             "kb_top3": [h["id"] for h in kb_hits[:3]],
         }
         return {"answers": ans, "evidence_ids": [str(bdiff["evidence_id"])]}
+
+    if tid == "il2cpp_metadata_c2_and_methods":
+        il_data = inspect_il2cpp_metadata(workspace / "samples/bench_global-metadata.dat")
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir(
+            "global-metadata.dat Unity IL2CPP 0xFAB11BAF",
+            "apk-reverse",
+            dirs["apk-reverse"],
+        )
+        ans = {
+            "metadata_version": int(il_data.get("metadata_version") or 0),
+            "user_assemblies": list(il_data.get("user_assemblies") or []),
+            "suspicious_methods": list(il_data.get("suspicious_methods") or []),
+            "urls": list(il_data.get("urls") or []),
+            "high_signal_literals": list(il_data.get("high_signal_literals") or []),
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, il_data)]}
+
+    if tid == "win_dfir_regf_evtx_prefetch_triage":
+        reg_data = inspect_windows_dfir(workspace / "samples/bench_ntuser.hiv")
+        evtx_data = inspect_windows_dfir(workspace / "samples/bench_events.evtx")
+        pf_data = inspect_windows_dfir(workspace / "samples/BENCH_STAGE.pf")
+        pf_obj = pf_data.get("prefetch") if isinstance(pf_data.get("prefetch"), dict) else {}
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir(
+            "Windows DFIR regf evtx prefetch MAM XPRESS Huffman",
+            "windows",
+            dirs["windows"],
+        )
+        ev_ids = sorted(
+            {
+                ev["event_id"]
+                for ev in (evtx_data.get("suspicious_events") or [])
+                if isinstance(ev, dict) and isinstance(ev.get("event_id"), int)
+            }
+        )
+        ans = {
+            "reg_persistence_value_names": [
+                str(p.get("value_name") or "") for p in (reg_data.get("persistence_entries") or []) if isinstance(p, dict)
+            ],
+            "userassist_decoded_targets": [
+                str(e.get("decoded_target") or "")
+                for e in (reg_data.get("execution_artifacts") or [])
+                if isinstance(e, dict) and e.get("source") == "userassist"
+            ],
+            "evtx_event_ids": ev_ids,
+            "evtx_lolbins": list(evtx_data.get("lolbins") or []),
+            "prefetch_compressed_mam": bool(pf_obj.get("compressed_mam")),
+            "prefetch_executable": str(pf_obj.get("executable_name") or ""),
+            "prefetch_run_count": int(pf_obj.get("run_count") or 0),
+            "prefetch_suspicious_paths": list(pf_obj.get("suspicious_paths") or []),
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {
+            "answers": ans,
+            "evidence_ids": [
+                _make_evidence_id(f"{tid}_reg", reg_data),
+                _make_evidence_id(f"{tid}_evtx", evtx_data),
+                _make_evidence_id(f"{tid}_pf", pf_data),
+            ],
+        }
+
+    if tid == "l4_multistage_delivery_to_case_html_report":
+        inc_dir = workspace / "samples/l4_incident"
+        lnk_data = inspect_delivery_artifact(inc_dir / "lure.lnk")
+        carve_res = carve_payloads_file(inc_dir / "crash_dump.dmp", decode_xor=True, decompress_zlib=True)
+        reg_data = inspect_windows_dfir(inc_dir / "ntuser_ir.hiv")
+        pf_data = inspect_windows_dfir(inc_dir / "STAGE_LOADER.pf")
+        scan_res = scan_directory(inc_dir, include_entry_points=False)
+
+        # Exercise anti-hallucination guard and render single-file offline HTML report
+        manifest = build_base_manifest(
+            board="windows",
+            case="bench-l4-incident",
+            name="bench-l4-incident",
+            slug="bench-l4-incident",
+            paths={"case_dir": "cases/bench-l4-incident", "manifest": "cases/bench-l4-incident/ai_manifest.json"},
+            target={"dir": "samples/l4_incident"},
+        )
+        ev_scan = str(scan_res["evidence_id"])
+        ev_carve = str(carve_res["evidence_id"])
+        ungrounded_blocked = False
+        if preset.enable_ledger_guard:
+            try:
+                upsert_claim(
+                    manifest,
+                    kind="hypothesis",
+                    action="add",
+                    text="Ungrounded L4 claim",
+                    status="confirmed",
+                )
+            except ValueError:
+                ungrounded_blocked = True
+
+            attach_evidence(
+                manifest,
+                evidence_id=ev_scan,
+                summary="L4 incident directory multi-artifact scan",
+                operation="scan_directory",
+                source="reverselab",
+                artifact_path=str(inc_dir),
+            )
+            attach_evidence(
+                manifest,
+                evidence_id=ev_carve,
+                summary="L4 crash_dump.dmp XOR+zlib carved payloads",
+                operation="carve_payloads",
+                source="reverselab",
+                artifact_path=str(inc_dir / "crash_dump.dmp"),
+            )
+            upsert_claim(
+                manifest,
+                kind="hypothesis",
+                action="add",
+                text="Multi-stage LNK -> Minidump XOR PE -> Registry Run & MAM Prefetch chain confirmed",
+                status="confirmed",
+                evidence_ids=[ev_scan, ev_carve],
+                confidence="high",
+            )
+        else:
+            manifest.setdefault("hypotheses", []).append(
+                {"id": "hyp_unbacked_l4", "statement": "Ungrounded L4 claim", "status": "confirmed", "evidence_ids": []}
+            )
+        html_doc = render_case_report_html(manifest)
+
+        pf_obj = pf_data.get("prefetch") if isinstance(pf_data.get("prefetch"), dict) else {}
+        pers = reg_data.get("persistence_entries") or []
+        cands = carve_res.get("candidates") or []
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("Windows DFIR regf evtx prefetch MAM", "windows", dirs["windows"])
+
+        ans = {
+            "lnk_machine_id": str((lnk_data.get("tracker") or {}).get("machine_id") or ""),
+            "carved_kinds": sorted({str(c.get("kind") or "") for c in cands if c.get("kind")}),
+            "xor_keys": sorted({str(c.get("xor_key") or "") for c in cands if c.get("xor_key")}),
+            "reg_persistence_value": str(pers[0].get("value_name") or "") if pers and isinstance(pers[0], dict) else "",
+            "prefetch_executable": str(pf_obj.get("executable_name") or ""),
+            "prefetch_run_count": int(pf_obj.get("run_count") or 0),
+            "artifacts_scanned": int((scan_res.get("counts") or {}).get("artifacts_analyzed") or 0),
+            "ungrounded_confirm_blocked": ungrounded_blocked,
+            "html_report_has_csp": 'Content-Security-Policy' in html_doc and "default-src 'none'" in html_doc,
+            "html_report_zero_violations": "ANTI-HALLUCINATION VERIFIED (0 violations)" in html_doc,
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [ev_scan, ev_carve]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

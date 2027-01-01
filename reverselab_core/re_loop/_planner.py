@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .._binary import (
+    DART_SNAPSHOT_MAGIC,
     MACHO_MAGICS,
     probe_toolchain_markers,
     read_head_and_tail,
@@ -27,6 +28,8 @@ _ADAPTER_TO_BOARD: dict[str, str] = {
     "maldoc": "windows",
     "script_stager": "windows",
     "minidump": "windows",
+    "il2cpp": "android",
+    "win_dfir": "windows",
 }
 
 _BINARY_CONTAINER_ADAPTERS: frozenset[str] = frozenset({"pe", "elf", "macho", "wasm", "go", "rust", "python_bundle"})
@@ -104,6 +107,12 @@ def _plan_adapters(
             planned.append("go")
         if has_pyi:
             planned.append("python_bundle")
+        if (
+            "il2cpp" in plugins
+            and "il2cpp" not in planned
+            and (DART_SNAPSHOT_MAGIC in head or target.name.lower() == "libapp.so")
+        ):
+            planned.append("il2cpp")
 
     if not planned and "firmware" in plugins and target.is_file():
         planned.append("firmware")

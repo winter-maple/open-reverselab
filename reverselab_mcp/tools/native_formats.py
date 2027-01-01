@@ -18,11 +18,13 @@ from reverselab_core.adapters import (
     inspect_delivery_artifact as inspect_delivery_artifact_core,
     inspect_elf as inspect_elf_core,
     inspect_firmware_image as inspect_firmware_image_core,
+    inspect_il2cpp_metadata as inspect_il2cpp_metadata_core,
     inspect_java_archive as inspect_java_archive_core,
     inspect_macho as inspect_macho_core,
     inspect_python_bundle as inspect_python_bundle_core,
     inspect_rust_binary as inspect_rust_binary_core,
     inspect_script_artifact as inspect_script_artifact_core,
+    inspect_windows_dfir as inspect_windows_dfir_core,
     render_gdb_breakpoint_script,
 )
 from reverselab_core.batch_scan import render_campaign_markdown, scan_directory as scan_directory_core
@@ -48,6 +50,7 @@ from ..profiles import (
     ANDROID_CORE,
     CTF_AND_GENERAL,
     GENERAL_AND_ANDROID,
+    PE_CORE,
     PE_GENERAL_CTF,
     SHARED_BINARY_ANALYSIS,
 )
@@ -57,10 +60,12 @@ from ..schemas import (
     ExtractObfuscatedStringsResult,
     InspectDeliveryArtifactResult,
     InspectFirmwareImageResult,
+    InspectIl2cppMetadataResult,
     InspectJavaArchiveResult,
     InspectPythonBundleResult,
     InspectRustBinaryResult,
     InspectScriptArtifactResult,
+    InspectWindowsDfirResult,
     ScanSampleDirectoryResult,
     TriageApkResult,
     TriageElfResult,
@@ -984,5 +989,140 @@ def diff_binary_artifacts(
         "before_path": str(b_resolved),
         "after_path": str(a_resolved),
         "report_path": report_path,
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=ANDROID_CORE)
+def inspect_il2cpp_metadata(path: str) -> InspectIl2cppMetadataResult:
+    """零依赖纯静态解析 Unity IL2CPP global-metadata.dat（版本、程序集、类型、方法、字符串字面量与加密头检测）或 Flutter Dart AOT Snapshot（libapp.so 快照哈希、特性标志与 Dart 包 URI）并记入证据账本。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_il2cpp_metadata_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_il2cpp_metadata",
+        data=data,
+        metadata={
+            "format": data.get("format", "unknown"),
+            "metadata_version": data.get("metadata_version"),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "inspect_il2cpp_metadata",
+        engine="reverselab_core.adapters.il2cpp",
+        target={
+            "path": str(resolved),
+            "format": str(data.get("format") or "unknown"),
+            "sha256": str(data.get("sha256") or ""),
+        },
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="Unity IL2CPP global-metadata.dat / Flutter Dart AOT snapshot static triage",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} mobile runtime analysis gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={
+            "view_hint": (
+                f"Use inspect_analysis_view(source_ref='{ev_id}', facet='type_definitions') "
+                "or facet='method_definitions'/'string_literals'/'flutter_snapshot' to inspect details."
+            )
+        },
+    )
+    result: InspectIl2cppMetadataResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_il2cpp_metadata",
+        "engine": "reverselab_core.adapters.il2cpp",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "format": str(data.get("format") or "unknown"),
+        "is_il2cpp_metadata": bool(data.get("is_il2cpp_metadata")),
+        "is_flutter_snapshot": bool(data.get("is_flutter_snapshot")),
+        "encrypted_or_obfuscated": bool(data.get("encrypted_or_obfuscated")),
+        "metadata_version": data.get("metadata_version"),
+        "counts": data.get("counts") or {},
+        "user_assemblies": data.get("user_assemblies") or [],
+        "suspicious_methods": data.get("suspicious_methods") or [],
+        "urls": data.get("urls") or [],
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=PE_CORE)
+def inspect_windows_dfir(path: str) -> InspectWindowsDfirResult:
+    """零依赖纯静态解析 Windows DFIR 二进制取证载体：注册表 Hive (regf 持久化/UserAssist ROT13/BAM)、事件日志 (.evtx BinXML 与高危 EventID) 与 Prefetch (.pf SCCA / Win10-11 MAM XPRESS Huffman) 并记入证据账本。"""
+    resolved = resolve_file(path)
+    try:
+        data = inspect_windows_dfir_core(resolved)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_windows_dfir",
+        data=data,
+        metadata={
+            "artifact_type": data.get("artifact_type", "unknown"),
+            "risk_level": data.get("risk_level", "low"),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "inspect_windows_dfir",
+        engine="reverselab_core.adapters.win_dfir",
+        target={
+            "path": str(resolved),
+            "format": str(data.get("format") or "unknown"),
+            "sha256": str(data.get("sha256") or ""),
+        },
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="Windows DFIR binary artifact static parsing (regf / evtx / prefetch)",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} forensic coverage notes recorded",
+        ),
+        unknowns=unknowns,
+        metadata={
+            "view_hint": (
+                f"Use inspect_analysis_view(source_ref='{ev_id}', facet='persistence_entries') "
+                "or facet='execution_artifacts'/'suspicious_events'/'prefetch' to inspect forensic items."
+            )
+        },
+    )
+    result: InspectWindowsDfirResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_windows_dfir",
+        "engine": "reverselab_core.adapters.win_dfir",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "is_windows_dfir": bool(data.get("is_windows_dfir")),
+        "artifact_type": str(data.get("artifact_type") or "unknown"),
+        "risk_level": str(data.get("risk_level") or "low"),
+        "persistence_entries": data.get("persistence_entries") or [],
+        "execution_artifacts": data.get("execution_artifacts") or [],
+        "suspicious_events": data.get("suspicious_events") or [],
+        "urls": data.get("urls") or [],
+        "lolbins": data.get("lolbins") or [],
     }
     return result

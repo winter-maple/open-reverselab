@@ -60,6 +60,34 @@ LNK_HEADER_PREFIX: bytes = (
 )
 PDF_MAGIC: bytes = b"%PDF-"
 MDMP_MAGIC: bytes = b"MDMP"
+IL2CPP_METADATA_MAGIC: bytes = b"\xaf\x1b\xb1\xfa"  # 0xFAB11BAF little-endian
+DART_SNAPSHOT_MAGIC: bytes = b"\xf5\xf5\xdc\xdc"
+REGF_MAGIC: bytes = b"regf"
+EVTX_MAGIC: bytes = b"ElfFile\x00"
+PREFETCH_MAM_MAGIC: bytes = b"MAM\x04"
+PREFETCH_SCCA_MAGIC: bytes = b"SCCA"
+
+
+def is_il2cpp_metadata_magic(data: bytes) -> bool:
+    """Return True if `data` starts with Unity IL2CPP `global-metadata.dat` magic (0xFAB11BAF)."""
+    if len(data) < 32 or data[:4] != IL2CPP_METADATA_MAGIC:
+        return False
+    version = int.from_bytes(data[4:8], "little")
+    return 16 <= version <= 40
+
+
+def is_windows_dfir_magic(data: bytes) -> bool:
+    """Return True if `data` starts with Windows Registry (`regf`), EVTX (`ElfFile`), or Prefetch (`MAM\\x04` / `SCCA`) magic."""
+    if len(data) >= 8 and data[:8] == EVTX_MAGIC:
+        return True
+    if len(data) >= 32 and data[:4] == REGF_MAGIC:
+        return True
+    if len(data) >= 12 and data[:4] == PREFETCH_MAM_MAGIC:
+        return True
+    if len(data) >= 84 and data[4:8] == PREFETCH_SCCA_MAGIC:
+        ver = int.from_bytes(data[:4], "little")
+        return ver in (17, 23, 26, 30, 31)
+    return False
 
 
 def is_minidump_magic(data: bytes) -> bool:

@@ -715,6 +715,86 @@ def _diff_generic_adapter(
             out["has_macros_after"] = bool(after.get("has_macros"))
         return out
 
+    if adapter_name == "il2cpp":
+        b_asms = {str(x) for x in (before.get("user_assemblies") or [])}
+        a_asms = {str(x) for x in (after.get("user_assemblies") or [])}
+        b_types = {str(t.get("full_name") or "") for t in (before.get("type_definitions") or []) if isinstance(t, dict) and t.get("full_name")}
+        a_types = {str(t.get("full_name") or "") for t in (after.get("type_definitions") or []) if isinstance(t, dict) and t.get("full_name")}
+        b_meths = {str(m.get("qualified") or "") for m in (before.get("method_definitions") or []) if isinstance(m, dict) and m.get("qualified")}
+        a_meths = {str(m.get("qualified") or "") for m in (after.get("method_definitions") or []) if isinstance(m, dict) and m.get("qualified")}
+        b_susp = {str(x) for x in (before.get("suspicious_methods") or [])}
+        a_susp = {str(x) for x in (after.get("suspicious_methods") or [])}
+        susp_diff = _set_diff(b_susp, a_susp, limit)
+        if susp_diff["added"]:
+            highlights.append(
+                {
+                    "severity": "high",
+                    "category": "il2cpp_suspicious_methods",
+                    "summary": f"Added security-relevant IL2CPP method(s): {', '.join(susp_diff['added'][:5])}",
+                }
+            )
+        return {
+            "version_before": before.get("metadata_version"),
+            "version_after": after.get("metadata_version"),
+            "user_assemblies": _set_diff(b_asms, a_asms, limit),
+            "type_definitions": _set_diff(b_types, a_types, limit),
+            "method_definitions": _set_diff(b_meths, a_meths, limit),
+            "suspicious_methods": susp_diff,
+            "high_signal_literals": _set_diff(
+                {str(x) for x in (before.get("high_signal_literals") or [])},
+                {str(x) for x in (after.get("high_signal_literals") or [])},
+                limit,
+            ),
+        }
+
+    if adapter_name == "win_dfir":
+        b_pers = {
+            f"{p.get('key_path', '')}!{p.get('value_name', '')}={p.get('value_data', '')}"
+            for p in (before.get("persistence_entries") or [])
+            if isinstance(p, dict)
+        }
+        a_pers = {
+            f"{p.get('key_path', '')}!{p.get('value_name', '')}={p.get('value_data', '')}"
+            for p in (after.get("persistence_entries") or [])
+            if isinstance(p, dict)
+        }
+        pers_diff = _set_diff(b_pers, a_pers, limit)
+        if pers_diff["added"]:
+            highlights.append(
+                {
+                    "severity": "high",
+                    "category": "win_dfir_persistence",
+                    "summary": f"Added {pers_diff['added_count']} Windows Registry persistence entry(ies)",
+                }
+            )
+        b_pf = before.get("prefetch") if isinstance(before.get("prefetch"), dict) else {}
+        a_pf = after.get("prefetch") if isinstance(after.get("prefetch"), dict) else {}
+        b_ev = before.get("evtx") if isinstance(before.get("evtx"), dict) else {}
+        a_ev = after.get("evtx") if isinstance(after.get("evtx"), dict) else {}
+        return {
+            "artifact_type_before": str(before.get("artifact_type") or ""),
+            "artifact_type_after": str(after.get("artifact_type") or ""),
+            "risk_before": str(before.get("risk_level") or ""),
+            "risk_after": str(after.get("risk_level") or ""),
+            "persistence_entries": pers_diff,
+            "lolbins": _set_diff(
+                {str(x) for x in (before.get("lolbins") or [])},
+                {str(x) for x in (after.get("lolbins") or [])},
+                limit,
+            ),
+            "evtx_event_ids_before": b_ev.get("event_id_counts") or {},
+            "evtx_event_ids_after": a_ev.get("event_id_counts") or {},
+            "prefetch_run_count_delta": {
+                "before": int(b_pf.get("run_count") or 0),
+                "after": int(a_pf.get("run_count") or 0),
+            },
+            "prefetch_referenced_files": _set_diff(
+                {str(x) for x in (b_pf.get("referenced_files") or [])},
+                {str(x) for x in (a_pf.get("referenced_files") or [])},
+                limit,
+            ),
+        }
+
     # Fallback structured set diffs for remaining adapters (rust, go, python_bundle, electron, firmware, wasm, pcap)
     field_candidates = (
         "crates",

@@ -19,6 +19,7 @@ from reverselab_core.case_ledger import (
     ensure_case_ledger,
     normalize_case_slug,
     render_case_report,
+    render_case_report_html,
     summarize_case_ledger,
     upsert_claim,
 )
@@ -375,8 +376,11 @@ def case_record_claim(
 def case_export_report(
     case: str,
     output_path: str = "",
+    include_html: bool = False,
 ) -> CaseExportReportResult:
-    """从 Case 账本导出带证据溯源表的 Markdown 调查报告（严格区分已证实结论、未验证假设与未解 Unknowns）。"""
+    """从 Case 账本导出带证据溯源表的 Markdown 调查报告（可选同步导出单文件离线交互式 HTML 报告）。"""
+    if not isinstance(include_html, bool):
+        raise ToolError("include_html must be a boolean")
     case_slug, manifest_path, manifest = _load_existing_case(case)
     board = _normalize_workspace_board(str(manifest.get("board") or "general"))
 
@@ -402,17 +406,33 @@ def case_export_report(
     markdown = render_case_report(manifest)
     _atomic_write_text(dest, markdown)
 
+    html_report_path = ""
+    html_bytes = 0
+    if include_html:
+        html_candidate = dest.with_suffix(".html") if dest.suffix.lower() == ".md" else dest.with_name(f"{dest.name}.html")
+        if is_junction_path(html_candidate) or is_reparse_point(html_candidate):
+            raise ToolError(f"refusing to overwrite junction or symlink: {html_candidate}")
+        html_dest = ensure_under(html_candidate, [reports_root, cases_root], "html_report_path")
+        html_text = render_case_report_html(manifest)
+        _atomic_write_text(html_dest, html_text)
+        html_report_path = str(html_dest)
+        html_bytes = len(html_text.encode("utf-8"))
+
     summary_state = summarize_case_ledger(manifest)
     counts = summary_state["counts"]
+    findings_payload: dict[str, Any] = {
+        "report_path": str(dest),
+        "bytes_written": len(markdown.encode("utf-8")),
+        "counts": counts,
+    }
+    if html_report_path:
+        findings_payload["html_report_path"] = html_report_path
+        findings_payload["html_bytes_written"] = html_bytes
     envelope = ok(
         "case_export_report",
         engine="case_ledger",
         target={"case": case_slug, "manifest_path": str(manifest_path)},
-        findings={
-            "report_path": str(dest),
-            "bytes_written": len(markdown.encode("utf-8")),
-            "counts": counts,
-        },
+        findings=findings_payload,
         coverage=Coverage(
             scope="case investigation report",
             complete=counts["unknowns"]["open"] == 0 and counts["unknowns"]["blocked"] == 0,
@@ -436,6 +456,7 @@ def case_export_report(
         "case": case_slug,
         "manifest_path": str(manifest_path),
         "report_path": str(dest),
+        "html_report_path": html_report_path,
         "counts": counts,
     }
     return result

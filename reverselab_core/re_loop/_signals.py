@@ -730,6 +730,157 @@ def _mine_signals_and_claims(
             if not actions:
                 actions.append("Inspect loaded module list, exception address, and thread stacks in WinDbg or IDA/Ghidra.")
 
+    elif adapter_name == "il2cpp":
+        if findings.get("is_il2cpp_metadata"):
+            ver = findings.get("metadata_version")
+            cnts = findings.get("counts") or {}
+            user_asms = findings.get("user_assemblies") or []
+            susp_m = findings.get("suspicious_methods") or []
+            claims.append(
+                {
+                    "text": (
+                        f"Unity IL2CPP global-metadata.dat v{ver} parsed "
+                        f"(assemblies={cnts.get('images', 0)}, user_assemblies={user_asms[:5]}, "
+                        f"types={cnts.get('type_definitions', 0)}, methods={cnts.get('method_definitions', 0)}, "
+                        f"literals={cnts.get('string_literals', 0)})"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            _sig(
+                "apk-reverse",
+                "IL2CPP global-metadata.dat Unity libil2cpp.so",
+                "il2cpp_metadata",
+                "high" if (susp_m or findings.get("urls")) else "medium",
+                f"Unity IL2CPP global-metadata.dat v{ver} parsed ({len(susp_m)} security-relevant methods)",
+            )
+            if susp_m:
+                actions.append(
+                    f"Map high-signal IL2CPP methods ({', '.join(susp_m[:5])}) against libil2cpp.so offsets with Il2CppDumper/Frida."
+                )
+            if findings.get("urls"):
+                actions.append("Correlate extracted IL2CPP string-literal URLs/endpoints and hook UnityWebRequest/HttpClient at runtime.")
+            if not actions:
+                actions.append("Pair global-metadata.dat with libil2cpp.so to recover method RVAs and dummy C# assemblies.")
+        elif findings.get("is_flutter_snapshot"):
+            snap = findings.get("flutter_snapshot") or {}
+            claims.append(
+                {
+                    "text": (
+                        f"Flutter Dart AOT snapshot parsed (kind={snap.get('primary_kind')}, "
+                        f"version_hash={snap.get('primary_version_hash')}, "
+                        f"app_packages={snap.get('app_packages') or []})"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            _sig(
+                "apk-reverse",
+                "Flutter Dart AOT snapshot libapp.so blutter BoringSSL",
+                "flutter_dart_snapshot",
+                "medium",
+                f"Flutter Dart AOT snapshot (hash={snap.get('primary_version_hash')}) detected",
+            )
+            actions.append(
+                "Run blutter/reFlutter with the recovered Dart snapshot hash and hook BoringSSL ssl_crypto_x509_session_verify_cert_chain."
+            )
+        elif findings.get("encrypted_or_obfuscated"):
+            claims.append(
+                {
+                    "text": (
+                        f"Unity global-metadata.dat header mismatch (magic=0x{str(findings.get('header_magic_hex') or '')[:8]}, "
+                        f"entropy={findings.get('entropy')}); metadata is encrypted or obfuscated"
+                    ),
+                    "confidence": "high",
+                }
+            )
+            _sig(
+                "apk-reverse",
+                "IL2CPP global-metadata.dat 加密 dump MetadataLoader",
+                "il2cpp_encrypted_metadata",
+                "high",
+                "Encrypted/obfuscated IL2CPP global-metadata.dat detected",
+            )
+            actions.append(
+                "Hook MetadataLoader::LoadMetadataFile in libil2cpp.so with Frida to dump decrypted global-metadata.dat from memory."
+            )
+
+    elif adapter_name == "win_dfir":
+        if findings.get("is_windows_dfir"):
+            atype = str(findings.get("artifact_type") or findings.get("format") or "unknown")
+            risk = str(findings.get("risk_level") or "low")
+            lolbins = [str(x) for x in (findings.get("lolbins") or [])]
+            if atype == "registry_hive":
+                reg = findings.get("registry") or {}
+                pers = findings.get("persistence_entries") or []
+                execs = findings.get("execution_artifacts") or []
+                claims.append(
+                    {
+                        "text": (
+                            f"Windows Registry hive ({reg.get('hive_name') or findings.get('name')}) parsed "
+                            f"(keys={reg.get('keys_parsed', 0)}, values={reg.get('values_parsed', 0)}, "
+                            f"persistence={len(pers)}, execution_artifacts={len(execs)}, dirty={bool(reg.get('dirty_hive'))})"
+                        ),
+                        "confidence": "high",
+                    }
+                )
+                _sig(
+                    "windows",
+                    "Windows DFIR registry regf Run persistence UserAssist",
+                    "win_dfir_registry",
+                    "high" if risk == "high" else "medium",
+                    f"Windows Registry hive analyzed (persistence={len(pers)}, exec_artifacts={len(execs)})",
+                )
+                if pers:
+                    actions.append("Audit extracted Registry persistence keys/values (Run/Services/IFEO/Winlogon) and correlate target binaries.")
+                if execs:
+                    actions.append("Timeline ROT13-decoded UserAssist/BAM/MRU execution artifacts against Prefetch and Event Logs.")
+            elif atype == "evtx":
+                ev = findings.get("evtx") or {}
+                susp_ev = findings.get("suspicious_events") or []
+                claims.append(
+                    {
+                        "text": (
+                            f"Windows Event Log (.evtx) parsed (chunks={ev.get('chunks_parsed', 0)}, "
+                            f"records={ev.get('total_records', 0)}, suspicious_events={len(susp_ev)}, "
+                            f"event_ids={ev.get('event_id_counts') or {}})"
+                        ),
+                        "confidence": "high",
+                    }
+                )
+                _sig(
+                    "windows",
+                    "Windows DFIR EVTX Event Log 7045 4104 4688 1102",
+                    "win_dfir_evtx",
+                    "high" if risk == "high" else "medium",
+                    f"Windows EVTX log analyzed ({len(susp_ev)} suspicious event(s), lolbins={lolbins})",
+                )
+                if susp_ev:
+                    actions.append("Correlate suspicious EVTX EventIDs (7045/4104/4688/1102) with Registry persistence and Prefetch timestamps.")
+            elif atype == "prefetch":
+                pf = findings.get("prefetch") or {}
+                claims.append(
+                    {
+                        "text": (
+                            f"Windows Prefetch ({pf.get('executable_name', '')}, v{pf.get('version')}, "
+                            f"mam_compressed={bool(pf.get('compressed_mam'))}) parsed "
+                            f"(run_count={pf.get('run_count', 0)}, hash={pf.get('prefetch_hash', '')}, "
+                            f"referenced_files={pf.get('referenced_file_count', 0)}, suspicious_paths={len(pf.get('suspicious_paths') or [])})"
+                        ),
+                        "confidence": "high",
+                    }
+                )
+                _sig(
+                    "windows",
+                    "Windows DFIR Prefetch SCCA MAM XPRESS Huffman execution",
+                    "win_dfir_prefetch",
+                    "high" if risk == "high" else "medium",
+                    f"Windows Prefetch {pf.get('executable_name', '')} analyzed (runs={pf.get('run_count', 0)}, suspicious_paths={len(pf.get('suspicious_paths') or [])})",
+                )
+                actions.append("Inspect referenced Prefetch DLLs/scripts in user-writable directories and pivot to disk/memory artifacts.")
+            if not actions:
+                actions.append("Correlate extracted Windows DFIR indicators across Registry, EVTX, and Prefetch timelines.")
+
     return signals, claims, actions
 
 

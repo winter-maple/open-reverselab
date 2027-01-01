@@ -66,6 +66,12 @@
       "signals": ["powershell", "ps1", "batch", "bat", "hta", "vbscript", "vbs", "jscript", "encodedcommand", "amsi", "stager", "去混淆", "脚本逆向", "混淆脚本"],
       "files": ["script-stager-deobfuscation.md"],
       "priority": 9
+    },
+    {
+      "id": "windows-dfir-artifacts",
+      "signals": ["windows dfir", "regf", "registry hive", "ntuser.dat", "userassist", "evtx", "event log", "binxml", "7045", "4104", "4688", "1102", "prefetch", "scca", "mam xpress huffman", "主机取证", "注册表取证", "事件日志", "预读取"],
+      "files": ["windows-dfir-artifacts.md"],
+      "priority": 10
     }
   ]
 }

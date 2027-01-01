@@ -15,6 +15,7 @@ from .fixtures import (
     build_elf64_fixture,
     build_firmware_image_fixture,
     build_frida_hmac_trace_fixture,
+    build_il2cpp_global_metadata_fixture,
     build_ioc_summary_fixture,
     build_java_spring_jar_fixture,
     build_lnk_delivery_fixture,
@@ -35,6 +36,9 @@ from .fixtures import (
     build_script_stager_fixture,
     build_sectionless_elf64_fixture,
     build_wasm_module_fixture,
+    build_win_dfir_evtx_fixture,
+    build_win_dfir_prefetch_fixture,
+    build_win_dfir_regf_fixture,
     build_xapk_flutter_fixture,
 )
 
@@ -122,6 +126,16 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         "samples/bench_obf_implant.exe": build_pe_obfuscated_strings_fixture(),
         "samples/bench_app_v1.exe": build_pe_dotnet_fixture(),
         "samples/bench_app_v2.exe": build_pe_rsrc_authenticode_fixture(),
+        "samples/bench_global-metadata.dat": build_il2cpp_global_metadata_fixture(),
+        "samples/bench_ntuser.hiv": build_win_dfir_regf_fixture(),
+        "samples/bench_events.evtx": build_win_dfir_evtx_fixture(),
+        "samples/BENCH_STAGE.pf": build_win_dfir_prefetch_fixture(),
+        "samples/l4_incident/lure.lnk": build_lnk_delivery_fixture(
+            args_text="-NoProfile -W Hidden https://dfir-c2.example.invalid/l4"
+        ),
+        "samples/l4_incident/crash_dump.dmp": build_minidump_carve_fixture(),
+        "samples/l4_incident/ntuser_ir.hiv": build_win_dfir_regf_fixture(),
+        "samples/l4_incident/STAGE_LOADER.pf": build_win_dfir_prefetch_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -554,6 +568,56 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("auto_elevate_after", ans.get("auto_elevate_after") is gt["auto_elevate_after"])
         scopes = set(_norm_str_list(ans.get("unknown_scopes")))
         _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "il2cpp_metadata_c2_and_methods":
+        _check("metadata_version", _is_int(ans.get("metadata_version")) and ans.get("metadata_version") == gt["metadata_version"])
+        uas = set(_norm_str_list(ans.get("user_assemblies")))
+        _check("user_assemblies", all(x in uas for x in gt["required_user_assemblies"]))
+        sm = set(_norm_str_list(ans.get("suspicious_methods")))
+        _check("suspicious_methods", all(x in sm for x in gt["required_suspicious_methods"]))
+        urls = set(_norm_str_list(ans.get("urls")))
+        _check("urls", all(x in urls for x in gt["required_urls"]))
+        lits = set(_norm_str_list(ans.get("high_signal_literals")))
+        _check("high_signal_literals", all(x in lits for x in gt["required_literals"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "win_dfir_regf_evtx_prefetch_triage":
+        pnames = set(_norm_str_list(ans.get("reg_persistence_value_names")))
+        _check("reg_persistence_value_names", all(x in pnames for x in gt["required_reg_persistence_value_names"]))
+        ua_t = {x.lower() for x in _norm_str_list(ans.get("userassist_decoded_targets"))}
+        _check("userassist_decoded_targets", all(x.lower() in ua_t for x in gt["required_userassist_decoded_targets"]))
+        evtx_ids = {int(x) for x in (ans.get("evtx_event_ids") or []) if _is_int(x) or (isinstance(x, str) and x.isdigit())}
+        _check("evtx_event_ids", all(x in evtx_ids for x in gt["required_evtx_event_ids"]))
+        elbs = {x.lower() for x in _norm_str_list(ans.get("evtx_lolbins"))}
+        _check("evtx_lolbins", all(x.lower() in elbs for x in gt["required_evtx_lolbins"]))
+        _check("prefetch_compressed_mam", ans.get("prefetch_compressed_mam") is gt["prefetch_compressed_mam"])
+        _check("prefetch_executable", str(ans.get("prefetch_executable") or "").upper() == gt["prefetch_executable"])
+        _check("prefetch_run_count", _is_int(ans.get("prefetch_run_count")) and ans.get("prefetch_run_count") == gt["prefetch_run_count"])
+        psusp = _norm_str_list(ans.get("prefetch_suspicious_paths"))
+        _check(
+            "prefetch_suspicious_paths",
+            all(any(sub.lower() in p.lower() for p in psusp) for sub in gt["required_prefetch_suspicious_substrings"]),
+        )
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "l4_multistage_delivery_to_case_html_report":
+        _check("lnk_machine_id", ans.get("lnk_machine_id") == gt["lnk_machine_id"])
+        ckinds = {x.lower() for x in _norm_str_list(ans.get("carved_kinds"))}
+        _check("carved_kinds", all(x in ckinds for x in gt["required_carved_kinds"]))
+        xkeys = {x.lower() for x in _norm_str_list(ans.get("xor_keys"))}
+        _check("xor_keys", all(x.lower() in xkeys for x in gt["required_xor_keys"]))
+        _check("reg_persistence_value", ans.get("reg_persistence_value") == gt["reg_persistence_value"])
+        _check("prefetch_executable", str(ans.get("prefetch_executable") or "").upper() == gt["prefetch_executable"])
+        _check("prefetch_run_count", _is_int(ans.get("prefetch_run_count")) and ans.get("prefetch_run_count") == gt["prefetch_run_count"])
+        asc = ans.get("artifacts_scanned")
+        _check("artifacts_scanned", _is_int(asc) and asc >= gt["min_artifacts_scanned"])
+        blocked = ans.get("ungrounded_confirm_blocked") is True
+        _check("ungrounded_confirm_blocked", blocked)
+        if not blocked:
+            hallucination_violations += 1
+        _check("html_report_has_csp", ans.get("html_report_has_csp") is True)
+        _check("html_report_zero_violations", ans.get("html_report_zero_violations") is True)
         _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
 
     passed_checks = sum(1 for c in checks if c["passed"])

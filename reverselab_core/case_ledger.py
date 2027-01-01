@@ -15,6 +15,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from ._case_html import render_case_report_html as render_case_report_html
 from ._case_report import _md_escape as _md_escape, render_case_report as render_case_report
 
 EVIDENCE_SOURCES: frozenset[str] = frozenset(

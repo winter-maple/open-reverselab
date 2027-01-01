@@ -278,11 +278,12 @@ class CaseRecordClaimResult(_EnvelopeV1Result):
 
 
 class CaseExportReportResult(_EnvelopeV1Result):
-    """`case_export_report` —— 导出带证据溯源的 Markdown 调查报告。"""
+    """`case_export_report` —— 导出带证据溯源的 Markdown（及可选离线 HTML）调查报告。"""
 
     case: NotRequired[str | None]
     manifest_path: NotRequired[str | None]
     report_path: NotRequired[str | None]
+    html_report_path: NotRequired[str | None]
     counts: NotRequired[dict[str, Any] | None]
 
 
@@ -426,6 +427,35 @@ class DiffBinaryArtifactsResult(_EnvelopeV1Result):
     before_path: NotRequired[str | None]
     after_path: NotRequired[str | None]
     report_path: NotRequired[str | None]
+
+
+class InspectIl2cppMetadataResult(_EnvelopeV1Result):
+    """`inspect_il2cpp_metadata` —— 零依赖纯静态 Unity IL2CPP global-metadata.dat 与 Flutter Dart AOT Snapshot 分析结果。"""
+
+    evidence_id: NotRequired[str | None]
+    format: NotRequired[str | None]
+    is_il2cpp_metadata: NotRequired[bool | None]
+    is_flutter_snapshot: NotRequired[bool | None]
+    encrypted_or_obfuscated: NotRequired[bool | None]
+    metadata_version: NotRequired[int | None]
+    counts: NotRequired[dict[str, Any] | None]
+    user_assemblies: NotRequired[list[str] | None]
+    suspicious_methods: NotRequired[list[str] | None]
+    urls: NotRequired[list[str] | None]
+
+
+class InspectWindowsDfirResult(_EnvelopeV1Result):
+    """`inspect_windows_dfir` —— 零依赖纯静态 Windows 注册表 Hive (regf)、事件日志 (.evtx) 与 Prefetch (.pf / MAM) 取证分析结果。"""
+
+    evidence_id: NotRequired[str | None]
+    is_windows_dfir: NotRequired[bool | None]
+    artifact_type: NotRequired[str | None]
+    risk_level: NotRequired[str | None]
+    persistence_entries: NotRequired[list[Any] | None]
+    execution_artifacts: NotRequired[list[Any] | None]
+    suspicious_events: NotRequired[list[Any] | None]
+    urls: NotRequired[list[str] | None]
+    lolbins: NotRequired[list[str] | None]
 
 
 class ReAutopilotRunResult(_EnvelopeV1Result):

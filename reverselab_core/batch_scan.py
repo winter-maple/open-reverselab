@@ -19,7 +19,12 @@ from pathlib import Path
 from typing import Any
 
 from ._binary import sha256_file
-from .ioc import _is_local_network_indicator, extract_iocs_from_adapter_findings, merge_ioc_payloads
+from .ioc import (
+    _COMMON_DLLS,
+    _is_local_network_indicator,
+    extract_iocs_from_adapter_findings,
+    merge_ioc_payloads,
+)
 from .plugins import AdapterPlugin, detect_adapter_for_file, discover_adapter_plugins
 from .winlinks import is_link_or_junction, is_reparse_point
 
@@ -191,6 +196,25 @@ def _extract_correlation_keys(
                 _add(cat, val)
     for lb in ioc_payload.get("lolbins") or []:
         _add("lolbins", str(lb).lower())
+    for item in cats.get("file_artifacts") or []:
+        if isinstance(item, dict) and item.get("value"):
+            fa = str(item["value"]).strip().lower()
+            if fa and fa not in _COMMON_DLLS and fa not in {
+                "cmd.exe",
+                "powershell.exe",
+                "pwsh.exe",
+                "svchost.exe",
+                "explorer.exe",
+                "rundll32.exe",
+                "regsvr32.exe",
+                "mshta.exe",
+                "wscript.exe",
+                "cscript.exe",
+                "certutil.exe",
+                "conhost.exe",
+                "taskhostw.exe",
+            }:
+                _add("file_artifacts", fa)
     if findings.get("imphash"):
         _add("imphash", str(findings["imphash"]).lower())
     sha_val = str(findings.get("sha256") or artifact_sha256 or "").strip().lower()

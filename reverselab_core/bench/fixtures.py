@@ -11,6 +11,7 @@ from ._fixtures_binary import (
     build_campaign_pcapng_fixture,
     build_elf64_fixture,
     build_firmware_image_fixture,
+    build_il2cpp_global_metadata_fixture,
     build_macho_arm64_fixture,
     build_minidump_carve_fixture,
     build_pcapng_capture_fixture,
@@ -23,6 +24,9 @@ from ._fixtures_binary import (
     build_rust_binary_fixture,
     build_sectionless_elf64_fixture,
     build_wasm_module_fixture,
+    build_win_dfir_evtx_fixture,
+    build_win_dfir_prefetch_fixture,
+    build_win_dfir_regf_fixture,
 )
 from ._fixtures_bundles import (
     HMAC_DEMO_PAYLOAD,
@@ -65,6 +69,7 @@ __all__ = [
     "build_elf64_fixture",
     "build_firmware_image_fixture",
     "build_frida_hmac_trace_fixture",
+    "build_il2cpp_global_metadata_fixture",
     "build_ioc_summary_fixture",
     "build_java_spring_jar_fixture",
     "build_lnk_delivery_fixture",
@@ -85,5 +90,8 @@ __all__ = [
     "build_script_stager_fixture",
     "build_sectionless_elf64_fixture",
     "build_wasm_module_fixture",
+    "build_win_dfir_evtx_fixture",
+    "build_win_dfir_prefetch_fixture",
+    "build_win_dfir_regf_fixture",
     "build_xapk_flutter_fixture",
 ]

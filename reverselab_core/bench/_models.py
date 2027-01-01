@@ -11,12 +11,12 @@ DEFAULT_PROFILE_COUNTS: dict[str, int] = {
     "core": 10,
     "ctf": 29,
     "ops": 30,
-    "pe": 59,
+    "pe": 60,
     "general": 64,
-    "android": 65,
-    "pe-full": 72,
-    "android-full": 86,
-    "all": 142,
+    "android": 66,
+    "pe-full": 73,
+    "android-full": 87,
+    "all": 144,
 }
 
 
@@ -35,7 +35,7 @@ class BenchTask:
     task_id: str
     title: str
     domain: str
-    tier: str  # L1 | L2 | L3
+    tier: str  # L1 | L2 | L3 | L4
     recommended_profile: str  # core | ctf | android | pe | general
     requires_native_adapter: bool
     requires_kb: bool

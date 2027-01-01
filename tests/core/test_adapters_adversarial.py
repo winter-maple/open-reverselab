@@ -1,4 +1,4 @@
-"""Adversarial & malformed-input hardening tests across all 15 zero-dependency adapters."""
+"""Adversarial & malformed-input hardening tests across all 17 zero-dependency adapters."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from reverselab_core.adapters import (
     inspect_elf,
     inspect_firmware_image,
     inspect_go_binary,
+    inspect_il2cpp_metadata,
     inspect_java_archive,
     inspect_macho,
     inspect_minidump,
@@ -33,6 +34,7 @@ from reverselab_core.adapters import (
     inspect_script_artifact_bytes,
     inspect_wasm,
     inspect_wasm_bytes,
+    inspect_windows_dfir,
     pe_info_bytes,
     rva_to_file_offset,
 )
@@ -62,6 +64,11 @@ _HOSTILE_STUBS: list[tuple[str, bytes]] = [
     ("squashfs_magic", b"hsqs"),
     ("pyinstaller_cookie", b"MEI\x0c\x0b\x0a\x0b\x0e"),
     ("mdmp_magic", b"MDMP" + b"\xff" * 28),
+    ("il2cpp_magic", b"\xaf\x1b\xb1\xfa\x1d\x00\x00\x00" + b"\xff" * 40),
+    ("dart_magic", b"\xf5\xf5\xdc\xdc" + b"\xff" * 64),
+    ("regf_magic", b"regf" + b"\xff" * 64),
+    ("evtx_magic", b"ElfFile\x00" + b"\xff" * 64),
+    ("prefetch_mam_magic", b"MAM\x04\x80\x00\x00\x00" + b"\xff" * 64),
 ]
 
 
@@ -131,6 +138,8 @@ def test_universal_crash_freedom_matrix(tmp_path: Path, label: str, payload: byt
         inspect_java_archive,
         inspect_delivery_artifact,
         inspect_script_artifact,
+        inspect_il2cpp_metadata,
+        inspect_windows_dfir,
     ):
         try:
             res = strict_fn(target)

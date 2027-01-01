@@ -611,6 +611,29 @@
         "01-dex-java/02-webview-jsbridge-deeplink-audit.md"
       ],
       "priority": 10
+    },
+    {
+      "id": "il2cpp-global-metadata-snapshot",
+      "signals": [
+        "global-metadata.dat",
+        "il2cpp metadata",
+        "0xFAB11BAF",
+        "Unity IL2CPP",
+        "Assembly-CSharp.dll",
+        "libil2cpp.so",
+        "MetadataLoader",
+        "dart snapshot",
+        "0xF5F5DCDC",
+        "flutter snapshot",
+        "libapp.so",
+        "product mode",
+        "IL2CPP 元数据",
+        "Flutter 快照"
+      ],
+      "files": [
+        "02-native/08-il2cpp-global-metadata-and-flutter-snapshot.md"
+      ],
+      "priority": 10
     }
   ]
 }
