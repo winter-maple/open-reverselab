@@ -26,6 +26,14 @@ from reverselab_core.adapters import (
     render_gdb_breakpoint_script,
 )
 from reverselab_core.batch_scan import render_campaign_markdown, scan_directory as scan_directory_core
+from reverselab_core.binary_diff import (
+    diff_binary_artifacts as diff_binary_artifacts_core,
+    render_binary_diff_markdown,
+)
+from reverselab_core.strings_extract import (
+    build_ioc_payload_from_strings_result,
+    extract_obfuscated_strings as extract_obfuscated_strings_core,
+)
 from reverselab_core.summary_diff import diff_static_summaries as diff_static_summaries_core
 
 from .. import config as mcp_config
@@ -44,7 +52,9 @@ from ..profiles import (
     SHARED_BINARY_ANALYSIS,
 )
 from ..schemas import (
+    DiffBinaryArtifactsResult,
     DiffStaticSummariesResult,
+    ExtractObfuscatedStringsResult,
     InspectDeliveryArtifactResult,
     InspectFirmwareImageResult,
     InspectJavaArchiveResult,
@@ -774,6 +784,205 @@ def scan_sample_directory(
         "counts": data.get("counts") or {},
         "shared_indicators": data.get("shared_indicators") or [],
         "ioc_json_path": ioc_json_path,
+        "report_path": report_path,
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
+def extract_obfuscated_strings(
+    path: str,
+    min_length: int = 4,
+    max_strings: int = 200,
+    enable_xor: bool = True,
+    enable_add: bool = True,
+    enable_rol: bool = True,
+    enable_stack: bool = True,
+    enable_encoded: bool = True,
+    write_ioc_json: bool = False,
+) -> ExtractObfuscatedStringsResult:
+    """零依赖纯静态提取二进制与内存转储中的明文、x86/x64 栈字符串、单字节/多字节循环 XOR、ADD/ROL 密文字符串、内联 Base64/Hex 与 C2 配置，可选落盘 reverselab-ioc-v1 JSON 并记入证据账本。"""
+    if isinstance(min_length, bool) or isinstance(max_strings, bool):
+        raise ToolError("min_length and max_strings must be integers")
+    for name, val in (
+        ("enable_xor", enable_xor),
+        ("enable_add", enable_add),
+        ("enable_rol", enable_rol),
+        ("enable_stack", enable_stack),
+        ("enable_encoded", enable_encoded),
+        ("write_ioc_json", write_ioc_json),
+    ):
+        if not isinstance(val, bool):
+            raise ToolError(f"{name} must be a boolean")
+
+    resolved = resolve_file(path)
+    try:
+        data = extract_obfuscated_strings_core(
+            resolved,
+            min_length=min_length,
+            max_strings=max_strings,
+            enable_xor=enable_xor,
+            enable_add=enable_add,
+            enable_rol=enable_rol,
+            enable_stack=enable_stack,
+            enable_encoded=enable_encoded,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    ioc_json_path = ""
+    if write_ioc_json:
+        ioc_payload = build_ioc_payload_from_strings_result(data, sample_name=resolved.name)
+        exports_root = mcp_config.REVERSE_ROOT.resolve() / "exports"
+        ioc_dest = ensure_under(
+            exports_root / "windows" / "iocs" / f"{slug(resolved.stem)}_obf_strings_iocs.json",
+            [exports_root],
+            "ioc_json_path",
+        )
+        _atomic_write_text(ioc_dest, json.dumps(ioc_payload, ensure_ascii=False, indent=2) + "\n")
+        ioc_json_path = str(ioc_dest)
+        data["ioc_json_path"] = ioc_json_path
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="extract_obfuscated_strings",
+        data=data,
+        metadata={
+            "artifact_format": data.get("artifact_format", "unknown"),
+            "sha256": data.get("sha256", ""),
+            "obfuscated_strings": int((data.get("counts") or {}).get("obfuscated_strings") or 0),
+            "stack_strings": int((data.get("counts") or {}).get("stack_strings") or 0),
+        },
+    )
+    envelope = ok(
+        "extract_obfuscated_strings",
+        engine="reverselab_core.strings_extract",
+        target={
+            "path": str(resolved),
+            "format": str(data.get("artifact_format") or "unknown"),
+            "sha256": str(data.get("sha256") or ""),
+        },
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="static/stack/xor/rolling-xor/add/rol/base64/hex obfuscated string & config extraction",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} extraction coverage gaps recorded",
+        ),
+        unknowns=unknowns,
+        metadata={
+            "view_hint": (
+                f"Use inspect_analysis_view(source_ref='{ev_id}', facet='obfuscated_strings') "
+                "or facet='stack_strings'/'recovered_configs' to inspect extracted items."
+            )
+        },
+    )
+    result: ExtractObfuscatedStringsResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "extract_obfuscated_strings",
+        "engine": "reverselab_core.strings_extract",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "artifact_format": str(data.get("artifact_format") or "unknown"),
+        "counts": data.get("counts") or {},
+        "method_counts": data.get("method_counts") or {},
+        "recovered_configs": data.get("recovered_configs") or [],
+        "ioc_json_path": ioc_json_path,
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=SHARED_BINARY_ANALYSIS)
+def diff_binary_artifacts(
+    before_path: str,
+    after_path: str,
+    adapter: str = "",
+    max_items: int = 100,
+    write_report: bool = False,
+) -> DiffBinaryArtifactsResult:
+    """零依赖纯静态直接对比两个原生二进制或载体样本（PE/.NET/资源/签名、ELF、APK、Mach-O、JAR、Minidump、脚本等），输出结构变更、安全姿态退化与 IOC 增量并记入证据账本。"""
+    if isinstance(max_items, bool):
+        raise ToolError("max_items must be an integer")
+    if not isinstance(write_report, bool):
+        raise ToolError("write_report must be a boolean")
+
+    b_resolved = resolve_file(before_path)
+    a_resolved = resolve_file(after_path)
+    try:
+        data = diff_binary_artifacts_core(
+            b_resolved,
+            a_resolved,
+            adapter_name=adapter,
+            max_items=max_items,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    report_path = ""
+    if write_report:
+        reports_root = mcp_config.REVERSE_ROOT.resolve() / "reports"
+        rep_dest = ensure_under(
+            reports_root / "general" / f"{slug(b_resolved.stem)}_vs_{slug(a_resolved.stem)}_binary_diff.md",
+            [reports_root],
+            "report_path",
+        )
+        _atomic_write_text(rep_dest, render_binary_diff_markdown(data))
+        report_path = str(rep_dest)
+        data["report_path"] = report_path
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=f"{b_resolved.name} -> {a_resolved.name}",
+        operation="diff_binary_artifacts",
+        data=data,
+        metadata={
+            "before": str(b_resolved),
+            "after": str(a_resolved),
+            "risk_delta": data.get("risk_delta", "unknown"),
+            "identical_bytes": bool(data.get("identical_bytes")),
+        },
+    )
+    envelope = ok(
+        "diff_binary_artifacts",
+        engine="reverselab_core.binary_diff",
+        target={"before": str(b_resolved), "after": str(a_resolved), "format": "binary_diff"},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="zero-dep native binary structural, security-posture & IOC diff",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} diff coverage notes recorded",
+        ),
+        unknowns=unknowns,
+        metadata={
+            "view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='highlights') to inspect ranked changes."
+        },
+    )
+    result: DiffBinaryArtifactsResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "diff_binary_artifacts",
+        "engine": "reverselab_core.binary_diff",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "identical_bytes": bool(data.get("identical_bytes")),
+        "risk_delta": str(data.get("risk_delta") or "unknown"),
+        "counts": data.get("counts") or {},
+        "highlights": data.get("highlights") or [],
+        "before_path": str(b_resolved),
+        "after_path": str(a_resolved),
         "report_path": report_path,
     }
     return result

@@ -26,6 +26,7 @@ from .fixtures import (
     build_pe_delay_nb10_fixture,
     build_pe_dotnet_ecma335_fixture,
     build_pe_dotnet_fixture,
+    build_pe_obfuscated_strings_fixture,
     build_pe_rich_packed_fixture,
     build_pe_rsrc_authenticode_fixture,
     build_pyc_fixture,
@@ -118,6 +119,9 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         "samples/campaign_incident/beacon.pcapng": build_campaign_pcapng_fixture(),
         "samples/bench_svchost_lookalike.exe": build_pe_rsrc_authenticode_fixture(),
         "samples/bench_crash.dmp": build_minidump_carve_fixture(),
+        "samples/bench_obf_implant.exe": build_pe_obfuscated_strings_fixture(),
+        "samples/bench_app_v1.exe": build_pe_dotnet_fixture(),
+        "samples/bench_app_v2.exe": build_pe_rsrc_authenticode_fixture(),
     }
 
     written: dict[str, Path] = {}
@@ -524,6 +528,32 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
         _check("carved_encodings", all(x in cencs for x in gt["required_carved_encodings"]))
         xkeys = {x.lower() for x in _norm_str_list(ans.get("xor_keys"))}
         _check("xor_keys", all(x.lower() in xkeys for x in gt["required_xor_keys"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "obfuscated_strings_stack_xor_config":
+        stks = set(_norm_str_list(ans.get("stack_strings")))
+        _check("stack_strings", all(x in stks for x in gt["required_stack_strings"]))
+        meths = {x.lower() for x in _norm_str_list(ans.get("methods_detected"))}
+        _check("methods_detected", all(x.lower() in meths for x in gt["required_methods"]))
+        _check("rolling_xor_key_hex", str(ans.get("rolling_xor_key_hex") or "").lower() == gt["rolling_xor_key_hex"])
+        _check("config_c2_url", ans.get("config_c2_url") == gt["config_c2_url"])
+        _check("config_mutex", ans.get("config_mutex") == gt["config_mutex"])
+        _check("decoded_b64_url", ans.get("decoded_b64_url") == gt["decoded_b64_url"])
+        urls = set(_norm_str_list(ans.get("ioc_urls")))
+        _check("ioc_urls", all(x in urls for x in gt["required_ioc_urls"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "native_binary_structural_patch_diff":
+        _check("identical_bytes", ans.get("identical_bytes") is gt["identical_bytes"])
+        _check("risk_delta", ans.get("risk_delta") == gt["risk_delta"])
+        asecs = ans.get("added_sections")
+        _check("added_sections", _is_int(asecs) and asecs >= gt["min_added_sections"])
+        hcats = set(_norm_str_list(ans.get("highlight_categories")))
+        _check("highlight_categories", all(x in hcats for x in gt["required_highlight_categories"]))
+        _check("masquerade_after", ans.get("masquerade_after") is gt["masquerade_after"])
+        _check("auto_elevate_after", ans.get("auto_elevate_after") is gt["auto_elevate_after"])
+        scopes = set(_norm_str_list(ans.get("unknown_scopes")))
+        _check("unknown_scopes", all(x in scopes for x in gt["required_unknown_scopes"]))
         _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
 
     passed_checks = sum(1 for c in checks if c["passed"])

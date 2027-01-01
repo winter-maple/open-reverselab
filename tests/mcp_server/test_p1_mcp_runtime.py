@@ -96,8 +96,11 @@ def test_h8_android_profile_includes_frida_install_status_and_keeps_slimming_bud
     assert is_tool_in_profile("android_frida_ensure_server", "android")
     assert is_tool_in_profile("android_frida_install_status", "android")
     summary = profile_summary()["profiles"]
-    assert summary["android"]["tool_count"] < summary["pe"]["tool_count"]
+    assert summary["pe"]["tool_count"] < summary["pe-full"]["tool_count"]
+    assert summary["android"]["tool_count"] < summary["pe-full"]["tool_count"]
+    assert summary["android"]["tool_count"] < summary["android-full"]["tool_count"]
     assert summary["android"]["reduction_pct"] >= 50.0
+    assert summary["pe"]["reduction_pct"] >= 50.0
 
 
 # ── H9: IDA-first static backend, summary discovery, ghidra_headless & workflow ──

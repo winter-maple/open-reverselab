@@ -862,6 +862,28 @@
         "languages/04-java-jar-bytecode-reverse.md"
       ],
       "priority": 9
+    },
+    {
+      "id": "native-binary-diff",
+      "signals": [
+        "binary diff",
+        "structural diff",
+        "variant diff",
+        "patch diff",
+        "trojanized binary",
+        "supply chain diff",
+        "checksec regression",
+        "imphash diff",
+        "二进制差分",
+        "结构对比",
+        "变种对比",
+        "补丁对比",
+        "供应链投毒"
+      ],
+      "files": [
+        "methodology/03-native-binary-structural-diff.md"
+      ],
+      "priority": 10
     }
   ]
 }

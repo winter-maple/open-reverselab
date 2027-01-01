@@ -396,6 +396,52 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         accepted_formats=IOC_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
+        "extract_obfuscated_strings", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览提取的 obfuscated_strings、stack_strings、encoded_strings 与 recovered_configs",
+    ),
+    ArtifactEdge(
+        "extract_obfuscated_strings", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将混淆字符串与嵌入 C2 配置提取证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "extract_obfuscated_strings", "ioc_json_path",
+        "refine_ioc_sources", "ioc_json_path",
+        "write_ioc_json=True 时将混淆字符串提取的 reverselab-ioc-v1 送入 IOC 分层去噪",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
+    ),
+    ArtifactEdge(
+        "extract_obfuscated_strings", "ioc_json_path",
+        "make_yara_stub", "ioc_json_path",
+        "write_ioc_json=True 时将混淆字符串 IOC 生成 YARA 检测规则草案",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
+    ),
+    ArtifactEdge(
+        "extract_obfuscated_strings", "ioc_json_path",
+        "make_sigma_stub", "ioc_json_path",
+        "write_ioc_json=True 时将混淆字符串 IOC 生成 Sigma 检测规则草案",
+        format=IOC_SCHEMA_V1,
+        accepted_formats=IOC_ACCEPTED_FORMATS,
+    ),
+    ArtifactEdge(
+        "diff_binary_artifacts", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页浏览原生二进制结构差分的 highlights、structural_diff 与 ioc_diff",
+    ),
+    ArtifactEdge(
+        "diff_binary_artifacts", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将原生二进制结构差分与安全退化证据挂载至 Case 调查账本",
+    ),
+    ArtifactEdge(
+        "diff_binary_artifacts", "report_path",
+        "workspace_read_text", "path",
+        "write_report=True 时读取原生二进制结构差分 Markdown 报告",
+    ),
+    ArtifactEdge(
         "triage_pe", "markdown_path",
         "workspace_read_text", "path",
         "write_markdown=True 时读取落盘的 PE 初筛 Markdown 报告",

@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--profile",
         default=None,
-        help="tool profile to register (all, core, ctf, ops, general, android, pe, android-full); overrides env/local profile file",
+        help="tool profile to register (all, core, ctf, ops, pe, general, android, pe-full, android-full); overrides env/local profile file",
     )
     parser.add_argument("--list-profiles", action="store_true", help="print tool counts and lists per profile as JSON and exit")
     parser.add_argument(

@@ -52,11 +52,14 @@ def cjk_subtokens(text: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+_SEP_NORMALIZE_RE = re.compile(r"[-/]+")
+
+
 def _query_fallback_tokens(query_lower: str) -> list[str]:
-    """Extract fallback subtokens for multi-word, CJK compound, and mixed ASCII+CJK queries."""
+    """Extract fallback subtokens for multi-word, hyphen/slash-delimited, CJK compound, and mixed ASCII+CJK queries."""
     tokens: list[str] = []
-    if " " in query_lower:
-        raw_parts = _QUERY_TOKEN_RE.findall(query_lower)
+    if " " in query_lower or "/" in query_lower or "-" in query_lower:
+        raw_parts = _QUERY_TOKEN_RE.findall(_SEP_NORMALIZE_RE.sub(" ", query_lower))
     else:
         raw_parts = [query_lower]
     for part in raw_parts:
@@ -79,12 +82,21 @@ def signal_matches(query_lower: str, sig_lower: str) -> bool:
     """Bidirectional signal/query matching with word-boundary guards for short ASCII tokens."""
     if not sig_lower or not query_lower:
         return False
-    if sig_lower in query_lower:
-        # Guard short pure-ASCII word signals ("pp", "iv", "ip", "ai", "ws", "h2", "go")
-        # against mid-word substring false hits ("apple" -> "pp", "javascript" -> "ip").
-        if len(sig_lower) < MIN_REVERSE_SUBSTRING_LEN and _ASCII_WORD_ONLY_RE.fullmatch(sig_lower):
-            return sig_lower in _WORD_RE.findall(query_lower)
-        return True
+    query_variants = (query_lower,)
+    if "-" in query_lower or "/" in query_lower:
+        spaced = _SEP_NORMALIZE_RE.sub(" ", query_lower)
+        if spaced != query_lower:
+            query_variants = (query_lower, spaced)
+
+    for q_var in query_variants:
+        if sig_lower in q_var:
+            # Guard short pure-ASCII word signals ("pp", "iv", "ip", "ai", "ws", "h2", "go")
+            # against mid-word substring false hits ("apple" -> "pp", "javascript" -> "ip").
+            if len(sig_lower) < MIN_REVERSE_SUBSTRING_LEN and _ASCII_WORD_ONLY_RE.fullmatch(sig_lower):
+                if sig_lower in _WORD_RE.findall(q_var):
+                    return True
+                continue
+            return True
     if query_lower not in sig_lower:
         return False
     if len(query_lower) >= MIN_REVERSE_SUBSTRING_LEN or has_cjk(query_lower):

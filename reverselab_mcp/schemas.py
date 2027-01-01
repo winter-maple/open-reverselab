@@ -404,6 +404,30 @@ class ScanSampleDirectoryResult(_EnvelopeV1Result):
     report_path: NotRequired[str | None]
 
 
+class ExtractObfuscatedStringsResult(_EnvelopeV1Result):
+    """`extract_obfuscated_strings` —— 零依赖纯静态混淆/栈/XOR/ADD/ROL/Base64/Hex 字符串与 C2 配置提取结果。"""
+
+    evidence_id: NotRequired[str | None]
+    artifact_format: NotRequired[str | None]
+    counts: NotRequired[dict[str, Any] | None]
+    method_counts: NotRequired[dict[str, int] | None]
+    recovered_configs: NotRequired[list[Any] | None]
+    ioc_json_path: NotRequired[str | None]
+
+
+class DiffBinaryArtifactsResult(_EnvelopeV1Result):
+    """`diff_binary_artifacts` —— 零依赖纯静态原生二进制直接结构差分与风险变化评估结果。"""
+
+    evidence_id: NotRequired[str | None]
+    identical_bytes: NotRequired[bool | None]
+    risk_delta: NotRequired[str | None]
+    counts: NotRequired[dict[str, Any] | None]
+    highlights: NotRequired[list[Any] | None]
+    before_path: NotRequired[str | None]
+    after_path: NotRequired[str | None]
+    report_path: NotRequired[str | None]
+
+
 class ReAutopilotRunResult(_EnvelopeV1Result):
     """`re_autopilot_run` —— 零依赖通用二进制自治逆向闭环结果。"""
 

@@ -13,6 +13,10 @@
   - 新增 `ops` profile 承接工作区写操作、样本库运维、Python 逆向库安装、工具箱与自省工具
   - `android` 收口为精简主力（MuMu + 6 个高层 recipe + Frida + JNI 静态/密码），
     原始细粒度 ADB 原子命令与二进制补丁工具归入 `android-full`
+
+2027-01-02 `pe` Profile 瘦身（对齐 `android` / `android-full` 分层）：
+  - `pe` 收口为精简主力（初筛、IDA/Ghidra 静态、原生二进制 Diff、混淆字符串、IOC/YARA/Sigma、调试/脱壳计划与 Case 账本）
+  - 底层二进制/PE 补丁（`SHARED_PATCHING` + `patch_pe_bytes`/`pe_address_to_offset`）与宿主机实时 Procmon 抓取三件套归入 `pe-full`
 """
 
 from __future__ import annotations
@@ -26,16 +30,17 @@ from .effects import inline_decorator_kwarg, registered_tool_defs
 _WARNED_UNKNOWN_PROFILES: set[str] = set()
 
 VALID_PROFILES: frozenset[str] = frozenset(
-    {"core", "ops", "ctf", "general", "pe", "android", "android-full"}
+    {"core", "ops", "ctf", "general", "pe", "pe-full", "android", "android-full"}
 )
 
 PROFILE_DESCRIPTIONS: dict[str, str] = {
     "core": "Minimal universal base: KB routing, file hashing, sample intake/list, evidence view, spill reader, tool graph",
     "ops": "Workspace/sample housekeeping, Python RE deps, toolbox launcher, and MCP self-audit",
     "ctf": "Web CTF, HTTP/SQLMap/Burp, plus PCAP and WASM native inspection",
-    "general": "Cross-platform ELF/Go/Electron/.NET/PCAP/WASM/crypto analysis and binary patching",
+    "general": "Cross-platform ELF/Go/Electron/.NET/PCAP/WASM/crypto analysis, native binary diff, obfuscated strings, and binary patching",
     "android": "Slim Android APK/JNI/Frida workflow: MuMu, 6 high-level recipes, Frida core, and native static/crypto",
-    "pe": "Windows PE/malware triage, IDA/Ghidra static analysis, IOC/YARA/Sigma, Procmon, patching, and workup",
+    "pe": "Slim Windows PE/malware workflow: triage, IDA/Ghidra static, native binary diff, obfuscated strings, IOC/YARA/Sigma, plans, and workup",
+    "pe-full": "Full Windows PE workflow including low-level binary/PE patching, Rizin asm/write, and live Procmon host capture",
     "android-full": "Full Android workflow including low-level raw ADB atomic wrappers and binary patching",
     "all": "All registered reverse_lab_tools without profile filtering",
 }
@@ -43,14 +48,16 @@ PROFILE_DESCRIPTIONS: dict[str, str] = {
 # ── profile 组合预设 ────────────────────────────────────────────────
 COMMON: frozenset[str] = VALID_PROFILES
 OPS_ONLY: frozenset[str] = frozenset({"ops"})
-INVESTIGATION_PROFILES: frozenset[str] = frozenset({"ctf", "general", "pe", "android", "android-full"})
-SHARED_BINARY_ANALYSIS: frozenset[str] = frozenset({"pe", "general", "android", "android-full"})
-SHARED_PATCHING: frozenset[str] = frozenset({"pe", "general", "android-full"})
-PE_AND_GENERAL: frozenset[str] = frozenset({"pe", "general"})
-PE_GENERAL_CTF: frozenset[str] = frozenset({"pe", "general", "ctf"})
+INVESTIGATION_PROFILES: frozenset[str] = frozenset({"ctf", "general", "pe", "pe-full", "android", "android-full"})
+SHARED_BINARY_ANALYSIS: frozenset[str] = frozenset({"pe", "pe-full", "general", "android", "android-full"})
+SHARED_PATCHING: frozenset[str] = frozenset({"pe-full", "general", "android-full"})
+PE_AND_GENERAL: frozenset[str] = frozenset({"pe", "pe-full", "general"})
+PE_GENERAL_CTF: frozenset[str] = frozenset({"pe", "pe-full", "general", "ctf"})
 CTF_AND_GENERAL: frozenset[str] = frozenset({"ctf", "general"})
 GENERAL_AND_ANDROID: frozenset[str] = frozenset({"general", "android", "android-full"})
-PE_ONLY: frozenset[str] = frozenset({"pe"})
+PE_CORE: frozenset[str] = frozenset({"pe", "pe-full"})
+PE_ONLY: frozenset[str] = PE_CORE
+PE_FULL_ONLY: frozenset[str] = frozenset({"pe-full"})
 GENERAL_ONLY: frozenset[str] = frozenset({"general"})
 ANDROID_CORE: frozenset[str] = frozenset({"android", "android-full"})
 ANDROID_FULL_ONLY: frozenset[str] = frozenset({"android-full"})
@@ -74,6 +81,9 @@ PROFILE_ALIASES: dict[str, str] = {
     "pe": "pe",
     "pe-reverse": "pe",
     "windows": "pe",
+    "pe-full": "pe-full",
+    "pe-reverse-full": "pe-full",
+    "windows-full": "pe-full",
     "general": "general",
     "ctf": "ctf",
     "web": "ctf",
@@ -100,7 +110,9 @@ _PROFILE_PRESETS: dict[str, frozenset[str]] = {
     "PE_GENERAL_CTF": PE_GENERAL_CTF,
     "CTF_AND_GENERAL": CTF_AND_GENERAL,
     "GENERAL_AND_ANDROID": GENERAL_AND_ANDROID,
+    "PE_CORE": PE_CORE,
     "PE_ONLY": PE_ONLY,
+    "PE_FULL_ONLY": PE_FULL_ONLY,
     "GENERAL_ONLY": GENERAL_ONLY,
     "ANDROID_CORE": ANDROID_CORE,
     "ANDROID_FULL_ONLY": ANDROID_FULL_ONLY,

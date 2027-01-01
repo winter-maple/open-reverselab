@@ -35,6 +35,7 @@ from .adapters import (
     rva_to_offset,
 )
 from .batch_scan import SCAN_SCHEMA, render_campaign_markdown, scan_directory
+from .binary_diff import diff_binary_artifacts, render_binary_diff_markdown
 from .carve import carve_payloads_bytes, carve_payloads_file
 from .boards import (
     BOARD_ALIASES,
@@ -96,6 +97,11 @@ from .plugins import (
 )
 from .re_loop import RE_LOOP_SCHEMA, run_autonomous_re_loop
 from .shell_safety import CMD_METACHARS, is_windows_batch, reject_cmd_metachars
+from .strings_extract import (
+    build_ioc_payload_from_strings_result,
+    extract_obfuscated_strings,
+    extract_obfuscated_strings_bytes,
+)
 from .summary_diff import diff_static_summaries
 from .winlinks import (
     is_junction,
@@ -118,6 +124,10 @@ __all__ = [
     "AdapterPlugin",
     "AsarArchive",
     "BOARD_ALIASES",
+    "build_ioc_payload_from_strings_result",
+    "diff_binary_artifacts",
+    "extract_obfuscated_strings",
+    "extract_obfuscated_strings_bytes",
     "CLAIM_ACTIONS",
     "CLAIM_KINDS",
     "CMD_METACHARS",
@@ -192,6 +202,7 @@ __all__ = [
     "pe_info",
     "pe_info_bytes",
     "reject_cmd_metachars",
+    "render_binary_diff_markdown",
     "render_campaign_markdown",
     "render_case_report",
     "render_crypto_replay_script",

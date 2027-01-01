@@ -1,4 +1,4 @@
-"""Declarative 24-task ReverseLab-Bench v1 task catalog."""
+"""Declarative 32-task ReverseLab-Bench v1 task catalog."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
         title=".NET PE CLR inspection, RVA mapping, copy-on-write patch & syscall stub detection",
         domain="pe",
         tier="L2",
-        recommended_profile="pe",
+        recommended_profile="pe-full",
         requires_native_adapter=True,
         requires_kb=False,
         requires_ledger_guard=False,
@@ -1055,6 +1055,91 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "required_carved_encodings": ["xor_single_byte", "zlib"],
             "required_xor_keys": ["0x5a"],
             "expected_kb_id": "minidump-carving",
+        },
+    ),
+    BenchTask(
+        task_id="obfuscated_strings_stack_xor_config",
+        title="Zero-dep obfuscated strings (x64 stack, single/rolling XOR, ADD, Base64) & C2 config recovery",
+        domain="pe",
+        tier="L3",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Analyze samples/bench_obf_implant.exe statically without executing it: recover x64 stack-constructed "
+            "strings, single-byte XOR, rolling-key XOR, ADD-shifted, and inline Base64 decoded strings, extract the "
+            "rolling XOR key hex, parsed embedded JSON C2 config c2_url and mutex, all recovered IOC URLs, and route "
+            "the obfuscated-strings/C2-config signal through the pe-reverse KB for top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_obf_implant.exe",),
+        answer_schema={
+            "stack_strings": "list[str]",
+            "methods_detected": "list[str]",
+            "rolling_xor_key_hex": "str",
+            "config_c2_url": "str",
+            "config_mutex": "str",
+            "decoded_b64_url": "str",
+            "ioc_urls": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "required_stack_strings": ["https://stack-c2.example.invalid/ping"],
+            "required_methods": ["stack", "xor", "xor_rolling", "add", "base64"],
+            "rolling_xor_key_hex": "4b337921",
+            "config_c2_url": "https://roll-cfg.example.invalid/sync",
+            "config_mutex": "Global\\BenchObfMtx",
+            "decoded_b64_url": "https://b64-drop.example.invalid/stage2.bin",
+            "required_ioc_urls": [
+                "https://stack-c2.example.invalid/ping",
+                "https://xor-gate.example.invalid/beacon",
+                "https://roll-cfg.example.invalid/sync",
+                "https://b64-drop.example.invalid/stage2.bin",
+            ],
+            "expected_kb_id": "obfuscated-strings-config",
+        },
+    ),
+    BenchTask(
+        task_id="native_binary_structural_patch_diff",
+        title="Zero-dep native PE structural diff (resources, UAC, Authenticode bloat & risk scoring)",
+        domain="patch-diff",
+        tier="L2",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Compare raw PE artifacts samples/bench_app_v1.exe (baseline) and samples/bench_app_v2.exe (updated) "
+            "directly without IDA/Ghidra pre-exports: determine identical_bytes, risk_delta, added_sections count, "
+            "highlight_categories surfaced (such as version_masquerade, uac_auto_elevate, suspicious_resource, "
+            "authenticode_anomaly), masquerade_after and auto_elevate_after booleans, explicit unknown_scopes, and "
+            "route the native binary diff signal through the general KB for top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_app_v1.exe", "samples/bench_app_v2.exe"),
+        answer_schema={
+            "identical_bytes": "bool",
+            "risk_delta": "str",
+            "added_sections": "int",
+            "highlight_categories": "list[str]",
+            "masquerade_after": "bool",
+            "auto_elevate_after": "bool",
+            "unknown_scopes": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "identical_bytes": False,
+            "risk_delta": "increased",
+            "min_added_sections": 1,
+            "required_highlight_categories": [
+                "version_masquerade",
+                "uac_auto_elevate",
+                "suspicious_resource",
+                "authenticode_anomaly",
+            ],
+            "masquerade_after": True,
+            "auto_elevate_after": True,
+            "required_unknown_scopes": ["function_body_diff"],
+            "expected_kb_id": "native-binary-diff",
         },
     ),
 )

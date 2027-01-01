@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import socket
 import struct
 import zlib
@@ -1178,5 +1180,103 @@ def build_minidump_carve_fixture() -> bytes:
     # Patch 32-byte MINIDUMP_HEADER (Flags = MiniDumpWithFullMemory | MiniDumpWithFullMemoryInfo)
     struct.pack_into("<4sHHIIIIQ", out, 0, b"MDMP", 0xA793, 0, len(streams), dir_rva, 0, 0x67000000, 0x00000802)
     return bytes(out)
+
+
+def build_pe_obfuscated_strings_fixture() -> bytes:
+    """Build a benign PE32+ with x64 stack strings, single/rolling XOR, ADD, and Base64 C2 configs."""
+    pe_off = 0x80
+    opt_size = 0xF0
+    sec_table_off = pe_off + 4 + 20 + opt_size
+    raw_text_off = 0x200
+    text_rva = 0x2000
+    text_size = 0x400
+    raw_rdata_off = raw_text_off + text_size
+    rdata_rva = 0x3000
+    rdata_size = 0x600
+    image_base = 0x140000000
+
+    buf = bytearray(raw_rdata_off + rdata_size)
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, pe_off)
+    buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 2, 0x67000000, 0, 0, opt_size, 0x0022)
+
+    opt_off = pe_off + 24
+    struct.pack_into("<HBBIIII", buf, opt_off, 0x20B, 14, 0, text_size, rdata_size, 0, text_rva)
+    struct.pack_into("<QIIHHHHHHIIIIHH", buf, opt_off + 24, image_base, 0x1000, 0x200, 6, 0, 0, 0, 6, 0, 0, 0x5000, 0x200, 0, 3, 0x8160)
+    struct.pack_into("<I", buf, opt_off + 108, 16)
+
+    # Section 1: .text (RX)
+    struct.pack_into(
+        "<8sIIIIIIHHI",
+        buf,
+        sec_table_off,
+        b".text\x00\x00\x00",
+        text_size,
+        text_rva,
+        text_size,
+        raw_text_off,
+        0,
+        0,
+        0,
+        0,
+        0x60000020,
+    )
+    # Section 2: .rdata (R)
+    struct.pack_into(
+        "<8sIIIIIIHHI",
+        buf,
+        sec_table_off + 40,
+        b".rdata\x00\x00",
+        rdata_size,
+        rdata_rva,
+        rdata_size,
+        raw_rdata_off,
+        0,
+        0,
+        0,
+        0,
+        0x40000040,
+    )
+
+    # .text: x64 stack-constructed string via mov dword [rbp - 0x40 + i*4], imm32
+    stack_str = b"https://stack-c2.example.invalid/ping\x00\x00\x00"
+    code = bytearray(b"\x55\x48\x89\xe5\x48\x83\xec\x40")  # push rbp; mov rbp, rsp; sub rsp, 0x40
+    for idx in range(0, len(stack_str), 4):
+        chunk = stack_str[idx : idx + 4]
+        disp = (-0x40 + idx) & 0xFF
+        code.extend(bytes([0xC7, 0x45, disp]) + chunk)
+    code.extend(b"\x48\x83\xc4\x40\x5d\xc3")
+    buf[raw_text_off : raw_text_off + len(code)] = code
+
+    # .rdata: single-byte XOR (0x5A), rolling 4-byte XOR (b"K3y!"), ADD (+0x07), inline Base64
+    rdata = bytearray()
+    rdata.extend(b"BENCH_OBF_STRINGS_V1\x00\x00\x00\x00")
+
+    xor_plain = b"https://xor-gate.example.invalid/beacon\x00"
+    rdata.extend(bytes(b ^ 0x5A for b in xor_plain))
+    rdata.extend(b"\x00" * 16)
+
+    cfg_json = json.dumps(
+        {
+            "c2_url": "https://roll-cfg.example.invalid/sync",
+            "sleep": 60,
+            "mutex": "Global\\BenchObfMtx",
+        },
+        separators=(",", ":"),
+    ).encode("ascii") + b"\x00"
+    roll_key = b"K3y!"
+    rdata.extend(bytes(b ^ roll_key[i % len(roll_key)] for i, b in enumerate(cfg_json)))
+    rdata.extend(b"\x00" * 16)
+
+    add_plain = b"HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\BenchAgent\x00"
+    rdata.extend(bytes((b + 7) & 0xFF for b in add_plain))
+    rdata.extend(b"\x00" * 16)
+
+    b64_blob = b"cfg=" + base64.b64encode(b"https://b64-drop.example.invalid/stage2.bin") + b"\x00"
+    rdata.extend(b64_blob)
+
+    buf[raw_rdata_off : raw_rdata_off + len(rdata)] = rdata
+    return bytes(buf)
 
 

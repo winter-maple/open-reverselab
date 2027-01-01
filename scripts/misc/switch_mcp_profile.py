@@ -13,6 +13,7 @@ Usage:
     python scripts/misc/switch_mcp_profile.py --profile general
     python scripts/misc/switch_mcp_profile.py --profile android
     python scripts/misc/switch_mcp_profile.py --profile pe
+    python scripts/misc/switch_mcp_profile.py --profile pe-full
     python scripts/misc/switch_mcp_profile.py --profile android-full
     python scripts/misc/switch_mcp_profile.py --profile all
 """
@@ -104,7 +105,7 @@ def main() -> int:
     parser.add_argument(
         "--profile",
         default="",
-        help="set active reverse_lab_tools profile (core|ctf|ops|general|android|pe|android-full|all)",
+        help="set active reverse_lab_tools profile (core|ctf|ops|pe|general|android|pe-full|android-full|all)",
     )
     parser.add_argument(
         "--write-mcp-json",

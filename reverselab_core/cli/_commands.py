@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..batch_scan import render_campaign_markdown, scan_directory
+from ..binary_diff import diff_binary_artifacts, render_binary_diff_markdown
 from ..bench import (
     BENCH_TASKS,
     export_benchmark_pack,
@@ -47,6 +48,10 @@ from ..plugins import (
     inspect_with_adapter,
 )
 from ..re_loop import run_autonomous_re_loop
+from ..strings_extract import (
+    build_ioc_payload_from_strings_result,
+    extract_obfuscated_strings,
+)
 from ..summary_diff import diff_static_summaries
 from ..winlinks import is_reparse_point
 from ..workspace import has_workspace_markers
@@ -291,11 +296,143 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _looks_like_summary_json_pair(before_path: Path, after_path: Path) -> bool:
+    """Return True when both files are `.json` files intended for static summary diffing."""
+    if before_path.suffix.lower() == ".json" and after_path.suffix.lower() == ".json":
+        return True
+    for p in (before_path, after_path):
+        try:
+            with p.open("rb") as fh:
+                head = fh.read(256).lstrip()
+            if not head.startswith(b"{"):
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def _cmd_diff(args: argparse.Namespace) -> int:
     before_path = Path(args.before).expanduser().resolve()
     after_path = Path(args.after).expanduser().resolve()
     if not before_path.is_file() or not after_path.is_file():
-        return _emit_error(args, "both before and after summary JSON files must exist")
+        return _emit_error(args, "both before and after input files must exist")
+
+    mode = str(getattr(args, "mode", "auto") or "auto").strip().lower()
+    explicit_adapter = str(getattr(args, "adapter", "") or "").strip()
+    if mode == "auto":
+        if explicit_adapter:
+            mode = "binary"
+        elif _looks_like_summary_json_pair(before_path, after_path):
+            mode = "summary"
+        else:
+            mode = "binary"
+
+    if mode == "binary":
+        try:
+            diff = diff_binary_artifacts(
+                before_path,
+                after_path,
+                adapter_name=explicit_adapter,
+                max_items=args.max_items,
+                include_entry_points=not bool(getattr(args, "no_plugins", False)),
+            )
+            out_report = str(getattr(args, "report", "") or "").strip()
+            if out_report:
+                saved_rep = _atomic_write_text(
+                    Path(out_report),
+                    render_binary_diff_markdown(diff),
+                    protected_inputs=(before_path, after_path),
+                )
+                diff["report_path"] = str(saved_rep)
+
+            case_slug = str(getattr(args, "case", "") or "").strip()
+            if case_slug:
+                counts = diff["counts"]
+                bm = diff["before_meta"]
+                am = diff["after_meta"]
+                summary_text = (
+                    f"Binary structural diff {bm['name']} ({bm['adapter']}) -> {am['name']} ({am['adapter']}): "
+                    f"risk_delta={diff['risk_delta']}, highlights={counts['highlights_total']} "
+                    f"(high={counts['highlights_high']}), added_iocs={counts['added_iocs']}"
+                )
+                diff["case_attachment"] = _attach_cli_evidence_to_case(
+                    case_slug=case_slug,
+                    root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                    board="general",
+                    target=f"{bm['name']} -> {am['name']}",
+                    evidence_id=str(diff["evidence_id"]),
+                    operation="diff_binary_artifacts",
+                    summary=summary_text,
+                    artifact_path=str(diff.get("report_path") or after_path),
+                    unknowns=diff.get("unknowns") if isinstance(diff.get("unknowns"), list) else None,
+                )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            return _emit_error(args, str(exc))
+
+        if args.json:
+            _print_json(diff)
+            return 0
+
+        bm = diff["before_meta"]
+        am = diff["after_meta"]
+        counts = diff["counts"]
+        print(
+            f"Binary Structural Diff [{diff['evidence_id']}]: {bm['name']} ({bm['adapter']}) -> "
+            f"{am['name']} ({am['adapter']}) | identical={diff['identical_bytes']} | "
+            f"risk_delta={diff['risk_delta']} (score={counts['change_score']}, size_delta={diff['size_delta']:+d}B)"
+        )
+        sd = diff.get("structural_diff") if isinstance(diff.get("structural_diff"), dict) else {}
+        secs = sd.get("sections") if isinstance(sd.get("sections"), dict) else {}
+        if secs:
+            add_s = [str(s.get("name") or "") for s in (secs.get("added") or []) if isinstance(s, dict)]
+            rem_s = [str(s.get("name") or "") for s in (secs.get("removed") or []) if isinstance(s, dict)]
+            mod_s = [str(s.get("name") or "") for s in (secs.get("modified") or []) if isinstance(s, dict)]
+            print(
+                f"  sections: +{len(add_s)} added"
+                + (f" ({', '.join(add_s[:5])})" if add_s else "")
+                + f", -{len(rem_s)} removed"
+                + (f" ({', '.join(rem_s[:5])})" if rem_s else "")
+                + f", ~{len(mod_s)} modified"
+                + (f" ({', '.join(mod_s[:5])})" if mod_s else "")
+            )
+        rsrc = sd.get("resources") if isinstance(sd.get("resources"), dict) else {}
+        if rsrc:
+            print(
+                f"  pe_resources: masquerade={rsrc.get('masquerade_before')}->{rsrc.get('masquerade_after')}, "
+                f"uac={rsrc.get('uac_before', '')!r}->{rsrc.get('uac_after', '')!r}, "
+                f"auto_elevate={rsrc.get('auto_elevate_before')}->{rsrc.get('auto_elevate_after')}"
+            )
+        auth = sd.get("authenticode") if isinstance(sd.get("authenticode"), dict) else {}
+        if auth and (auth.get("signed_before") or auth.get("signed_after")):
+            print(
+                f"  authenticode: signed={auth.get('signed_before')}->{auth.get('signed_after')}, "
+                f"signer={auth.get('signer_before', '')!r}->{auth.get('signer_after', '')!r}, "
+                f"padding={auth.get('trailing_padding_before', 0)}B->{auth.get('trailing_padding_after', 0)}B"
+            )
+        cs_chg = sd.get("checksec_changes") if isinstance(sd.get("checksec_changes"), dict) else {}
+        if cs_chg:
+            pairs = [f"{k}:{v.get('before')}->{v.get('after')}" for k, v in sorted(cs_chg.items())]
+            print(f"  checksec_changes: {', '.join(pairs)}")
+        for hl in (diff.get("highlights") or [])[:12]:
+            print(f"  [{hl['severity']}] {hl['category']}: {hl['summary']}")
+        ioc_d = diff.get("ioc_diff") or {}
+        if ioc_d.get("added_total") or ioc_d.get("removed_total"):
+            print(f"  IOC delta: +{ioc_d.get('added_total', 0)} / -{ioc_d.get('removed_total', 0)}")
+            for cat, vals in sorted((ioc_d.get("added_by_category") or {}).items()):
+                print(f"    +{cat}: {', '.join(vals[:5])}")
+        btags = ioc_d.get("behavior_tags") if isinstance(ioc_d.get("behavior_tags"), dict) else {}
+        if btags.get("added") or btags.get("removed"):
+            print(f"  behavior_tags: +{btags.get('added') or []} / -{btags.get('removed') or []}")
+        unknowns = diff.get("unknowns") or []
+        if unknowns:
+            scopes = [str(u.get("scope") or "") for u in unknowns if isinstance(u, dict) and u.get("scope")]
+            print(f"  unknowns ({len(unknowns)}): {', '.join(scopes[:6])}")
+        if diff.get("report_path"):
+            print(f"  report: {diff['report_path']}")
+        if "case_attachment" in diff:
+            print(f"  Attached to case: {diff['case_attachment']['case']} ({diff['case_attachment']['manifest_path']})")
+        return 0
+
     try:
         before = json.loads(before_path.read_text(encoding="utf-8"))
         after = json.loads(after_path.read_text(encoding="utf-8"))
@@ -360,6 +497,130 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_strings(args: argparse.Namespace) -> int:
+    min_length = int(getattr(args, "min_length", 4))
+    max_strings = int(getattr(args, "max_strings", 200))
+    if min_length < 4:
+        return _emit_error(args, f"--min-length must be >= 4, got {min_length}")
+    if max_strings < 1:
+        return _emit_error(args, f"--max-strings must be >= 1, got {max_strings}")
+    try:
+        src_path = Path(args.path).expanduser().resolve()
+        result = extract_obfuscated_strings(
+            src_path,
+            min_length=min_length,
+            max_strings=max_strings,
+            enable_xor=not bool(getattr(args, "no_xor", False)),
+            enable_add=not bool(getattr(args, "no_add", False)),
+            enable_rol=not bool(getattr(args, "no_rol", False)),
+            enable_stack=not bool(getattr(args, "no_stack", False)),
+            enable_encoded=not bool(getattr(args, "no_encoded", False)),
+        )
+        protected = (src_path,)
+        written: dict[str, str] = {}
+        out_ioc = str(getattr(args, "ioc", "") or "").strip()
+        out_yara = str(getattr(args, "yara", "") or "").strip()
+        out_sigma = str(getattr(args, "sigma", "") or "").strip()
+        if out_ioc or out_yara or out_sigma:
+            ioc_payload = build_ioc_payload_from_strings_result(result)
+            if out_ioc:
+                saved_ioc = _atomic_write_text(
+                    Path(out_ioc),
+                    json.dumps(ioc_payload, ensure_ascii=False, indent=2) + "\n",
+                    protected_inputs=protected,
+                )
+                written["ioc_json_path"] = str(saved_ioc)
+            if out_yara:
+                saved_yara = _atomic_write_text(
+                    Path(out_yara),
+                    render_yara_stub(ioc_payload),
+                    protected_inputs=protected,
+                )
+                written["yara_path"] = str(saved_yara)
+            if out_sigma:
+                saved_sigma = _atomic_write_text(
+                    Path(out_sigma),
+                    render_sigma_stub(ioc_payload),
+                    protected_inputs=protected,
+                )
+                written["sigma_path"] = str(saved_sigma)
+        if written:
+            result["artifacts"] = written
+
+        case_slug = str(getattr(args, "case", "") or "").strip()
+        if case_slug:
+            c = result["counts"]
+            summary_text = (
+                f"Obfuscated string extraction on {result['filename']}: "
+                f"obfuscated={c['obfuscated_strings']}, stack={c['stack_strings']}, "
+                f"encoded={c['encoded_strings']}, configs={c['recovered_configs']}, iocs={c['total_iocs']}"
+            )
+            result["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="pe-reverse",
+                target=str(result["filename"]),
+                evidence_id=str(result["evidence_id"]),
+                operation="extract_obfuscated_strings",
+                summary=summary_text,
+                artifact_path=written.get("ioc_json_path") or str(result.get("path") or ""),
+                unknowns=result.get("unknowns") if isinstance(result.get("unknowns"), list) else None,
+            )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        return _emit_error(args, str(exc))
+
+    if args.json:
+        _print_json(result)
+        return 0
+
+    c = result["counts"]
+    print(
+        f"Obfuscated Strings [{result['evidence_id']}] file={result['filename']} format={result['artifact_format']} "
+        f"static={c['static_total']} obfuscated={c['obfuscated_strings']} stack={c['stack_strings']} "
+        f"encoded={c['encoded_strings']} configs={c['recovered_configs']} iocs={c['total_iocs']}"
+    )
+    if result.get("method_counts"):
+        mc_str = ", ".join(f"{k}={v}" for k, v in sorted(result["method_counts"].items()))
+        print(f"  methods: {mc_str}")
+    for label, key in (
+        ("Obfuscated", "obfuscated_strings"),
+        ("Stack", "stack_strings"),
+        ("Encoded", "encoded_strings"),
+    ):
+        items = result.get(key) or []
+        if items:
+            print(f"  {label} ({len(items)}):")
+            for it in items[:12]:
+                k_suf = f":{it['key']}" if it.get("key") else ""
+                if it.get("key_ascii"):
+                    k_suf += f" ({it['key_ascii']!r})"
+                print(f"    - [{it['method']}{k_suf}@{it['offset_hex']}] {it['value'][:120]}")
+    if not (result.get("obfuscated_strings") or result.get("stack_strings") or result.get("encoded_strings")):
+        static_preview = result.get("static_strings") or []
+        if static_preview:
+            print(f"  Top Static Strings ({len(static_preview)} shown of {c['static_total']}):")
+            for it in static_preview[:10]:
+                print(f"    - [{it['method']}@{it['offset_hex']}] {it['value'][:120]}")
+    configs = result.get("recovered_configs") or []
+    if configs:
+        print(f"  Recovered Configs ({len(configs)}):")
+        for cfg in configs[:5]:
+            print(f"    - [{cfg['format']}/{cfg['method']}@{cfg['offset_hex']}] {json.dumps(cfg['fields'], ensure_ascii=False)[:140]}")
+    for cat, entries in sorted((result.get("extracted_iocs") or {}).items()):
+        if entries:
+            prev = ", ".join(str(e["value"]) for e in entries[:5])
+            print(f"  IOC {cat} ({len(entries)}): {prev}")
+    unknowns = result.get("unknowns") or []
+    if unknowns:
+        scopes = [str(u.get("scope") or "") for u in unknowns if isinstance(u, dict) and u.get("scope")]
+        print(f"  unknowns ({len(unknowns)}): {', '.join(scopes[:6])}")
+    for label, path_str in (result.get("artifacts") or {}).items():
+        print(f"  wrote {label}: {path_str}")
+    if "case_attachment" in result:
+        print(f"  attached to case: {result['case_attachment']['case']} ({result['case_attachment']['manifest_path']})")
+    return 0
+
+
 def _cmd_ioc(args: argparse.Namespace) -> int:
     try:
         src_path = Path(args.summary_json).expanduser().resolve()
@@ -367,6 +628,7 @@ def _cmd_ioc(args: argparse.Namespace) -> int:
             args.summary_json,
             adapter_name=str(getattr(args, "adapter", "") or ""),
             sample_name=str(getattr(args, "sample_name", "") or ""),
+            include_obfuscated=bool(getattr(args, "obfuscated", False)),
         )
         protected = (src_path,)
         written: dict[str, str] = {}

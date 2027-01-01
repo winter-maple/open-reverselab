@@ -916,6 +916,28 @@
         "05-crypto-unpack/04-minidump-forensics-and-carving.md"
       ],
       "priority": 10
+    },
+    {
+      "id": "obfuscated-strings-config",
+      "signals": [
+        "obfuscated strings",
+        "stack strings",
+        "floss",
+        "rolling xor",
+        "xor strings",
+        "c2 config",
+        "config extraction",
+        "encoded strings",
+        "string deobfuscation",
+        "混淆字符串",
+        "栈字符串",
+        "配置提取",
+        "循环异或"
+      ],
+      "files": [
+        "05-crypto-unpack/05-obfuscated-strings-and-config-extraction.md"
+      ],
+      "priority": 10
     }
   ]
 }

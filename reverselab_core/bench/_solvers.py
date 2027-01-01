@@ -28,6 +28,7 @@ from ..adapters import (
     rva_to_offset,
 )
 from ..batch_scan import scan_directory
+from ..binary_diff import diff_binary_artifacts
 from ..boards import resolve_kb_board_dirs
 from ..carve import carve_payloads_file
 from ..case_ledger import attach_evidence, render_case_report, upsert_claim
@@ -35,6 +36,7 @@ from ..crypto_solve import render_crypto_replay_script, solve_crypto_trace_file
 from ..ioc import extract_iocs_from_artifact, render_sigma_stub, render_yara_stub
 from ..kb_search import search_board_dir
 from ..manifest import build_base_manifest
+from ..strings_extract import extract_obfuscated_strings
 from ..summary_diff import diff_static_summaries
 from ._models import AblationPreset
 from .fixtures import PE_BRANCH_PATCH_OFFSET, PE_BRANCH_RVA, PE_PATCH_NOP_JZ
@@ -725,6 +727,77 @@ def _solve_reference_task(
             "kb_top3": [h["id"] for h in kb_hits[:3]],
         }
         return {"answers": ans, "evidence_ids": [_make_evidence_id(tid, md_data), str(carve_res["evidence_id"])]}
+
+    if tid == "obfuscated_strings_stack_xor_config":
+        str_res = extract_obfuscated_strings(workspace / "samples/bench_obf_implant.exe")
+        stack_vals = [str(it.get("value") or "") for it in str_res.get("stack_strings") or []]
+        obf_items = str_res.get("obfuscated_strings") or []
+        enc_items = str_res.get("encoded_strings") or []
+        methods = sorted(
+            {
+                *(str(it.get("method") or "") for it in (str_res.get("stack_strings") or []) if isinstance(it, dict)),
+                *(str(it.get("method") or "") for it in obf_items if isinstance(it, dict)),
+                *(str(it.get("method") or "") for it in enc_items if isinstance(it, dict)),
+            }
+            - {""}
+        )
+        roll_item = next((it for it in obf_items if it.get("method") == "xor_rolling"), {})
+        b64_item = next((it for it in enc_items if it.get("method") == "base64"), {})
+        cfg_fields = {}
+        for cfg in str_res.get("recovered_configs") or []:
+            if isinstance(cfg, dict) and isinstance(cfg.get("fields"), dict):
+                cfg_fields = cfg["fields"]
+                break
+        ioc_urls = [
+            str(it.get("value") or "")
+            for it in (str_res.get("extracted_iocs") or {}).get("urls") or []
+            if isinstance(it, dict) and it.get("value")
+        ]
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir(
+            "obfuscated strings stack strings rolling xor c2 config FLOSS",
+            "pe-reverse",
+            dirs["pe-reverse"],
+        )
+        ans = {
+            "stack_strings": stack_vals,
+            "methods_detected": methods,
+            "rolling_xor_key_hex": str(roll_item.get("key") or ""),
+            "config_c2_url": str(cfg_fields.get("c2_url") or ""),
+            "config_mutex": str(cfg_fields.get("mutex") or ""),
+            "decoded_b64_url": str(b64_item.get("value") or ""),
+            "ioc_urls": ioc_urls,
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [str(str_res["evidence_id"])]}
+
+    if tid == "native_binary_structural_patch_diff":
+        bdiff = diff_binary_artifacts(
+            workspace / "samples/bench_app_v1.exe",
+            workspace / "samples/bench_app_v2.exe",
+            include_entry_points=False,
+        )
+        struct_d = bdiff.get("structural_diff") or {}
+        rsrc_d = struct_d.get("resources") if isinstance(struct_d.get("resources"), dict) else {}
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir(
+            "binary diff structural diff variant diff patch diff",
+            "general",
+            dirs["general"],
+        )
+        ans = {
+            "identical_bytes": bool(bdiff.get("identical_bytes")),
+            "risk_delta": str(bdiff.get("risk_delta") or ""),
+            "added_sections": int((bdiff.get("counts") or {}).get("added_sections") or 0),
+            "highlight_categories": sorted(
+                {str(h.get("category") or "") for h in bdiff.get("highlights") or [] if isinstance(h, dict) and h.get("category")}
+            ),
+            "masquerade_after": bool(rsrc_d.get("masquerade_after")),
+            "auto_elevate_after": bool(rsrc_d.get("auto_elevate_after")),
+            "unknown_scopes": [str(u.get("scope") or "") for u in bdiff.get("unknowns") or [] if isinstance(u, dict)],
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [str(bdiff["evidence_id"])]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

@@ -194,6 +194,8 @@ SCHEMA_TO_TOOL = {
     "InspectDeliveryArtifactResult": ("native_formats", "inspect_delivery_artifact"),
     "InspectScriptArtifactResult": ("native_formats", "inspect_script_artifact"),
     "ScanSampleDirectoryResult": ("native_formats", "scan_sample_directory"),
+    "ExtractObfuscatedStringsResult": ("native_formats", "extract_obfuscated_strings"),
+    "DiffBinaryArtifactsResult": ("native_formats", "diff_binary_artifacts"),
     "ReAutopilotRunResult": ("case_ledger", "re_autopilot_run"),
 }
 

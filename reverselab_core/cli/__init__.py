@@ -20,6 +20,7 @@ from ._commands import (
     _cmd_plugins,
     _cmd_profile,
     _cmd_scan,
+    _cmd_strings,
     _print_json,
 )
 
@@ -38,18 +39,40 @@ def build_parser() -> argparse.ArgumentParser:
     p_ins.add_argument("--json", action="store_true", help="emit JSON output")
     p_ins.set_defaults(func=_cmd_inspect)
 
-    p_diff = sub.add_parser("diff", help="diff two isomorphic IDA/Ghidra static summary JSON files")
-    p_diff.add_argument("before", help="baseline static summary JSON")
-    p_diff.add_argument("after", help="updated/patched static summary JSON")
+    p_diff = sub.add_parser("diff", help="diff two IDA/Ghidra static summary JSONs OR two raw native binary artifacts directly")
+    p_diff.add_argument("before", help="baseline static summary JSON or raw binary artifact")
+    p_diff.add_argument("after", help="updated/patched static summary JSON or raw binary artifact")
+    p_diff.add_argument("--mode", default="auto", choices=("auto", "summary", "binary"), help="diff mode: auto (default), summary (IDA/Ghidra JSON), or binary (zero-dep native structural diff)")
+    p_diff.add_argument("--adapter", default="", help="optional explicit adapter name for native binary diff")
+    p_diff.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters during binary diff")
+    p_diff.add_argument("--report", default="", help="optional output path for Markdown diff report (binary mode)")
     p_diff.add_argument("--max-items", type=int, default=100, help="maximum entries per category")
     p_diff.add_argument("--case", default="", help="optional case slug to attach diff evidence_id")
     p_diff.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
     p_diff.add_argument("--json", action="store_true", help="emit JSON output")
     p_diff.set_defaults(func=_cmd_diff)
 
+    p_str = sub.add_parser("strings", help="extract static, x86/x64 stack, XOR/rolling-XOR/ADD/ROL, Base64/Hex obfuscated strings and C2 configs")
+    p_str.add_argument("path", help="path to binary, dump, or payload artifact")
+    p_str.add_argument("--min-length", dest="min_length", type=int, default=4, help="minimum string length (default: 4)")
+    p_str.add_argument("--max-strings", dest="max_strings", type=int, default=200, help="maximum strings per bucket (default: 200)")
+    p_str.add_argument("--no-xor", dest="no_xor", action="store_true", help="disable single-byte and rolling-key XOR recovery")
+    p_str.add_argument("--no-add", dest="no_add", action="store_true", help="disable single-byte ADD shift recovery")
+    p_str.add_argument("--no-rol", dest="no_rol", action="store_true", help="disable bitwise ROL rotation recovery")
+    p_str.add_argument("--no-stack", dest="no_stack", action="store_true", help="disable x86/x64 stack-string decoding")
+    p_str.add_argument("--no-encoded", dest="no_encoded", action="store_true", help="disable inline Base64/Hex decoding")
+    p_str.add_argument("--ioc", default="", help="optional output path to write reverselab-ioc-v1 JSON from extracted strings")
+    p_str.add_argument("--yara", default="", help="optional output path for YARA detection stub (.yar)")
+    p_str.add_argument("--sigma", default="", help="optional output path for Sigma YAML stub (.yml)")
+    p_str.add_argument("--case", default="", help="optional case slug to attach strings evidence_id")
+    p_str.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
+    p_str.add_argument("--json", action="store_true", help="emit JSON output")
+    p_str.set_defaults(func=_cmd_strings)
+
     p_ioc = sub.add_parser("ioc", help="extract IOCs and optional YARA/Sigma stubs from an IDA/Ghidra summary JSON or any supported raw artifact")
-    p_ioc.add_argument("summary_json", metavar="target", help="path to static summary JSON, adapter JSON, or raw sample artifact")
+    p_ioc.add_argument("summary_json", metavar="target", help="path to static summary JSON, adapter JSON, strings JSON, or raw sample artifact")
     p_ioc.add_argument("--adapter", default="", help="optional explicit adapter name when extracting directly from a raw artifact")
+    p_ioc.add_argument("--obfuscated", action="store_true", help="also run obfuscated/stack/XOR/Base64 string recovery and merge extracted IOCs")
     p_ioc.add_argument("--sample-name", dest="sample_name", default="", help="optional sample name override")
     p_ioc.add_argument("-o", "--output", default="", help="optional path to write reverselab-ioc-v1 JSON")
     p_ioc.add_argument("--yara", default="", help="optional output path for YARA detection stub (.yar)")
@@ -166,7 +189,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_mcp = sub.add_parser("mcp", help="start reverse_lab_tools MCP server (requires mcp extra)")
     p_mcp.add_argument("--root", default="", help="workspace root for REVERSELAB_ROOT allowlist")
-    p_mcp.add_argument("--profile", default=None, help="MCP tool profile (core, pe, android, ctf, general, all)")
+    p_mcp.add_argument("--profile", default=None, help="MCP tool profile (core, ctf, ops, pe, pe-full, general, android, android-full, all)")
     p_mcp.add_argument("--list-profiles", action="store_true", help="list MCP profiles as JSON and exit")
     p_mcp.add_argument("--enable-plugins", action="store_true", help="load opt-in reverselab.mcp_tools plugins")
     p_mcp.set_defaults(func=_cmd_mcp)
@@ -221,6 +244,7 @@ __all__ = [
     "_cmd_plugins",
     "_cmd_profile",
     "_cmd_scan",
+    "_cmd_strings",
     "_print_json",
     "build_parser",
     "main",

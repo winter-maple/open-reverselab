@@ -901,8 +901,9 @@ def extract_iocs_from_artifact(
     adapter_name: str = "",
     sample_name: str = "",
     include_entry_points: bool = True,
+    include_obfuscated: bool = False,
 ) -> dict[str, Any]:
-    """Extract `reverselab-ioc-v1` IOCs from an IDA/Ghidra JSON summary, adapter JSON, or raw artifact."""
+    """Extract `reverselab-ioc-v1` IOCs from an IDA/Ghidra JSON summary, adapter JSON, strings JSON, or raw artifact."""
     resolved = Path(path).expanduser().resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"input file not found: {resolved}")
@@ -914,6 +915,15 @@ def extract_iocs_from_artifact(
         data = json.loads(resolved.read_text(encoding="utf-8", errors="replace"))
         if not isinstance(data, dict):
             raise ValueError("JSON root must be an object")
+        if data.get("schema") == "reverselab-obfuscated-strings-v1":
+            from .strings_extract import build_ioc_payload_from_strings_result
+
+            payload = build_ioc_payload_from_strings_result(
+                data,
+                sample_name=sample_name or str(data.get("filename") or resolved.name),
+            )
+            payload["artifact_path"] = str(resolved)
+            return payload
         if data.get("schema") == "reverselab.adapter_result.v1" and isinstance(data.get("findings"), dict):
             payload = extract_iocs_from_adapter_findings(
                 str(data.get("adapter") or "unknown"),
@@ -938,6 +948,63 @@ def extract_iocs_from_artifact(
         inspected["findings"],
         sample_name=sample_name or resolved.name,
     )
+    if include_obfuscated:
+        from .strings_extract import build_ioc_payload_from_strings_result, extract_obfuscated_strings
+
+        str_res = extract_obfuscated_strings(resolved)
+        str_ioc = build_ioc_payload_from_strings_result(
+            str_res,
+            sample_name=sample_name or resolved.name,
+        )
+        # Merge directly into single-sample payload preserving source_schema & granular provenance
+        found_merged: dict[str, dict[str, Any]] = {}
+        for src_pl in (payload, str_ioc):
+            cats = src_pl.get("categories") if isinstance(src_pl.get("categories"), dict) else {}
+            for cat, entries in cats.items():
+                for entry in entries if isinstance(entries, list) else ():
+                    if not isinstance(entry, dict) or not entry.get("value"):
+                        continue
+                    val = str(entry["value"])
+                    srcs = entry.get("sources") if isinstance(entry.get("sources"), list) else []
+                    if srcs:
+                        for s in srcs:
+                            if isinstance(s, dict):
+                                _push_match(
+                                    found_merged,
+                                    cat,
+                                    val,
+                                    str(s.get("source_type") or "obfuscated_string"),
+                                    str(s.get("source_ref") or resolved.name),
+                                )
+                    else:
+                        _push_match(found_merged, cat, val, "obfuscated_string", resolved.name)
+
+        merged_tags = list(
+            dict.fromkeys([*(payload.get("behavior_tags") or []), *(str_ioc.get("behavior_tags") or [])])
+        )
+        extra_meta: dict[str, Any] = {
+            "adapter": payload.get("adapter", ""),
+            "obfuscated_strings_included": True,
+            "obfuscated_counts": str_res.get("counts", {}),
+        }
+        if payload.get("lolbins"):
+            extra_meta["lolbins"] = payload["lolbins"]
+        if payload.get("imphash"):
+            extra_meta["imphash"] = payload["imphash"]
+        payload = _finalize_ioc_payload(
+            sample_name=str(payload.get("sample_name") or sample_name or resolved.name),
+            program_sha256=str(payload.get("program_sha256") or ""),
+            source_schema=str(payload.get("source_schema") or ""),
+            artifact_format=str(payload.get("artifact_format") or "unknown"),
+            found=found_merged,
+            import_entries=list(payload.get("top_imports") or []),
+            behavior_tags=merged_tags,
+            text_source_count=(
+                int((payload.get("counts") or {}).get("text_sources") or 0)
+                + int((str_ioc.get("counts") or {}).get("text_sources") or 0)
+            ),
+            extra_fields=extra_meta,
+        )
     payload["artifact_path"] = str(resolved)
     return payload
 

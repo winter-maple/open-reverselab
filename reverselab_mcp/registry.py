@@ -47,7 +47,7 @@ from .profiles import (
 from .utils import clip_response
 
 LOCAL_PROFILE_FILE = REVERSE_ROOT / ".reverselab-local" / "mcp-profile"
-_PROFILE_DISPLAY_ORDER = ("core", "ctf", "ops", "general", "android", "pe", "android-full", "all")
+_PROFILE_DISPLAY_ORDER = ("core", "ctf", "ops", "pe", "general", "android", "pe-full", "android-full", "all")
 
 
 def _active_profile(explicit: str | None = None) -> str:

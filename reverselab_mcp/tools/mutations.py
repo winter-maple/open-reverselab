@@ -28,7 +28,7 @@ from ..utils import slug
 from .triage import hashes
 from ..registry import _tool
 from ..effects import DISCARDS, MUTATES_ARTIFACT_COPY, READ_ONLY
-from ..profiles import OPS_ONLY, PE_ONLY, SHARED_PATCHING
+from ..profiles import OPS_ONLY, PE_FULL_ONLY, SHARED_PATCHING
 from ..schemas import PeAddressToOffsetResult, SearchPatternResult
 
 
@@ -377,7 +377,7 @@ def patch_pattern(
     }
 
 
-@_tool(effects=READ_ONLY, profiles=PE_ONLY)
+@_tool(effects=READ_ONLY, profiles=PE_FULL_ONLY)
 def pe_address_to_offset(path: str, address: str, address_type: str = "auto") -> PeAddressToOffsetResult:
     """将 PE 的 file offset/RVA/VA 映射为文件偏移。"""
     source = resolve_file(path)
@@ -391,7 +391,7 @@ def pe_address_to_offset(path: str, address: str, address_type: str = "auto") ->
     }
 
 
-@_tool(effects=MUTATES_ARTIFACT_COPY, profiles=PE_ONLY)
+@_tool(effects=MUTATES_ARTIFACT_COPY, profiles=PE_FULL_ONLY)
 def patch_pe_bytes(
     path: str,
     address: str,

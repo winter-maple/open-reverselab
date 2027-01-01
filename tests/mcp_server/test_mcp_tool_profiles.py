@@ -59,6 +59,7 @@ def test_profile_slimming_boundaries_and_ops_isolation():
     android_tools = {t for t in all_tools if is_tool_in_profile(t, "android")}
     android_full_tools = {t for t in all_tools if is_tool_in_profile(t, "android-full")}
     pe_tools = {t for t in all_tools if is_tool_in_profile(t, "pe")}
+    pe_full_tools = {t for t in all_tools if is_tool_in_profile(t, "pe-full")}
 
     # core 保留 60k spill 续读入口与通用路由/取证底座，但绝不再混入运维写删
     assert len(core_tools) <= 12
@@ -80,6 +81,7 @@ def test_profile_slimming_boundaries_and_ops_isolation():
         ("general", general_tools),
         ("android", android_tools),
         ("pe", pe_tools),
+        ("pe-full", pe_full_tools),
     ):
         leaked = ops_only_sample & domain_set
         assert not leaked, f"运维工具泄漏进 {domain_name} profile: {sorted(leaked)}"
@@ -99,6 +101,30 @@ def test_profile_slimming_boundaries_and_ops_isolation():
     assert raw_adb_sample <= android_full_tools
     assert not (raw_adb_sample & android_tools)
 
+    # pe 主力聚焦日常 PE/恶意样本静态、混淆字符串、原生 Diff、IOC/YARA/Sigma、计划与工作流；
+    # 底层二进制/PE 补丁与宿主机实时 Procmon 抓取三件套收口进 pe-full
+    assert {
+        "triage_pe",
+        "static_headless_analyze",
+        "extract_obfuscated_strings",
+        "diff_binary_artifacts",
+        "extract_iocs_from_summary",
+        "make_yara_stub",
+        "make_sigma_stub",
+        "sample_full_workup",
+    } <= pe_tools
+    assert pe_tools < pe_full_tools
+    pe_full_only_sample = {
+        "patch_pe_bytes",
+        "pe_address_to_offset",
+        "patch_bytes",
+        "procmon_start_capture",
+        "procmon_stop_capture",
+        "procmon_export_csv",
+    }
+    assert pe_full_only_sample <= pe_full_tools
+    assert not (pe_full_only_sample & pe_tools)
+
 
 def test_profile_aliases_descriptions_and_counts():
     summary = profile_summary()
@@ -111,14 +137,15 @@ def test_profile_aliases_descriptions_and_counts():
 
     assert profiles["core"]["tool_count"] < profiles["ctf"]["tool_count"]
     assert profiles["ctf"]["tool_count"] < profiles["ops"]["tool_count"]
-    assert profiles["ops"]["tool_count"] < profiles["general"]["tool_count"]
+    assert profiles["ops"]["tool_count"] < profiles["pe"]["tool_count"]
+    assert profiles["pe"]["tool_count"] < profiles["general"]["tool_count"]
     assert profiles["general"]["tool_count"] < profiles["android"]["tool_count"]
-    assert profiles["android"]["tool_count"] < profiles["pe"]["tool_count"]
-    assert profiles["pe"]["tool_count"] < profiles["android-full"]["tool_count"]
+    assert profiles["android"]["tool_count"] < profiles["pe-full"]["tool_count"]
+    assert profiles["pe-full"]["tool_count"] < profiles["android-full"]["tool_count"]
     assert profiles["android-full"]["tool_count"] < profiles["all"]["tool_count"]
 
     # 每个日常领域 profile 相比 all 至少裁剪一半以上工具面
-    for slim in ("core", "ctf", "ops", "general", "android", "pe"):
+    for slim in ("core", "ctf", "ops", "pe", "general", "android"):
         assert profiles[slim]["reduction_pct"] >= 50.0, f"{slim} reduction_pct too low: {profiles[slim]}"
 
     all_tools = set(TOOL_PROFILES)
@@ -132,6 +159,9 @@ def test_profile_aliases_descriptions_and_counts():
         ("apk-full", "android-full"),
         ("windows", "pe"),
         ("pe-reverse", "pe"),
+        ("pe-full", "pe-full"),
+        ("pe-reverse-full", "pe-full"),
+        ("windows-full", "pe-full"),
         ("web", "ctf"),
         ("ctf-website", "ctf"),
         ("full", "all"),

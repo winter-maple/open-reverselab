@@ -11,11 +11,12 @@ DEFAULT_PROFILE_COUNTS: dict[str, int] = {
     "core": 10,
     "ctf": 29,
     "ops": 30,
-    "general": 60,
-    "android": 61,
-    "pe": 69,
-    "android-full": 82,
-    "all": 138,
+    "pe": 59,
+    "general": 64,
+    "android": 65,
+    "pe-full": 72,
+    "android-full": 86,
+    "all": 142,
 }
 
 
