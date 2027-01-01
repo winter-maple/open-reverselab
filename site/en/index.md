@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Open-ReverseLab — AI Reverse Engineering Agent & MCP Lab
-description: "Open-source AI reverse-engineering agent & MCP platform (v3.13): 221 articles, 144 MCP tools (slim pe=60), 17 zero-dep adapters (IL2CPP/Flutter & Windows DFIR), offline HTML Case reports & 35-task Bench (L1–L4)."
+description: "Open-source AI reverse-engineering agent & MCP platform (v3.14): 223 articles, 146 MCP tools (slim pe=62), 18 zero-dep adapters (Shellcode PIC, IL2CPP/Flutter & WinDFIR), offline YARA verifier, STIX 2.1/SARIF 2.1.0 & 37-task Bench."
 head:
   - - meta
     - property: og:locale
@@ -12,7 +12,7 @@ head:
   - - meta
     - property: og:description
       # 值里含 ": " 时必须加引号，否则 YAML 会把它当映射分隔符，vitepress build 直接失败
-      content: "Open-source AI reverse-engineering agent & MCP platform (v3.13): 221 executable knowledge-base articles, 144 MCP tools (slim pe=60 + pe-full=73), 17 zero-dep static engines including Unity IL2CPP/Flutter snapshots and Windows DFIR (regf/EVTX/MAM Prefetch), interactive offline HTML Case reports, and 35-task ReverseLab-Bench (L1–L4)."
+      content: "Open-source AI reverse-engineering agent & MCP platform (v3.14): 223 executable knowledge-base articles, 146 MCP tools (slim pe=62 + pe-full=75), 18 zero-dep static engines including Shellcode PIC/WinAPI-hash, IL2CPP/Flutter & Windows DFIR, offline YARA rule self-verification, STIX 2.1 / SARIF 2.1.0 export, and 37-task ReverseLab-Bench (L1–L4)."
 ---
 
 <HomePage />

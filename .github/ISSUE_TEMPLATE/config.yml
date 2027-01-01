@@ -2,7 +2,7 @@ blank_issues_enabled: true
 contact_links:
   - name: Online Documentation & Knowledge Base
     url: https://winter-maple.github.io/open-reverselab/
-    about: Browse all 221 KB articles, 144 MCP tools, and setup guides.
+    about: Browse all 223 KB articles, 146 MCP tools, and setup guides.
   - name: FAQ
     url: https://winter-maple.github.io/open-reverselab/faq
     about: Check common installation, profile, and toolchain questions first.

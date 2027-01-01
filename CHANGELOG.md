@@ -2,6 +2,43 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.14.0] - 2027-01-02
+
+第 18 个零依赖静态引擎原始 Shellcode / PIC 机器码分析器（[reverselab_core/adapters/shellcode.py](reverselab_core/adapters/shellcode.py) 与第 145 个 MCP 工具 `inspect_shellcode`）、零依赖离线 YARA-lite 规则解析/验证/匹配闭环（[reverselab_core/yara_eval.py](reverselab_core/yara_eval.py)、第 16 个零克隆 CLI 子命令 `open-reverselab yara`、`open-reverselab ioc --verify-yara` 与第 146 个 MCP 工具 `verify_yara_rule`）、工业标准 STIX 2.1 Bundle 与 SARIF 2.1.0 导出器（[reverselab_core/standards_export.py](reverselab_core/standards_export.py)）、223 篇可执行知识库与 37 题 `ReverseLab-Bench v1`（`full_reverselab` 37/37、平均工具面 56.0/146 缩减 61.6%，含 2 题纯 CLI 隔离盲测 100% 评分与 6 项摩擦驱动修复）版本。
+
+### Added — Zero-Dependency Shellcode / PIC Static Analyzer (`shellcode` / `inspect_shellcode`)
+
+- `feat(core,mcp,kb)`：新增第 **18** 个内置零依赖静态适配器 [reverselab_core/adapters/shellcode.py](reverselab_core/adapters/shellcode.py)（兼容垫片 [reverselab_core/shellcode_inspect.py](reverselab_core/shellcode_inspect.py)）：
+  - **x86 / x64 / ARM64 PIC 静态特征识别**：检测 PEB/TEB 遍历（`gs:[0x60]` / `fs:[0x30]`）、GetPC（`call $+5; pop`、`fnstenv`、`jmp/call/pop`）、直接系统调用（x64 `mov r10, rcx; mov eax, ssn; syscall`、`int 0x80`、`sysenter`、`int 0x2e`、ARM64 `svc #0`）、WoW64 Heaven's Gate、Egg-hunter 与 NOP sled
+  - **内置约 150 个 WinAPI Hash 静态反查表**：支持 `ror13_msf`（Metasploit / Stephen Fewer / Cobalt Strike 复合 DLL UTF-16LE + API ASCII 哈希）、裸 `ror13`、`djb2`、`crc32` 与 `fnv1a`，自动扫描立即数指令与哈希表还原无导入表调用（如 `LoadLibraryA` / `VirtualAlloc` / `WinHttpOpen` / `WinHttpSendRequest`）
+  - **解密桩还原与配置提取**：识别单字节/DWORD XOR/ADD/SUB 解密循环并有界解码尾部载荷，串联 `extract_obfuscated_strings_bytes()` 提取栈字符串、C2 URL 与去重后的嵌入 JSON/KV 配置，附带显式 `shellcode_emulation` 覆盖未知项与确定性 `ev_sc_*`
+  - 全链路接入 `plugins.py`（`.sc`/`.shellcode`/`.bin`/`.raw` 与原始字节自动探测）、`re_loop`、`ioc.py` 与 `binary_diff.py`；注册第 **145** 个 MCP 工具 `inspect_shellcode`（`PE_AND_GENERAL`）；新增第 **222** 篇 KB 文章 [kb/pe-reverse/techniques/05-crypto-unpack/06-shellcode-static-analysis-and-api-hashing.md](kb/pe-reverse/techniques/05-crypto-unpack/06-shellcode-static-analysis-and-api-hashing.md)
+
+### Added — Zero-Dependency Offline YARA-Lite Verifier (`open-reverselab yara` / `verify_yara_rule`)
+
+- `feat(core,cli,mcp,kb)`：新增纯 Python 零依赖 YARA 规则解析/验证/匹配引擎 [reverselab_core/yara_eval.py](reverselab_core/yara_eval.py)（无 `eval()` 递归下降 AST 求值，含深度与正则/通配跳跃安全边界）：
+  - 支持多规则 `.yar`、注释、`meta:`、文本字符串（`ascii`/`wide`/`nocase`/`fullword`/`xor`/`xor(lo-hi)`）、十六进制模式（`??`/`?A`/`A?`/`[N]`/`[min-max]`）、有界正则、`filesize`、`uint8/16/32/be`、`$s`/`#s`/`@s`/`!s`/`at`/`in`、量词（`all/any/none/N of them / ($s*) / ($a, $b)`）以及基于 `inspect_pe_bytes()` 的原生 **`pe` 模块**（`pe.imports(dll, func)` / `pe.imports(dll)` / `pe.imphash()` / `pe.number_of_sections` / `pe.is_dll()` / `pe.is_64bit()`）
+  - 支持防 NTFS Junction 穿透单文件与目录扫描、显式 `yara_unsupported_module` / `yara_condition_eval` 覆盖未知项与确定性 `ev_yara_*`
+  - 新增第 **16** 个零克隆 CLI 子命令 `open-reverselab yara <rule.yar> <target>` 与 `open-reverselab ioc --verify-yara` 一键自验闭环；注册第 **146** 个 MCP 工具 `verify_yara_rule`（`PE_CORE`，接线直连 `make_yara_stub.rule_path -> verify_yara_rule.rule_path`，全图扩至 **56 节点 / 124 条边**；9 档 Profile 严格递增：`core 10 < ctf 29 < ops 30 < pe 62 < general 65 < android 66 < pe-full 75 < android-full 87 < all 146`，6 档主力均裁剪 ≥54.8%）
+
+### Added — STIX 2.1 Bundle & SARIF 2.1.0 Standard Exporters
+
+- `feat(core,cli,mcp,kb)`：新增工业标准 CTI/CI 导出器 [reverselab_core/standards_export.py](reverselab_core/standards_export.py)：
+  - `export_stix_bundle(ioc_payload)`：将 `reverselab-ioc-v1` 导出为确定性 UUIDv5 的 **STIX 2.1 Bundle**（`identity`、`malware`、`indicator` + 转义 STIX Patterning + SHA-256、`indicates` `relationship`、`note` 证据溯源，过滤 `note_only`、局域网地址与标准 Windows 系统 DLL）
+  - `export_sarif_log(manifest)`：将 Case 调查账本导出为规范 **SARIF 2.1.0**（`RLAB-HYP-CONFIRMED` / `RLAB-CLAIM-QUARANTINED` / `RLAB-HYP-OPEN` / `RLAB-UNK-OPEN`、`invocations[0].executionSuccessful` 与宿主机绝对路径剥离）
+  - 全链路接入 CLI（`ioc --stix`、`scan --stix`、`strings --stix`、`case --report-sarif [path]` / `--report-sarif-out <path>`）与 MCP（`scan_sample_directory(..., write_stix=True)`、`case_export_report(..., include_sarif=True)`）；新增第 **223** 篇 KB 文章 [kb/pe-reverse/techniques/06-ioc-extraction/04-offline-yara-verification-and-stix-sarif-export.md](kb/pe-reverse/techniques/06-ioc-extraction/04-offline-yara-verification-and-stix-sarif-export.md)
+
+### Added & Fixed — 37-Task ReverseLab-Bench, Pure-CLI Blind Eval & Friction Fixes
+
+- `feat(bench,test)`：将 `ReverseLab-Bench v1` 扩充至 **37 题**（44 份合成样本），新增 `shellcode_pic_api_hash_and_decoder_stub`（L3）与 `yara_offline_self_verify_and_stix_sarif_export`（L3）：`full_reverselab` **37/37 (100.0%)**、平均工具面 **56.0/146**（缩减 **61.6%**，约省 **23,400** Schema Token/任务）、0 违规；新增 [tests/core/test_shellcode_yara_and_standards.py](tests/core/test_shellcode_yara_and_standards.py) 并扩充全 18 适配器对抗测试矩阵
+- `fix(core,cli)`：依据独立纯 CLI 隔离盲测（`Antigravity-Blind-v3.14`：**2/2 (100.0%)**、18/18 检查项全满、0 违规、平均 62.0/146 工具）摩擦日志完成 6 项精准修复：
+  1. 在 [reverselab_core/adapters/shellcode.py](reverselab_core/adapters/shellcode.py) 合并解码尾部 `recovered_configs` 时按规范 `(format, fields)` 去重，消除冗余的 `static_ascii` 重复项
+  2. 在 [reverselab_core/ioc.py](reverselab_core/ioc.py) `render_yara_stub()` 与 [reverselab_core/standards_export.py](reverselab_core/standards_export.py) `export_stix_bundle()` 中过滤标准 Windows 系统 DLL（`_COMMON_DLLS`，如 `kernel32.dll` / `winhttp.dll`），避免 YARA `2 of ($s*)` 误报及 STIX `malicious-activity` 污染
+  3. 在 [reverselab_core/strings_extract.py](reverselab_core/strings_extract.py) 将 `.sc`/`.shellcode` 识别为 `shellcode_raw` 而非 `unknown`
+  4. 丰富人类可读 `open-reverselab inspect`（shellcode 打印 `hash_algorithms`、`resolved_apis`、解密桩 `op:key@offset`、URL 与配置）、`yara`（打印 `pe_imports=[...]` 并在 `--help` 注明 `0=match, 1=no match, 2=error` 退出码）及 `ioc`/`scan`/`strings --stix`（输出 `stix_summary` 计数）
+  5. 增强 `open-reverselab ioc --verify-yara`：返回 `evaluated_pe_imports` 与 `matched_strings`，且在同时指定 `--case` 时自动将 `ev_yara_*` 一并挂载至 Case 调查账本
+  6. 改进 [reverselab_core/standards_export.py](reverselab_core/standards_export.py) `export_sarif_log()` 优先采用 Case `target` 样本基名作为 `artifactLocation.uri`，避免指向旁路 `.json`/`.yar` 产物文件
+
 ## [3.13.1] - 2027-01-02
 
 面向 `v3.12–v3.13` 全部新增核心与 MCP 模块的三线并行对抗式代码安全审查加固，并完成全量 **35/35 题（L1–L4）**纯 CLI 零泄露盲测校准（**35/35 (100.0%)**、均分 **1.0000**、0 幻觉违规、平均工具面 **54.5/144** 缩减 **62.2%**）与摩擦驱动修复版本。

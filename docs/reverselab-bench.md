@@ -4,12 +4,12 @@
 
 ## Design Goals
 
-1. **Zero real malware & zero private data**: All 41 synthetic binary/archive/script/dump/forensic/trace artifacts across 35 tasks are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
+1. **Zero real malware & zero private data**: All 44 synthetic binary/archive/script/dump/forensic/shellcode/trace artifacts across 37 tasks are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
 2. **Zero heavy external dependencies**: Runs in < 1 second offline on Windows/Linux/macOS without IDA, Ghidra, Frida, MuMu, or third-party packages.
 3. **Quantitative ablation**: Measures the exact contribution of each architectural pillar (zero-dep native adapters, KB attack-network router, Case Investigation Ledger anti-hallucination guard, and slim MCP profiles).
 4. **External Agent / LLM pluggability**: Exports clean agent-facing workspaces (`tasks.json` + `submission_template.json` with zero ground-truth leakage) and grades any external agent's structured output objectively.
 
-## 35-Task Suite Coverage
+## 37-Task Suite Coverage
 
 | # | Task ID | Domain | Tier | Profile | Evaluated Capabilities |
 |---:|---|---|---|---|---|
@@ -48,6 +48,8 @@
 | 33 | `il2cpp_metadata_c2_and_methods` | `android` | L3 | `android` | Unity IL2CPP `global-metadata.dat` v29 user assemblies, qualified security methods, string-literal C2/keys & `apk-reverse` KB routing |
 | 34 | `win_dfir_regf_evtx_prefetch_triage` | `windows` | L3 | `pe` | Windows DFIR binary forensic triad: Registry `regf` (Run persistence + ROT13 `UserAssist`), `.evtx` BinXML (7045/4104), `MAM\x04` XPRESS Huffman Prefetch & `windows` KB routing |
 | 35 | `l4_multistage_delivery_to_case_html_report` | `campaign` | L4 | `pe` | **First L4 composite incident chain**: LNK lure → Minidump XOR/zlib carving → `regf` + `MAM\x04` Prefetch → campaign scan → Case anti-hallucination guard & offline interactive HTML report |
+| 36 | `shellcode_pic_api_hash_and_decoder_stub` | `pe` | L3 | `pe` | Zero-dep raw x64 shellcode PIC triage: PEB walk, GetPC, direct syscall, `ror13_msf` WinAPI hash resolution, XOR decoder stub key, stack strings, tail C2 URL & `pe-reverse` KB routing |
+| 37 | `yara_offline_self_verify_and_stix_sarif_export` | `detection` | L3 | `pe` | Offline YARA-lite rule self-verification (`pe.imports()` positive PE + benign negative control), STIX 2.1 Bundle export, Case anti-hallucination + SARIF 2.1.0 report & `pe-reverse` KB routing |
 
 ## 5 Built-in Ablation Presets
 
@@ -57,9 +59,25 @@
 | `no_native_adapters` | Disables zero-dep binary/format adapters to measure offline coverage drop without heavy engines |
 | `no_kb` | Disables KB attack-network router to measure technique routing recall drop |
 | `no_ledger_guard` | Bypasses Case Ledger anti-hallucination guard to measure ungrounded claim leakage |
-| `unprofiled_all_tools` | Replaces slim board profiles with `all` (144 tools) to quantify schema token overhead |
+| `unprofiled_all_tools` | Replaces slim board profiles with `all` (146 tools) to quantify schema token overhead |
 
 ## Blind External Agent Baselines
+
+### Targeted 2-Task Pure-CLI Blind Evaluation (v3.14)
+
+An isolated zero-ground-truth subagent solved the two new `v3.14` tasks (`shellcode_pic_api_hash_and_decoder_stub`, `yara_offline_self_verify_and_stix_sarif_export`) strictly via the zero-clone CLI (`open-reverselab inspect|strings|ioc|yara|case|kb|auto`):
+
+| Evaluator | Scope | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Blind AI Agent (`Antigravity-Blind-v3.14`) | 2 tasks (L3, pure CLI) | **2/2 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **62.0/146** | **57.5%** |
+
+- **Concrete engineering & UX fixes driven by the v3.14 pure-CLI friction log**:
+  1. Deduplicated `recovered_configs` by canonical `(format, fields)` in `adapters/shellcode.py` so decoded-tail re-scans no longer emit duplicate `static_ascii` config entries.
+  2. Filtered standard Windows OS DLLs (`_COMMON_DLLS`, e.g. `kernel32.dll`, `winhttp.dll`) out of `render_yara_stub()` string literals and `export_stix_bundle()` malicious-activity `file:name` indicators while retaining `pe.imports()` conditions.
+  3. Recognized `.sc` / `.shellcode` inputs as `artifact_format="shellcode_raw"` in `strings_extract.py` instead of `unknown`.
+  4. Enriched human-readable `inspect` (shellcode `hash_algorithms`, `resolved_apis`, `decoder_stubs` op/key/offset, URLs & configs), `yara` (`pe_imports=[...]` + documented `0=match, 1=no match, 2=error` exit codes), and `--stix` outputs (`stix_summary` counts).
+  5. Enriched `ioc --verify-yara` with `evaluated_pe_imports` + `matched_strings` and auto-attached `ev_yara_*` to the Case Ledger when `--case` is also provided.
+  6. Updated `export_sarif_log()` to prefer the Case `target` basename over sidecar `.json`/`.yar` artifacts for `artifactLocation.uri`.
 
 ### Full 35-Task Pure-CLI Blind Calibration (v3.13.1)
 
@@ -189,7 +207,7 @@ An isolated zero-ground-truth evaluation on the exported 18-task pack (`--export
 ## Quick Commands
 
 ```bash
-# 1. Run full reference baseline (35/35 tasks)
+# 1. Run full reference baseline (37/37 tasks)
 python scripts/misc/run_bench.py
 
 # 2. Run 5-preset ablation study and emit Markdown comparison table
@@ -205,7 +223,7 @@ python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.js
 ## Module Layout
 
 - [reverselab_core/bench/fixtures.py](../reverselab_core/bench/fixtures.py): Deterministic synthetic binary/archive/trace builders
-- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 35-task catalog, workspace materializer, and objective grader
+- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 37-task catalog, workspace materializer, and objective grader
 - [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
 - [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
 - [tests/core/test_reverselab_bench.py](../tests/core/test_reverselab_bench.py): Regression and ablation invariant tests
