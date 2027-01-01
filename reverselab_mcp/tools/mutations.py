@@ -3,16 +3,26 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import uuid
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.patch import parse_hex_bytes as _core_parse_hex_bytes
 from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point, safe_rmtree, safe_walk
 
 from ..audit import append_audit, audit_log_path, read_audit_tail
 from ..config import DATA_ROOT, GENERATED_ROOTS, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, REVERSE_ROOT
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, is_junction_path, resolve_file, resolve_generated_artifact, resolve_patch_output
+from ..paths import (
+    anchor_path,
+    check_not_protected_ledger_or_audit,
+    ensure_under,
+    is_junction_path,
+    resolve_file,
+    resolve_generated_artifact,
+    resolve_patch_output,
+)
 from ..pe import address_to_offset
 from ..utils import slug
 from .triage import hashes
@@ -34,6 +44,45 @@ def _case_dir(source: Path, case_name: str = "") -> Path:
     return ensure_under(PATCHES_DIR / name, [PATCHES_DIR], "patch case dir")
 
 
+def _strip_win_ext(raw: str) -> str:
+    if raw.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + raw[8:]
+    if raw.startswith("\\\\?\\"):
+        return raw[4:]
+    return raw
+
+
+def _is_same_target_file(source: Path, destination: Path) -> bool:
+    try:
+        if source.exists() and destination.exists():
+            return os.path.samefile(source, destination)
+    except OSError:
+        pass
+    s_norm = os.path.normcase(os.path.normpath(_strip_win_ext(str(source.resolve()))))
+    d_norm = os.path.normcase(os.path.normpath(_strip_win_ext(str(destination.resolve()))))
+    return s_norm == d_norm
+
+
+def _stage_writable_copy(source: Path, staged: Path) -> None:
+    shutil.copyfile(source, staged)
+    try:
+        os.chmod(staged, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+
+
+def _safe_unlink(path: Path) -> None:
+    try:
+        if path.exists():
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _copy_file(source: Path, destination: Path, overwrite: bool) -> None:
     if destination.exists():
         if destination.is_dir():
@@ -41,7 +90,11 @@ def _copy_file(source: Path, destination: Path, overwrite: bool) -> None:
         if not overwrite:
             raise ToolError(f"destination already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
+    shutil.copyfile(source, destination)
+    try:
+        os.chmod(destination, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
 
 
 @_tool(effects=MUTATES_ARTIFACT_COPY, profiles=SHARED_PATCHING)
@@ -50,7 +103,7 @@ def copy_sample_to_patches(path: str, case_name: str = "", output_name: str = ""
     source = resolve_file(path)
     destination_dir = _case_dir(source, case_name)
     destination = destination_dir / (slug(output_name) if output_name else source.name)
-    if source.resolve() == destination.resolve():
+    if _is_same_target_file(source, destination):
         raise ToolError(f"source and destination are identical: {destination}")
     _copy_file(source, destination, overwrite=overwrite)
 
@@ -96,25 +149,22 @@ offset 是文件偏移（不是 RVA/VA），越界即报错。new_bytes_hex 是�
     if isinstance(offset, bool) or offset < 0:
         raise ToolError("offset must be a non-negative integer")
 
-    compact_hex = "".join(new_bytes_hex.split())
-    if not compact_hex or len(compact_hex) % 2 != 0:
-        raise ToolError("new_bytes_hex must contain an even number of hex digits")
-    try:
-        new_bytes = bytes.fromhex(compact_hex)
-    except ValueError as exc:
-        raise ToolError(f"invalid hex bytes: {new_bytes_hex}") from exc
+    new_bytes = _parse_hex_bytes(new_bytes_hex)
 
     source_size = source.stat().st_size
     if offset + len(new_bytes) > source_size:
         raise ToolError(f"patch exceeds file size: offset={offset}, length={len(new_bytes)}, size={source_size}")
 
     if output_path:
+        raw_out = anchor_path(output_path)
+        if is_reparse_point(raw_out):
+            raise ToolError(f"refusing to write patch output to symlink/reparse point: {raw_out}")
         destination = resolve_patch_output(output_path)
     else:
         destination_dir = _case_dir(source, case_name or f"{source.stem}_patch_{offset:x}")
         destination = destination_dir / f"{source.stem}.patched{source.suffix}"
 
-    if source.resolve() == destination.resolve():
+    if _is_same_target_file(source, destination):
         raise ToolError(f"source and destination are identical: {destination}")
     if destination.exists():
         if destination.is_dir():
@@ -123,7 +173,7 @@ offset 是文件偏移（不是 RVA/VA），越界即报错。new_bytes_hex 是�
             raise ToolError(f"destination already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     staged = destination.parent / f".{destination.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
-    shutil.copy2(source, staged)
+    _stage_writable_copy(source, staged)
     try:
         with staged.open("r+b") as f:
             f.seek(offset)
@@ -132,7 +182,7 @@ offset 是文件偏移（不是 RVA/VA），越界即报错。new_bytes_hex 是�
             f.write(new_bytes)
         os.replace(staged, destination)
     finally:
-        staged.unlink(missing_ok=True)
+        _safe_unlink(staged)
 
     source_hashes = hashes(source)
     patched_hashes = hashes(destination)
@@ -190,13 +240,10 @@ def _parse_pattern(pattern: str) -> tuple[list[int], list[bool]]:
 
 
 def _parse_hex_bytes(hex_text: str) -> bytes:
-    compact_hex = "".join(hex_text.split())
-    if not compact_hex or len(compact_hex) % 2 != 0:
-        raise ToolError("hex bytes must contain an even number of hex digits")
     try:
-        return bytes.fromhex(compact_hex)
+        return _core_parse_hex_bytes(hex_text)
     except ValueError as exc:
-        raise ToolError(f"invalid hex bytes: {hex_text}") from exc
+        raise ToolError(str(exc)) from exc
 
 
 def _compile_pattern_regex(values: list[int], masks: list[bool]) -> re.Pattern[bytes]:
@@ -361,7 +408,14 @@ def patch_pe_bytes(
 所以对已映射/未映射的地址语义不同 —— 拿不准时先用 pe_address_to_offset 验证换算结果。
 改动写入 mutation audit log。"""
     source = resolve_file(path)
+    new_bytes = _parse_hex_bytes(new_bytes_hex)
     mapping = address_to_offset(source, address, address_type)
+    max_raw = mapping.get("max_contiguous_raw_bytes")
+    if isinstance(max_raw, int) and len(new_bytes) > max_raw:
+        raise ToolError(
+            f"patch length ({len(new_bytes)} bytes) exceeds contiguous raw section data "
+            f"({max_raw} bytes remaining in {mapping.get('section', 'section')})"
+        )
     result = patch_bytes(
         str(source),
         offset=mapping["file_offset"],
@@ -496,6 +550,7 @@ dry_run=True（默认）只报告将要删除什么。传 dry_run=False 才真�
     ):
         raise ToolError(f"refusing to delete junction/symlink mount point directly: {raw_candidate}")
     target = resolve_generated_artifact(path)
+    check_not_protected_ledger_or_audit(target, "delete")
     before_hashes = _hash_or_none(target)
     target_type = "directory" if target.is_dir() else "file"
 

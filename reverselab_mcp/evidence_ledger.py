@@ -16,9 +16,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .artifact_edges import SUMMARY_ACCEPTED_FORMATS
 from .config import REVERSE_ROOT
 from .errors import ToolError
-from .paths import ensure_child_path, resolve_summary
+from .paths import ensure_child_path, resolve_summary, validate_export_schema
 from .utils import slug
 
 EVIDENCE_DIR = REVERSE_ROOT / "exports" / "evidence"
@@ -216,6 +217,9 @@ def _load_source_data(source_ref: str) -> tuple[str, dict[str, Any]]:
             data = json.loads(summary_candidate.read_text(encoding="utf-8", errors="replace"))
         except json.JSONDecodeError as exc:
             raise ToolError(f"summary is not JSON: {summary_candidate}") from exc
+        if not isinstance(data, dict):
+            raise ToolError(f"summary JSON root is not an object: {summary_candidate}")
+        validate_export_schema(data, SUMMARY_ACCEPTED_FORMATS, "summary", summary_candidate.name)
         return summary_candidate.name, data
 
     raise ToolError(f"Evidence or summary not found for reference: {source_ref}")

@@ -12,7 +12,7 @@ from typing import Any
 from ...artifact_edges import FRIDA_CRYPTO_ACCEPTED_FORMATS
 from ...config import EXPORTS_ROOT, SAMPLES_DIR, SCRIPTS_DIR
 from ...errors import ToolError
-from ...paths import resolve_file
+from ...paths import resolve_file, validate_export_schema
 
 UNPACK_EXPORTS_DIR = EXPORTS_ROOT / "unpack"
 UNPACKED_SAMPLES_DIR = SAMPLES_DIR / "unpacked"
@@ -82,7 +82,7 @@ def _load_json(path: str, *, max_bytes: int | None = None) -> tuple[Path, dict[s
         raise ToolError(
             f"file too large for unpack JSON read ({size} bytes > max {limit} bytes): {source}"
         )
-    text = source.read_text(encoding="utf-8", errors="replace")
+    text = source.read_text(encoding="utf-8-sig", errors="replace")
     try:
         data = json.loads(text)
     except json.JSONDecodeError as orig_exc:
@@ -104,14 +104,22 @@ def _load_json(path: str, *, max_bytes: int | None = None) -> tuple[Path, dict[s
         raise orig_exc
     if not isinstance(data, dict):
         raise ValueError(f"JSON root is not an object: {source}")
-    raw_schema = data.get("export_schema")
-    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
-    if schema not in FRIDA_CRYPTO_ACCEPTED_FORMATS:
-        raise ToolError(
-            f"unknown Frida crypto result export schema {schema!r} in {source}; "
-            f"expected one of {sorted(FRIDA_CRYPTO_ACCEPTED_FORMATS)}"
-        )
+    validate_export_schema(data, FRIDA_CRYPTO_ACCEPTED_FORMATS, "Frida crypto result", source)
     return source, data
+
+
+def _extract_frida_run_messages(container: Any) -> list[dict[str, Any]]:
+    if not isinstance(container, dict):
+        return []
+    frida_run = container.get("frida_run")
+    if not isinstance(frida_run, dict):
+        return []
+    if isinstance(frida_run.get("messages"), list):
+        return [m for m in frida_run["messages"] if isinstance(m, dict)]
+    nested = frida_run.get("result")
+    if isinstance(nested, dict) and isinstance(nested.get("messages"), list):
+        return [m for m in nested["messages"] if isinstance(m, dict)]
+    return []
 
 
 def _messages_from_result(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -120,13 +128,12 @@ def _messages_from_result(data: dict[str, Any]) -> list[dict[str, Any]]:
     result = data.get("result")
     if isinstance(result, dict) and isinstance(result.get("messages"), list):
         return [m for m in result["messages"] if isinstance(m, dict)]
-    summary = data.get("summary")
-    if isinstance(summary, dict):
-        frida_run = summary.get("frida_run")
-        if isinstance(frida_run, dict):
-            nested = frida_run.get("result")
-            if isinstance(nested, dict) and isinstance(nested.get("messages"), list):
-                return [m for m in nested["messages"] if isinstance(m, dict)]
+    top_run_msgs = _extract_frida_run_messages(data)
+    if top_run_msgs:
+        return top_run_msgs
+    summary_run_msgs = _extract_frida_run_messages(data.get("summary"))
+    if summary_run_msgs:
+        return summary_run_msgs
     return []
 
 

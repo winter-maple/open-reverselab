@@ -6,8 +6,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.winlinks import is_reparse_point
+
 from ...errors import ToolError
-from ...paths import ensure_child_path, ensure_under
+from ...paths import ensure_child_path, ensure_under, is_root_itself
 from ...registry import _tool
 from ...profiles import SHARED_BINARY_ANALYSIS
 from ...utils import slug
@@ -27,13 +29,20 @@ from ._common import (
 def _sidecar_dirs(source: Path, data: dict[str, Any] | None = None) -> list[Path]:
     dirs = [source.parent.resolve()]
     if isinstance(data, dict):
-        summary = data.get("summary")
-        frida_run = summary.get("frida_run") if isinstance(summary, dict) else None
-        raw_out = str(frida_run.get("output_path", "")).strip() if isinstance(frida_run, dict) else ""
-        if raw_out:
+        exports_root = _exports_root()
+        containers: list[Any] = [data, data.get("summary")]
+        for container in containers:
+            if not isinstance(container, dict):
+                continue
+            frida_run = container.get("frida_run")
+            raw_out = str(frida_run.get("output_path", "")).strip() if isinstance(frida_run, dict) else ""
+            if not raw_out:
+                continue
             try:
-                run_file = ensure_under(Path(raw_out), [_exports_root()], "frida output path")
-                run_dir = run_file.parent.resolve()
+                run_file = ensure_under(Path(raw_out), [exports_root], "frida output path")
+                if is_root_itself(run_file, [exports_root]):
+                    continue
+                run_dir = ensure_under(run_file.parent.resolve(), [exports_root], "frida sidecar dir")
                 if run_dir not in dirs:
                     dirs.append(run_dir)
             except Exception:
@@ -51,7 +60,13 @@ def _buffer_bytes(message: dict[str, Any], source: Path, data: dict[str, Any] | 
     data_file = str(message.get("data_file", "")).strip()
     if data_file:
         for base_dir in _sidecar_dirs(source, data):
-            candidate = (base_dir / data_file).resolve()
+            try:
+                candidate = ensure_child_path(base_dir, data_file, label="sidecar buffer")
+            except ToolError:
+                continue
+            raw_candidate = base_dir / data_file
+            if is_reparse_point(raw_candidate):
+                continue
             if candidate.is_file() and candidate.parent == base_dir:
                 try:
                     size = candidate.stat().st_size

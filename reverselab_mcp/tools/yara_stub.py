@@ -9,7 +9,15 @@ from ..artifact_edges import IOC_ACCEPTED_FORMATS
 from ..config import IOC_EXPORTS_DIR, YARA_EXPORTS_DIR
 from ..effects import WRITES_ARTIFACT_WITH_PROCESS
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, is_root_itself, resolve_existing_under, resolve_file, resolve_summary
+from ..paths import (
+    anchor_path,
+    ensure_under,
+    is_root_itself,
+    resolve_existing_under,
+    resolve_file,
+    resolve_summary,
+    validate_export_schema,
+)
 from ..profiles import PE_ONLY
 from ..registry import _tool
 from ..utils import slug
@@ -44,17 +52,26 @@ def _default_output_base(sample_name: str, rule_name: str) -> Path:
     return YARA_EXPORTS_DIR / f"{base_name}-yara-{stamp}"
 
 
+_YARA_KNOWN_OUTPUT_SUFFIXES = frozenset({".yar", ".yara", ".json"})
+
+
+def _strip_known_suffix(path: Path, known: frozenset[str]) -> Path:
+    if path.suffix.lower() in known:
+        return path.with_name(path.name[: -len(path.suffix)])
+    return path
+
+
 def _resolve_output_pair(output_path: str, sample_name: str, rule_name: str) -> tuple[Path, Path]:
     if output_path:
         resolved_input = ensure_under(anchor_path(output_path), [YARA_EXPORTS_DIR], "yara output path")
         if is_root_itself(resolved_input, [YARA_EXPORTS_DIR]):
             raise ToolError(f"refusing to write yara output to root directory itself: {resolved_input}")
-        stem = resolved_input.with_suffix("") if resolved_input.suffix else resolved_input
+        stem = _strip_known_suffix(resolved_input, _YARA_KNOWN_OUTPUT_SUFFIXES)
     else:
         stem = _default_output_base(sample_name, rule_name)
 
-    rule_path = ensure_under(stem.with_suffix(".yar"), [YARA_EXPORTS_DIR], "yara output path")
-    manifest_path = ensure_under(stem.with_suffix(".json"), [YARA_EXPORTS_DIR], "yara output path")
+    rule_path = ensure_under(stem.with_name(f"{stem.name}.yar"), [YARA_EXPORTS_DIR], "yara output path")
+    manifest_path = ensure_under(stem.with_name(f"{stem.name}.json"), [YARA_EXPORTS_DIR], "yara output path")
     if is_root_itself(rule_path, [YARA_EXPORTS_DIR]) or is_root_itself(manifest_path, [YARA_EXPORTS_DIR]):
         raise ToolError(f"refusing to write yara output to root directory itself: {YARA_EXPORTS_DIR}")
     rule_path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,7 +80,7 @@ def _resolve_output_pair(output_path: str, sample_name: str, rule_name: str) -> 
 
 def _resolve_output_base(output_path: str, sample_name: str, rule_name: str) -> Path:
     rule_path, _manifest_path = _resolve_output_pair(output_path, sample_name, rule_name)
-    return rule_path.with_suffix("")
+    return _strip_known_suffix(rule_path, _YARA_KNOWN_OUTPUT_SUFFIXES)
 
 
 def _resolve_ioc_path(ioc_json_path: str) -> Path:
@@ -99,12 +116,7 @@ def _load_ioc_data(ioc_json_path: str) -> tuple[str, dict[str, Any]]:
         raise ToolError(f"invalid IOC JSON in {resolved}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"IOC JSON root is not an object: {resolved}")
-    raw_schema = data.get("export_schema")
-    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
-    if schema not in IOC_ACCEPTED_FORMATS:
-        raise ToolError(
-            f"unknown IOC export schema {schema!r} in {resolved}; expected one of {sorted(IOC_ACCEPTED_FORMATS)}"
-        )
+    validate_export_schema(data, IOC_ACCEPTED_FORMATS, "IOC", resolved)
     return resolved, data
 
 
@@ -158,8 +170,20 @@ def make_yara_stub(
     sample_name = _sample_name(resolved_sample, summary_data, ioc_data)
     rule_path, manifest_path = _resolve_output_pair(output_path, sample_name, rule_name)
     selected_strings = _pick_strings(ioc_data, summary_data, triage_result, max_strings)
-    selected_imports = _pick_imports(summary_data, triage_result, max_imports)
+    selected_imports = _pick_imports(summary_data, triage_result, max_imports, ioc_data=ioc_data)
     behavior_tags = ioc_data.get("behavior_tags", []) if isinstance(ioc_data.get("behavior_tags"), list) else []
+    artifact_format = _safe_text(ioc_data.get("artifact_format"))
+    if not artifact_format:
+        prog = summary_data.get("program", {}) if isinstance(summary_data.get("program"), dict) else {}
+        exe_fmt = _safe_text(prog.get("executable_format")).lower()
+        if "elf" in exe_fmt:
+            artifact_format = "elf"
+        elif "mach" in exe_fmt:
+            artifact_format = "macho"
+        elif "wasm" in exe_fmt:
+            artifact_format = "wasm"
+        else:
+            artifact_format = "pe"
 
     payload = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -167,6 +191,7 @@ def make_yara_stub(
         "sample_path": resolved_sample,
         "summary_path": resolved_summary,
         "ioc_json_path": resolved_ioc,
+        "artifact_format": artifact_format,
         "rule_name": _rule_name(sample_name, rule_name),
         "hashes": hashes,
         "behavior_tags": behavior_tags,

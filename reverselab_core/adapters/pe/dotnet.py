@@ -11,10 +11,10 @@ from __future__ import annotations
 import struct
 from typing import Any
 
-from ..._binary import u16_le, u32_le, u64_le
+from ..._binary import u16_le, u32_le
 
 _MAX_STREAMS = 32
-_MAX_ROWS_PER_TABLE = 200_000
+_MAX_STREAM_BYTES = 32 * 1024 * 1024
 _MAX_TYPEDEFS = 300
 _MAX_TYPEREFS = 200
 _MAX_METHODDEFS = 300
@@ -22,7 +22,9 @@ _MAX_PINVOKES = 200
 _MAX_ASSEMBLY_REFS = 100
 _MAX_RESOURCES = 100
 _MAX_US_SCAN = 4096
+_MAX_US_INVALID_STEPS = 256
 _MAX_US_RETURN = 150
+_WANTED_METADATA_STREAMS = frozenset({"#Strings", "#US", "#~", "#-"})
 
 # ECMA-335 II.24.2.6 coded index definitions: (tag_bits, tuple_of_table_ids)
 _CODED_INDEX_SPECS: dict[str, tuple[int, tuple[int | None, ...]]] = {
@@ -135,15 +137,17 @@ def parse_bsjb_stream_headers(data: bytes, meta_off: int, ver_len: int) -> list[
     return entries
 
 
-def _read_heap_string(heap: bytes, index: int) -> str:
+def _read_heap_string(heap: bytes | memoryview, index: int) -> str:
     if index <= 0 or index >= len(heap):
         return ""
-    end = heap.find(b"\x00", index, min(len(heap), index + 512))
-    raw = heap[index : len(heap) if end < 0 else end]
+    limit = min(len(heap), index + 512)
+    chunk = bytes(heap[index:limit])
+    end = chunk.find(b"\x00")
+    raw = chunk if end < 0 else chunk[:end]
     return raw.decode("utf-8", errors="replace")
 
 
-def _read_compressed_uint(blob: bytes, pos: int) -> tuple[int, int] | None:
+def _read_compressed_uint(blob: bytes | memoryview, pos: int) -> tuple[int, int] | None:
     if pos >= len(blob):
         return None
     b0 = blob[pos]
@@ -161,7 +165,7 @@ def _read_compressed_uint(blob: bytes, pos: int) -> tuple[int, int] | None:
     return None
 
 
-def _parse_user_strings_heap(us_heap: bytes) -> list[str]:
+def _parse_user_strings_heap(us_heap: bytes | memoryview) -> list[str]:
     """Decode printable UTF-16LE literals from the ECMA-335 `#US` heap."""
     if len(us_heap) <= 1:
         return []
@@ -170,27 +174,44 @@ def _parse_user_strings_heap(us_heap: bytes) -> list[str]:
     regular: list[str] = []
     seen: set[str] = set()
     scanned = 0
+    invalid_steps = 0
 
     while pos < len(us_heap) and scanned < _MAX_US_SCAN:
         scanned += 1
         decoded_len = _read_compressed_uint(us_heap, pos)
         if decoded_len is None:
-            break
+            invalid_steps += 1
+            if invalid_steps >= _MAX_US_INVALID_STEPS:
+                break
+            pos += 1
+            continue
         byte_len, data_start = decoded_len
         if byte_len == 0:
             pos = data_start
             continue
         data_end = data_start + byte_len
         if data_end > len(us_heap):
-            break
-        pos = data_end
-        if byte_len < 3:
+            invalid_steps += 1
+            if invalid_steps >= _MAX_US_INVALID_STEPS:
+                break
+            pos += 1
             continue
-        # Trailing byte is ECMA-335 special-char flag (0x00 or 0x01); payload is UTF-16LE
-        payload_len = (byte_len - 1) & ~1
+        pos = data_end
+        if byte_len < 2:
+            continue
+        # Standard ECMA-335 #US entries have odd byte_len (UTF-16LE + 1-byte special-char flag 0x00/0x01).
+        if byte_len % 2 == 1:
+            payload_len = byte_len - 1
+        else:
+            last_byte = us_heap[data_end - 1]
+            payload_len = (
+                (byte_len - 2)
+                if (last_byte in (0x00, 0x01) and byte_len >= 4 and us_heap[data_end - 2] == 0x00)
+                else byte_len
+            )
         if payload_len <= 0:
             continue
-        raw_utf16 = us_heap[data_start : data_start + min(payload_len, 512)]
+        raw_utf16 = bytes(us_heap[data_start : data_start + min(payload_len, 512)])
         try:
             text = raw_utf16.decode("utf-16-le", errors="replace").replace("\x00", "").strip()
         except UnicodeDecodeError:
@@ -213,10 +234,10 @@ def _parse_user_strings_heap(us_heap: bytes) -> list[str]:
     return combined
 
 
-def _read_idx(blob: bytes, pos: int, width: int) -> tuple[int, int]:
+def _read_idx(blob: bytes | memoryview, pos: int, width: int) -> tuple[int, int]:
     if width == 4:
-        return u32_le(blob, pos), pos + 4
-    return u16_le(blob, pos), pos + 2
+        return int(struct.unpack_from("<I", blob, pos)[0]), pos + 4
+    return int(struct.unpack_from("<H", blob, pos)[0]), pos + 2
 
 
 def _table_row_size(
@@ -227,18 +248,21 @@ def _table_row_size(
     blob_w: int,
     tbl_w: dict[int, int],
     coded_w: dict[str, int],
+    row_counts: dict[int, int] | None = None,
 ) -> int | None:
+    rc = row_counts or {}
     t = lambda idx: tbl_w.get(idx, 2)  # noqa: E731
+    ptr_or = lambda ptr_tid, target_tid: t(ptr_tid) if rc.get(ptr_tid, 0) > 0 else t(target_tid)  # noqa: E731
     c = lambda name: coded_w[name]  # noqa: E731
 
     sizes: dict[int, int] = {
         0x00: 2 + str_w + guid_w * 3,                                  # Module
         0x01: c("ResolutionScope") + str_w * 2,                        # TypeRef
-        0x02: 4 + str_w * 2 + c("TypeDefOrRef") + t(0x04) + t(0x06),   # TypeDef
+        0x02: 4 + str_w * 2 + c("TypeDefOrRef") + ptr_or(0x03, 0x04) + ptr_or(0x05, 0x06),   # TypeDef
         0x03: t(0x04),                                                 # FieldPtr
         0x04: 2 + str_w + blob_w,                                      # Field
         0x05: t(0x06),                                                 # MethodPtr
-        0x06: 4 + 2 + 2 + str_w + blob_w + t(0x08),                    # MethodDef
+        0x06: 4 + 2 + 2 + str_w + blob_w + ptr_or(0x07, 0x08),         # MethodDef
         0x07: t(0x08),                                                 # ParamPtr
         0x08: 2 + 2 + str_w,                                           # Param
         0x09: t(0x02) + c("TypeDefOrRef"),                             # InterfaceImpl
@@ -250,10 +274,10 @@ def _table_row_size(
         0x0F: 2 + 4 + t(0x02),                                         # ClassLayout
         0x10: 4 + t(0x04),                                             # FieldLayout
         0x11: blob_w,                                                  # StandAloneSig
-        0x12: t(0x02) + t(0x14),                                       # EventMap
+        0x12: t(0x02) + ptr_or(0x13, 0x14),                            # EventMap
         0x13: t(0x14),                                                 # EventPtr
         0x14: 2 + str_w + c("TypeDefOrRef"),                           # Event
-        0x15: t(0x02) + t(0x17),                                       # PropertyMap
+        0x15: t(0x02) + ptr_or(0x16, 0x17),                            # PropertyMap
         0x16: t(0x17),                                                 # PropertyPtr
         0x17: 2 + str_w + blob_w,                                      # Property
         0x18: 2 + t(0x06) + c("HasSemantics"),                         # MethodSemantics
@@ -300,16 +324,20 @@ def _classify_typedef(flags: int, base_name: str) -> str:
 def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str, Any]:
     """Parse ECMA-335 `#~`/`#-` tables, `#Strings`, and `#US` from a BSJB metadata root."""
     stream_headers = parse_bsjb_stream_headers(data, meta_off, ver_len)
-    stream_map: dict[str, bytes] = {}
+    data_view = memoryview(data)
+    stream_map: dict[str, memoryview] = {}
     for sh in stream_headers:
+        sname = str(sh["name"])
+        if sname not in _WANTED_METADATA_STREAMS or sname in stream_map:
+            continue
         off = int(sh["file_offset"])
-        sz = int(sh["actual_size"])
+        sz = min(int(sh["actual_size"]), _MAX_STREAM_BYTES)
         if sz > 0 and off < len(data):
-            stream_map[str(sh["name"])] = data[off : off + sz]
+            stream_map[sname] = data_view[off : min(len(data), off + sz)]
 
-    strings_heap = stream_map.get("#Strings", b"")
-    us_heap = stream_map.get("#US", b"")
-    tables_blob = stream_map.get("#~") or stream_map.get("#-") or b""
+    strings_heap: bytes | memoryview = stream_map.get("#Strings", b"")
+    us_heap: bytes | memoryview = stream_map.get("#US", b"")
+    tables_blob: bytes | memoryview = stream_map.get("#~") or stream_map.get("#-") or b""
     tables_stream_name = "#~" if "#~" in stream_map else ("#-" if "#-" in stream_map else "")
 
     user_strings = _parse_user_strings_heap(us_heap)
@@ -337,7 +365,7 @@ def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str
         return empty
 
     heap_sizes = tables_blob[6]
-    valid_mask = u64_le(tables_blob, 8)
+    valid_mask = int(struct.unpack_from("<Q", tables_blob, 8)[0])
     str_w = 4 if (heap_sizes & 0x01) else 2
     guid_w = 4 if (heap_sizes & 0x02) else 2
     blob_w = 4 if (heap_sizes & 0x04) else 2
@@ -349,14 +377,17 @@ def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str
         if (valid_mask >> tid) & 1:
             if cursor + 4 > len(tables_blob):
                 return empty
-            cnt = u32_le(tables_blob, cursor)
+            cnt = int(struct.unpack_from("<I", tables_blob, cursor)[0])
             cursor += 4
-            if cnt > _MAX_ROWS_PER_TABLE:
+            # ECMA-335 RID is 24 bits (max 0x00FFFFFF); reject impossible huge row counts
+            if cnt > 0x00FFFFFF or (cnt > 65536 and cnt > len(tables_blob) // 2):
                 return empty
             present_tables.append(tid)
             row_counts[tid] = cnt
 
-    if (heap_sizes & 0x40) and cursor + 4 <= len(tables_blob):
+    if heap_sizes & 0x40:
+        if cursor + 4 > len(tables_blob):
+            return empty
         cursor += 4  # Optional extra data u32 in uncompressed #- streams
 
     if not present_tables:
@@ -379,6 +410,7 @@ def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str
             blob_w=blob_w,
             tbl_w=tbl_w,
             coded_w=coded_w,
+            row_counts=row_counts,
         )
         if rsize is None:
             break  # Unknown higher table ID; keep all earlier standard tables intact
@@ -398,6 +430,58 @@ def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str
         if row_counts[tid] > 0
     }
 
+    res_w = coded_w["ResolutionScope"]
+
+    def _get_typeref_name(row_idx: int) -> str:
+        span = table_spans.get(0x01)
+        if span is None or row_idx < 1 or row_idx > span[2]:
+            return ""
+        off, rs, _ = span
+        p = off + (row_idx - 1) * rs + res_w
+        tname_idx, p = _read_idx(tables_blob, p, str_w)
+        tns_idx, _ = _read_idx(tables_blob, p, str_w)
+        return _format_fullname(
+            _read_heap_string(strings_heap, tns_idx),
+            _read_heap_string(strings_heap, tname_idx),
+        )
+
+    def _get_typedef_name(row_idx: int) -> str:
+        span = table_spans.get(0x02)
+        if span is None or row_idx < 1 or row_idx > span[2]:
+            return ""
+        off, rs, _ = span
+        p = off + (row_idx - 1) * rs + 4
+        tname_idx, p = _read_idx(tables_blob, p, str_w)
+        tns_idx, _ = _read_idx(tables_blob, p, str_w)
+        return _format_fullname(
+            _read_heap_string(strings_heap, tns_idx),
+            _read_heap_string(strings_heap, tname_idx),
+        )
+
+    def _get_field_name(row_idx: int) -> str:
+        span = table_spans.get(0x04)
+        if span is None or row_idx < 1 or row_idx > span[2]:
+            return ""
+        off, rs, _ = span
+        fname_idx, _ = _read_idx(tables_blob, off + (row_idx - 1) * rs + 2, str_w)
+        return _read_heap_string(strings_heap, fname_idx)
+
+    def _get_method_name(row_idx: int) -> str:
+        span = table_spans.get(0x06)
+        if span is None or row_idx < 1 or row_idx > span[2]:
+            return ""
+        off, rs, _ = span
+        mname_idx, _ = _read_idx(tables_blob, off + (row_idx - 1) * rs + 8, str_w)
+        return _read_heap_string(strings_heap, mname_idx)
+
+    def _get_modref_name(row_idx: int) -> str:
+        span = table_spans.get(0x1A)
+        if span is None or row_idx < 1 or row_idx > span[2]:
+            return ""
+        off, rs, _ = span
+        mname_idx, _ = _read_idx(tables_blob, off + (row_idx - 1) * rs, str_w)
+        return _read_heap_string(strings_heap, mname_idx)
+
     # 1. Module (0x00)
     module_name = ""
     if 0x00 in table_spans:
@@ -406,59 +490,48 @@ def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str
             name_idx, _ = _read_idx(tables_blob, off + 2, str_w)
             module_name = _read_heap_string(strings_heap, name_idx)
 
-    # 2. TypeRef (0x01) — keep 1-based lookup map for TypeDef.Extends resolution
-    typeref_by_row: dict[int, str] = {}
+    # 2. TypeRef (0x01)
     type_refs: list[str] = []
+    seen_type_refs: set[str] = set()
     if 0x01 in table_spans:
-        off, rs, cnt = table_spans[0x01]
-        res_w = coded_w["ResolutionScope"]
+        _off, _rs, cnt = table_spans[0x01]
         for row_idx in range(1, min(cnt, 4096) + 1):
-            p = off + (row_idx - 1) * rs + res_w
-            tname_idx, p = _read_idx(tables_blob, p, str_w)
-            tns_idx, _ = _read_idx(tables_blob, p, str_w)
-            full = _format_fullname(
-                _read_heap_string(strings_heap, tns_idx),
-                _read_heap_string(strings_heap, tname_idx),
-            )
-            if full:
-                typeref_by_row[row_idx] = full
-                if len(type_refs) < _MAX_TYPEREFS and full not in type_refs:
-                    type_refs.append(full)
+            full = _get_typeref_name(row_idx)
+            if full and full not in seen_type_refs:
+                seen_type_refs.add(full)
+                type_refs.append(full)
+                if len(type_refs) >= _MAX_TYPEREFS:
+                    break
 
-    # 3. TypeDef (0x02) — two-pass so TypeDef->TypeDef inheritance resolves cleanly
-    raw_typedefs: list[tuple[int, int, str, str, int]] = []
-    typedef_by_row: dict[int, str] = {}
+    # 3. TypeDef (0x02) — resolves arbitrary TypeDef/TypeRef row indices in O(1)
+    type_defs: list[dict[str, Any]] = []
+    first_typedef_is_module = False
     if 0x02 in table_spans:
         off, rs, cnt = table_spans[0x02]
         ext_w = coded_w["TypeDefOrRef"]
         for row_idx in range(1, min(cnt, 4096) + 1):
             p = off + (row_idx - 1) * rs
-            flags = u32_le(tables_blob, p)
+            flags = int(struct.unpack_from("<I", tables_blob, p)[0])
             p += 4
             tname_idx, p = _read_idx(tables_blob, p, str_w)
             tns_idx, p = _read_idx(tables_blob, p, str_w)
             extends_coded, _ = _read_idx(tables_blob, p, ext_w)
             tname = _read_heap_string(strings_heap, tname_idx)
             tns = _read_heap_string(strings_heap, tns_idx)
-            full = _format_fullname(tns, tname)
-            if full:
-                typedef_by_row[row_idx] = full
-            raw_typedefs.append((row_idx, flags, tns, tname, extends_coded))
-
-    type_defs: list[dict[str, Any]] = []
-    for row_idx, flags, tns, tname, extends_coded in raw_typedefs:
-        if not tname or (row_idx == 1 and tname == "<Module>"):
-            continue
-        base_name = ""
-        if extends_coded:
-            tag = extends_coded & 0x03
-            ref_row = extends_coded >> 2
-            if tag == 0:
-                base_name = typedef_by_row.get(ref_row, "")
-            elif tag == 1:
-                base_name = typeref_by_row.get(ref_row, "")
-        kind = _classify_typedef(flags, base_name)
-        if len(type_defs) < _MAX_TYPEDEFS:
+            if row_idx == 1 and tname == "<Module>":
+                first_typedef_is_module = True
+                continue
+            if not tname:
+                continue
+            base_name = ""
+            if extends_coded:
+                tag = extends_coded & 0x03
+                ref_row = extends_coded >> 2
+                if tag == 0:
+                    base_name = _get_typedef_name(ref_row)
+                elif tag == 1:
+                    base_name = _get_typeref_name(ref_row)
+            kind = _classify_typedef(flags, base_name)
             type_defs.append(
                 {
                     "name": tname,
@@ -469,41 +542,32 @@ def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str
                     "flags": f"0x{flags:08x}",
                 }
             )
+            if len(type_defs) >= _MAX_TYPEDEFS:
+                break
 
     # 4. MethodDef (0x06)
-    method_by_row: dict[int, str] = {}
     method_defs: list[dict[str, Any]] = []
     if 0x06 in table_spans:
         off, rs, cnt = table_spans[0x06]
-        for row_idx in range(1, min(cnt, 8192) + 1):
+        for row_idx in range(1, min(cnt, _MAX_METHODDEFS * 2) + 1):
             p = off + (row_idx - 1) * rs
-            rva = u32_le(tables_blob, p)
-            _impl_flags = u16_le(tables_blob, p + 4)
-            mflags = u16_le(tables_blob, p + 6)
+            rva = int(struct.unpack_from("<I", tables_blob, p)[0])
+            _impl_flags, mflags = struct.unpack_from("<HH", tables_blob, p + 4)
             mname_idx, _ = _read_idx(tables_blob, p + 8, str_w)
             mname = _read_heap_string(strings_heap, mname_idx)
             if mname:
-                method_by_row[row_idx] = mname
-                if len(method_defs) < _MAX_METHODDEFS:
-                    method_defs.append(
-                        {
-                            "name": mname,
-                            "rva": f"0x{rva:x}",
-                            "is_pinvoke": bool(mflags & 0x2000),
-                            "is_static": bool(mflags & 0x0010),
-                        }
-                    )
+                method_defs.append(
+                    {
+                        "name": mname,
+                        "rva": f"0x{rva:x}",
+                        "is_pinvoke": bool(mflags & 0x2000),
+                        "is_static": bool(mflags & 0x0010),
+                    }
+                )
+                if len(method_defs) >= _MAX_METHODDEFS:
+                    break
 
-    # 5. ModuleRef (0x1A) & ImplMap (0x1C) -> P/Invoke native DLL imports
-    modref_by_row: dict[int, str] = {}
-    if 0x1A in table_spans:
-        off, rs, cnt = table_spans[0x1A]
-        for row_idx in range(1, min(cnt, 2048) + 1):
-            mname_idx, _ = _read_idx(tables_blob, off + (row_idx - 1) * rs, str_w)
-            mname = _read_heap_string(strings_heap, mname_idx)
-            if mname:
-                modref_by_row[row_idx] = mname
-
+    # 5. ImplMap (0x1C) -> P/Invoke native DLL imports (O(1) lookup across full tables)
     pinvoke_imports: list[dict[str, str]] = []
     if 0x1C in table_spans:
         off, rs, cnt = table_spans[0x1C]
@@ -511,17 +575,20 @@ def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str
         mr_w = tbl_w[0x1A]
         for row_idx in range(1, min(cnt, _MAX_PINVOKES) + 1):
             p = off + (row_idx - 1) * rs
-            map_flags = u16_le(tables_blob, p)
+            map_flags = int(struct.unpack_from("<H", tables_blob, p)[0])
             p += 2
             mf_coded, p = _read_idx(tables_blob, p, mf_w)
             imp_name_idx, p = _read_idx(tables_blob, p, str_w)
             scope_row, _ = _read_idx(tables_blob, p, mr_w)
 
             imp_name = _read_heap_string(strings_heap, imp_name_idx)
-            dll_name = modref_by_row.get(scope_row, "")
+            dll_name = _get_modref_name(scope_row)
             managed_method = ""
+            mf_row = mf_coded >> 1
             if (mf_coded & 1) == 1:
-                managed_method = method_by_row.get(mf_coded >> 1, "")
+                managed_method = _get_method_name(mf_row)
+            elif mf_row > 0:
+                managed_method = _get_field_name(mf_row)
             if imp_name or dll_name:
                 pinvoke_imports.append(
                     {
@@ -602,7 +669,7 @@ def parse_ecma335_metadata(data: bytes, meta_off: int, ver_len: int) -> dict[str
         "module_name": module_name,
         "assembly": assembly,
         "assembly_refs": assembly_refs,
-        "type_count": max(0, row_counts.get(0x02, 0) - (1 if raw_typedefs and raw_typedefs[0][3] == "<Module>" else 0)),
+        "type_count": max(0, row_counts.get(0x02, 0) - (1 if first_typedef_is_module else 0)),
         "type_defs": type_defs,
         "type_refs": type_refs,
         "method_count": row_counts.get(0x06, 0),

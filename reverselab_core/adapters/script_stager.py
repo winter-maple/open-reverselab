@@ -123,7 +123,6 @@ _NON_SCRIPT_TEXT_EXTS: frozenset[str] = frozenset(
 )
 
 _BINARY_PREFIXES: tuple[bytes, ...] = (
-    b"MZ",
     b"\x7fELF",
     b"PK\x03\x04",
     b"PK\x05\x06",
@@ -155,7 +154,7 @@ _IPV4_RE = re.compile(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9.])")
 _UNC_RE = re.compile(r"\\\\[A-Za-z0-9._-]{2,64}\\[A-Za-z0-9._$\\-]{1,128}")
 _REGISTRY_RE = re.compile(
     r"\b(?:HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|HKEY_CLASSES_ROOT|HKEY_USERS|HKEY_CURRENT_CONFIG|"
-    r"HKLM|HKCU|HKCR|HKU|HKCC):?\\[A-Za-z0-9._\\/{}\s-]{2,180}",
+    r"HKLM|HKCU|HKCR|HKU|HKCC):?\\[A-Za-z0-9._\\/{} \t-]{2,180}",
     re.IGNORECASE,
 )
 _WIN_PATH_RE = re.compile(
@@ -272,15 +271,14 @@ _BEHAVIOR_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 # ── Deobfuscation regexes ────────────────────────────────────────────
 
 _BATCH_SET_RE = re.compile(
-    r"""^\s*set\s+(?:"([A-Za-z_][A-Za-z0-9_]{0,63})=([^"\r\n]{0,4096})"|([A-Za-z_][A-Za-z0-9_]{0,63})=([^\r\n]{0,4096}))""",
+    r"""^\s*@?set\s+(?:"([A-Za-z_][A-Za-z0-9_]{0,63})=([^"\r\n]{0,4096})"|([A-Za-z_][A-Za-z0-9_]{0,63})=([^\r\n]{0,4096}))""",
     re.IGNORECASE,
 )
 _BATCH_SLICE_RE = re.compile(r"%([A-Za-z_][A-Za-z0-9_]{0,63}):~(-?\d+)(?:,(-?\d+))?%")
 _BATCH_VAR_RE = re.compile(r"%([A-Za-z_][A-Za-z0-9_]{0,63})%")
 
-_PS_BACKTICK_RE = re.compile(r"(?<=[A-Za-z0-9_$\.-])`([A-Za-z0-9_.-])|`(?=[A-Za-z]{2,})")
-_PS_CONCAT_SINGLE_RE = re.compile(r"'([^'\r\n]{0,200})'\s*\+\s*'([^'\r\n]{0,200})'")
-_PS_CONCAT_DOUBLE_RE = re.compile(r'"([^"\r\n]{0,200})"\s*\+\s*"([^"\r\n]{0,200})"')
+_PS_CONCAT_SINGLE_RE = re.compile(r"'([^'\r\n]{0,4096})'\s*\+\s*'([^'\r\n]{0,4096})'")
+_PS_CONCAT_DOUBLE_RE = re.compile(r'"([^"\r\n]{0,4096})"\s*\+\s*"([^"\r\n]{0,4096})"')
 _PS_FORMAT_RE = re.compile(
     r"""\(\s*(["'])([^"'\r\n]{1,240})\1\s*-f\s*((?:['"][^'"\r\n]{0,160}['"]\s*,\s*){0,24}['"][^'"\r\n]{0,160}['"])\s*\)""",
     re.IGNORECASE,
@@ -304,7 +302,7 @@ _VBS_CHR_CALL_RE = re.compile(r"ChrW?\(\s*(\d{1,5})(?:\s*([+-])\s*(\d{1,5}))?\s*
 _VBS_STRREVERSE_RE = re.compile(r'StrReverse\(\s*"([^"\r\n]{3,400})"\s*\)', re.IGNORECASE)
 _HTA_APP_TAG_RE = re.compile(r"<hta:application\b([^>]{0,2000})>", re.IGNORECASE | re.DOTALL)
 _HTA_ATTR_RE = re.compile(r"""([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
-_SCRIPT_BLOCK_RE = re.compile(r"<script\b([^>]{0,512})>(.*?)</script>", re.IGNORECASE | re.DOTALL)
+_SCRIPT_OPEN_RE = re.compile(r"<script\b([^>]{0,512})>", re.IGNORECASE)
 
 _JS_FROMCHARCODE_RE = re.compile(
     r"""String\.fromCharCode\(\s*((?:(?:0x[0-9a-fA-F]{1,4}|\d{1,5})\s*,\s*){3,1024}(?:0x[0-9a-fA-F]{1,4}|\d{1,5}))\s*\)""",
@@ -312,17 +310,17 @@ _JS_FROMCHARCODE_RE = re.compile(
 )
 _JS_ESCAPE_SEQ_RE = re.compile(r"(?:\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}){3,512}")
 
-# Multi-layer payload extraction regexes
+# Multi-layer payload extraction regexes (ReDoS-hardened: disjoint whitespace vs payload classes)
 _PS_ENC_CMD_RE = re.compile(
     r"""(?:^|[\s"'&|;])-(?:e|ec|en|enc|encodedcommand)\s+["']?([A-Za-z0-9+/=]{16,65536})["']?""",
     re.IGNORECASE,
 )
 _FROM_B64_RE = re.compile(
-    r"""(?:FromBase64String|atob)\s*\(\s*["']([A-Za-z0-9+/=\s]{16,131072})["']\s*\)(?:[^\r\n]{0,80}-bxor\s*(0x[0-9a-fA-F]{1,2}|\d{1,3}))?""",
+    r"""(?:FromBase64String|atob)\s*\(\s*["']([A-Za-z0-9+/=][A-Za-z0-9+/=\s]{14,131070}[A-Za-z0-9+/=])["']\s*\)(?:[^\r\n]{0,80}-bxor\s*(0x[0-9a-fA-F]{1,2}|\d{1,3}))?""",
     re.IGNORECASE,
 )
 _SHELL_B64_RE = re.compile(
-    r"""(?:echo|printf)\s+(?:-n\s+)?["']?([A-Za-z0-9+/=\s]{16,65536})["']?\s*\|\s*base64\s+(?:-d|--decode)""",
+    r"""(?:echo|printf)\s+(?:-n\s+)?(?:["']([A-Za-z0-9+/=][A-Za-z0-9+/=\s]{14,65534}[A-Za-z0-9+/=])["']|([A-Za-z0-9+/=]{16,65536}))\s*\|\s*base64\s+(?:-d|--decode)""",
     re.IGNORECASE,
 )
 _HEX_PAYLOAD_RE = re.compile(
@@ -333,9 +331,41 @@ _STANDALONE_B64_RE = re.compile(r"""["']([A-Za-z0-9+/]{48,65536}={0,2})["']""")
 _XOR_HINT_RE = re.compile(r"-bxor\s*(0x[0-9a-fA-F]{1,2}|\d{1,3})", re.IGNORECASE)
 
 _REDACT_HEADER_RE = re.compile(
-    r"(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)[^\s\"'`]{6,}",
+    r"""(Authorization\s*[:=]\s*["']?(?:Bearer|Basic|Token)\s+)[^\s"'`]{6,}""",
     re.IGNORECASE,
 )
+_REDACT_URL_CRED_RE = re.compile(
+    r"((?:https?|wss?|ftp|smb)://)[^\s/@\"'<>`]+@",
+    re.IGNORECASE,
+)
+_REDACT_QUERY_SECRET_RE = re.compile(
+    r"([?&](?:token|api_key|apikey|access_token|secret|password|passwd|auth)=)[^&\s\"'`<>]+",
+    re.IGNORECASE,
+)
+
+
+def _strip_surrogates(text: str) -> str:
+    """Replace any lone UTF-16 surrogate code points (U+D800..U+DFFF) so UTF-8 encoding never fails."""
+    if not any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+        return text
+    return "".join("\ufffd" if 0xD800 <= ord(ch) <= 0xDFFF else ch for ch in text)
+
+
+def _is_valid_decoded_codepoint(val: int) -> bool:
+    return 9 <= val <= 0xFFFF and not (0xD800 <= val <= 0xDFFF)
+
+
+def _looks_like_utf16le_bytes(data: bytes) -> bool:
+    sample = data[:4096]
+    even_len = len(sample) & ~1
+    if even_len < 8:
+        return False
+    half = even_len // 2
+    odd_nulls = sum(1 for i in range(1, even_len, 2) if sample[i] == 0)
+    even_printable = sum(
+        1 for i in range(0, even_len, 2) if sample[i] in (9, 10, 13) or 32 <= sample[i] <= 126
+    )
+    return odd_nulls >= half * 0.75 and even_printable >= half * 0.75
 
 
 def _decode_text_bytes(data: bytes) -> tuple[str, str, bool]:
@@ -345,31 +375,27 @@ def _decode_text_bytes(data: bytes) -> tuple[str, str, bool]:
     if data.startswith(b"\xef\xbb\xbf"):
         encoding = "utf-8-sig"
         text = data.decode("utf-8-sig", errors="replace")
+    elif data.startswith(b"\xff\xfe\x00\x00"):
+        encoding = "utf-32-le"
+        text = data.decode("utf-32", errors="replace")
+    elif data.startswith(b"\x00\x00\xfe\xff"):
+        encoding = "utf-32-be"
+        text = data.decode("utf-32", errors="replace")
     elif data.startswith(b"\xff\xfe"):
         encoding = "utf-16-le"
         text = data.decode("utf-16", errors="replace")
     elif data.startswith(b"\xfe\xff"):
         encoding = "utf-16-be"
         text = data.decode("utf-16", errors="replace")
+    elif _looks_like_utf16le_bytes(data):
+        encoding = "utf-16-le"
+        even_end = len(data) & ~1
+        text = data[:even_end].decode("utf-16-le", errors="replace")
     else:
-        sample = data[:4096]
-        # Detect BOM-less UTF-16LE (common in Windows PowerShell scripts)
-        if len(sample) >= 8 and len(sample) % 2 == 0:
-            odd_nulls = sum(1 for i in range(1, len(sample), 2) if sample[i] == 0)
-            even_printable = sum(
-                1 for i in range(0, len(sample), 2) if sample[i] in (9, 10, 13) or 32 <= sample[i] <= 126
-            )
-            half = len(sample) // 2
-            if odd_nulls >= half * 0.8 and even_printable >= half * 0.8:
-                encoding = "utf-16-le"
-                text = data.decode("utf-16-le", errors="replace")
-            else:
-                encoding = "utf-8"
-                text = data.decode("utf-8", errors="replace")
-        else:
-            encoding = "utf-8"
-            text = data.decode("utf-8", errors="replace")
+        encoding = "utf-8"
+        text = data.decode("utf-8", errors="replace")
 
+    text = _strip_surrogates(text)
     probe = text[:8192]
     if not probe:
         return text, encoding, False
@@ -382,9 +408,22 @@ def _decode_text_bytes(data: bytes) -> tuple[str, str, bool]:
     return text, encoding, looks_textual
 
 
+def _is_pe_binary_header(data: bytes) -> bool:
+    if len(data) < 64 or not data.startswith(b"MZ"):
+        return False
+    pe_off = int.from_bytes(data[0x3C:0x40], "little")
+    if 0x40 <= pe_off <= len(data) - 4 and data[pe_off : pe_off + 4] == b"PE\x00\x00":
+        return True
+    # Also reject binary MZ stubs (DOS/corrupt PE) that are clearly non-textual
+    _txt, _enc, looks_txt = _decode_text_bytes(data[:1024])
+    return not looks_txt
+
+
 def _is_known_binary_magic(data: bytes) -> bool:
     if not data:
         return False
+    if _is_pe_binary_header(data):
+        return True
     if is_lnk_magic(data) or is_java_class_magic(data):
         return True
     if data[:4] == JAVA_CLASS_MAGIC:
@@ -497,55 +536,116 @@ def _eval_batch_slice(value: str, start: int, length: int | None) -> str:
     return value[start : start + length]
 
 
+def _expand_batch_bounded(
+    line: str,
+    env_vars: dict[str, str],
+    *,
+    max_len: int = 32_768,
+) -> tuple[str, int]:
+    """Expand `%var:~s,l%` and `%var%` with a strict streaming output-character budget."""
+    slice_hits = 0
+
+    def _run_regex(pattern: re.Pattern[str], src: str, resolve_fn: Any) -> str:
+        parts: list[str] = []
+        total = 0
+        pos = 0
+        for m in pattern.finditer(src):
+            lit = src[pos : m.start()]
+            if lit:
+                rem = max_len - total
+                if rem <= 0:
+                    break
+                take = lit[:rem]
+                parts.append(take)
+                total += len(take)
+                if total >= max_len:
+                    pos = len(src)
+                    break
+            rep = resolve_fn(m)
+            rem = max_len - total
+            if rem <= 0:
+                pos = len(src)
+                break
+            take = rep[:rem]
+            parts.append(take)
+            total += len(take)
+            pos = m.end()
+            if total >= max_len:
+                break
+        if pos < len(src) and total < max_len:
+            parts.append(src[pos : pos + (max_len - total)])
+        return "".join(parts)
+
+    def _resolve_slice(m: re.Match[str]) -> str:
+        nonlocal slice_hits
+        vname = m.group(1).lower()
+        if vname not in env_vars:
+            return m.group(0)
+        start = int(m.group(2))
+        length = int(m.group(3)) if m.group(3) is not None else None
+        slice_hits += 1
+        return _eval_batch_slice(env_vars[vname], start, length)
+
+    def _resolve_var(m: re.Match[str]) -> str:
+        vname = m.group(1).lower()
+        return env_vars[vname] if vname in env_vars else m.group(0)
+
+    cur = line[:max_len]
+    for _ in range(3):
+        nxt = _run_regex(_BATCH_SLICE_RE, cur, _resolve_slice)
+        nxt = _run_regex(_BATCH_VAR_RE, nxt, _resolve_var)
+        if nxt == cur:
+            break
+        cur = nxt
+        if len(cur) >= max_len:
+            break
+    return cur, slice_hits
+
+
 def _deobfuscate_batch(text: str) -> tuple[str, list[str]]:
     techniques: list[str] = []
     env_vars: dict[str, str] = {}
     output_lines: list[str] = []
+    total_chars = 0
     caret_hits = 0
     slice_hits = 0
 
     for raw_line in text.splitlines()[:4000]:
-        line = raw_line
-        # Expand slices and known vars before/after caret stripping
-        for _ in range(3):
-            def _replace_slice(m: re.Match[str]) -> str:
-                nonlocal slice_hits
-                vname = m.group(1).lower()
-                if vname not in env_vars:
-                    return m.group(0)
-                start = int(m.group(2))
-                length = int(m.group(3)) if m.group(3) is not None else None
-                slice_hits += 1
-                return _eval_batch_slice(env_vars[vname], start, length)
+        if total_chars >= _MAX_DEOBF_TEXT_CHARS:
+            break
+        # Handle `&`-chained batch statements on one line (outside quotes)
+        sub_lines = [seg for seg in re.split(r"(?<!\^)&+(?=[^\r\n])", raw_line) if seg.strip()] or [raw_line]
+        rebuilt_segments: list[str] = []
+        for seg in sub_lines:
+            # Strip carets first so `%^x%` / `%x^:~0,4%` become visible, then expand, then strip newly revealed carets
+            line, caret_changed_1 = _strip_batch_carets(seg)
+            if caret_changed_1:
+                caret_hits += 1
+            line, sh = _expand_batch_bounded(line, env_vars, max_len=min(32_768, _MAX_DEOBF_TEXT_CHARS - total_chars))
+            slice_hits += sh
+            line, caret_changed_2 = _strip_batch_carets(line)
+            if caret_changed_2:
+                caret_hits += 1
+                line, sh2 = _expand_batch_bounded(
+                    line, env_vars, max_len=min(32_768, _MAX_DEOBF_TEXT_CHARS - total_chars)
+                )
+                slice_hits += sh2
 
-            new_line = _BATCH_SLICE_RE.sub(_replace_slice, line)
+            set_match = _BATCH_SET_RE.match(line)
+            if set_match and len(env_vars) < 256:
+                if set_match.group(1) is not None:
+                    k, v = set_match.group(1).lower(), set_match.group(2)
+                else:
+                    k, v = set_match.group(3).lower(), set_match.group(4)
+                env_vars[k] = v[:4096]
+            rebuilt_segments.append(line)
 
-            def _replace_var(m: re.Match[str]) -> str:
-                vname = m.group(1).lower()
-                if vname in env_vars:
-                    return env_vars[vname]
-                return m.group(0)
-
-            new_line = _BATCH_VAR_RE.sub(_replace_var, new_line)
-            if new_line == line or len(new_line) > 32_768:
-                line = new_line[:32_768]
-                break
-            line = new_line
-
-        stripped_line, caret_changed = _strip_batch_carets(line)
-        if caret_changed:
-            caret_hits += 1
-            line = stripped_line
-
-        set_match = _BATCH_SET_RE.match(line)
-        if set_match and len(env_vars) < 256:
-            if set_match.group(1) is not None:
-                k, v = set_match.group(1).lower(), set_match.group(2)
-            else:
-                k, v = set_match.group(3).lower(), set_match.group(4)
-            env_vars[k] = v
-
-        output_lines.append(line)
+        joined = " & ".join(rebuilt_segments) if len(rebuilt_segments) > 1 else rebuilt_segments[0]
+        rem_budget = _MAX_DEOBF_TEXT_CHARS - total_chars
+        if len(joined) > rem_budget:
+            joined = joined[:rem_budget]
+        output_lines.append(joined)
+        total_chars += len(joined) + 1
 
     if slice_hits >= 2:
         techniques.append("batch_env_slicing")
@@ -554,16 +654,53 @@ def _deobfuscate_batch(text: str) -> tuple[str, list[str]]:
     return "\n".join(output_lines), techniques
 
 
+_PS_DOUBLE_QUOTE_ESCAPES = frozenset("0abfnrtv\"'`$")
+
+
+def _strip_ps_backticks(text: str) -> tuple[str, int]:
+    """Strip PowerShell obfuscation backticks while preserving valid escapes inside double quotes."""
+    out: list[str] = []
+    in_single = False
+    in_double = False
+    stripped = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            out.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "`" and not in_single and i + 1 < n:
+            nxt = text[i + 1]
+            if in_double and nxt in _PS_DOUBLE_QUOTE_ESCAPES:
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+                continue
+            if nxt.isalnum() or nxt in "_.-":
+                stripped += 1
+                out.append(nxt)
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out), stripped
+
+
 def _deobfuscate_powershell(text: str) -> tuple[str, list[str], list[dict[str, Any]]]:
     techniques: list[str] = []
     extra_layers: list[dict[str, Any]] = []
     work = text[:_MAX_DEOBF_TEXT_CHARS]
 
-    # 1. Strip obfuscation backticks (preserve PowerShell special escapes inside quotes by targeting identifier ticks)
-    def _clean_tick(m: re.Match[str]) -> str:
-        return m.group(1) or ""
-
-    tick_cleaned, tick_count = _PS_BACKTICK_RE.subn(_clean_tick, work)
+    # 1. Strip obfuscation backticks (quote-aware so double-quoted `r`n`t escapes survive)
+    tick_cleaned, tick_count = _strip_ps_backticks(work)
     if tick_count >= 2:
         techniques.append("ps_backtick_obfuscation")
         work = tick_cleaned
@@ -609,7 +746,7 @@ def _deobfuscate_powershell(text: str) -> tuple[str, list[str], list[dict[str, A
     def _decode_char_chain(m: re.Match[str]) -> str:
         nonlocal char_chain_hits
         nums = [_parse_int_literal(cm.group(1)) for cm in _PS_SINGLE_CHAR_RE.finditer(m.group(0))]
-        if not nums or any(n < 9 or n > 0xFFFF for n in nums):
+        if not nums or any(not _is_valid_decoded_codepoint(n) for n in nums):
             return m.group(0)
         decoded = "".join(chr(n) for n in nums)
         char_chain_hits += 1
@@ -663,7 +800,26 @@ def _deobfuscate_powershell(text: str) -> tuple[str, list[str], list[dict[str, A
     return work, techniques, extra_layers
 
 
-def _deobfuscate_vbscript_hta(text: str, *, is_hta: bool) -> tuple[str, list[str], dict[str, Any]]:
+def _iter_script_blocks(work: str) -> list[tuple[str, str]]:
+    """Extract `<script ...>...</script>` blocks linearly in O(N) time (no ReDoS)."""
+    low = work.lower()
+    if "</script>" not in low:
+        return []
+    blocks: list[tuple[str, str]] = []
+    pos = 0
+    while pos < len(work) and len(blocks) < 64:
+        m = _SCRIPT_OPEN_RE.search(work, pos)
+        if m is None:
+            break
+        close_idx = low.find("</script>", m.end())
+        if close_idx < 0:
+            break
+        blocks.append((m.group(1), work[m.end() : close_idx]))
+        pos = close_idx + len("</script>")
+    return blocks
+
+
+def _deobfuscate_vbscript_hta(text: str, *, is_hta: bool, extract_script_tags: bool = False) -> tuple[str, list[str], dict[str, Any]]:
     techniques: list[str] = []
     hta_meta: dict[str, Any] = {}
     work = text[:_MAX_DEOBF_TEXT_CHARS]
@@ -680,11 +836,11 @@ def _deobfuscate_vbscript_hta(text: str, *, is_hta: bool) -> tuple[str, list[str
             if attrs.get("showintaskbar", "").lower() == "no" or attrs.get("windowstate", "").lower() == "minimize":
                 techniques.append("hta_hidden_window")
 
+    if is_hta or extract_script_tags:
         blocks: list[dict[str, str]] = []
         extracted_parts: list[str] = []
-        for sm in _SCRIPT_BLOCK_RE.finditer(work):
-            header = sm.group(1)
-            body = sm.group(2).strip()
+        for header, raw_body in _iter_script_blocks(work):
+            body = raw_body.strip()
             lang_m = re.search(r"""(?:language|type)\s*=\s*["']?([A-Za-z0-9/_-]+)["']?""", header, re.IGNORECASE)
             block_lang = lang_m.group(1).lower() if lang_m else "unknown"
             blocks.append({"language": block_lang, "length": str(len(body))})
@@ -720,7 +876,7 @@ def _deobfuscate_vbscript_hta(text: str, *, is_hta: bool) -> tuple[str, list[str
                 val += rhs
             elif op == "-":
                 val -= rhs
-            if 9 <= val <= 0xFFFF:
+            if _is_valid_decoded_codepoint(val):
                 chars.append(chr(val))
             else:
                 return m.group(0)
@@ -751,7 +907,7 @@ def _deobfuscate_jscript(text: str) -> tuple[str, list[str]]:
                 val = _parse_int_literal(tok)
             except ValueError:
                 return m.group(0)
-            if 9 <= val <= 0xFFFF:
+            if _is_valid_decoded_codepoint(val):
                 chars.append(chr(val))
             else:
                 return m.group(0)
@@ -773,10 +929,12 @@ def _deobfuscate_jscript(text: str) -> tuple[str, list[str]]:
         i = 0
         while i < len(raw):
             if raw[i : i + 2] == "\\x" and i + 4 <= len(raw):
-                out.append(chr(int(raw[i + 2 : i + 4], 16)))
+                val = int(raw[i + 2 : i + 4], 16)
+                out.append(chr(val) if _is_valid_decoded_codepoint(val) else raw[i : i + 4])
                 i += 4
             elif raw[i : i + 2] == "\\u" and i + 6 <= len(raw):
-                out.append(chr(int(raw[i + 2 : i + 6], 16)))
+                val = int(raw[i + 2 : i + 6], 16)
+                out.append(chr(val) if _is_valid_decoded_codepoint(val) else raw[i : i + 6])
                 i += 6
             else:
                 out.append(raw[i])
@@ -832,7 +990,7 @@ def _bounded_decompress(blob: bytes, *, wbits: int) -> tuple[bytes | None, bool]
         if truncated:
             out = out[:_MAX_DECOMPRESSED_BYTES]
         else:
-            tail = dec.flush(_MAX_DECOMPRESSED_BYTES - len(out) + 1)
+            tail = dec.flush(min(65536, max(1, _MAX_DECOMPRESSED_BYTES - len(out) + 1)))
             if len(out) + len(tail) > _MAX_DECOMPRESSED_BYTES:
                 truncated = True
                 out = (out + tail)[:_MAX_DECOMPRESSED_BYTES]
@@ -890,9 +1048,11 @@ def _decode_b64_payload_bytes(
     if magic:
         return "", "binary", work, magic, False
 
-    if prefer_utf16le and len(work) >= 4 and len(work) % 2 == 0:
+    if prefer_utf16le and len(work) >= 4 and len(work) % 2 == 0 and (
+        work.startswith(b"\xff\xfe") or _looks_like_utf16le_bytes(work)
+    ):
         try:
-            u16 = work.decode("utf-16-le", errors="strict")
+            u16 = _strip_surrogates(work.decode("utf-16-le", errors="strict").lstrip("\ufeff"))
             bad = sum(1 for ch in u16[:2048] if ord(ch) < 32 and ch not in "\t\r\n")
             if u16 and (bad / max(1, min(len(u16), 2048))) <= 0.1:
                 return u16, "utf-16-le", work, "", False
@@ -909,20 +1069,22 @@ def _sanitize_url(url: str) -> str:
     cleaned = url.rstrip(").,;\"'`]>}")
     try:
         parsed = urlparse(cleaned)
-        if parsed.username or parsed.password:
-            host = parsed.hostname or ""
-            port = f":{parsed.port}" if parsed.port else ""
-            netloc = f"[REDACTED]@{host}{port}"
+        if "@" in (parsed.netloc or ""):
+            hostport = parsed.netloc.rsplit("@", 1)[-1]
+            netloc = f"[REDACTED]@{hostport}"
             cleaned = urlunparse(
                 (parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment)
             )
     except ValueError:
-        pass
-    return cleaned
+        cleaned = _REDACT_URL_CRED_RE.sub(r"\1[REDACTED]@", cleaned)
+    return _REDACT_QUERY_SECRET_RE.sub(r"\1[REDACTED]", cleaned)
 
 
 def _redact_preview(text: str, limit: int) -> str:
-    cleaned = _REDACT_HEADER_RE.sub(r"\1[REDACTED]", text)
+    cleaned = _strip_surrogates(text)
+    cleaned = _REDACT_HEADER_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _REDACT_URL_CRED_RE.sub(r"\1[REDACTED]@", cleaned)
+    cleaned = _REDACT_QUERY_SECRET_RE.sub(r"\1[REDACTED]", cleaned)
     compact = re.sub(r"\s+", " ", cleaned).strip()
     return compact[:limit]
 
@@ -952,6 +1114,7 @@ def _extract_iocs(corpus: str) -> dict[str, list[str]]:
             continue
         try:
             parsed = urlparse(raw_u)
+            scheme_low = (parsed.scheme or "").lower()
             netloc = parsed.netloc or ""
             host = (parsed.hostname or "").strip().lower()
         except ValueError:
@@ -959,13 +1122,16 @@ def _extract_iocs(corpus: str) -> dict[str, list[str]]:
         if "{" in netloc or "}" in netloc or "$" in netloc:
             continue
         is_ip = False
-        try:
-            ipaddress.ip_address(host)
-            is_ip = True
-        except ValueError:
-            is_ip = False
-        if not is_ip and not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", host):
-            continue
+        if scheme_low != "ms-msdt":
+            try:
+                ipaddress.ip_address(host)
+                is_ip = True
+            except ValueError:
+                is_ip = False
+            if not is_ip and not re.fullmatch(
+                r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", host
+            ):
+                continue
         u = _sanitize_url(raw_u)
         if u in seen_urls:
             continue
@@ -975,7 +1141,7 @@ def _extract_iocs(corpus: str) -> dict[str, list[str]]:
             if host not in seen_ips and len(ips) < _MAX_ITEMS:
                 seen_ips.add(host)
                 ips.append(host)
-        elif host not in seen_domains and len(domains) < _MAX_ITEMS:
+        elif host and host not in seen_domains and len(domains) < _MAX_ITEMS:
             seen_domains.add(host)
             domains.append(host)
         if len(urls) >= _MAX_ITEMS:
@@ -1106,11 +1272,20 @@ def inspect_script_artifact_bytes(data: bytes, name: str = "") -> dict[str, Any]
             _add_tech(t)
         seed_layers.extend(ps_layers)
     elif lang in {"vbscript", "hta"}:
-        deobf_text, v_techs, hta_metadata = _deobfuscate_vbscript_hta(work_text, is_hta=(lang == "hta"))
+        ext_low = Path(name).suffix.lower() if name else ""
+        is_wsf = ext_low == ".wsf" or ("<job" in work_text.lower() and "<script" in work_text.lower())
+        deobf_text, v_techs, hta_metadata = _deobfuscate_vbscript_hta(
+            work_text, is_hta=(lang == "hta"), extract_script_tags=is_wsf
+        )
         for t in v_techs:
             _add_tech(t)
-        # HTA may embed JScript blocks too
-        if lang == "hta" and ("String.fromCharCode" in deobf_text or "\\x" in deobf_text or "ActiveXObject" in deobf_text):
+        # HTA and WSF may embed JScript blocks too
+        if (lang == "hta" or is_wsf) and (
+            "String.fromCharCode" in deobf_text
+            or "\\x" in deobf_text
+            or "\\u" in deobf_text
+            or "ActiveXObject" in deobf_text
+        ):
             js_text, js_techs = _deobfuscate_jscript(deobf_text)
             if js_techs:
                 deobf_text = js_text
@@ -1127,11 +1302,16 @@ def inspect_script_artifact_bytes(data: bytes, name: str = "") -> dict[str, Any]
     seen_layer_hashes: set[str] = {sha256}
     seen_embed_hashes: set[str] = set()
     decompression_truncated = False
+    max_corpus_chars = _MAX_DEOBF_TEXT_CHARS * 2
     corpus_parts: list[str] = [work_text]
+    corpus_len = len(work_text)
     if deobf_text != work_text:
-        corpus_parts.append(deobf_text)
+        add_chunk = deobf_text[: max(0, max_corpus_chars - corpus_len)]
+        if add_chunk:
+            corpus_parts.append(add_chunk)
+            corpus_len += len(add_chunk)
 
-    queue: list[tuple[int, str]] = [(0, deobf_text)]
+    queue: list[tuple[int, str]] = [(0, deobf_text[:_MAX_DEOBF_TEXT_CHARS])]
 
     def _record_layer(
         *,
@@ -1143,7 +1323,7 @@ def inspect_script_artifact_bytes(data: bytes, name: str = "") -> dict[str, Any]
         magic: str,
         was_truncated: bool = False,
     ) -> None:
-        nonlocal decompression_truncated
+        nonlocal decompression_truncated, corpus_len
         if was_truncated:
             decompression_truncated = True
         layer_sha = sha256_bytes(raw_bytes)
@@ -1162,6 +1342,7 @@ def inspect_script_artifact_bytes(data: bytes, name: str = "") -> dict[str, Any]
         if layer_sha in seen_layer_hashes or len(decoded_layers) >= _MAX_DECODED_LAYERS:
             return
         seen_layer_hashes.add(layer_sha)
+        safe_decoded = _strip_surrogates(decoded_text) if decoded_text else ""
         entry: dict[str, Any] = {
             "depth": depth,
             "technique": technique,
@@ -1170,20 +1351,38 @@ def inspect_script_artifact_bytes(data: bytes, name: str = "") -> dict[str, Any]
             "sha256": layer_sha,
             "detected_magic": magic,
             "truncated": was_truncated,
-            "preview": _redact_preview(decoded_text, _MAX_LAYER_PREVIEW) if decoded_text else f"<binary:{magic or 'raw'} {len(raw_bytes)}B>",
+            "preview": _redact_preview(safe_decoded, _MAX_LAYER_PREVIEW) if safe_decoded else f"<binary:{magic or 'raw'} {len(raw_bytes)}B>",
         }
         decoded_layers.append(entry)
-        if decoded_text:
-            # Run PowerShell / JScript cleanup on decoded layers as well
-            cleaned_next = decoded_text
+        if safe_decoded:
+            # Run PowerShell cleanup on decoded layers and propagate nested char/byte/XOR arrays
+            cleaned_next = safe_decoded[:_MAX_DEOBF_TEXT_CHARS]
+            nested_extra: list[dict[str, Any]] = []
             if depth < _MAX_DECODE_DEPTH:
-                ps_next, next_techs, _extra = _deobfuscate_powershell(decoded_text)
+                ps_next, next_techs, nested_extra = _deobfuscate_powershell(cleaned_next)
                 if next_techs:
-                    cleaned_next = ps_next
+                    cleaned_next = ps_next[:_MAX_DEOBF_TEXT_CHARS]
                     for t in next_techs:
                         _add_tech(t)
                 queue.append((depth, cleaned_next))
-            corpus_parts.append(cleaned_next)
+            if corpus_len < max_corpus_chars:
+                add_chunk = cleaned_next[: max_corpus_chars - corpus_len]
+                if add_chunk:
+                    corpus_parts.append(add_chunk)
+                    corpus_len += len(add_chunk)
+            if depth < _MAX_DECODE_DEPTH:
+                for extra in nested_extra:
+                    if len(decoded_layers) >= _MAX_DECODED_LAYERS:
+                        break
+                    ex_bytes = extra["raw_bytes"]
+                    _record_layer(
+                        depth=depth + 1,
+                        technique=extra["technique"],
+                        encoding=extra["encoding"],
+                        raw_bytes=ex_bytes,
+                        decoded_text=extra["decoded_text"],
+                        magic=_detect_binary_magic_label(ex_bytes),
+                    )
 
     for seed in seed_layers:
         raw_b = seed["raw_bytes"]
@@ -1250,25 +1449,27 @@ def inspect_script_artifact_bytes(data: bytes, name: str = "") -> dict[str, Any]
                     was_truncated=trunc,
                 )
 
-        # 3. Shell `echo ... | base64 -d`
-        for m in _SHELL_B64_RE.finditer(current_text):
-            raw_b = _safe_b64decode(m.group(1))
-            if not raw_b:
-                continue
-            _add_tech("shell_base64_pipe")
-            d_txt, enc, eff_b, magic, trunc = _decode_b64_payload_bytes(
-                raw_b, prefer_utf16le=False, deflate_hint=False
-            )
-            if d_txt or magic:
-                _record_layer(
-                    depth=depth + 1,
-                    technique="shell_base64_decode",
-                    encoding=f"base64+{enc}",
-                    raw_bytes=eff_b,
-                    decoded_text=d_txt,
-                    magic=magic,
-                    was_truncated=trunc,
+        # 3. Shell `echo ... | base64 -d` (guarded by cheap substring check)
+        if "base64" in current_text.lower():
+            for m in _SHELL_B64_RE.finditer(current_text):
+                raw_tok = m.group(1) or m.group(2) or ""
+                raw_b = _safe_b64decode(raw_tok)
+                if not raw_b:
+                    continue
+                _add_tech("shell_base64_pipe")
+                d_txt, enc, eff_b, magic, trunc = _decode_b64_payload_bytes(
+                    raw_b, prefer_utf16le=False, deflate_hint=False
                 )
+                if d_txt or magic:
+                    _record_layer(
+                        depth=depth + 1,
+                        technique="shell_base64_decode",
+                        encoding=f"base64+{enc}",
+                        raw_bytes=eff_b,
+                        decoded_text=d_txt,
+                        magic=magic,
+                        was_truncated=trunc,
+                    )
 
         # 4. Hex decode contexts
         for m in _HEX_PAYLOAD_RE.finditer(current_text):
@@ -1302,7 +1503,7 @@ def inspect_script_artifact_bytes(data: bytes, name: str = "") -> dict[str, Any]
             if not raw_b or len(raw_b) < 24:
                 continue
             d_txt, enc, eff_b, magic, trunc = _decode_b64_payload_bytes(
-                raw_b, prefer_utf16le=True, deflate_hint=deflate_hint
+                raw_b, prefer_utf16le=False, deflate_hint=deflate_hint
             )
             if not d_txt and not magic and xor_hint_val is not None:
                 d_txt, enc, eff_b, magic, trunc = _decode_b64_payload_bytes(

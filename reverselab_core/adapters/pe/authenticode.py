@@ -13,13 +13,16 @@ structure without requiring `cryptography` or OpenSSL:
 
 from __future__ import annotations
 
+import re
 import struct
 from typing import Any
 
 _MAX_DER_DEPTH = 20
 _MAX_DER_NODES = 4096
 _MAX_CERTS = 16
-_PADDING_BLOAT_THRESHOLD = 16
+_MAX_OID_BYTES = 256
+_MAX_OID_ARC_BYTES = 16
+_ZERO_PADDING_BLOAT_THRESHOLD = 512
 
 _CERT_TYPES: dict[int, str] = {
     0x0001: "X509",
@@ -58,16 +61,20 @@ _TIMESTAMP_OIDS: frozenset[str] = frozenset(
 )
 
 
-def _read_tlv(buf: bytes, pos: int, end: int) -> tuple[int, int, int, int] | None:
-    """Read one ASN.1 DER TLV at `pos`, returning `(tag, val_start, val_end, next_pos)`."""
-    if pos >= end:
+def _read_tlv(buf: bytes, pos: int, end: int, *, _depth: int = 0) -> tuple[int, int, int, int] | None:
+    """Read one ASN.1 DER/BER TLV at `pos`, returning `(tag, val_start, val_end, next_pos)`."""
+    if pos >= end or _depth > _MAX_DER_DEPTH:
         return None
     tag = buf[pos]
     pos += 1
     if (tag & 0x1F) == 0x1F:
         # High-tag-number form (rare in PKCS#7/X.509)
+        tag_bytes = 0
         while pos < end and (buf[pos] & 0x80):
             pos += 1
+            tag_bytes += 1
+            if tag_bytes > 8:
+                return None
         if pos >= end:
             return None
         pos += 1
@@ -77,15 +84,32 @@ def _read_tlv(buf: bytes, pos: int, end: int) -> tuple[int, int, int, int] | Non
     pos += 1
     if first_len < 0x80:
         length = first_len
-    elif first_len == 0x80:
-        # Indefinite BER length: unsupported in strict DER
-        return None
-    else:
-        num_octets = first_len & 0x7F
-        if num_octets > 4 or pos + num_octets > end:
+        val_start = pos
+        val_end = val_start + length
+        if val_end > end:
             return None
-        length = int.from_bytes(buf[pos : pos + num_octets], "big")
-        pos += num_octets
+        return tag, val_start, val_end, val_end
+    if first_len == 0x80:
+        # BER indefinite-length form (valid only for constructed tags; terminated by 0x00 0x00 EOC)
+        if not (tag & 0x20):
+            return None
+        val_start = pos
+        cur = pos
+        children = 0
+        while cur + 2 <= end and children < _MAX_DER_NODES:
+            if buf[cur] == 0x00 and buf[cur + 1] == 0x00:
+                return tag, val_start, cur, cur + 2
+            child = _read_tlv(buf, cur, end, _depth=_depth + 1)
+            if child is None or child[3] <= cur:
+                return None
+            cur = child[3]
+            children += 1
+        return None
+    num_octets = first_len & 0x7F
+    if num_octets > 4 or pos + num_octets > end:
+        return None
+    length = int.from_bytes(buf[pos : pos + num_octets], "big")
+    pos += num_octets
     val_start = pos
     val_end = val_start + length
     if val_end > end:
@@ -94,18 +118,35 @@ def _read_tlv(buf: bytes, pos: int, end: int) -> tuple[int, int, int, int] | Non
 
 
 def _decode_oid(raw: bytes) -> str:
-    if not raw:
+    """Decode an ASN.1 OBJECT IDENTIFIER per ITU-T X.690 §8.19 with strict VLQ bounds."""
+    if not raw or len(raw) > _MAX_OID_BYTES:
         return ""
-    first = raw[0]
-    arcs = [first // 40, first % 40]
+    arcs: list[int] = []
     val = 0
-    for b in raw[1:]:
+    arc_bytes = 0
+    first_subid_done = False
+    for b in raw:
+        arc_bytes += 1
+        if arc_bytes > _MAX_OID_ARC_BYTES:
+            return ""
         val = (val << 7) | (b & 0x7F)
         if not (b & 0x80):
-            arcs.append(val)
+            if not first_subid_done:
+                first_subid_done = True
+                if val < 80:
+                    arcs.append(val // 40)
+                    arcs.append(val % 40)
+                else:
+                    arcs.append(2)
+                    arcs.append(val - 80)
+            else:
+                arcs.append(val)
             val = 0
+            arc_bytes = 0
             if len(arcs) > 32:
                 break
+    if not first_subid_done or arc_bytes != 0:
+        return ""
     return ".".join(str(a) for a in arcs)
 
 
@@ -251,11 +292,15 @@ def _collect_oids_and_certs(buf: bytes, start: int, end: int) -> tuple[list[str]
                 if oid and oid not in seen_oids:
                     seen_oids.add(oid)
                     oids.append(oid)
-            elif tag == 0xA0 and len(certs) < _MAX_CERTS:
-                # In PKCS#7 SignedData, context tag [0] holds IMPLICIT SET OF Certificate
+            elif tag == 0xA0:
+                # In PKCS#7 SignedData, context tag [0] holds IMPLICIT SET OF Certificate.
+                # Always classify [0] certificate sets even after _MAX_CERTS so we never
+                # fall through into X.509 TBS bodies and leak CA signature OIDs into digest_algs.
                 c_pos = vs
                 parsed_any = False
-                while c_pos < ve and len(certs) < _MAX_CERTS:
+                cert_steps = 0
+                while c_pos < ve and cert_steps < _MAX_CERTS * 4:
+                    cert_steps += 1
                     c_tlv = _read_tlv(buf, c_pos, ve)
                     if c_tlv is None:
                         break
@@ -263,8 +308,9 @@ def _collect_oids_and_certs(buf: bytes, start: int, end: int) -> tuple[list[str]
                     if c_tag == 0x30:
                         cert = _parse_x509_cert(buf, c_vs, c_ve)
                         if cert is not None and (cert["subject"] or cert["issuer"]):
-                            certs.append(cert)
                             parsed_any = True
+                            if len(certs) < _MAX_CERTS:
+                                certs.append(cert)
                 if not parsed_any:
                     _walk(vs, ve, depth + 1)
             elif tag & 0x20:  # Constructed tag (SEQUENCE/SET/context-specific)
@@ -308,7 +354,17 @@ def parse_authenticode(data: bytes, sec_dir_off: int, sec_dir_size: int) -> dict
 
     while pos + 8 <= sec_end and win_cert_count < 8:
         dw_length, w_revision, w_cert_type = struct.unpack_from("<IHH", data, pos)
-        if dw_length < 8 or pos + dw_length > sec_end + 8:
+        if dw_length == 0 and win_cert_count > 0:
+            rem = data[pos:sec_end]
+            rem_len = len(rem)
+            non_zero_rem = any(b != 0 for b in rem)
+            if not non_zero_rem and rem_len <= _ZERO_PADDING_BLOAT_THRESHOLD:
+                # Clean PE FileAlignment zero padding after the final WIN_CERTIFICATE
+                break
+            total_trailing_padding += rem_len
+            anomalies.append(f"cert_table_padding_bloat:{rem_len}B")
+            break
+        if dw_length < 8 or pos + dw_length > sec_end:
             anomalies.append("malformed_win_certificate_header")
             break
         win_cert_count += 1
@@ -331,7 +387,7 @@ def parse_authenticode(data: bytes, sec_dir_off: int, sec_dir_size: int) -> dict
                     total_trailing_padding += trailing
                     trailing_slice = body[der_end:]
                     non_zero_tail = any(b != 0 for b in trailing_slice)
-                    if trailing > _PADDING_BLOAT_THRESHOLD or (trailing > 8 and non_zero_tail):
+                    if non_zero_tail or trailing > _ZERO_PADDING_BLOAT_THRESHOLD:
                         anomalies.append(f"cert_table_padding_bloat:{trailing}B")
                 oids, certs = _collect_oids_and_certs(body, vs, ve)
                 for oid in oids:
@@ -346,6 +402,12 @@ def parse_authenticode(data: bytes, sec_dir_off: int, sec_dir_size: int) -> dict
         if next_pos <= pos:
             break
         pos = next_pos
+
+    if win_cert_count > 0 and pos < sec_end and (sec_end - pos) > 0:
+        rem = data[pos:sec_end]
+        if any(b != 0 for b in rem) or len(rem) > _ZERO_PADDING_BLOAT_THRESHOLD:
+            total_trailing_padding += len(rem)
+            anomalies.append(f"cert_table_padding_bloat:{len(rem)}B")
 
     if digest_algs and set(digest_algs) <= {"SHA-1", "MD5"}:
         anomalies.append("weak_digest_sha1")
@@ -362,8 +424,8 @@ def parse_authenticode(data: bytes, sec_dir_off: int, sec_dir_size: int) -> dict
     ]
     leaf: dict[str, Any] | None = None
     for cert in non_ca_leaves:
-        cn_low = str((cert.get("subject") or {}).get("CN") or "").lower()
-        if "timestamp" not in cn_low and "time stamp" not in cn_low and "tsa" not in cn_low:
+        cn_norm = re.sub(r"[\s_-]+", " ", str((cert.get("subject") or {}).get("CN") or "").lower())
+        if "timestamp" not in cn_norm and "time stamp" not in cn_norm and "tsa" not in cn_norm:
             leaf = cert
             break
     if leaf is None and non_ca_leaves:

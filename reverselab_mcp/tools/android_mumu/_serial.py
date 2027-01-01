@@ -6,11 +6,22 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 from typing import Any
 
 from ...config import MUMU_DEFAULT_SERIAL
+from ...errors import ToolError
 from ._mumu_cli import _mumu_cli, _mumu_cli_available, _mumu_vmindex
+
+_ADB_SERIAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+def _validate_serial_value(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or not _ADB_SERIAL_RE.fullmatch(cleaned):
+        raise ToolError(f"invalid ADB device serial: {value!r}")
+    return cleaned
 
 
 def _mumu_info() -> dict[str, Any]:
@@ -67,7 +78,7 @@ def _serial(serial: str = "", candidates: list[str] | None = None) -> str:
     # host:port TCP 端点），必须原样返回；绝不能在该目标暂时离线时静默切换到本机其他
     # 开放端口的模拟器，否则会把命令/卸载/推送误打到错误设备上。
     if explicit:
-        return explicit
+        return _validate_serial_value(explicit)
     cands = candidates if candidates is not None else _candidate_serials("")
     for candidate in cands:
         if _tcp_open(candidate):

@@ -147,7 +147,7 @@ def _parse_imports(
     imports_flat: list[dict[str, str]] = []
     imphash_tokens: list[str] = []
     suspicious: dict[str, list[str]] = {}
-    if dd_rva == 0 or dd_size == 0:
+    if dd_rva == 0:
         return imports, imports_flat, 0, "", suspicious
 
     desc_off = _rva_to_offset(dd_rva, sections, size_of_headers)
@@ -395,7 +395,7 @@ def _parse_tls_callbacks(
 ) -> list[str]:
     callbacks: list[str] = []
     min_size = 40 if is_64 else 24
-    if dd_rva == 0 or dd_size < min_size:
+    if dd_rva == 0:
         return callbacks
     tls_off = _rva_to_offset(dd_rva, sections, size_of_headers)
     if tls_off is None or tls_off + min_size > len(data):
@@ -485,14 +485,14 @@ def _parse_clr_metadata(
         return False, "", [], "", {}
     cli_off = _rva_to_offset(dd_rva, sections, size_of_headers)
     if cli_off is None or cli_off + 72 > len(data):
-        return True, "", [], "", {}
+        return False, "", [], "", {}
 
     meta_rva = u32_le(data, cli_off + 8)
     entry_token = u32_le(data, cli_off + 20)
     entry_token_hex = f"0x{entry_token:08x}" if entry_token else ""
     meta_off = _rva_to_offset(meta_rva, sections, size_of_headers) if meta_rva else None
     if meta_off is None or meta_off + 16 > len(data) or data[meta_off : meta_off + 4] != b"BSJB":
-        return True, "", [], entry_token_hex, {}
+        return False, "", [], entry_token_hex, {}
 
     ver_len = u32_le(data, meta_off + 12)
     ver_end = min(len(data), meta_off + 16 + min(ver_len, 256))

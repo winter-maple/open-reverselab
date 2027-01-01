@@ -11,7 +11,14 @@ from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point, saf
 from ..audit import append_audit, audit_log_path
 from ..config import DATA_ROOT, EXPORTS_ROOT, NOTES_DIR, PATCHES_DIR, PROJECTS_DIR, REPORTS_DIR, REVERSE_ROOT, SCRIPTS_DIR
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, is_junction_path, is_relative_to, is_root_itself
+from ..paths import (
+    anchor_path,
+    check_not_protected_ledger_or_audit,
+    ensure_under,
+    is_junction_path,
+    is_relative_to,
+    is_root_itself,
+)
 from ..registry import _tool
 from ..effects import DISCARDS, READ_ONLY
 from ..profiles import COMMON, OPS_ONLY
@@ -234,6 +241,7 @@ def workspace_write_text(
     """在 notes/reports/scripts/exports 下创建或更新文本文件。"""
     target = _resolve_text_target(path, must_exist=False)
     _check_script_protection(target, "write")
+    check_not_protected_ledger_or_audit(target, "write")
     normalized_mode = mode.strip().lower()
     if normalized_mode not in {"replace", "append", "prepend"}:
         raise ToolError("mode must be one of: replace, append, prepend")
@@ -329,6 +337,7 @@ def workspace_copy_artifact(path: str, destination_path: str, overwrite: bool = 
     source = _resolve_artifact_target(path, must_exist=True)
     destination = _resolve_artifact_target(destination_path, must_exist=False)
     _check_script_protection(destination, "overwrite")
+    check_not_protected_ledger_or_audit(destination, "overwrite")
     _check_not_same_or_nested(source, destination, "copy")
     if destination.exists():
         if not overwrite:
@@ -378,8 +387,10 @@ def workspace_move_artifact(path: str, destination_path: str, overwrite: bool = 
     _check_not_junction_mount(path, "move")
     source = _resolve_artifact_target(path, must_exist=True)
     _check_script_protection(source, "move")
+    check_not_protected_ledger_or_audit(source, "move")
     destination = _resolve_artifact_target(destination_path, must_exist=False)
     _check_script_protection(destination, "overwrite")
+    check_not_protected_ledger_or_audit(destination, "overwrite")
     _check_not_same_or_nested(source, destination, "move")
     backup: Path | None = None
     if destination.exists():
@@ -429,6 +440,7 @@ dry_run=True（默认）只报告将要删除什么，不动任何文件。传 d
     _check_not_junction_mount(path, "delete")
     target = _resolve_artifact_target(path, must_exist=True)
     _check_script_protection(target, "delete")
+    check_not_protected_ledger_or_audit(target, "delete")
     kind = "directory" if target.is_dir() else "file"
     if not dry_run:
         _remove_path(target)

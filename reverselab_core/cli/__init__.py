@@ -139,8 +139,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_case.add_argument("--operation", default="cli_attach", help="operation label when attaching evidence")
     p_case.add_argument("--summary", default="", help="evidence summary text (required with --attach-evidence)")
     p_case.add_argument("--artifact-path", dest="artifact_path", default="", help="optional artifact path for attached evidence")
-    p_case.add_argument("--add-claim", dest="add_claim", action="store_true", help="add a hypothesis or unknown claim")
-    p_case.add_argument("--update-claim", dest="update_claim", default="", help="update an existing claim by claim_id")
+    claim_grp = p_case.add_mutually_exclusive_group()
+    claim_grp.add_argument("--add-claim", dest="add_claim", action="store_true", help="add a hypothesis or unknown claim")
+    claim_grp.add_argument("--update-claim", dest="update_claim", default="", help="update an existing claim by claim_id")
     p_case.add_argument("--kind", default="", choices=("", "hypothesis", "unknown"), help="claim kind (defaults to hypothesis on add; auto-inferred on update)")
     p_case.add_argument("--text", default="", help="claim statement or unknown question")
     p_case.add_argument("--scope", default="", help="optional unknown scope label")
@@ -171,8 +172,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.set_defaults(func=_cmd_mcp)
 
     p_prof = sub.add_parser("profile", help="list or set active local MCP tool profile")
-    p_prof.add_argument("--list", action="store_true", help="list all profiles and tool counts")
-    p_prof.add_argument("--set", dest="set_profile", default="", help="write active profile to .reverselab-local/mcp-profile")
+    prof_grp = p_prof.add_mutually_exclusive_group()
+    prof_grp.add_argument("--list", action="store_true", help="list all profiles and tool counts")
+    prof_grp.add_argument("--set", dest="set_profile", default="", help="write active profile to .reverselab-local/mcp-profile")
     p_prof.add_argument("--root", default=".", help="workspace root containing .reverselab-local/")
     p_prof.add_argument("--json", action="store_true", help="emit JSON output")
     p_prof.set_defaults(func=_cmd_profile)
@@ -190,6 +192,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import sys
+
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(errors="replace")
+            except (OSError, ValueError, AttributeError):
+                pass
     parser = build_parser()
     args = parser.parse_args(argv)
     return int(args.func(args))

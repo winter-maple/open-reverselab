@@ -16,20 +16,22 @@ Pure-Python parser for Microsoft `MINIDUMP` (`.dmp` / `.mdmp`) files:
 from __future__ import annotations
 
 import hashlib
+import mmap
 import re
 import struct
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .._binary import MDMP_MAGIC, u16_le, u32_le, u64_le
 from ..carve import carve_payloads_bytes
 
-_MAX_FILE_BYTES = 256 * 1024 * 1024
+_MAX_FILE_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB (streamed via mmap in inspect_minidump)
 _MAX_STREAMS = 64
 _MAX_MODULES = 512
 _MAX_THREADS = 256
-_MAX_MEMORY_INFO = 2048
+_MAX_MEMORY_INFO = 65536
+_MAX_MEMORY_RANGES = 16384
 _MAX_CARVE_MEMORY_BYTES = 16 * 1024 * 1024
 _MAX_STRINGS = 120
 
@@ -347,19 +349,41 @@ def _parse_memory_info(
         }
         if is_rwx:
             rwx_regions.append(rec)
-        if is_exec and mem_type == 0x20000 and not backed:
+        if is_exec and mem_type in {0x20000, 0x40000, 0x1000000} and not backed:
             unbacked_exec.append(rec)
     return int(num_entries), rwx_regions, unbacked_exec
 
 
 def _collect_memory_ranges(data: bytes, streams: dict[int, tuple[int, int]]) -> list[tuple[int, int, int]]:
-    """Return list of `(va_start, file_offset, byte_size)` from MemoryList / Memory64List."""
+    """Return deduplicated `(va_start, file_offset, byte_size)` preferring Memory64List."""
     ranges: list[tuple[int, int, int]] = []
+    seen_spans: set[tuple[int, int]] = set()
+
+    # Prefer Memory64ListStream (9) when present (full-memory dumps)
+    if 9 in streams:
+        rva, size = streams[9]
+        if size >= 16 and rva + 16 <= len(data):
+            count, base_rva = struct.unpack_from("<QQ", data, rva)
+            pos = rva + 16
+            cur_off = base_rva
+            limit = min(len(data), rva + size)
+            for _ in range(min(count, _MAX_MEMORY_RANGES)):
+                if pos + 16 > limit:
+                    break
+                va_start, mem_sz = struct.unpack_from("<QQ", data, pos)
+                pos += 16
+                if mem_sz > 0 and cur_off + mem_sz <= len(data):
+                    span_key = (va_start, mem_sz)
+                    if span_key not in seen_spans:
+                        seen_spans.add(span_key)
+                        ranges.append((va_start, cur_off, mem_sz))
+                cur_off += mem_sz
+
     # MemoryListStream (5)
     if 5 in streams:
         rva, size = streams[5]
         if size >= 4 and rva + 4 <= len(data):
-            count = min(u32_le(data, rva), 4096)
+            count = min(u32_le(data, rva), _MAX_MEMORY_RANGES)
             pos = rva + 4
             limit = min(len(data), rva + size)
             for _ in range(count):
@@ -368,24 +392,10 @@ def _collect_memory_ranges(data: bytes, streams: dict[int, tuple[int, int]]) -> 
                 va_start, mem_sz, mem_rva = struct.unpack_from("<QII", data, pos)
                 pos += 16
                 if mem_sz > 0 and mem_rva + mem_sz <= len(data):
-                    ranges.append((va_start, mem_rva, mem_sz))
-
-    # Memory64ListStream (9)
-    if 9 in streams:
-        rva, size = streams[9]
-        if size >= 16 and rva + 16 <= len(data):
-            count, base_rva = struct.unpack_from("<QQ", data, rva)
-            pos = rva + 16
-            cur_off = base_rva
-            limit = min(len(data), rva + size)
-            for _ in range(min(count, 4096)):
-                if pos + 16 > limit:
-                    break
-                va_start, mem_sz = struct.unpack_from("<QQ", data, pos)
-                pos += 16
-                if mem_sz > 0 and cur_off + mem_sz <= len(data):
-                    ranges.append((va_start, cur_off, mem_sz))
-                cur_off += mem_sz
+                    span_key = (va_start, mem_sz)
+                    if span_key not in seen_spans:
+                        seen_spans.add(span_key)
+                        ranges.append((va_start, mem_rva, mem_sz))
     return ranges
 
 
@@ -394,12 +404,16 @@ def inspect_minidump_bytes(
     name: str = "",
     *,
     carve_memory: bool = True,
+    precomputed_hashes: tuple[str, str, str] | None = None,
 ) -> dict[str, Any]:
     """Parse Windows Minidump (`MDMP`) bytes with zero external dependencies."""
     file_size = len(data)
-    md5 = hashlib.md5(data, usedforsecurity=False).hexdigest().upper()
-    sha1 = hashlib.sha1(data, usedforsecurity=False).hexdigest().upper()
-    sha256 = hashlib.sha256(data).hexdigest()
+    if precomputed_hashes is not None:
+        md5, sha1, sha256 = precomputed_hashes
+    else:
+        md5 = hashlib.md5(data, usedforsecurity=False).hexdigest().upper()
+        sha1 = hashlib.sha1(data, usedforsecurity=False).hexdigest().upper()
+        sha256 = hashlib.sha256(data).hexdigest()
 
     if file_size < 32 or data[:4] != MDMP_MAGIC:
         return {
@@ -470,12 +484,30 @@ def inspect_minidump_bytes(
                 return mname
         return ""
 
+    module_bases: set[int] = {start for start, _end, _mname in module_ranges}
+    priority_vas: list[tuple[int, int]] = [
+        (int(r["base_address"]), int(r["base_address"]) + int(r["size"]))
+        for r in (*unbacked_exec_regions, *rwx_regions)
+        if int(r.get("size") or 0) > 0
+    ]
+
+    def _range_priority(item: tuple[int, int, int]) -> tuple[int, int]:
+        va_s, _off, sz = item
+        va_e = va_s + sz
+        if any(va_s < pe and va_e > ps for ps, pe in priority_vas):
+            return (0, va_s)
+        if not _module_for_va(va_s):
+            return (1, va_s)
+        return (2, va_s)
+
+    prioritized_ranges = sorted(mem_ranges, key=_range_priority)
+
     bytes_scanned = 0
-    for va_start, file_off, mem_sz in mem_ranges:
+    for va_start, file_off, mem_sz in prioritized_ranges:
         if bytes_scanned >= _MAX_CARVE_MEMORY_BYTES:
             break
         take = min(mem_sz, _MAX_CARVE_MEMORY_BYTES - bytes_scanned)
-        blob = data[file_off : file_off + take]
+        blob = bytes(data[file_off : file_off + take])
         bytes_scanned += take
 
         if len(high_signal_strings) < _MAX_STRINGS:
@@ -488,11 +520,13 @@ def inspect_minidump_bytes(
                         break
 
         if carve_memory and len(carved_payloads) < 16 and take >= 256:
+            is_backed_base = va_start in module_bases
             carved = carve_payloads_bytes(
                 blob,
                 source_name=f"{name or 'dump'}_va_{va_start:x}",
                 decode_xor=True,
                 decompress_zlib=True,
+                skip_offset_zero=is_backed_base,
                 max_candidates=8,
                 min_size=256,
             )
@@ -598,6 +632,18 @@ def inspect_minidump_bytes(
     }
 
 
+def _stream_file_hashes(path: Path, *, chunk_size: int = 4 * 1024 * 1024) -> tuple[str, str, str]:
+    h_md5 = hashlib.md5(usedforsecurity=False)
+    h_sha1 = hashlib.sha1(usedforsecurity=False)
+    h_sha256 = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(chunk_size):
+            h_md5.update(chunk)
+            h_sha1.update(chunk)
+            h_sha256.update(chunk)
+    return h_md5.hexdigest().upper(), h_sha1.hexdigest().upper(), h_sha256.hexdigest()
+
+
 def inspect_minidump(path: str | Path, *, carve_memory: bool = True) -> dict[str, Any]:
     """Inspect a Windows Minidump (`.dmp` / `.mdmp`) file from disk without external dependencies."""
     target = Path(path).expanduser().resolve()
@@ -606,4 +652,13 @@ def inspect_minidump(path: str | Path, *, carve_memory: bool = True) -> dict[str
     size = target.stat().st_size
     if size > _MAX_FILE_BYTES:
         raise ValueError(f"Minidump file exceeds {_MAX_FILE_BYTES} byte limit: {target}")
-    return inspect_minidump_bytes(target.read_bytes(), name=target.name, carve_memory=carve_memory)
+    if size == 0:
+        return inspect_minidump_bytes(b"", name=target.name, carve_memory=carve_memory)
+    hashes = _stream_file_hashes(target)
+    with target.open("rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+        return inspect_minidump_bytes(
+            cast(bytes, mm),
+            name=target.name,
+            carve_memory=carve_memory,
+            precomputed_hashes=hashes,
+        )

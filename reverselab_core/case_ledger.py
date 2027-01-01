@@ -45,6 +45,8 @@ def normalize_case_slug(raw: str) -> str:
         raise ValueError("case name is required")
     if "\x00" in text or "/" in text or "\\" in text or ".." in text:
         raise ValueError(f"invalid case name (path characters forbidden): {raw!r}")
+    if text.endswith("."):
+        raise ValueError(f"invalid case name (trailing dot forbidden on Windows): {raw!r}")
     if text.split(".", 1)[0].upper() in _WINDOWS_RESERVED_CASE_NAMES:
         raise ValueError(f"invalid case name (reserved device name): {raw!r}")
     if text.lower() in _RESERVED_CASE_NAMES or not _CASE_SLUG_RE.fullmatch(text):
@@ -171,7 +173,7 @@ def attach_evidence(
 
     existing_entry: dict[str, Any] | None = None
     for item in manifest["evidence"]:
-        if isinstance(item, dict) and str(item.get("evidence_id") or item.get("id") or "") == clean_id:
+        if isinstance(item, dict) and str(item.get("evidence_id") or item.get("id") or "").strip() == clean_id:
             existing_entry = item
             break
 
@@ -226,7 +228,8 @@ def attach_evidence(
                 text=question,
                 status="open",
                 scope=scope,
-                evidence_ids=[clean_id],
+                evidence_ids=None,
+                origin_evidence_ids=[clean_id],
                 now=ts,
             )
             added_unknowns.append(res["entry"])
@@ -239,6 +242,22 @@ def attach_evidence(
     }
 
 
+def _extract_valid_evidence_id_list(raw: Any, registered_ids: set[str]) -> list[str]:
+    """Return validated list of registered evidence IDs from a possibly malformed claim field."""
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for eid in raw:
+        if not isinstance(eid, str):
+            continue
+        clean = eid.strip()
+        if clean and clean in registered_ids and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return out
+
+
 def upsert_claim(
     manifest: dict[str, Any],
     *,
@@ -247,8 +266,9 @@ def upsert_claim(
     claim_id: str = "",
     text: str = "",
     status: str = "",
-    scope: str = "general",
+    scope: str | None = None,
     evidence_ids: list[str] | None = None,
+    origin_evidence_ids: list[str] | None = None,
     resolution: str = "",
     confidence: str = "",
     now: str | None = None,
@@ -275,6 +295,7 @@ def upsert_claim(
 
     registered_ids = collect_evidence_ids(manifest)
     validated_new_ids = _normalize_evidence_ids(evidence_ids, registered_ids)
+    validated_origin_ids = _normalize_evidence_ids(origin_evidence_ids, registered_ids)
     ts = _utc_now(now)
 
     if clean_action == "add":
@@ -315,6 +336,8 @@ def upsert_claim(
         else:
             entry["scope"] = (scope or "general").strip() or "general"
             entry["resolution"] = (resolution or "").strip()
+            if validated_origin_ids:
+                entry["origin_evidence_ids"] = validated_origin_ids
         items.append(entry)
         manifest["updated_at"] = ts
         return {"entry": entry, "kind": clean_kind, "action": "add"}
@@ -329,11 +352,8 @@ def upsert_claim(
     if existing is None:
         raise ValueError(f"{clean_kind} not found: {clean_claim_id}")
 
-    prior_ids = [
-        str(eid).strip()
-        for eid in (existing.get("evidence_ids") or [])
-        if str(eid).strip() in registered_ids
-    ]
+    prior_ids = _extract_valid_evidence_id_list(existing.get("evidence_ids"), registered_ids)
+    origin_ids = _extract_valid_evidence_id_list(existing.get("origin_evidence_ids"), registered_ids)
     merged_ids: list[str] = list(prior_ids)
     for eid in validated_new_ids:
         if eid not in merged_ids:
@@ -348,10 +368,16 @@ def upsert_claim(
         raise ValueError(
             f"cannot confirm hypothesis {clean_claim_id!r} without at least one registered evidence_id"
         )
-    if (not is_hypothesis) and next_status == "resolved" and not merged_ids:
-        raise ValueError(
-            f"cannot resolve unknown {clean_claim_id!r} without at least one registered evidence_id"
-        )
+    if not is_hypothesis and next_status == "resolved":
+        if not merged_ids:
+            raise ValueError(
+                f"cannot resolve unknown {clean_claim_id!r} without at least one registered evidence_id"
+            )
+        if origin_ids and set(merged_ids) <= set(origin_ids):
+            raise ValueError(
+                f"cannot resolve auto-ingested unknown {clean_claim_id!r} using only its gap-raising "
+                f"origin_evidence_ids ({origin_ids}); attach new resolving evidence first"
+            )
 
     if (text or "").strip():
         existing[text_key] = text.strip()
@@ -361,7 +387,7 @@ def upsert_claim(
         if clean_confidence:
             existing["confidence"] = clean_confidence
     else:
-        if (scope or "").strip() and scope != "general":
+        if scope is not None and scope.strip():
             existing["scope"] = scope.strip()
         if (resolution or "").strip():
             existing["resolution"] = resolution.strip()
@@ -371,14 +397,30 @@ def upsert_claim(
 
 
 def summarize_case_ledger(manifest: dict[str, Any]) -> dict[str, Any]:
-    """Build a compact, context-friendly summary of case investigation state."""
+    """Build a compact, context-friendly summary while auditing loaded claims against registered evidence."""
     ensure_case_ledger(manifest)
+    registered_ids = collect_evidence_ids(manifest)
+    invariant_violations: list[dict[str, Any]] = []
+
     hyp_counts = {"open": 0, "confirmed": 0, "refuted": 0}
     open_hypotheses: list[dict[str, Any]] = []
     confirmed_hypotheses: list[dict[str, Any]] = []
     for item in manifest["hypotheses"]:
         if isinstance(item, dict):
             st = str(item.get("status") or "open").lower()
+            valid_eids = _extract_valid_evidence_id_list(item.get("evidence_ids"), registered_ids)
+            if st == "confirmed" and not valid_eids:
+                # Quarantine unbacked pre-populated/tampered claims rather than trusting them as confirmed
+                invariant_violations.append(
+                    {
+                        "kind": "hypothesis",
+                        "id": str(item.get("id") or "-"),
+                        "reason": "confirmed hypothesis has no valid registered evidence_id",
+                    }
+                )
+                hyp_counts["open"] += 1
+                open_hypotheses.append(item)
+                continue
             if st in hyp_counts:
                 hyp_counts[st] += 1
             if st == "open":
@@ -393,6 +435,19 @@ def summarize_case_ledger(manifest: dict[str, Any]) -> dict[str, Any]:
     for item in manifest["unknowns"]:
         if isinstance(item, dict):
             st = str(item.get("status") or "open").lower()
+            valid_eids = _extract_valid_evidence_id_list(item.get("evidence_ids"), registered_ids)
+            origin_eids = _extract_valid_evidence_id_list(item.get("origin_evidence_ids"), registered_ids)
+            if st == "resolved" and (not valid_eids or (origin_eids and set(valid_eids) <= set(origin_eids))):
+                invariant_violations.append(
+                    {
+                        "kind": "unknown",
+                        "id": str(item.get("id") or "-"),
+                        "reason": "resolved unknown lacks valid resolving registered evidence_id",
+                    }
+                )
+                unk_counts["open"] += 1
+                open_unknowns.append(item)
+                continue
             if st in unk_counts:
                 unk_counts[st] += 1
             if st in {"open", "blocked"}:
@@ -423,10 +478,12 @@ def summarize_case_ledger(manifest: dict[str, Any]) -> dict[str, Any]:
             "unknowns": unk_counts,
             "dead_ends": len(manifest["dead_ends"]),
             "next_actions": len(manifest["next_actions"]),
+            "invariant_violations": len(invariant_violations),
         },
         "confirmed_hypotheses": confirmed_hypotheses,
         "open_hypotheses": open_hypotheses,
         "open_unknowns": open_unknowns,
+        "invariant_violations": invariant_violations,
         "recent_evidence": recent_evidence,
     }
 

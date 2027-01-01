@@ -9,7 +9,7 @@ from reverselab_core.winlinks import safe_exists
 
 from ..config import GHIDRA_EXPORTS_DIR
 from ..errors import ToolError
-from ..paths import resolve_summary
+from ..paths import resolve_summary, validate_export_schema
 from ..utils import contains, match_any
 from ._ghidra_scoring import (
     BOILERPLATE_NAME_MARKERS as BOILERPLATE_NAME_MARKERS,
@@ -112,13 +112,12 @@ def load_summary(summary_path: str = "") -> tuple[Any, dict[str, Any]]:
     if not isinstance(data, dict):
         raise ToolError(f"summary JSON root is not an object: {path}")
 
-    schema = data.get("export_schema", LEGACY_SCHEMA)
-    if schema not in KNOWN_EXPORT_SCHEMAS and schema != LEGACY_SCHEMA:
-        raise ToolError(
-            f"unknown summary export schema {schema!r} in {path.name}; "
-            f"known: {sorted(KNOWN_EXPORT_SCHEMAS | {LEGACY_SCHEMA})}. "
-            f"重新导出，或升级本工具到支持该格式的版本。"
-        )
+    schema = validate_export_schema(
+        data,
+        frozenset(KNOWN_EXPORT_SCHEMAS | {LEGACY_SCHEMA}),
+        "summary",
+        path.name,
+    )
 
     missing = [k for k in REQUIRED_SUMMARY_KEYS if not isinstance(data.get(k), list)]
     if missing:

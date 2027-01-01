@@ -5,9 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .._binary import (
-    GO_QUICK_MARKERS,
-    PYINSTALLER_COOKIE_MAGIC,
-    RUST_QUICK_MARKERS,
+    MACHO_MAGICS,
     probe_toolchain_markers,
     read_head_and_tail,
 )
@@ -30,6 +28,23 @@ _ADAPTER_TO_BOARD: dict[str, str] = {
     "script_stager": "windows",
     "minidump": "windows",
 }
+
+_BINARY_CONTAINER_ADAPTERS: frozenset[str] = frozenset({"pe", "elf", "macho", "wasm", "go", "rust", "python_bundle"})
+
+
+def _detect_outer_container(head: bytes, plugins: dict[str, AdapterPlugin]) -> str:
+    if len(head) >= 0x40 and head.startswith(b"MZ") and "pe" in plugins:
+        pe_off = int.from_bytes(head[0x3C:0x40], "little")
+        if 0x40 <= pe_off <= len(head) - 4 and head[pe_off : pe_off + 4] == b"PE\x00\x00":
+            return "pe"
+    if head.startswith(b"\x7fELF") and "elf" in plugins:
+        return "elf"
+    if "macho" in plugins and (
+        head[:4] in MACHO_MAGICS
+        or (head[:4] == b"\xca\xfe\xba\xbe" and len(head) >= 8 and 1 <= int.from_bytes(head[4:8], "big") <= 32)
+    ):
+        return "macho"
+    return ""
 
 
 def _plan_adapters(
@@ -59,15 +74,21 @@ def _plan_adapters(
     # Probe content markers for layered binary toolchains (Rust / Go / PyInstaller / PE)
     head, tail, size = read_head_and_tail(target, head_size=2 * 1024 * 1024, tail_size=65536)
 
-    if not planned and "pe" in plugins and head.startswith(b"MZ"):
+    # If a layered toolchain (go/rust/python_bundle) won first, prepend its outer PE/ELF/Mach-O container
+    # so header, IAT, TLS, Authenticode, and checksec triage are never dropped.
+    if planned and planned[0] in {"go", "rust", "python_bundle"}:
+        outer = _detect_outer_container(head, plugins)
+        if outer and outer not in planned:
+            planned.insert(0, outer)
+    elif not planned and "pe" in plugins and head.startswith(b"MZ"):
         planned.append("pe")
 
-    want_rust = "rust" in plugins and "rust" not in planned
-    want_go = "go" in plugins and "go" not in planned
-    want_pyi = "python_bundle" in plugins and "python_bundle" not in planned
-    should_deep_scan = not planned or planned[0] in {"pe", "elf", "macho"}
-
-    if should_deep_scan:
+    # Only probe secondary executable toolchains (Go/Rust/PyInstaller) on binary containers or unknown targets,
+    # never on text scripts, PCAP captures, or maldocs where generic strings like `runtime.main` could false-hit.
+    if not planned or planned[0] in _BINARY_CONTAINER_ADAPTERS:
+        want_rust = "rust" in plugins and "rust" not in planned
+        want_go = "go" in plugins and "go" not in planned
+        want_pyi = "python_bundle" in plugins and "python_bundle" not in planned
         has_rust, has_go, has_pyi = probe_toolchain_markers(
             target,
             head=head,
@@ -77,18 +98,12 @@ def _plan_adapters(
             check_go=want_go,
             check_pyinstaller=want_pyi,
         )
-    else:
-        sample_bytes = head + tail if head or tail else b""
-        has_rust = want_rust and sum(1 for m in RUST_QUICK_MARKERS if m in sample_bytes) >= 2
-        has_go = want_go and any(m in sample_bytes for m in GO_QUICK_MARKERS)
-        has_pyi = want_pyi and PYINSTALLER_COOKIE_MAGIC in sample_bytes
-
-    if has_rust:
-        planned.append("rust")
-    if has_go:
-        planned.append("go")
-    if has_pyi:
-        planned.append("python_bundle")
+        if has_rust:
+            planned.append("rust")
+        if has_go:
+            planned.append("go")
+        if has_pyi:
+            planned.append("python_bundle")
 
     if not planned and "firmware" in plugins and target.is_file():
         planned.append("firmware")

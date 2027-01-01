@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.ioc import BEHAVIOR_API_MARKERS, _is_local_network_indicator
+
 from ..utils import slug
 from ._api_presets import PRESET_APIS
 
@@ -54,16 +56,32 @@ def _safe_text(value: Any) -> str:
     return str(value or "").strip()
 
 
-def _collect_imports(summary_data: dict[str, Any], triage_result: dict[str, Any]) -> list[dict[str, str]]:
+def _is_non_iat_import(item: dict[str, Any]) -> bool:
+    addr = _safe_text(item.get("address")).lower()
+    src = _safe_text(item.get("source")).lower()
+    return addr in {"pinvoke", "delay_load"} or src in {"pinvoke", "delay_load"} or bool(
+        item.get("is_pinvoke") or item.get("is_delay_load")
+    )
+
+
+def _collect_imports(
+    summary_data: dict[str, Any],
+    triage_result: dict[str, Any],
+    ioc_data: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
     combined: list[dict[str, str]] = []
     raw_items: list[dict[str, Any]] = []
     if isinstance(summary_data.get("imports"), list):
         raw_items.extend(item for item in summary_data.get("imports", []) if isinstance(item, dict))
     triage_imports = ((triage_result.get("imports", {}) or {}).get("stdout", {}) or {}).get("imports", []) or []
     raw_items.extend(item for item in triage_imports if isinstance(item, dict))
+    if isinstance(ioc_data, dict) and isinstance(ioc_data.get("top_imports"), list):
+        raw_items.extend(item for item in ioc_data.get("top_imports", []) if isinstance(item, dict))
 
     seen: set[tuple[str, str]] = set()
     for item in raw_items:
+        if _is_non_iat_import(item):
+            continue
         library = _safe_text(item.get("libname") or item.get("namespace") or item.get("library"))
         name = _safe_text(item.get("name"))
         if not library or not name:
@@ -81,8 +99,10 @@ def _string_score(value: str, source: str) -> int:
     score = 0
     if source in {"url", "registry_path", "file_path", "email"}:
         score += 90
-    elif source == "domain":
+    elif source in {"domain", "ipv4"}:
         score += 75
+    elif source == "api_symbol":
+        score += 70
     elif source == "file_artifact":
         score += 45
     elif source == "summary_string":
@@ -151,6 +171,7 @@ def _collect_ioc_strings(ioc_data: dict[str, Any]) -> list[dict[str, str]]:
     category_map = {
         "urls": "url",
         "domains": "domain",
+        "ipv4s": "ipv4",
         "emails": "email",
         "registry_paths": "registry_path",
         "file_paths": "file_path",
@@ -168,17 +189,31 @@ def _collect_ioc_strings(ioc_data: dict[str, Any]) -> list[dict[str, str]]:
         for item in items:
             if not isinstance(item, dict):
                 continue
+            if _safe_text(item.get("source_class")).lower() == "note_only":
+                continue
             sources = item.get("sources", [])
             source_types = {
-                str(source.get("source_type", "")).strip().lower()
-                for source in sources
-                if isinstance(source, dict)
+                str(src.get("source_type", "")).strip().lower()
+                for src in sources
+                if isinstance(src, dict)
             }
             if source_types and source_types == {"note"}:
                 continue
             value = _clean_string_candidate(_safe_text(item.get("value")))
+            if category == "ipv4s" and _is_local_network_indicator(value):
+                continue
             if _is_good_string(value):
                 candidates.append({"value": value, "source": source})
+    # Promote high-signal .NET P/Invoke & delay-load API names to matchable YARA strings
+    if isinstance(ioc_data.get("top_imports"), list):
+        for imp in ioc_data["top_imports"]:
+            if not isinstance(imp, dict) or not _is_non_iat_import(imp):
+                continue
+            api_name = _clean_string_candidate(_safe_text(imp.get("name")))
+            if api_name and _is_good_string(api_name) and any(
+                api_name.lower() in markers for markers in BEHAVIOR_API_MARKERS.values()
+            ):
+                candidates.append({"value": api_name, "source": "api_symbol"})
     return candidates
 
 
@@ -241,8 +276,13 @@ def _import_score(item: dict[str, str]) -> int:
     return score
 
 
-def _pick_imports(summary_data: dict[str, Any], triage_result: dict[str, Any], limit: int) -> list[dict[str, Any]]:
-    items = _collect_imports(summary_data, triage_result)
+def _pick_imports(
+    summary_data: dict[str, Any],
+    triage_result: dict[str, Any],
+    limit: int,
+    ioc_data: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    items = _collect_imports(summary_data, triage_result, ioc_data=ioc_data)
     ranked = [
         {
             "library": item["library"],
@@ -271,15 +311,43 @@ def _rule_name(sample_name: str, explicit_rule_name: str) -> str:
     base = re.sub(r"[^A-Za-z0-9_]", "_", raw).strip("_")
     if not base or not (base[0].isalpha() or base[0] == "_"):
         base = f"sample_{base}" if base else "sample_rule"
-    return f"reverselab_{base}"
+    full = f"reverselab_{base}"
+    # libyara enforces a 128-byte identifier ceiling
+    return full[:128].rstrip("_") or "reverselab_sample_rule"
 
 
-def _build_condition_clauses(strings: list[dict[str, Any]], imports: list[dict[str, Any]]) -> list[str]:
-    clauses = ["uint16(0) == 0x5A4D"]
+_YARA_MAGIC_BY_FORMAT: dict[str, str] = {
+    "pe": "uint16(0) == 0x5A4D",
+    "elf": "uint32(0) == 0x464C457F",
+    "apk": "uint32(0) == 0x04034B50",
+    "xapk": "uint32(0) == 0x04034B50",
+    "jar": "uint32(0) == 0x04034B50",
+    "spring_boot_jar": "uint32(0) == 0x04034B50",
+    "war": "uint32(0) == 0x04034B50",
+    "ooxml": "uint32(0) == 0x04034B50",
+    "lnk": "uint32(0) == 0x0000004C",
+    "ole2": "uint32(0) == 0xE011CFD0",
+    "msi": "uint32(0) == 0xE011CFD0",
+    "pdf": "uint32(0) == 0x46445025",
+    "wasm": "uint32(0) == 0x6D736100",
+    "minidump": "uint32(0) == 0x504D444D",
+}
+
+
+def _build_condition_clauses(
+    strings: list[dict[str, Any]],
+    imports: list[dict[str, Any]],
+    artifact_format: str = "pe",
+) -> list[str]:
+    fmt = (artifact_format or "pe").strip().lower()
+    use_pe_imports = fmt == "pe" and bool(imports)
+    if not strings and not use_pe_imports:
+        return ["false /* no discriminating IOC strings or PE IAT imports */"]
+    clauses: list[str] = [_YARA_MAGIC_BY_FORMAT[fmt] if fmt in _YARA_MAGIC_BY_FORMAT else "filesize < 16MB"]
     if strings:
         threshold = 2 if len(strings) >= 4 else 1
         clauses.append(f"{threshold} of ($s*)")
-    if imports:
+    if use_pe_imports:
         import_checks = [
             f'pe.imports("{_escape_yara_string(item["library"])}", "{_escape_yara_string(item["name"])}")'
             for item in imports[:6]
@@ -296,18 +364,23 @@ def _render_rule(payload: dict[str, Any]) -> str:
     imports = payload["selected_imports"]
     hashes = payload.get("hashes", {})
     behavior_tags = payload.get("behavior_tags", [])
-    condition_clauses = _build_condition_clauses(strings, imports)
+    artifact_format = _safe_text(payload.get("artifact_format")) or "pe"
+    use_pe_imports = artifact_format.lower() == "pe" and bool(imports)
+    condition_clauses = _build_condition_clauses(strings, imports, artifact_format=artifact_format)
 
-    lines = [
-        'import "pe"',
-        "",
-        f"rule {payload['rule_name']}",
-        "{",
-        "  meta:",
-        '    author = "ReverseLabToolsMCP"',
-        f'    generated = "{payload["generated_at"]}"',
-        f'    sample_name = "{_escape_yara_string(payload["sample_name"])}"',
-    ]
+    lines: list[str] = []
+    if use_pe_imports:
+        lines.extend(['import "pe"', ""])
+    lines.extend(
+        [
+            f"rule {payload['rule_name']}",
+            "{",
+            "  meta:",
+            '    author = "ReverseLabToolsMCP"',
+            f'    generated = "{payload["generated_at"]}"',
+            f'    sample_name = "{_escape_yara_string(payload["sample_name"])}"',
+        ]
+    )
     if hashes.get("sha256"):
         lines.append(f'    sha256 = "{hashes["sha256"]}"')
     if hashes.get("md5"):

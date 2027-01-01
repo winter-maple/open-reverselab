@@ -50,6 +50,7 @@ from ._transfer import (
     _package_private_dirs,
     _remote_dir_exists,
     _snapshot_package_subdirs,
+    _validate_package_name,
     _validate_subdirs,
 )
 
@@ -90,7 +91,7 @@ def android_app_baseline(
     if not package_name.strip() and not apk_path.strip():
         raise ToolError("package_name or apk_path is required")
 
-    installed_package = package_name.strip()
+    installed_package = _validate_package_name(package_name) if package_name.strip() else ""
     install_result: dict[str, Any] | None = None
     if apk_path.strip():
         before_packages: set[str] | None = None
@@ -207,10 +208,9 @@ def android_pull_artifact_recipe(
 ) -> dict[str, Any]:
     """按包名回拉 APK、截图、包信息、logcat，并写出一份 artifact manifest。"""
     max_logcat_lines = _require_int(max_logcat_lines, "max_logcat_lines")
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    clean_pkg = _validate_package_name(package_name)
     target = _serial(serial)
-    artifacts: dict[str, Any] = {"serial": target, "package_name": package_name.strip()}
+    artifacts: dict[str, Any] = {"serial": target, "package_name": clean_pkg}
     if include_screenshot:
         try:
             artifacts["screenshot"] = android_capture_screenshot(
@@ -277,8 +277,7 @@ def android_package_fs_recipe(
     """按包名取证私有目录，列结构并按需回拉 shared_prefs/databases/files 归档。"""
     max_depth = _require_int(max_depth, "max_depth")
     max_entries = _require_int(max_entries, "max_entries")
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    _validate_package_name(package_name)
     target = _serial(serial)
     package_root = _package_output_dir(package_name.strip()) / f"fs-recipe-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
     package_root.mkdir(parents=True, exist_ok=True)
@@ -366,8 +365,7 @@ def android_runtime_file_watch_recipe(
     observe_seconds = _require_int(observe_seconds, "observe_seconds")
     max_depth = _require_int(max_depth, "max_depth")
     max_entries = _require_int(max_entries, "max_entries")
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    _validate_package_name(package_name)
     target = _serial(serial)
     subdirs = _validate_subdirs([item.strip() for item in subdirs_csv.split(",") if item.strip()])
     before_snapshot = _snapshot_package_subdirs(package_name.strip(), target, subdirs, max_depth, max_entries)
@@ -431,8 +429,7 @@ def android_http_observation_recipe(
     """对已登录/已安装 Android 包做 HTTP/WebView/OkHttp 运行时观察，输出 Frida + logcat 证据汇总。"""
     observe_seconds = _require_int(observe_seconds, "observe_seconds")
     logcat_lines = _require_int(logcat_lines, "logcat_lines")
-    if not package_name.strip():
-        raise ToolError("package_name is required")
+    clean_package = _validate_package_name(package_name)
     target = _serial(serial)
     normalized_templates = [item.strip() for item in template_ids_csv.split(",") if item.strip()]
     if not normalized_templates:
@@ -516,27 +513,41 @@ def android_http_observation_recipe(
             }
     else:
         time.sleep(effective_observe)
+        install_pending = isinstance(frida_ensure, dict) and str(frida_ensure.get("status") or "").lower() in {
+            "running",
+            "queued",
+            "pending",
+        }
         frida_run = {
             "skipped": True,
-            "reason": "Frida bridge, frida-server, or target process unavailable",
+            "pending_frida_install": install_pending,
+            "reason": (
+                "frida-server install still running asynchronously (poll android_frida_install_status)"
+                if install_pending
+                else "Frida bridge, frida-server, or target process unavailable"
+            ),
             "target": selection.get("selected", ""),
             "output_path": str(frida_output_path),
         }
 
     current_activity_after = android_current_activity(target)
-    logcat_output_path = _app_output_path(package_name.strip(), "logs", f"http-observation-logcat-{slug(package_name)}", ".txt")
+    logcat_output_path = _app_output_path(clean_package, "logs", f"http-observation-logcat-{slug(clean_package)}", ".txt")
     logcat_result = android_logcat_dump(target, str(logcat_output_path), clear_before=False, max_lines=logcat_lines)
-    logcat_focus = _focused_logcat_lines(Path(logcat_result["output_path"]), package_name.strip(), 200)
+    logcat_focus = _focused_logcat_lines(Path(logcat_result["output_path"]), clean_package, 200)
     frida_result = frida_run.get("result", {}) if isinstance(frida_run, dict) else {}
     frida_message_summary = _frida_message_event_summary(frida_result.get("messages", [])) if isinstance(frida_result, dict) else {"event_counts": {}, "errors": [], "preview_messages": []}
 
+    audit_status = "pending_frida_install" if frida_run.get("pending_frida_install") else (
+        "partial" if (frida_run.get("skipped") or frida_run.get("error")) else "ok"
+    )
     summary = {
         "export_schema": FRIDA_CRYPTO_RESULT_SCHEMA_V1,
         "serial": target,
-        "package_name": package_name.strip(),
+        "package_name": clean_package,
         "target_process": target_process.strip(),
         "launch": launch,
         "observe_seconds": effective_observe,
+        "status": audit_status,
         "templates_requested": normalized_templates,
         "templates_rendered": rendered_templates,
         "current_activity_before": current_activity_before,
@@ -553,14 +564,14 @@ def android_http_observation_recipe(
         "logcat_dump": logcat_result,
         "logcat_focus": logcat_focus,
     }
-    destination = _app_output_path(package_name.strip(), "artifacts", f"http-observation-{slug(package_name)}", ".json", output_path)
+    destination = _app_output_path(clean_package, "artifacts", f"http-observation-{slug(clean_package)}", ".json", output_path)
     destination.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     audit_record = append_audit(
         {
             "action": "android_http_observation_recipe",
-            "status": "ok",
+            "status": audit_status,
             "serial": target,
-            "package_name": package_name.strip(),
+            "package_name": clean_package,
             "target_process": selection.get("selected", ""),
             "launch": launch,
             "observe_seconds": effective_observe,

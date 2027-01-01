@@ -235,6 +235,8 @@ def probe_toolchain_markers(
 
     middle_start = len(head)
     middle_end = min(file_size - len(tail), max_scan_bytes)
+    if not _done() and head and tail and file_size == len(head) + len(tail):
+        _scan_buf(head[-256:] + tail[:256])
     if not _done() and middle_end > middle_start and path.is_file():
         overlap = 256
         prev_tail = head[-overlap:] if head else b""

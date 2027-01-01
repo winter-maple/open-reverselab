@@ -18,6 +18,7 @@ from reverselab_core.carve import (
     zip_candidate_size as _zip_candidate_size,
 )
 
+from ... import evidence_ledger
 from ...paths import ensure_child_path
 from ...profiles import SHARED_BINARY_ANALYSIS
 from ...registry import _tool
@@ -190,7 +191,7 @@ def carve_payloads_from_dump(
         }
 
     manifest: dict[str, Any] = {
-        "evidence_id": core_carved["evidence_id"],
+        "core_evidence_id": core_carved["evidence_id"],
         "source_path": str(source),
         "source_size": len(data),
         "candidate_count": len(candidates),
@@ -207,8 +208,19 @@ def carve_payloads_from_dump(
         manifest["minidump"] = minidump_info
     manifest_path = _unpack_exports_dir() / f"{slug(source.stem)}-payload-carve-{_stamp()}.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     manifest["manifest_path"] = str(manifest_path)
+    ev_id = evidence_ledger.record_evidence(
+        target=source.name,
+        operation="carve_payloads_from_dump",
+        data=manifest,
+        metadata={
+            "source_path": str(source),
+            "candidate_count": len(candidates),
+            "core_evidence_id": core_carved["evidence_id"],
+        },
+    )
+    manifest["evidence_id"] = ev_id
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest
 
 

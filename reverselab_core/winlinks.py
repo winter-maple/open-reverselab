@@ -123,6 +123,31 @@ def is_link_or_junction(path: str | Path | os.DirEntry) -> bool:
         return False if _is_missing_error(exc) else True
 
 
+def _strip_win_extended_prefix(text: str) -> str:
+    """Strip Windows `\\\\?\\` / `\\\\?\\UNC\\` extended-length prefixes for lexical comparison."""
+    if os.name != "nt":
+        return text
+    if text.startswith("\\\\?\\UNC\\") or text.startswith("\\\\?\\unc\\"):
+        return "\\\\" + text[8:]
+    if text.startswith("\\\\?\\"):
+        return text[4:]
+    return text
+
+
+def _anchor_lexical_path(raw_text: str) -> Path:
+    """Anchor relative paths to CWD lexically (without dereferencing links or collapsing `..`)."""
+    cleaned = _strip_win_extended_prefix(raw_text)
+    p = Path(cleaned)
+    if p.is_absolute():
+        return p
+    if os.name == "nt" and p.drive and not p.root:
+        # Drive-relative Windows path like `E:sub\file`: anchor to that drive's CWD lexically
+        drive_cwd = os.path.abspath(p.drive + ".")
+        rel_part = cleaned[len(p.drive) :].lstrip("\\/")
+        return Path(drive_cwd) / rel_part if rel_part else Path(drive_cwd)
+    return Path(os.getcwd()) / p
+
+
 def _prefixes_for_reparse_check(
     raw: Path,
     stop_norm_parts: tuple[str, ...] | None,
@@ -159,21 +184,20 @@ def has_reparse_ancestor(
 ) -> bool:
     """Return True if `path` or any intermediate parent up to `stop_at` is a reparse point/link.
 
-    Walks the unresolved path component-by-component without calling `resolve()` or
-    collapsing `..` first, so unnormalized bypasses like `exports/junc/sub/..` still
-    inspect the intermediate `exports/junc` segment. Also checks the lexically normalized
-    path (without dereferencing links) when `..` is present to catch `<missing>/../junc`.
+    Anchors relative paths to CWD lexically and strips `\\\\?\\` prefixes consistently so
+    relative paths inside a junctioned CWD and extended-length Windows paths cannot bypass
+    ancestor checks or break `stop_at` matching.
     """
     raw_text = os.fspath(path)
     if not raw_text:
         return False
-    raw = Path(raw_text)
+    raw = _anchor_lexical_path(raw_text)
     probe = is_reparse_point if check_fn is None else check_fn
 
     stop_norm_parts: tuple[str, ...] | None = None
     stop_norm_str: str | None = None
     if stop_at is not None:
-        stop_clean = os.path.normpath(os.fspath(stop_at))
+        stop_clean = os.path.normpath(_strip_win_extended_prefix(os.fspath(stop_at)))
         stop_norm_str = os.path.normcase(stop_clean)
         stop_norm_parts = tuple(os.path.normcase(p) for p in Path(stop_clean).parts)
 
@@ -201,17 +225,19 @@ def safe_walk(
 ) -> Iterator[tuple[str, list[str], list[str]]]:
     """`os.walk`-compatible top-down directory walker that never traverses reparse points.
 
-    Actively prunes `is_reparse_point(entry)` (NTFS junctions, directory/file symlinks,
-    and WinError 448 fail-closed entries) and `skip_dirs`, ensuring Python 3.11 on Windows
-    cannot traverse out of the workspace through NTFS junctions.
+    Actively prunes `is_reparse_point` on `root`, on every popped subdirectory (closing
+    TOCTOU races), and on every `DirEntry`, plus `skip_dirs` (case-insensitive on Windows).
     """
     if max_depth is not None and max_depth < 0:
         return
 
-    skip = skip_dirs or ()
+    skip_raw = skip_dirs or ()
+    skip_lower = {s.lower() for s in skip_raw} if os.name == "nt" else set()
     stack: list[tuple[str, int]] = [(os.fspath(root), 0)]
     while stack:
         current, depth = stack.pop()
+        if is_reparse_point(current):
+            continue
         dirnames: list[str] = []
         filenames: list[str] = []
         try:
@@ -224,7 +250,7 @@ def safe_walk(
                     except OSError:
                         continue
                     if is_dir:
-                        if entry.name in skip:
+                        if (entry.name.lower() in skip_lower) if os.name == "nt" else (entry.name in skip_raw):
                             continue
                         dirnames.append(entry.name)
                     else:
@@ -298,6 +324,9 @@ def safe_rmtree(path: str | Path) -> None:
     stack: list[tuple[Path, bool]] = [(target, False)]
     while stack:
         current, visited = stack.pop()
+        if is_reparse_point(current):
+            _remove_reparse_point(current)
+            continue
         if visited:
             _rmdir_regular_dir(current)
             continue

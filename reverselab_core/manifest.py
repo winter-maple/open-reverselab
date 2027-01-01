@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +16,64 @@ from .toolchain import discover_data_root
 from .winlinks import safe_exists
 
 MANIFEST_SCHEMA_VERSION = 1
+
+
+@contextmanager
+def manifest_lock(path: Path, *, timeout_sec: float = 10.0) -> Generator[None, None, None]:
+    """Cross-platform per-manifest advisory lock preventing concurrent read-modify-write lost updates."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(f".{path.name}.lock")
+    deadline = time.monotonic() + max(0.5, timeout_sec)
+    fh = lock_path.open("a+b")
+    locked = False
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"timed out waiting for manifest lock: {lock_path}") from None
+                time.sleep(0.02)
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        fh.close()
+
+
+def _replace_with_retry(src: Path, dst: Path, *, retries: int = 8) -> None:
+    """`os.replace` with bounded Windows NTFS sharing-violation backoff."""
+    delay = 0.015
+    for attempt in range(retries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt + 1 >= retries:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2.0, 0.25)
 
 
 def schema_id_for_board(board: str) -> str:
@@ -69,13 +130,13 @@ def load_manifest(path: Path) -> dict[str, Any]:
 
 
 def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
-    """Atomically persist a JSON manifest via a sibling temp file + os.replace."""
+    """Atomically persist a JSON manifest via a sibling temp file + retry-safe os.replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     try:
         tmp_path.write_text(payload, encoding="utf-8")
-        os.replace(tmp_path, path)
+        _replace_with_retry(tmp_path, path)
     except BaseException:
         try:
             tmp_path.unlink(missing_ok=True)

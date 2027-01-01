@@ -101,7 +101,9 @@ def _validate_package_name(package_name: str) -> str:
     import re
 
     pkg = package_name.strip()
-    if not pkg or not re.fullmatch(r"[A-Za-z0-9._]+", pkg) or ".." in pkg:
+    if not pkg:
+        raise ToolError("package_name is required")
+    if not re.fullmatch(r"[A-Za-z0-9._]+", pkg) or ".." in pkg:
         raise ToolError(f"invalid Android package_name: {package_name!r}")
     return pkg
 
@@ -266,19 +268,27 @@ def _build_runtime_diff(before_snapshot: dict[str, Any], after_snapshot: dict[st
     return diffs
 
 
+def _validate_remote_path(remote_path: str) -> str:
+    cleaned = remote_path.strip()
+    if not cleaned:
+        raise ToolError("remote_path is required")
+    if cleaned.startswith("-") or any(ch in cleaned for ch in ("\x00", "\r", "\n")):
+        raise ToolError(f"invalid Android remote_path: {remote_path!r}")
+    return cleaned
+
+
 @_tool(effects=MUTATES_DEVICE, profiles=ANDROID_FULL_ONLY)
 def android_push_file(local_path: str, remote_path: str, serial: str = "") -> dict[str, Any]:
     """把本地文件推送到 Android 设备。"""
     source = resolve_file(local_path)
-    if not remote_path.strip():
-        raise ToolError("remote_path is required")
+    clean_remote = _validate_remote_path(remote_path)
     target = _serial(serial)
     try:
-        code, stdout, stderr = _adb(["push", str(source), remote_path.strip()], serial=target, timeout=300, check=True)
+        code, stdout, stderr = _adb(["push", str(source), clean_remote], serial=target, timeout=300, check=True)
     except Exception:
         if not _is_default_mumu_serial(serial):
             raise
-        _push_via_mumu_shell(source, remote_path.strip(), timeout=300)
+        _push_via_mumu_shell(source, clean_remote, timeout=300)
         code, stdout, stderr = 0, "", ""
     audit_record = append_audit(
         {
@@ -286,14 +296,14 @@ def android_push_file(local_path: str, remote_path: str, serial: str = "") -> di
             "status": "ok",
             "serial": target,
             "source_path": str(source),
-            "remote_path": remote_path.strip(),
+            "remote_path": clean_remote,
         }
     )
     return {
         "operation_id": audit_record["operation_id"],
         "serial": target,
         "source_path": str(source),
-        "remote_path": remote_path.strip(),
+        "remote_path": clean_remote,
         "returncode": code,
         "stdout": stdout,
         "stderr": stderr,
@@ -304,36 +314,37 @@ def android_push_file(local_path: str, remote_path: str, serial: str = "") -> di
 @_tool(effects=READS_DEVICE_TO_ARTIFACT, profiles=ANDROID_FULL_ONLY)
 def android_pull_file(remote_path: str, serial: str = "", output_path: str = "") -> dict[str, Any]:
     """从 Android 设备拉取文件到 exports\\android。"""
-    if not remote_path.strip():
-        raise ToolError("remote_path is required")
+    clean_remote = _validate_remote_path(remote_path)
     target = _serial(serial)
     if output_path.strip():
         destination = ensure_under(anchor_path(output_path), [ANDROID_EXPORTS_DIR], "android pull output")
         if is_root_itself(destination, [ANDROID_EXPORTS_DIR]):
             raise ToolError(f"refusing to write android pull output to exports root itself: {destination}")
+        if destination.exists() and destination.is_dir():
+            raise ToolError(f"refusing to overwrite directory with android pull output: {destination}")
         destination.parent.mkdir(parents=True, exist_ok=True)
     else:
-        destination = _android_output_path("", f"pull-{slug(Path(remote_path).name or 'artifact')}", _safe_file_suffix(remote_path))
+        destination = _android_output_path("", f"pull-{slug(Path(clean_remote).name or 'artifact')}", _safe_file_suffix(clean_remote))
     try:
-        code, stdout, stderr = _adb(["pull", remote_path.strip(), str(destination)], serial=target, timeout=300, check=True)
+        code, stdout, stderr = _adb(["pull", clean_remote, str(destination)], serial=target, timeout=300, check=True)
     except Exception:
         if not _is_default_mumu_serial(serial):
             raise
-        _pull_via_mumu_shell(remote_path.strip(), destination, timeout=300)
+        _pull_via_mumu_shell(clean_remote, destination, timeout=300)
         code, stdout, stderr = 0, "", ""
     audit_record = append_audit(
         {
             "action": "android_pull_file",
             "status": "ok",
             "serial": target,
-            "remote_path": remote_path.strip(),
+            "remote_path": clean_remote,
             "destination_path": str(destination),
         }
     )
     return {
         "operation_id": audit_record["operation_id"],
         "serial": target,
-        "remote_path": remote_path.strip(),
+        "remote_path": clean_remote,
         "destination_path": str(destination),
         "returncode": code,
         "stdout": stdout,

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 from reverselab_core.winlinks import is_link_or_junction, safe_exists, safe_is_file
 
-from .config import ALLOWED_ROOTS, DATA_ROOT, GENERATED_ROOTS, GHIDRA_EXPORTS_DIR, PATCHES_DIR, REVERSE_ROOT
+from .config import ALLOWED_ROOTS, AUDIT_DIR, AUDIT_LOG, DATA_ROOT, GENERATED_ROOTS, GHIDRA_EXPORTS_DIR, PATCHES_DIR, REVERSE_ROOT
 from .errors import ToolError
 
 
@@ -44,14 +45,95 @@ def is_relative_to(path: Path, root: Path) -> bool:
 
 
 def _safe_resolve(path: Path, *, strict: bool, label: str, display: str | Path | None = None) -> Path:
-    """Resolve `path`, wrapping missing/permission/symlink-loop/OS failures as ToolError."""
+    """Resolve `path`, wrapping missing/permission/symlink-loop/OS/NUL failures as ToolError."""
     shown = path if display is None else display
+    if "\x00" in str(path):
+        raise ToolError(f"invalid {label} path containing NUL byte: {shown!r}")
     try:
         return path.resolve(strict=strict)
     except FileNotFoundError as exc:
         raise ToolError(f"{label} does not exist: {shown}") from exc
-    except (PermissionError, RuntimeError, OSError) as exc:
+    except (PermissionError, RuntimeError, OSError, ValueError) as exc:
         raise ToolError(f"cannot resolve {label} path {shown}: {exc}") from exc
+
+
+_PROTECTED_LEDGER_SUBDIRS: tuple[tuple[str, ...], ...] = (
+    ("exports", "misc", "audit"),
+    ("exports", "evidence"),
+)
+
+
+def check_not_protected_ledger_or_audit(resolved: Path, action: str) -> None:
+    """Refuse mutating/deleting/forging protected audit logs or evidence ledger artifacts."""
+    from .audit import audit_log_path
+    from .evidence_ledger import EVIDENCE_DIR
+
+    try:
+        target = resolved.resolve()
+    except (OSError, RuntimeError, ValueError):
+        target = resolved
+
+    roots: list[Path] = []
+    for root in (REVERSE_ROOT, DATA_ROOT):
+        if root is None:
+            continue
+        try:
+            r = root.resolve()
+        except (OSError, RuntimeError, ValueError):
+            r = root
+        if r not in roots:
+            roots.append(r)
+
+    protected_paths: list[Path] = [AUDIT_DIR, AUDIT_LOG, audit_log_path(), EVIDENCE_DIR]
+    for root in roots:
+        for rel_parts in _PROTECTED_LEDGER_SUBDIRS:
+            protected_paths.append(root.joinpath(*rel_parts))
+
+    for protected in protected_paths:
+        try:
+            prot_resolved = protected.resolve()
+        except (OSError, RuntimeError, ValueError):
+            prot_resolved = protected
+        try:
+            if target == prot_resolved or target.is_relative_to(prot_resolved):
+                raise ToolError(
+                    f"refusing to {action} protected audit/evidence path: {resolved}"
+                )
+            if action in {"delete", "move", "overwrite"} and prot_resolved.is_relative_to(target):
+                raise ToolError(
+                    f"refusing to {action} directory containing protected audit/evidence path "
+                    f"({prot_resolved.name}): {resolved}"
+                )
+        except ValueError:
+            continue
+
+
+def validate_export_schema(
+    data: dict[str, Any],
+    accepted: frozenset[str],
+    label: str,
+    source: Any,
+) -> str:
+    """Fail-closed validation of optional `export_schema` field on versioned JSON artifacts.
+
+    Only an *absent* key maps to `"legacy"`. Any present non-string, blank, or
+    unrecognized value raises `ToolError`.
+    """
+    if "export_schema" not in data:
+        return "legacy"
+    raw = data.get("export_schema")
+    if not isinstance(raw, str) or not raw.strip():
+        raise ToolError(
+            f"unknown {label} export schema {raw!r} in {source}; "
+            f"must be a non-empty string in {sorted(accepted)}"
+        )
+    schema = raw.strip()
+    if schema not in accepted:
+        raise ToolError(
+            f"unknown {label} export schema {schema!r} in {source}; "
+            f"expected one of {sorted(accepted)}"
+        )
+    return schema
 
 
 def _check_under_roots(resolved: Path, roots: list[Path], label: str) -> None:

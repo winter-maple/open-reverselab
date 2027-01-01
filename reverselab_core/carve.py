@@ -12,6 +12,7 @@ Supports non-executing static extraction of:
 from __future__ import annotations
 
 import hashlib
+import heapq
 import io
 import os
 import re
@@ -26,8 +27,11 @@ from ._binary import shannon_entropy, u16_le, u32_le
 
 _MAX_SOURCE_BYTES = 128 * 1024 * 1024
 _MAX_ZLIB_DECOMPRESSED = 16 * 1024 * 1024
-_MAX_ZLIB_CANDIDATE_SCAN = 256
+_MAX_TOTAL_ZLIB_DECOMPRESSED = 64 * 1024 * 1024
+_MAX_ZLIB_PER_HEADER = 256
 _MAX_XOR_SCAN_BYTES = 16 * 1024 * 1024
+_MAX_RAW_MAGIC_PROBES = 50_000
+_MAX_ZIP_EOCD_PROBES = 16
 _MAX_CARVED_DEFAULT = 25
 _VALID_PE_MACHINES = frozenset({0x014C, 0x8664, 0x01C0, 0x01C4, 0xAA64})
 _VALID_MACHO_CPUTYPES = frozenset({7, 0x01000007, 12, 0x0100000C, 18, 0x01000012})
@@ -110,6 +114,15 @@ def pe_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] | 
             )
         expected_size = max(max_raw_end, size_of_headers, 0x200)
         available_size = len(data) - offset
+        # Include Authenticode Security Directory (DataDirectory[4], raw file offset) if present
+        dd_rel = 112 if magic == 0x20B else 96
+        num_dd_rel = 108 if magic == 0x20B else 92
+        if num_dd_rel + 4 <= opt_size and dd_rel + 5 * 8 <= opt_size:
+            num_dd = min(u32_le(data, optional_offset + num_dd_rel), 16)
+            if num_dd > 4:
+                sec_off, sec_size = struct.unpack_from("<II", data, optional_offset + dd_rel + 4 * 8)
+                if sec_off >= max_raw_end and sec_size > 0 and sec_off + sec_size <= available_size:
+                    expected_size = max(expected_size, sec_off + sec_size)
         candidate_size = min(available_size, expected_size)
         return candidate_size, {
             "type": "pe",
@@ -201,10 +214,17 @@ def elf_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] |
             return None
         if e_shnum > 0 and e_shentsize < min_sh:
             return None
+        available_size = len(data) - offset
+        if e_phnum > 0 and e_phoff >= available_size and (e_shnum == 0 or e_shoff >= available_size):
+            return None
+        if e_shnum > 0 and e_shoff >= available_size and e_phnum == 0:
+            return None
         expected_size = hdr_size
         ph_count = min(e_phnum, 128)
         if ph_count > 0:
-            expected_size = max(expected_size, e_phoff + ph_count * e_phentsize)
+            ph_table_end = e_phoff + e_phnum * e_phentsize
+            if ph_table_end <= available_size:
+                expected_size = max(expected_size, ph_table_end)
             for i in range(ph_count):
                 p = offset + e_phoff + i * e_phentsize
                 if p + e_phentsize > len(data):
@@ -215,9 +235,11 @@ def elf_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] |
                     _pt, p_off, _va, _pa, p_filesz = struct.unpack_from(f"{endian}IIIII", data, p)
                 if p_filesz > 0:
                     expected_size = max(expected_size, p_off + p_filesz)
-        sh_count = min(e_shnum, 256)
+        sh_count = min(e_shnum, 2048)
         if sh_count > 0:
-            expected_size = max(expected_size, e_shoff + sh_count * e_shentsize)
+            sh_table_end = e_shoff + e_shnum * e_shentsize
+            if sh_table_end <= available_size:
+                expected_size = max(expected_size, sh_table_end)
             for i in range(sh_count):
                 sp = offset + e_shoff + i * e_shentsize
                 if sp + e_shentsize > len(data):
@@ -230,7 +252,6 @@ def elf_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] |
                     expected_size = max(expected_size, sh_off + sh_size)
         if expected_size < 52:
             return None
-        available_size = len(data) - offset
         return min(available_size, expected_size), {
             "type": "elf",
             "bits": 64 if is_64 else 32,
@@ -303,13 +324,14 @@ def macho_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]]
 
 
 def zip_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] | None:
-    """Validate and measure an embedded ZIP/JAR/APK container starting at `data[offset:]`."""
+    """Validate and measure an embedded ZIP/ZIP64/JAR/APK container starting at `data[offset:]`."""
     if offset + 30 > len(data) or data[offset : offset + 4] != b"PK\x03\x04":
         return None
-    # Locate matching EOCD (PK\x05\x06) within 16MB window
-    search_limit = min(len(data), offset + 16 * 1024 * 1024)
+    # Locate matching EOCD (PK\x05\x06) within 64 MiB window with cheap CD magic pre-validation
+    search_limit = min(len(data), offset + 64 * 1024 * 1024)
     pos = offset + 30
-    while pos < search_limit:
+    probes = 0
+    while pos < search_limit and probes < _MAX_ZIP_EOCD_PROBES:
         eocd = data.find(b"PK\x05\x06", pos, search_limit)
         if eocd < 0 or eocd + 22 > len(data):
             return None
@@ -319,7 +341,23 @@ def zip_candidate_size(data: bytes, offset: int) -> tuple[int, dict[str, Any]] |
             pos = eocd + 4
             continue
         cd_size, cd_off = struct.unpack_from("<II", data, eocd + 12)
+        cd_valid = False
         if cd_off + cd_size == (eocd - offset):
+            cd_abs = offset + cd_off
+            cd_valid = cd_size == 0 or (cd_abs + 4 <= eocd and data[cd_abs : cd_abs + 4] == b"PK\x01\x02")
+        elif eocd - offset >= 20 and data[eocd - 20 : eocd - 16] == b"PK\x06\x07":
+            # ZIP64 End of Central Directory Locator (20 bytes immediately preceding EOCD)
+            eocd64_rel = int(struct.unpack_from("<Q", data, eocd - 12)[0])
+            eocd64_abs = offset + eocd64_rel
+            if eocd64_abs + 56 <= eocd - 20 and data[eocd64_abs : eocd64_abs + 4] == b"PK\x06\x06":
+                cd64_size, cd64_off = struct.unpack_from("<QQ", data, eocd64_abs + 40)
+                if cd64_off + cd64_size == eocd64_rel:
+                    cd_abs = offset + cd64_off
+                    cd_valid = cd64_size == 0 or (
+                        cd_abs + 4 <= eocd64_abs and data[cd_abs : cd_abs + 4] == b"PK\x01\x02"
+                    )
+        if cd_valid:
+            probes += 1
             blob = data[offset:end_pos]
             try:
                 with zipfile.ZipFile(io.BytesIO(blob)) as zf:
@@ -372,7 +410,12 @@ def _scan_raw_candidates(
     *,
     kinds: frozenset[str],
     skip_offset_zero: bool,
-) -> list[tuple[int, str, int, dict[str, Any], bytes]]:
+    min_size: int = 0,
+    max_hits: int = _MAX_CARVED_DEFAULT * 2,
+) -> list[tuple[int, str, int, dict[str, Any]]]:
+    """Lazily scan raw binary headers without materializing unbounded offsets or payload slices."""
+    if max_hits <= 0:
+        return []
     magic_specs: list[tuple[bytes, str]] = []
     if "pe" in kinds:
         magic_specs.append((b"MZ", "pe"))
@@ -386,17 +429,6 @@ def _scan_raw_candidates(
     if "zip" in kinds:
         magic_specs.append((b"PK\x03\x04", "zip"))
 
-    raw_offsets: list[tuple[int, str]] = []
-    for magic, kind in magic_specs:
-        start = 1 if skip_offset_zero else 0
-        while True:
-            idx = data.find(magic, start)
-            if idx < 0:
-                break
-            raw_offsets.append((idx, kind))
-            start = idx + 1
-    raw_offsets.sort()
-
     parsers = {
         "pe": pe_candidate_size,
         "dex": dex_candidate_size,
@@ -404,14 +436,48 @@ def _scan_raw_candidates(
         "macho": macho_candidate_size,
         "zip": zip_candidate_size,
     }
-    results: list[tuple[int, str, int, dict[str, Any], bytes]] = []
-    for off, kind in raw_offsets:
-        parsed = parsers[kind](data, off)
-        if parsed is None:
-            continue
-        size, meta = parsed
-        results.append((off, kind, size, meta, data[off : off + size]))
+
+    start_pos = 1 if skip_offset_zero else 0
+    heap: list[tuple[int, int, str, bytes]] = []
+    for spec_idx, (magic, kind) in enumerate(magic_specs):
+        idx = data.find(magic, start_pos)
+        if idx >= 0:
+            heapq.heappush(heap, (idx, spec_idx, kind, magic))
+
+    results: list[tuple[int, str, int, dict[str, Any]]] = []
+    zip_end_watermark = -1
+    probes = 0
+    while heap and len(results) < max_hits and probes < _MAX_RAW_MAGIC_PROBES:
+        off, spec_idx, kind, magic = heapq.heappop(heap)
+        probes += 1
+        next_start = off + 1
+        if kind == "zip" and off < zip_end_watermark:
+            next_start = zip_end_watermark
+        else:
+            parsed = parsers[kind](data, off)
+            if parsed is not None:
+                size, meta = parsed
+                if size >= min_size:
+                    results.append((off, kind, size, meta))
+                    if kind == "zip":
+                        zip_end_watermark = max(zip_end_watermark, off + size)
+                        next_start = off + size
+        nxt = data.find(magic, next_start)
+        if nxt >= 0:
+            heapq.heappush(heap, (nxt, spec_idx, kind, magic))
     return results
+
+
+_KNOWN_HEAD_MAGICS: tuple[bytes, ...] = (
+    b"MZ",
+    b"\x7fELF",
+    b"dex\n",
+    b"\xcf\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xce",
+    b"PK\x03\x04",
+)
 
 
 def _scan_compressed_candidates(
@@ -420,32 +486,55 @@ def _scan_compressed_candidates(
     kinds: frozenset[str],
     min_size: int,
     max_hits: int,
+    skip_offset_zero: bool = False,
 ) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
     offsets: list[tuple[int, str, int]] = []
+    start_floor = 1 if skip_offset_zero else 0
     for hdr in _ZLIB_HEADERS:
-        start = 0
-        while len(offsets) < _MAX_ZLIB_CANDIDATE_SCAN:
+        start = start_floor
+        found_for_hdr = 0
+        while found_for_hdr < _MAX_ZLIB_PER_HEADER:
             idx = data.find(hdr, start)
             if idx < 0:
                 break
             offsets.append((idx, "zlib", 15))
+            found_for_hdr += 1
             start = idx + 1
-    start = 0
-    while len(offsets) < _MAX_ZLIB_CANDIDATE_SCAN * 2:
+    start = start_floor
+    found_gz = 0
+    while found_gz < _MAX_ZLIB_PER_HEADER:
         idx = data.find(_GZIP_HEADER, start)
         if idx < 0:
             break
         offsets.append((idx, "gzip", 16 + 15))
+        found_gz += 1
         start = idx + 1
     offsets.sort()
 
+    view = memoryview(data)
+    total_decompressed = 0
     for off, enc, wbits in offsets:
-        if len(hits) >= max_hits:
+        if len(hits) >= max_hits or total_decompressed >= _MAX_TOTAL_ZLIB_DECOMPRESSED:
             break
+        slice_len = min(len(data) - off, 4 * 1024 * 1024)
+        chunk_view = view[off : off + slice_len]
         try:
-            decomp = zlib.decompressobj(wbits)
-            raw_out = decomp.decompress(data[off : min(len(data), off + 4 * 1024 * 1024)], _MAX_ZLIB_DECOMPRESSED)
+            # Cheap 4 KiB probe first to reject random streams & zero-bombs before full expansion
+            probe_dec = zlib.decompressobj(wbits)
+            head_out = probe_dec.decompress(chunk_view, 4096)
+            if len(head_out) < 4 or not any(head_out.startswith(m) for m in _KNOWN_HEAD_MAGICS):
+                continue
+            remaining_budget = min(_MAX_ZLIB_DECOMPRESSED, _MAX_TOTAL_ZLIB_DECOMPRESSED - total_decompressed)
+            if remaining_budget < min_size:
+                break
+            if probe_dec.eof:
+                raw_out = head_out
+                decomp = probe_dec
+            else:
+                decomp = zlib.decompressobj(wbits)
+                raw_out = decomp.decompress(chunk_view, remaining_budget)
+            total_decompressed += len(raw_out)
             if len(raw_out) < min_size:
                 continue
         except zlib.error:
@@ -456,7 +545,10 @@ def _scan_compressed_candidates(
         kind, payload_size, meta = matched
         if kind not in kinds or payload_size < min_size:
             continue
-        compressed_consumed = max(0, min(len(data) - off, 4 * 1024 * 1024) - len(decomp.unused_data))
+        if not decomp.eof:
+            meta = dict(meta)
+            meta["truncated"] = True
+        compressed_consumed = max(0, slice_len - len(decomp.unused_data) - len(decomp.unconsumed_tail))
         hits.append(
             {
                 "offset": off,
@@ -478,11 +570,14 @@ def _scan_single_byte_xor_candidates(
     kinds: frozenset[str],
     min_size: int,
     max_hits: int,
+    skip_offset_zero: bool = False,
 ) -> list[dict[str, Any]]:
     """Fast C-level single-byte XOR recovery for PE, ELF, and DEX payloads."""
-    scan_view = data[:_MAX_XOR_SCAN_BYTES]
+    scan_limit = min(len(data), _MAX_XOR_SCAN_BYTES)
+    scan_view = data if scan_limit == len(data) else data[:scan_limit]
     hits: list[dict[str, Any]] = []
     seen_keys_offsets: set[tuple[int, int, str]] = set()
+    min_offset = 1 if skip_offset_zero else 0
 
     want_pe = "pe" in kinds
     want_elf = "elf" in kinds
@@ -502,7 +597,7 @@ def _scan_single_byte_xor_candidates(
                 if pe_pos < 0:
                     break
                 start = pe_pos + 1
-                win_start = max(0, pe_pos - 0x400)
+                win_start = max(min_offset, pe_pos - 0x4000)
                 win_end = pe_pos - 0x40 + 2
                 if win_end <= win_start:
                     continue
@@ -513,18 +608,19 @@ def _scan_single_byte_xor_candidates(
                         break
                     mz_search = mz_pos + 1
                     expected_lfanew = pe_pos - mz_pos
-                    lfanew_dec = _xor_bytes(scan_view[mz_pos + 0x3C : mz_pos + 0x40], key)
+                    lfanew_dec = _xor_bytes(data[mz_pos + 0x3C : mz_pos + 0x40], key)
                     if len(lfanew_dec) == 4 and u32_le(lfanew_dec, 0) == expected_lfanew:
-                        # Decode bounded window to measure exact PE size
-                        hdr_window = _xor_bytes(scan_view[mz_pos : min(len(scan_view), mz_pos + 0x4000)], key)
+                        # Decode bounded header window (covering e_lfanew + optional/section headers)
+                        hdr_len = min(len(data) - mz_pos, max(0x4000, expected_lfanew + 0x2000))
+                        hdr_window = _xor_bytes(data[mz_pos : mz_pos + hdr_len], key)
                         probe = pe_candidate_size(hdr_window, 0)
                         if probe is None:
                             continue
                         _p_sz, p_meta = probe
-                        full_need = min(len(scan_view) - mz_pos, int(p_meta["expected_file_size"]))
+                        full_need = min(len(data) - mz_pos, int(p_meta["expected_file_size"]), _MAX_SOURCE_BYTES)
                         if full_need < min_size:
                             continue
-                        decoded = _xor_bytes(scan_view[mz_pos : mz_pos + full_need], key)
+                        decoded = _xor_bytes(data[mz_pos : mz_pos + full_need], key)
                         verified = pe_candidate_size(decoded, 0)
                         if verified is None:
                             continue
@@ -548,23 +644,34 @@ def _scan_single_byte_xor_candidates(
         # 2. XOR-encoded ELF: search for "\x7fELF" ^ key
         if want_elf and len(hits) < max_hits:
             elf_sig = bytes([0x7F ^ key, 0x45 ^ key, 0x4C ^ key, 0x46 ^ key])
-            start = 0
+            start = min_offset
             while len(hits) < max_hits:
                 pos = scan_view.find(elf_sig, start)
                 if pos < 0:
                     break
                 start = pos + 1
-                if pos + 64 > len(scan_view):
+                if pos + 64 > len(data):
                     continue
-                hdr_dec = _xor_bytes(scan_view[pos : min(len(scan_view), pos + 0x2000)], key)
+                hdr_dec = _xor_bytes(data[pos : min(len(data), pos + 0x2000)], key)
                 probe = elf_candidate_size(hdr_dec, 0)
+                if probe is None:
+                    # Handle ELFs whose section table sits past 0x2000 (e_phnum == 0)
+                    is_64 = hdr_dec[4] == 2
+                    endian = "<" if hdr_dec[5] == 1 else ">"
+                    if hdr_dec[4] in (1, 2) and hdr_dec[5] in (1, 2):
+                        e_shoff = int(struct.unpack_from(f"{endian}{'Q' if is_64 else 'I'}", hdr_dec, 40 if is_64 else 32)[0])
+                        e_shentsize, e_shnum = struct.unpack_from(f"{endian}HH", hdr_dec, 58 if is_64 else 46)
+                        sh_end = e_shoff + e_shnum * e_shentsize
+                        if e_shnum > 0 and e_shentsize >= (64 if is_64 else 40) and sh_end <= min(len(data) - pos, 16 * 1024 * 1024):
+                            full_dec = _xor_bytes(data[pos : pos + sh_end], key)
+                            probe = elf_candidate_size(full_dec, 0)
                 if probe is None:
                     continue
                 _e_sz, e_meta = probe
-                full_need = min(len(scan_view) - pos, int(e_meta["expected_file_size"]))
+                full_need = min(len(data) - pos, int(e_meta["expected_file_size"]))
                 if full_need < min_size:
                     continue
-                decoded = _xor_bytes(scan_view[pos : pos + full_need], key)
+                decoded = _xor_bytes(data[pos : pos + full_need], key)
                 verified = elf_candidate_size(decoded, 0)
                 if verified is None:
                     continue
@@ -587,22 +694,22 @@ def _scan_single_byte_xor_candidates(
         # 3. XOR-encoded DEX: search for "dex\n0" ^ key
         if want_dex and len(hits) < max_hits:
             dex_sig = bytes([b ^ key for b in b"dex\n0"])
-            start = 0
+            start = min_offset
             while len(hits) < max_hits:
                 pos = scan_view.find(dex_sig, start)
                 if pos < 0:
                     break
                 start = pos + 1
-                if pos + 0x70 > len(scan_view):
+                if pos + 0x70 > len(data):
                     continue
-                hdr_dec = _xor_bytes(scan_view[pos : pos + 0x70], key)
+                hdr_dec = _xor_bytes(data[pos : pos + 0x70], key)
                 if hdr_dec[7] != 0 or not hdr_dec[4:7].isdigit():
                     continue
                 fsize = u32_le(hdr_dec, 0x20)
                 hsize = u32_le(hdr_dec, 0x24)
-                if hsize not in (0x70, 0x78) or fsize < max(hsize, min_size) or pos + fsize > len(scan_view):
+                if hsize not in (0x70, 0x78) or fsize < max(hsize, min_size) or pos + fsize > len(data):
                     continue
-                decoded = _xor_bytes(scan_view[pos : pos + fsize], key)
+                decoded = _xor_bytes(data[pos : pos + fsize], key)
                 verified = dex_candidate_size(decoded, 0)
                 if verified is None or (pos, key, "dex") in seen_keys_offsets:
                     continue
@@ -715,11 +822,13 @@ def carve_payloads_bytes(
     stem = _safe_stem(Path(source_name).stem or source_name)
 
     raw_items: list[dict[str, Any]] = []
-    for off, kind, size, meta, blob in _scan_raw_candidates(
-        data, kinds=allowed_kinds, skip_offset_zero=skip_offset_zero
+    for off, kind, size, meta in _scan_raw_candidates(
+        data,
+        kinds=allowed_kinds,
+        skip_offset_zero=skip_offset_zero,
+        min_size=min_sz,
+        max_hits=max_cap * 2,
     ):
-        if size < min_sz:
-            continue
         raw_items.append(
             {
                 "offset": off,
@@ -728,18 +837,30 @@ def carve_payloads_bytes(
                 "xor_key": "",
                 "size": size,
                 "meta": meta,
-                "blob": blob,
+                "blob": None,
             }
         )
 
     if decompress_zlib:
         raw_items.extend(
-            _scan_compressed_candidates(data, kinds=allowed_kinds, min_size=min_sz, max_hits=max_cap * 2)
+            _scan_compressed_candidates(
+                data,
+                kinds=allowed_kinds,
+                min_size=min_sz,
+                max_hits=max_cap * 2,
+                skip_offset_zero=skip_offset_zero,
+            )
         )
 
     if decode_xor:
         raw_items.extend(
-            _scan_single_byte_xor_candidates(data, kinds=allowed_kinds, min_size=min_sz, max_hits=max_cap * 2)
+            _scan_single_byte_xor_candidates(
+                data,
+                kinds=allowed_kinds,
+                min_size=min_sz,
+                max_hits=max_cap * 2,
+                skip_offset_zero=skip_offset_zero,
+            )
         )
 
     raw_items.sort(key=lambda item: (item["offset"], 0 if item["encoding"] == "raw" else 1, item["kind"]))
@@ -757,7 +878,11 @@ def carve_payloads_bytes(
             continue
         seen_keys.add(dedup_key)
 
-        blob: bytes = item["blob"]
+        blob: bytes = (
+            item["blob"]
+            if item["blob"] is not None
+            else data[item["offset"] : item["offset"] + item["size"]]
+        )
         kind = item["kind"]
         enc = item["encoding"]
         xor_key = item["xor_key"]
@@ -765,7 +890,7 @@ def carve_payloads_bytes(
         sha = hashlib.sha256(blob).hexdigest()
         suffix = _suffix_for_candidate(kind, meta)
         enc_tag = f"-xor{xor_key[2:]}" if xor_key else (f"-{enc}" if enc != "raw" else "")
-        fname = f"{stem}-{kind}-off{item['offset']:x}{enc_tag}{suffix}"
+        fname = f"{stem}-{kind}-off{item['offset']:x}{enc_tag}-{sha[:8]}{suffix}"
 
         written_path = ""
         if out_path is not None:

@@ -313,7 +313,10 @@ def test_ghidra_headless_analyze_mocked_and_metachar_guard(
     def fake_run(args: list[str], timeout: int = 1800) -> tuple[int, str, str]:
         idx = args.index("ReverseLabExportSummary.java")
         out_tmp = Path(args[idx + 1])
-        out_tmp.write_text(json.dumps(_synthetic_summary()), encoding="utf-8")
+        summary = _synthetic_summary()
+        summary["run_id"] = args[idx + 5]
+        summary["target_sha256"] = args[idx + 6]
+        out_tmp.write_text(json.dumps(summary), encoding="utf-8")
         return 0, "analysis done", ""
 
     monkeypatch.setattr(ghidra_headless, "run", fake_run)

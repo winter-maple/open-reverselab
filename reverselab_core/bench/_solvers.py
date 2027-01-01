@@ -659,7 +659,12 @@ def _solve_reference_task(
         ans = {
             "ioc_urls": [str(it["value"]) for it in (ioc_res.get("categories") or {}).get("urls") or []],
             "ioc_imports": [str(it["name"]) for it in ioc_res.get("top_imports") or []],
-            "yara_valid": ('import "pe"' in yara_txt and "pe.imports(" in yara_txt and "condition:" in yara_txt),
+            "yara_valid": (
+                "uint16(0) == 0x5A4D" in yara_txt
+                and "condition:" in yara_txt
+                and "license.example.invalid" in yara_txt
+                and ("pe.imports(" in yara_txt or "WinHttpSendRequest" in yara_txt)
+            ),
             "sigma_valid": ("logsource:" in sigma_txt and "license.example.invalid" in sigma_txt),
             "crypto_algorithm": str(best.get("algorithm") or ""),
             "crypto_digest_hex": str(best.get("output_hex") or ""),

@@ -182,13 +182,13 @@ def ghidra_headless_analyze(
                 raise ToolError(
                     f"ghidra headless summary JSON root is not an object (returncode={code})"
                 )
-            if "run_id" in parsed and parsed.get("run_id") != run_id:
+            if parsed.get("run_id") != run_id:
                 raise ToolError(
-                    f"ghidra summary run_id mismatch (expected {run_id}, got {parsed.get('run_id')})"
+                    f"ghidra summary run_id mismatch (expected {run_id}, got {parsed.get('run_id')!r})"
                 )
-            if "target_sha256" in parsed and str(parsed.get("target_sha256") or "").lower() != target_sha256:
+            if str(parsed.get("target_sha256") or "").lower() != target_sha256:
                 raise ToolError(
-                    f"ghidra summary target_sha256 mismatch (expected {target_sha256}, got {parsed.get('target_sha256')})"
+                    f"ghidra summary target_sha256 mismatch (expected {target_sha256}, got {parsed.get('target_sha256')!r})"
                 )
             os.replace(tmp_output_json, output_json)
             summary = parsed

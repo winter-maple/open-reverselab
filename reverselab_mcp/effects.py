@@ -147,7 +147,7 @@ _EFFECT_PRESETS: dict[str, dict[str, bool]] = {
 }
 
 
-def inline_decorator_kwarg(node: ast.FunctionDef, kwarg_name: str) -> ast.expr | None:
+def inline_decorator_kwarg(node: ast.FunctionDef | ast.AsyncFunctionDef, kwarg_name: str) -> ast.expr | None:
     """Return the AST expression for `kwarg_name=` on a function's `@_tool(...)` decorator."""
     for dec in node.decorator_list:
         if not isinstance(dec, ast.Call):
@@ -297,7 +297,7 @@ def tool_name_from_ast(node: Any) -> str:
     return getattr(node, "name", "")
 
 
-def registered_tool_defs(tools_root: Path) -> list[tuple[str, str, str, ast.FunctionDef]]:
+def registered_tool_defs(tools_root: Path) -> list[tuple[str, str, str, ast.FunctionDef | ast.AsyncFunctionDef]]:
     """扫描 tools 包里所有 @_tool() 装饰的函数，返回注册清单。
 
     每项是 (tool_name, module_name, func_name, node)：
@@ -311,7 +311,7 @@ def registered_tool_defs(tools_root: Path) -> list[tuple[str, str, str, ast.Func
     reverselab_mcp/registry.py），AST 扫描器不再解析入口脚本。所有扫描器
     共用这里 —— 各自实现清单提取会各自漂移，那是双登记的另一种形态。
     """
-    results: list[tuple[str, str, str, ast.FunctionDef]] = []
+    results: list[tuple[str, str, str, ast.FunctionDef | ast.AsyncFunctionDef]] = []
     for path in sorted(tools_root.rglob("*.py")):
         rel = path.relative_to(tools_root)
         module_name = rel.with_suffix("").parts[0]
@@ -322,7 +322,7 @@ def registered_tool_defs(tools_root: Path) -> list[tuple[str, str, str, ast.Func
         except (OSError, SyntaxError):
             continue
         for node in tree.body:
-            if not isinstance(node, ast.FunctionDef):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             if not any(
                 isinstance(d, ast.Call) and getattr(d.func, "id", "") == "_tool"

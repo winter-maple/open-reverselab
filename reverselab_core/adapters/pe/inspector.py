@@ -133,8 +133,8 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         image_base = u64_le(data, opt_off + 24)
         size_of_image = u32_le(data, opt_off + 56)
         size_of_headers = u32_le(data, opt_off + 60)
-        subsystem_id = u16_le(data, opt_off + 68)
-        dll_chars = u16_le(data, opt_off + 70)
+        subsystem_id = u16_le(data, opt_off + 68) if opt_size >= 70 else 0
+        dll_chars = u16_le(data, opt_off + 70) if opt_size >= 72 else 0
         num_dd_off = opt_off + 108
         dd_base = opt_off + 112
     elif opt_magic == 0x10B:
@@ -144,18 +144,19 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         image_base = u32_le(data, opt_off + 28)
         size_of_image = u32_le(data, opt_off + 56)
         size_of_headers = u32_le(data, opt_off + 60)
-        subsystem_id = u16_le(data, opt_off + 68)
-        dll_chars = u16_le(data, opt_off + 70)
+        subsystem_id = u16_le(data, opt_off + 68) if opt_size >= 70 else 0
+        dll_chars = u16_le(data, opt_off + 70) if opt_size >= 72 else 0
         num_dd_off = opt_off + 92
         dd_base = opt_off + 96
     else:
         return {"is_pe": False, "name": name, "file_size": file_size, "md5": md5, "sha1": sha1, "sha256": sha256, "unknowns": []}
 
-    num_dd = min(u32_le(data, num_dd_off), 16) if num_dd_off + 4 <= opt_off + opt_size else 0
+    opt_end = opt_off + opt_size
+    num_dd = min(u32_le(data, num_dd_off), 16) if num_dd_off + 4 <= opt_end else 0
     data_dirs: list[tuple[int, int]] = []
     for i in range(16):
         pos = dd_base + i * 8
-        if i < num_dd and pos + 8 <= file_size:
+        if i < num_dd and pos + 8 <= opt_end:
             data_dirs.append(struct.unpack_from("<II", data, pos))
         else:
             data_dirs.append((0, 0))
@@ -178,6 +179,8 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
     rwx_sections: list[str] = []
     packer_section_hits: list[str] = []
     max_raw_end = size_of_headers
+    entropy_budget = 16 * 1024 * 1024
+    entropy_cache: dict[tuple[int, int], float] = {}
 
     for idx in range(bounded_sections):
         entry = sec_table_off + idx * 40
@@ -188,8 +191,19 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         sec_chars = u32_le(data, entry + 36)
         perm, flags, is_rwx = _section_flags_and_perm(sec_chars)
         sec_end = min(file_size, rptr + rsize) if rptr < file_size and rsize > 0 else rptr
-        sec_blob = data[rptr:sec_end] if rptr < file_size and rsize > 0 else b""
-        entropy = shannon_entropy(sec_blob, decimals=4)
+        sample_len = min(max(0, sec_end - rptr), 1024 * 1024)
+        cache_key = (rptr, sample_len)
+        if sample_len <= 0:
+            entropy = 0.0
+        elif cache_key in entropy_cache:
+            entropy = entropy_cache[cache_key]
+        elif entropy_budget > 0:
+            take = min(sample_len, entropy_budget)
+            entropy_budget -= take
+            entropy = shannon_entropy(data[rptr : rptr + take], decimals=4)
+            entropy_cache[(rptr, take)] = entropy
+        else:
+            entropy = 0.0
         is_dwarf_debug = sec_name.startswith((".debug_", ".zdebug_"))
         is_high_entropy = entropy >= 7.0 and rsize >= 512 and not is_dwarf_debug
         name_low = sec_name.lower()

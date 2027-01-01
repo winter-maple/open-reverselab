@@ -201,6 +201,7 @@ def rva_to_file_offset(info: dict[str, Any], rva: int) -> dict[str, Any]:
             "rva": rva,
             "section": "Headers",
             "image_base": image_base,
+            "max_contiguous_raw_bytes": limit - rva,
         }
 
     for section in normalized_sections:
@@ -209,7 +210,7 @@ def rva_to_file_offset(info: dict[str, Any], rva: int) -> dict[str, Any]:
         end = start + span
         if start <= rva < end:
             delta = rva - start
-            if delta >= section["size_of_raw_data"]:
+            if section["pointer_to_raw_data"] == 0 or delta >= section["size_of_raw_data"]:
                 raise ValueError(
                     f"RVA 0x{rva:X} is inside virtual tail of section {section['name']} but has no raw file bytes"
                 )
@@ -218,6 +219,7 @@ def rva_to_file_offset(info: dict[str, Any], rva: int) -> dict[str, Any]:
                 "rva": rva,
                 "section": section["name"],
                 "image_base": image_base,
+                "max_contiguous_raw_bytes": section["size_of_raw_data"] - delta,
             }
 
     raise ValueError(f"RVA is not mapped to file bytes: 0x{rva:X}")

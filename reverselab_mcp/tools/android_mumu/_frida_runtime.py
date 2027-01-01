@@ -302,9 +302,18 @@ if dev is None:
     raise SystemExit(0)
 spawned_pid = None
 resolved_pid = None
+session = None
+resumed = False
 if mode == "spawn":
     spawned_pid = dev.spawn([target])
-    session = dev.attach(spawned_pid)
+    try:
+        session = dev.attach(spawned_pid)
+    except BaseException:
+        try:
+            dev.kill(spawned_pid)
+        except Exception:
+            pass
+        raise
     resolved_pid = spawned_pid
 else:
     try:
@@ -407,6 +416,7 @@ try:
     script_obj.load()
     if spawned_pid is not None:
         dev.resume(spawned_pid)
+        resumed = True
     time.sleep(duration)
     try:
         script_obj.unload()
@@ -414,6 +424,7 @@ try:
         pass
     try:
         session.detach()
+        session = None
     except Exception:
         pass
     with msg_lock:
@@ -462,6 +473,16 @@ try:
     }}
     print(json.dumps(compact_meta, ensure_ascii=False))
 except BaseException:
+    if session is not None:
+        try:
+            session.detach()
+        except Exception:
+            pass
+    if spawned_pid is not None and not resumed:
+        try:
+            dev.kill(spawned_pid)
+        except Exception:
+            pass
     if tmp_dest is not None:
         try:
             tmp_dest.unlink(missing_ok=True)

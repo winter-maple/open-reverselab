@@ -9,6 +9,20 @@ def _md_escape(text: Any) -> str:
     return str(text or "").replace("|", "\\|").replace("\r", " ").replace("\n", " ").strip()
 
 
+def _valid_id_list(raw: Any, registered_ids: set[str]) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for eid in raw:
+        if isinstance(eid, str):
+            clean = eid.strip()
+            if clean and clean in registered_ids and clean not in seen:
+                seen.add(clean)
+                out.append(clean)
+    return out
+
+
 def render_case_report(manifest: dict[str, Any]) -> str:
     """Render an evidence-backed Markdown investigation report from a case manifest."""
     from .case_ledger import ensure_case_ledger
@@ -27,6 +41,7 @@ def render_case_report(manifest: dict[str, Any]) -> str:
             ev_id = str(ev.get("evidence_id") or ev.get("id") or "").strip()
             if ev_id:
                 evidence_by_id[ev_id] = ev
+    registered_ids = set(evidence_by_id)
 
     confirmed: list[dict[str, Any]] = []
     unverified: list[dict[str, Any]] = []
@@ -36,12 +51,16 @@ def render_case_report(manifest: dict[str, Any]) -> str:
             unverified.append({"id": "-", "statement": str(hyp), "status": "open", "evidence_ids": []})
             continue
         st = str(hyp.get("status") or "open").lower()
-        if st == "confirmed":
-            confirmed.append(hyp)
+        valid_eids = _valid_id_list(hyp.get("evidence_ids"), registered_ids)
+        if st == "confirmed" and valid_eids:
+            confirmed.append({**hyp, "evidence_ids": valid_eids})
         elif st == "refuted":
-            refuted.append(hyp)
+            refuted.append({**hyp, "evidence_ids": valid_eids})
         else:
-            unverified.append(hyp)
+            entry = {**hyp, "evidence_ids": valid_eids}
+            if st == "confirmed" and not valid_eids:
+                entry["_quarantined"] = True
+            unverified.append(entry)
 
     open_unknowns: list[dict[str, Any]] = []
     resolved_unknowns: list[dict[str, Any]] = []
@@ -49,10 +68,16 @@ def render_case_report(manifest: dict[str, Any]) -> str:
         if not isinstance(unk, dict):
             open_unknowns.append({"id": "-", "scope": "general", "question": str(unk), "status": "open"})
             continue
-        if str(unk.get("status") or "open").lower() == "resolved":
-            resolved_unknowns.append(unk)
+        st = str(unk.get("status") or "open").lower()
+        valid_eids = _valid_id_list(unk.get("evidence_ids"), registered_ids)
+        origin_eids = _valid_id_list(unk.get("origin_evidence_ids"), registered_ids)
+        if st == "resolved" and valid_eids and not (origin_eids and set(valid_eids) <= set(origin_eids)):
+            resolved_unknowns.append({**unk, "evidence_ids": valid_eids})
         else:
-            open_unknowns.append(unk)
+            entry = {**unk, "evidence_ids": valid_eids}
+            if st == "resolved":
+                entry["status"] = "unverified_resolution"
+            open_unknowns.append(entry)
 
     lines: list[str] = [
         f"# Investigation Report: {case_name}",

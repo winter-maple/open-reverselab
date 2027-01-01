@@ -3,15 +3,19 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import uuid
 from pathlib import Path
 from typing import Any
+
+from reverselab_core.patch import parse_hex_bytes as _core_parse_hex_bytes
+from reverselab_core.winlinks import is_reparse_point
 
 from ..audit import append_audit, audit_log_path
 from .. import config as _config
 from ..config import PATCHES_DIR
 from ..errors import ToolError
-from ..paths import check_tool, ensure_under, resolve_file, resolve_patch_output
+from ..paths import anchor_path, check_tool, ensure_under, resolve_file, resolve_patch_output
 from ..runner import run
 from ..utils import slug
 from .triage import hashes
@@ -53,9 +57,46 @@ def _case_output(source: Path, case_name: str, suffix: str = "") -> Path:
     return ensure_under(PATCHES_DIR / name / filename, [PATCHES_DIR], "rizin patch output")
 
 
+def _strip_win_ext(raw: str) -> str:
+    if raw.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + raw[8:]
+    if raw.startswith("\\\\?\\"):
+        return raw[4:]
+    return raw
+
+
+def _is_same_target_file(source: Path, destination: Path) -> bool:
+    try:
+        if source.exists() and destination.exists():
+            return os.path.samefile(source, destination)
+    except OSError:
+        pass
+    s_norm = os.path.normcase(os.path.normpath(_strip_win_ext(str(source.resolve()))))
+    d_norm = os.path.normcase(os.path.normpath(_strip_win_ext(str(destination.resolve()))))
+    return s_norm == d_norm
+
+
+def _safe_unlink(path: Path) -> None:
+    try:
+        if path.exists():
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _resolve_write_destination(source: Path, output_path: str, case_name: str, overwrite: bool, suffix: str = "") -> Path:
-    destination = resolve_patch_output(output_path) if output_path else _case_output(source, case_name, suffix)
-    if source.resolve() == destination.resolve():
+    if output_path:
+        raw_out = anchor_path(output_path)
+        if is_reparse_point(raw_out):
+            raise ToolError(f"refusing to write rizin patch output to symlink/reparse point: {raw_out}")
+        destination = resolve_patch_output(output_path)
+    else:
+        destination = _case_output(source, case_name, suffix)
+    if _is_same_target_file(source, destination):
         raise ToolError(f"source and destination resolve to the same file: {destination}")
     if destination.exists() and destination.is_dir():
         raise ToolError(f"destination must be a file path: {destination}")
@@ -67,19 +108,19 @@ def _resolve_write_destination(source: Path, output_path: str, case_name: str, o
 
 def _copy_to_output(source: Path, output_path: str, case_name: str, overwrite: bool, suffix: str = "") -> Path:
     destination = _resolve_write_destination(source, output_path, case_name, overwrite, suffix)
-    shutil.copy2(source, destination)
+    shutil.copyfile(source, destination)
+    try:
+        os.chmod(destination, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
     return destination
 
 
 def _normalize_hex_bytes(new_bytes_hex: str) -> str:
-    compact = "".join(new_bytes_hex.split()).upper()
-    if not compact or len(compact) % 2 != 0:
-        raise ToolError("new_bytes_hex must contain an even number of hex digits")
     try:
-        bytes.fromhex(compact)
+        return _core_parse_hex_bytes(new_bytes_hex).hex().upper()
     except ValueError as exc:
-        raise ToolError(f"invalid hex bytes: {new_bytes_hex}") from exc
-    return compact
+        raise ToolError(str(exc)) from exc
 
 
 def _read_old_bytes(path: Path, offset: int, size: int) -> str:
@@ -133,13 +174,17 @@ def rizin_write_bytes(
         source, output_path, case_name or f"{source.stem}_rizin_wx_{offset:x}", overwrite
     )
     staged = destination.parent / f".{destination.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
-    shutil.copy2(source, staged)
+    shutil.copyfile(source, staged)
+    try:
+        os.chmod(staged, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
     try:
         old_bytes_hex = _read_old_bytes(staged, offset, write_len)
         run_result = _run_rizin_write(staged, offset, f"wx {compact}", timeout)
         os.replace(staged, destination)
     finally:
-        staged.unlink(missing_ok=True)
+        _safe_unlink(staged)
     patched_hashes = hashes(destination)
     audit_record = append_audit(
         {

@@ -10,7 +10,7 @@ from typing import Any
 
 from ...artifact_edges import WORKUP_MANIFEST_ACCEPTED_FORMATS
 from ...errors import ToolError
-from ...paths import anchor_path, ensure_under
+from ...paths import resolve_existing_under, validate_export_schema
 from ...registry import _tool
 from ...profiles import PE_ONLY
 from ...utils import slug
@@ -49,9 +49,11 @@ def _latest_manifest() -> Path:
 
 def _load_manifest(manifest_path: str = "") -> tuple[Path, dict[str, Any]]:
     if manifest_path:
-        path = ensure_under(anchor_path(manifest_path), [_pkg().REPORTS_DIR], "battleplan manifest")
+        path = resolve_existing_under(manifest_path, [_pkg().REPORTS_DIR], "battleplan manifest")
         if not path.is_file():
-            raise FileNotFoundError(f"manifest not found: {path}")
+            raise ToolError(f"battleplan manifest is not a file: {path}")
+        if path.suffix.lower() != ".json":
+            raise ToolError(f"battleplan manifest must be a .json file: {path.name}")
     else:
         path = _latest_manifest()
     try:
@@ -67,14 +69,8 @@ def _load_manifest(manifest_path: str = "") -> tuple[Path, dict[str, Any]]:
     except json.JSONDecodeError as exc:
         raise ToolError(f"invalid battleplan manifest JSON in {path.name}: {exc}") from exc
     if not isinstance(data, dict):
-        raise ValueError(f"manifest root is not an object: {path}")
-    raw_schema = data.get("export_schema")
-    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
-    if schema not in WORKUP_MANIFEST_ACCEPTED_FORMATS:
-        raise ToolError(
-            f"unknown battleplan manifest export schema {schema!r} in {path.name}; "
-            f"expected one of {sorted(WORKUP_MANIFEST_ACCEPTED_FORMATS)}"
-        )
+        raise ToolError(f"battleplan manifest root is not an object: {path}")
+    validate_export_schema(data, WORKUP_MANIFEST_ACCEPTED_FORMATS, "battleplan manifest", path.name)
     return path, data
 
 
@@ -439,6 +435,27 @@ execute=False（默认）只规划、列出将要执行的动作，不产生副�
                         manifest["summary_path"] = new_summary
                         current_summary = new_summary
                         manifest_updated = True
+                    # Merge refreshed workup steps/artifacts into the active manifest so subsequent rounds
+                    # observe up-to-date behavior tags and call-focus data instead of stale initial steps.
+                    if action.get("kind") == "sample_full_workup":
+                        refreshed_steps = result.get("steps")
+                        child_manifest_raw = str(result.get("manifest_path") or "").strip()
+                        if not isinstance(refreshed_steps, dict) and child_manifest_raw:
+                            try:
+                                child_p = Path(child_manifest_raw)
+                                if child_p.is_file():
+                                    child_doc = json.loads(child_p.read_text(encoding="utf-8", errors="replace"))
+                                    if isinstance(child_doc, dict) and isinstance(child_doc.get("steps"), dict):
+                                        refreshed_steps = child_doc["steps"]
+                            except (OSError, json.JSONDecodeError):
+                                refreshed_steps = None
+                        if isinstance(refreshed_steps, dict) and refreshed_steps:
+                            existing_steps = manifest.get("steps") if isinstance(manifest.get("steps"), dict) else {}
+                            manifest["steps"] = {**existing_steps, **refreshed_steps}
+                            manifest_updated = True
+                        if child_manifest_raw and child_manifest_raw != str(resolved_manifest):
+                            manifest["refreshed_from_manifest"] = child_manifest_raw
+                            manifest_updated = True
         if manifest_updated:
             manifest["completed_actions"] = completed_list
             tmp = resolved_manifest.with_name(

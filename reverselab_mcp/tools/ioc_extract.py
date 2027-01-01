@@ -13,7 +13,15 @@ from ..artifact_edges import (
 from ..config import IOC_EXPORTS_DIR, NOTES_DIR
 from ..effects import WRITES_ARTIFACT, WRITES_ARTIFACT_WITH_PROCESS
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, is_root_itself, resolve_existing_under, resolve_file, resolve_summary
+from ..paths import (
+    anchor_path,
+    ensure_under,
+    is_root_itself,
+    resolve_existing_under,
+    resolve_file,
+    resolve_summary,
+    validate_export_schema,
+)
 from ..profiles import PE_ONLY
 from ..registry import _tool
 from ..utils import slug
@@ -48,6 +56,15 @@ def _default_base_path(sample_name: str) -> Path:
     return IOC_EXPORTS_DIR / f"{slug(stem)}-iocs-{stamp}"
 
 
+_IOC_KNOWN_OUTPUT_SUFFIXES = frozenset({".json", ".md"})
+
+
+def _strip_known_suffix(path: Path, known: frozenset[str]) -> Path:
+    if path.suffix.lower() in known:
+        return path.with_name(path.name[: -len(path.suffix)])
+    return path
+
+
 def _resolve_output_pair(
     output_path: str,
     sample_name: str,
@@ -57,12 +74,12 @@ def _resolve_output_pair(
         resolved_input = ensure_under(anchor_path(output_path), [IOC_EXPORTS_DIR], "ioc output path")
         if is_root_itself(resolved_input, [IOC_EXPORTS_DIR]):
             raise ToolError(f"refusing to write ioc output to root directory itself: {resolved_input}")
-        stem = resolved_input.with_suffix("") if resolved_input.suffix else resolved_input
+        stem = _strip_known_suffix(resolved_input, _IOC_KNOWN_OUTPUT_SUFFIXES)
     else:
         stem = default_base if default_base is not None else _default_base_path(sample_name)
 
-    json_path = ensure_under(stem.with_suffix(".json"), [IOC_EXPORTS_DIR], "ioc output path")
-    md_path = ensure_under(stem.with_suffix(".md"), [IOC_EXPORTS_DIR], "ioc output path")
+    json_path = ensure_under(stem.with_name(f"{stem.name}.json"), [IOC_EXPORTS_DIR], "ioc output path")
+    md_path = ensure_under(stem.with_name(f"{stem.name}.md"), [IOC_EXPORTS_DIR], "ioc output path")
     if is_root_itself(json_path, [IOC_EXPORTS_DIR]) or is_root_itself(md_path, [IOC_EXPORTS_DIR]):
         raise ToolError(f"refusing to write ioc output to root directory itself: {IOC_EXPORTS_DIR}")
     json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,7 +88,7 @@ def _resolve_output_pair(
 
 def _resolve_output_base(output_path: str, sample_name: str) -> Path:
     json_path, _md_path = _resolve_output_pair(output_path, sample_name)
-    return json_path.with_suffix("")
+    return _strip_known_suffix(json_path, _IOC_KNOWN_OUTPUT_SUFFIXES)
 
 
 def _resolve_text_path(path: str) -> Path:
@@ -193,12 +210,7 @@ def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, A
         raise ToolError(f"invalid IOC JSON in {source_path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"ioc json root is not an object: {source_path}")
-    raw_schema = data.get("export_schema")
-    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
-    if schema not in IOC_ACCEPTED_FORMATS:
-        raise ToolError(
-            f"unknown IOC export schema {schema!r} in {source_path}; expected one of {sorted(IOC_ACCEPTED_FORMATS)}"
-        )
+    validate_export_schema(data, IOC_ACCEPTED_FORMATS, "IOC", source_path)
 
     json_path, md_path = _resolve_output_pair(
         output_path,
@@ -235,7 +247,7 @@ def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, A
             )
         refined_categories[category] = refined_items
 
-    payload = {
+    payload: dict[str, Any] = {
         "export_schema": IOC_REFINED_SCHEMA_V1,
         "sample_name": data.get("sample_name", "sample"),
         "ioc_json_path": str(source_path),
@@ -246,6 +258,9 @@ def refine_ioc_sources(ioc_json_path: str, output_path: str = "") -> dict[str, A
         "counts": counts,
         "refined_categories": refined_categories,
     }
+    for carry_key in ("top_imports", "lolbins", "artifact_format", "program_sha256", "evidence_id"):
+        if carry_key in data and data.get(carry_key) not in (None, "", []):
+            payload[carry_key] = data[carry_key]
 
     _write_json(json_path, payload)
     _write_refined_markdown(md_path, payload)

@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from reverselab_core.crypto_solve import _rc4_crypt
+
 from ...paths import ensure_child_path
 from ...registry import _tool
 from ...profiles import SHARED_BINARY_ANALYSIS
@@ -230,9 +232,10 @@ def _crypto_transform_candidates(
                                 capped = True
                         except Exception as exc:
                             errors.append(f"ChaCha20 failed: {exc}")
-                elif family == "arc4" and ARC4 and 1 <= len(key) <= 256 and data:
+                elif family == "arc4" and 1 <= len(key) <= 256 and data:
                     try:
-                        if add("ARC4", "apply", ARC4.new(key).decrypt(data), key, b""):
+                        arc4_out = ARC4.new(key).decrypt(data) if ARC4 else _rc4_crypt(key, data)
+                        if add("ARC4", "apply", arc4_out, key, b""):
                             capped = True
                     except Exception as exc:
                         errors.append(f"ARC4 failed: {exc}")
@@ -387,6 +390,8 @@ def solve_crypto_from_evidence(
         norm_label = "".join(ch for ch in label.lower() if ch.isalnum())
         if not norm_label:
             return False
+        if ("hmac" in norm_label) != ("hmac" in norm_hint):
+            return False
         if norm_label in norm_hint:
             return True
         if norm_label.startswith("aes") and "aes" in norm_hint and norm_label[3:] in norm_hint:
@@ -400,8 +405,13 @@ def solve_crypto_from_evidence(
             raw_item = output_items[out_idx][0] if out_idx < len(output_items) else {}
             match_entry: dict[str, Any] = {**candidate, "expected_output_index": out_idx}
             if isinstance(raw_item, dict):
-                if raw_item.get("stage"):
-                    match_entry["source_stage"] = str(raw_item["stage"])
+                raw_stage = str(
+                    raw_item.get("stage")
+                    or ((raw_item.get("payload") or {}).get("stage") if isinstance(raw_item.get("payload"), dict) else "")
+                    or ""
+                ).strip()
+                if raw_stage:
+                    match_entry["source_stage"] = raw_stage
                 if raw_item.get("api"):
                     match_entry["source_api"] = str(raw_item["api"])
             matches.append(match_entry)
@@ -412,8 +422,8 @@ def solve_crypto_from_evidence(
             for _rank, m in sorted(
                 enumerate(matches),
                 key=lambda pair: (
-                    0 if _hint_matches_label(str(pair[1].get("label", ""))) else 1,
                     1 if str(pair[1].get("source_stage", "")).lower() == "noise" else 0,
+                    0 if _hint_matches_label(str(pair[1].get("label", ""))) else 1,
                     pair[0],
                 ),
             )

@@ -133,6 +133,14 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
             retryable=True,
             target={"path": str(target), "format": "pcap"},
         )
+    except ToolError as exc:
+        return fail(
+            "pcap_summary",
+            kind=envelope_kind_for_error(exc),
+            message=str(exc),
+            retryable=False,
+            target={"path": str(target), "format": "pcap"},
+        )
     except (OSError, RuntimeError, ValueError) as exc:
         return fail(
             "pcap_summary",
@@ -166,6 +174,9 @@ def pcap_summary(path: str, display_filter: str = "", max_packets: int = 0) -> d
         except subprocess.TimeoutExpired as exc:
             findings["capture_error"] = f"capinfos timed out: {exc}"
             retryable = True
+        except ToolError as exc:
+            findings["capture_error"] = f"capinfos rejected: {exc}"
+            retryable = False
         except (OSError, RuntimeError, ValueError) as exc:
             findings["capture_error"] = f"capinfos failed: {exc}"
             retryable = True

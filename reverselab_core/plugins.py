@@ -396,7 +396,16 @@ def detect_adapter_for_file(
     if high_prio_ext:
         return high_prio_ext[0]
 
-    # 2. Magic/content sniffing for built-in binary/archive formats
+    # 2. Directory sniffing (unpacked Electron app trees)
+    if path.is_dir() and "electron" in registry:
+        if (
+            (path / "resources" / "app.asar").is_file()
+            or (path / "app.asar").is_file()
+            or ((path / "package.json").is_file() and ((path / "resources").is_dir() or (path / "main.js").is_file()))
+        ):
+            return registry["electron"]
+
+    # 3. Magic/content sniffing for built-in binary/archive formats
     if path.is_file():
         head, tail, _size = read_head_and_tail(path, head_size=4096, tail_size=65536)
 

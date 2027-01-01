@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import uuid
 
 from ...config import ANDROID_EXPORTS_DIR
 from ...errors import ToolError
@@ -29,14 +30,19 @@ def _clip_output(text: str, limit: int = _OUTPUT_CLIP_CHARS) -> str:
     return f"{text[:limit]}\n...[truncated {len(text) - limit} chars]"
 
 
+def _unique_stamp() -> str:
+    return f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{uuid.uuid4().hex[:6]}"
+
+
 def _android_output_path(output_path: str, prefix: str, suffix: str) -> Path:
     if output_path.strip():
         destination = ensure_under(anchor_path(output_path), [ANDROID_EXPORTS_DIR], "android output path")
         if is_root_itself(destination, [ANDROID_EXPORTS_DIR]):
             raise ToolError(f"refusing to write android output to exports root itself: {destination}")
+        if destination.exists() and destination.is_dir():
+            raise ToolError(f"refusing to overwrite directory with android output file: {destination}")
     else:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        destination = ANDROID_EXPORTS_DIR / f"{prefix}-{stamp}{suffix}"
+        destination = ANDROID_EXPORTS_DIR / f"{prefix}-{_unique_stamp()}{suffix}"
     destination.parent.mkdir(parents=True, exist_ok=True)
     return destination
 
@@ -76,9 +82,10 @@ def _app_output_path(package_name: str, category: str, prefix: str, suffix: str,
         destination = ensure_under(anchor_path(output_path), [ANDROID_EXPORTS_DIR], "android app output path")
         if is_root_itself(destination, [ANDROID_EXPORTS_DIR]):
             raise ToolError(f"refusing to write android app output to exports root itself: {destination}")
+        if destination.exists() and destination.is_dir():
+            raise ToolError(f"refusing to overwrite directory with android app output file: {destination}")
     else:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        destination = _app_output_dir(package_name) / category / f"{prefix}-{stamp}{suffix}"
+        destination = _app_output_dir(package_name) / category / f"{prefix}-{_unique_stamp()}{suffix}"
     destination.parent.mkdir(parents=True, exist_ok=True)
     return destination
 

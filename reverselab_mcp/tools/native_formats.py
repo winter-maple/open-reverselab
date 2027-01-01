@@ -30,9 +30,10 @@ from reverselab_core.summary_diff import diff_static_summaries as diff_static_su
 
 from .. import config as mcp_config
 from .. import evidence_ledger
+from ..artifact_edges import SUMMARY_ACCEPTED_FORMATS
 from ..contracts.envelope import Coverage, ok
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary, resolve_target
+from ..paths import ensure_under, resolve_file, resolve_summary, resolve_target, validate_export_schema
 from ..registry import _tool
 from ..effects import WRITES_ARTIFACT
 from ..profiles import (
@@ -70,16 +71,28 @@ def _atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
+_MAX_SUMMARY_BYTES = 128 * 1024 * 1024
+
+
 def _load_summary_json(summary_path: str) -> tuple[Path, dict[str, Any]]:
     resolved = resolve_summary(summary_path)
     if not resolved.is_file():
         raise ToolError(f"summary file does not exist: {resolved}")
+    try:
+        st_size = resolved.stat().st_size
+    except OSError as exc:
+        raise ToolError(f"failed to stat summary {resolved.name}: {exc}") from exc
+    if st_size > _MAX_SUMMARY_BYTES:
+        raise ToolError(
+            f"summary JSON exceeds max supported size ({st_size} > {_MAX_SUMMARY_BYTES} bytes): {resolved.name}"
+        )
     try:
         data = json.loads(resolved.read_text(encoding="utf-8", errors="replace"))
     except json.JSONDecodeError as exc:
         raise ToolError(f"summary is not valid JSON: {resolved}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"summary root must be a JSON object: {resolved}")
+    validate_export_schema(data, SUMMARY_ACCEPTED_FORMATS, "summary", resolved.name)
     return resolved, data
 
 

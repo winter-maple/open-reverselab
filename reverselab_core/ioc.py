@@ -32,8 +32,10 @@ SUMMARY_ACCEPTED_SCHEMAS: frozenset[str] = frozenset(
 MAX_SUMMARY_JSON_BYTES = 64 * 1024 * 1024
 
 URL_RE = re.compile(r"(?:https?|wss?|ftp)://[^\s\"'<>`]+", re.IGNORECASE)
-EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[A-Za-z]{2,}\b")
-IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+EMAIL_RE = re.compile(
+    r"(?<![a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9-]{1,63}(?:\.[a-zA-Z0-9-]{1,63}){1,8}\b"
+)
+IPV4_RE = re.compile(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9.])")
 REGISTRY_RE = re.compile(
     r"\b(?:HKEY_[A-Z_]+|HKLM|HKCU|HKCR|HKU|HKCC)\\[^\r\n\"']+",
     re.IGNORECASE,
@@ -43,7 +45,7 @@ ENV_PATH_RE = re.compile(
     r"%(?:APPDATA|LOCALAPPDATA|PROGRAMDATA|TEMP|TMP|USERPROFILE|PUBLIC)%\\[^\r\n\"']*",
     re.IGNORECASE,
 )
-DLL_RE = re.compile(r"\b[a-zA-Z0-9._-]+\.(?:dll|drv|exe|sys)\b", re.IGNORECASE)
+DLL_RE = re.compile(r"(?<![a-zA-Z0-9._-])[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\.(?:dll|drv|exe|sys)\b", re.IGNORECASE)
 
 BEHAVIOR_API_MARKERS: dict[str, frozenset[str]] = {
     "file": frozenset(
@@ -96,8 +98,11 @@ BEHAVIOR_API_MARKERS: dict[str, frozenset[str]] = {
             "openprocess",
             "writeprocessmemory",
             "readprocessmemory",
+            "virtualalloc",
             "virtualallocex",
+            "virtualprotect",
             "virtualprotectex",
+            "createthread",
             "ntcreatethreadex",
         }
     ),
@@ -175,8 +180,15 @@ _LOCAL_NETS = (
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("0.0.0.0/8"),
 )
-_YAML_RESERVED = frozenset({"true", "false", "null", "yes", "no", "on", "off", "~"})
-_YAML_NUM_RE = re.compile(r"^[+-]?(?:0[xXoObB][0-9A-Fa-f_]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$")
+_YAML_RESERVED = frozenset({"true", "false", "null", "yes", "no", "on", "off", "~", "=", ".inf", "+.inf", "-.inf", ".nan"})
+_YAML_NUM_RE = re.compile(
+    r"^[+-]?(?:0[xXoObB][0-9A-Fa-f_]+|(?:\d[\d_]*)(?:\.[\d_]*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)$"
+)
+_YAML_DATE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}(?:[Tt ]\d{1,2}:\d{2}:\d{2}.*)?$")
+_URL_CRED_RE = re.compile(r"((?:https?|wss?|ftp)://)[^\s/@\"'<>`]+@", re.IGNORECASE)
+_NON_DOMAIN_EXTS = frozenset({".dll", ".drv", ".exe", ".sys", ".ocx", ".cpl", ".scr", ".pdb"})
+_LINUX_LOLBINS = frozenset({"bash", "sh", "nc", "ncat", "curl", "wget", "python", "python3"})
+_MAX_SOURCES_PER_IOC = 64
 _COMMON_DLLS = frozenset(
     {
         "advapi32.dll",
@@ -238,7 +250,12 @@ def _valid_ipv4(text: str) -> bool:
     if len(parts) != 4:
         return False
     try:
-        return all(0 <= int(part) <= 255 for part in parts)
+        for part in parts:
+            if not part or (len(part) > 1 and part[0] == "0"):
+                return False
+            if not (0 <= int(part) <= 255):
+                return False
+        return True
     except ValueError:
         return False
 
@@ -252,24 +269,36 @@ def _is_ip_literal(host: str) -> bool:
 
 
 def _is_local_network_indicator(value: str) -> bool:
-    lowered = value.lower()
-    if lowered in {"localhost", "::1", "127.0.0.1"}:
+    lowered = value.strip().lower()
+    if lowered in {"localhost", "::1", "127.0.0.1", "255.255.255.255"}:
         return True
     try:
-        ip = ipaddress.ip_address(value)
+        ip = ipaddress.ip_address(lowered)
     except ValueError:
         return False
     if isinstance(ip, ipaddress.IPv4Address):
-        return any(ip in net for net in _LOCAL_NETS)
-    return ip.is_loopback or ip.is_link_local or ip.is_unspecified
+        return (
+            any(ip in net for net in _LOCAL_NETS)
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+            or str(ip) == "255.255.255.255"
+        )
+    return ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_private or ip.is_multicast
 
 
 def _normalize_url(url: str) -> str:
-    return url.rstrip(").,;]")
+    cleaned = url.rstrip(").,;]")
+    return _URL_CRED_RE.sub(r"\1[REDACTED]@", cleaned)
 
 
 def _is_valid_domain(host: str) -> bool:
-    return bool(host and _DOMAIN_LABEL_RE.fullmatch(host))
+    low = host.strip().lower()
+    if not low or not _DOMAIN_LABEL_RE.fullmatch(low):
+        return False
+    if any(low.endswith(ext) for ext in _NON_DOMAIN_EXTS):
+        return False
+    return True
 
 
 def _is_benign_schema_host(host: str) -> bool:
@@ -312,11 +341,19 @@ def _push_match(
     if not normalized:
         return
     key = normalized.lower()
-    if key not in bucket:
-        bucket[key] = {"value": normalized, "sources": []}
-    ref = {"source_type": source_type, "source_ref": source_ref}
-    if ref not in bucket[key]["sources"]:
-        bucket[key]["sources"].append(ref)
+    entry: dict[str, Any] | None = bucket.get(key)
+    if entry is None:
+        src_keys: set[tuple[str, str]] = set()
+        sources_list: list[dict[str, str]] = []
+        entry = {"value": normalized, "sources": sources_list, "_src_keys": src_keys}
+        bucket[key] = entry
+    else:
+        src_keys = entry["_src_keys"]
+        sources_list = entry["sources"]
+    ref_key = (source_type, source_ref)
+    if ref_key not in src_keys and len(src_keys) < _MAX_SOURCES_PER_IOC:
+        src_keys.add(ref_key)
+        sources_list.append({"source_type": source_type, "source_ref": source_ref})
 
 
 def _collect_text_sources(summary: dict[str, Any]) -> list[dict[str, str]]:
@@ -452,10 +489,11 @@ def _scan_text_sources(
                 _push_match(store, "domains", host, stype, sref)
 
         for raw in EMAIL_RE.findall(text):
-            _push_match(store, "emails", raw, stype, sref)
             domain = raw.split("@", 1)[-1].strip()
-            if domain:
-                _push_match(store, "domains", domain, stype, sref)
+            if not _is_valid_domain(domain) or _is_benign_schema_host(domain):
+                continue
+            _push_match(store, "emails", raw, stype, sref)
+            _push_match(store, "domains", domain, stype, sref)
 
         for match in IPV4_RE.finditer(text):
             raw = match.group(0)
@@ -496,7 +534,10 @@ def _finalize_ioc_payload(
     extra_fields: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     categories: dict[str, list[dict[str, Any]]] = {
-        cat: sorted(values.values(), key=lambda item: str(item["value"]).lower())
+        cat: [
+            {"value": item["value"], "sources": item["sources"]}
+            for item in sorted(values.values(), key=lambda it: str(it["value"]).lower())
+        ]
         for cat, values in sorted(found.items())
     }
     counts: dict[str, int] = {cat: len(items) for cat, items in categories.items()}
@@ -513,7 +554,7 @@ def _finalize_ioc_payload(
         },
         sort_keys=True,
         ensure_ascii=False,
-    ).encode("utf-8")
+    ).encode("utf-8", errors="replace")
     evidence_id = f"ev_ioc_{hashlib.sha256(fp_blob).hexdigest()[:16]}"
 
     payload: dict[str, Any] = {
@@ -533,6 +574,29 @@ def _finalize_ioc_payload(
     return payload
 
 
+def _infer_summary_artifact_format(summary: dict[str, Any], program: dict[str, Any]) -> str:
+    raw_fmt = str(
+        program.get("executable_format")
+        or program.get("format")
+        or summary.get("executable_format")
+        or summary.get("file_format")
+        or ""
+    ).strip().lower()
+    if not raw_fmt:
+        return "pe"
+    if "elf" in raw_fmt:
+        return "elf"
+    if "mach" in raw_fmt:
+        return "macho"
+    if "wasm" in raw_fmt or "webassembly" in raw_fmt:
+        return "wasm"
+    if "dex" in raw_fmt or "apk" in raw_fmt:
+        return "apk"
+    if "pe" in raw_fmt or "portable executable" in raw_fmt or "coff" in raw_fmt or "mz" in raw_fmt:
+        return "pe"
+    return "unknown"
+
+
 def extract_iocs_from_summary_dict(
     summary: dict[str, Any],
     *,
@@ -541,8 +605,15 @@ def extract_iocs_from_summary_dict(
     """Extract IOCs, behavior tags, and deterministic evidence_id from a static summary dict."""
     if not isinstance(summary, dict):
         raise ValueError("static summary root must be a JSON object")
-    raw_schema = summary.get("export_schema")
-    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
+    if "export_schema" not in summary:
+        schema = "legacy"
+    else:
+        raw_schema = summary["export_schema"]
+        if not isinstance(raw_schema, str) or not raw_schema.strip():
+            raise ValueError(
+                f"invalid summary export_schema {raw_schema!r}; expected one of {sorted(SUMMARY_ACCEPTED_SCHEMAS)}"
+            )
+        schema = raw_schema.strip()
     if schema not in SUMMARY_ACCEPTED_SCHEMAS:
         raise ValueError(
             f"unknown summary export schema {schema!r}; expected one of {sorted(SUMMARY_ACCEPTED_SCHEMAS)}"
@@ -555,6 +626,7 @@ def extract_iocs_from_summary_dict(
         or "sample"
     )
     program_sha256 = str(program.get("sha256") or summary.get("sha256") or "").strip()
+    artifact_format = _infer_summary_artifact_format(summary, program)
 
     text_sources = _collect_text_sources(summary)
     found = _scan_text_sources(text_sources)
@@ -563,7 +635,7 @@ def extract_iocs_from_summary_dict(
         sample_name=resolved_name,
         program_sha256=program_sha256,
         source_schema=schema,
-        artifact_format="pe",
+        artifact_format=artifact_format,
         found=found,
         import_entries=import_entries,
         behavior_tags=behavior_tags,
@@ -723,22 +795,37 @@ def extract_iocs_from_adapter_findings(
     elif adapter_name == "pcap":
         for idx, req in enumerate(findings.get("http_requests") or []):
             if isinstance(req, dict):
-                host = str(req.get("http.host") or "").strip()
+                raw_host = str(req.get("http.host") or "").strip()
                 uri = str(req.get("http.request.uri") or "").strip()
-                if host:
-                    if _valid_ipv4(host):
-                        _push_match(found, "ipv4s", host, "pcap_http", f"http_req:{idx}")
-                    elif "." in host:
-                        _push_match(found, "domains", host, "pcap_http", f"http_req:{idx}")
+                # Strip :port (preserving IPv6 [::1]:port) before IP/domain validation
+                host_only = raw_host
+                if raw_host.startswith("["):
+                    host_only = raw_host.split("]", 1)[0].lstrip("[")
+                elif ":" in raw_host and raw_host.count(":") == 1:
+                    host_only = raw_host.split(":", 1)[0].strip()
+                if host_only:
+                    if _valid_ipv4(host_only):
+                        if not _is_local_network_indicator(host_only):
+                            _push_match(found, "ipv4s", host_only, "pcap_http", f"http_req:{idx}")
+                    elif _is_valid_domain(host_only) and not _is_benign_schema_host(host_only):
+                        _push_match(found, "domains", host_only, "pcap_http", f"http_req:{idx}")
                     if uri:
-                        _push_match(found, "urls", f"http://{host}{uri}", "pcap_http", f"http_req:{idx}")
+                        full_url = (
+                            _normalize_url(uri)
+                            if re.match(r"^https?://", uri, re.IGNORECASE)
+                            else _normalize_url(f"http://{raw_host}{uri if uri.startswith('/') else '/' + uri}")
+                        )
+                        if not _is_template_url(full_url):
+                            u_host = _url_host(full_url)
+                            if not (u_host and _is_benign_schema_host(u_host)):
+                                _push_match(found, "urls", full_url, "pcap_http", f"http_req:{idx}")
         for idx, q in enumerate(findings.get("dns_queries") or []):
             dom = str(q).strip()
-            if dom and "." in dom and not _is_ip_literal(dom):
+            if _is_valid_domain(dom) and not _is_ip_literal(dom) and not _is_benign_schema_host(dom):
                 _push_match(found, "domains", dom, "pcap_dns", f"dns:{idx}")
         for idx, sni in enumerate(findings.get("tls_sni") or []):
             dom = str(sni).strip()
-            if dom and "." in dom and not _is_ip_literal(dom):
+            if _is_valid_domain(dom) and not _is_ip_literal(dom) and not _is_benign_schema_host(dom):
                 _push_match(found, "domains", dom, "pcap_tls", f"sni:{idx}")
         for conv in findings.get("conversations") or []:
             if isinstance(conv, dict):
@@ -868,9 +955,11 @@ def merge_ioc_payloads(
     lolbins: list[str] = []
     text_sources_total = 0
 
+    valid_payload_count = 0
     for pl in payloads:
         if not isinstance(pl, dict):
             continue
+        valid_payload_count += 1
         sname = str(pl.get("sample_name") or "sample")
         text_sources_total += int((pl.get("counts") or {}).get("text_sources") or 0)
         for tag in pl.get("behavior_tags") or []:
@@ -888,14 +977,17 @@ def merge_ioc_payloads(
                 if name and (lib.lower(), name.lower()) not in seen_imp:
                     seen_imp.add((lib.lower(), name.lower()))
                     import_entries.append({"library": lib, "name": name, "address": imp.get("address", "")})
-        for cat, items in (pl.get("categories") or {}).items():
+        cat_map = pl.get("refined_categories")
+        if not isinstance(cat_map, dict):
+            cat_map = pl.get("categories")
+        for cat, items in (cat_map or {}).items():
             if not isinstance(items, list):
                 continue
             for item in items:
-                if isinstance(item, dict) and item.get("value"):
+                if isinstance(item, dict) and item.get("value") and not _is_note_only_item(item):
                     _push_match(found, str(cat), str(item["value"]), f"sample:{sname}", sname)
 
-    extra: dict[str, Any] = {"merged_sample_count": len(payloads)}
+    extra: dict[str, Any] = {"merged_sample_count": valid_payload_count}
     if lolbins:
         extra["lolbins"] = sorted(lolbins)
     return _finalize_ioc_payload(
@@ -940,12 +1032,33 @@ def _escape_yara_string(value: str) -> str:
     )
 
 
+def _is_note_only_item(item: dict[str, Any]) -> bool:
+    """Return True when an IOC item came solely from unverified analyst notes."""
+    if str(item.get("source_class") or "").strip().lower() == "note_only":
+        return True
+    sources = item.get("sources")
+    if isinstance(sources, list) and sources:
+        stypes = {
+            str(src.get("source_type") or "").strip().lower()
+            for src in sources
+            if isinstance(src, dict)
+        }
+        if stypes and stypes <= {"note", "analysis_note", "notes"}:
+            return True
+    return False
+
+
 def _yara_rule_name(sample_name: str, explicit_name: str = "") -> str:
     raw = explicit_name.strip() or Path(sample_name).stem or "sample"
     cleaned = re.sub(r"[^A-Za-z0-9_]", "_", raw).strip("_")
     if not cleaned or not (cleaned[0].isalpha() or cleaned[0] == "_"):
         cleaned = f"sample_{cleaned}" if cleaned else "sample_rule"
-    return f"reverselab_{cleaned.lower()}"
+    full = f"reverselab_{cleaned.lower()}"
+    # libyara MAX_IDENTIFIER_LENGTH is 128 bytes
+    if len(full) > 128:
+        digest = hashlib.sha256(full.encode("utf-8")).hexdigest()[:8]
+        full = f"{full[:119]}_{digest}"
+    return full
 
 
 def render_yara_stub(
@@ -979,19 +1092,17 @@ def render_yara_stub(
         if not isinstance(items, list):
             continue
         for item in items:
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or _is_note_only_item(item):
                 continue
             val = str(item.get("value") or "").replace("\r", " ").replace("\n", " ").strip()
             if len(val) < 4:
                 continue
-            key = val.lower()
+            clipped = val[:120]
+            key = clipped.lower()
             if key in seen:
                 continue
             seen.add(key)
-            candidates.append((base_score + min(len(val), 40), val[:120]))
-    candidates.sort(key=lambda pair: (-pair[0], pair[1].lower()))
-    selected_strings = [val for _score, val in candidates[: max(0, max_strings)]]
-
+            candidates.append((base_score + min(len(clipped), 40), clipped))
     raw_imports = ioc_payload.get("top_imports")
     selected_imports: list[tuple[int, str, str]] = []
     if isinstance(raw_imports, list):
@@ -1001,7 +1112,19 @@ def render_yara_stub(
                 continue
             lib = str(item.get("library") or "").strip()
             name = str(item.get("name") or "").strip()
-            if not lib or not name:
+            if not name:
+                continue
+            # YARA's pe.imports() only inspects the standard PE IAT, never .NET P/Invoke or delay-load tables;
+            # emit high-signal P/Invoke & delay-load API names as matchable YARA strings instead.
+            addr_tag = str(item.get("address") or "").strip().lower()
+            if addr_tag in {"pinvoke", "delay_load"}:
+                if len(name) >= 4 and any(name.lower() in markers for markers in BEHAVIOR_API_MARKERS.values()):
+                    clipped_api = name[:120]
+                    if clipped_api.lower() not in seen:
+                        seen.add(clipped_api.lower())
+                        candidates.append((72 + min(len(clipped_api), 40), clipped_api))
+                continue
+            if not lib:
                 continue
             ikey = (lib.lower(), name.lower())
             if ikey in seen_imp:
@@ -1011,6 +1134,8 @@ def render_yara_stub(
             if any(name.lower() in markers for markers in BEHAVIOR_API_MARKERS.values()):
                 score += 40
             selected_imports.append((score, lib, name))
+    candidates.sort(key=lambda pair: (-pair[0], pair[1].lower()))
+    selected_strings = [val for _score, val in candidates[: max(0, max_strings)]]
     selected_imports.sort(key=lambda row: (-row[0], row[1].lower(), row[2].lower()))
     picked_imports = selected_imports[: max(0, max_imports)]
 
@@ -1034,7 +1159,7 @@ def render_yara_stub(
     }
 
     lines: list[str] = []
-    if use_pe_module:
+    if use_pe_module and picked_imports:
         lines.extend(['import "pe"', ""])
     lines.extend(
         [
@@ -1060,22 +1185,26 @@ def render_yara_stub(
             lines.append(f'    $s{idx} = "{_escape_yara_string(val)}" ascii wide nocase')
 
     clauses: list[str] = []
-    if artifact_format in magic_clauses:
-        clauses.append(magic_clauses[artifact_format])
+    if not selected_strings and not (use_pe_module and picked_imports):
+        # Never emit a match-everything rule (e.g. bare uint16(0) == 0x5A4D) when no discriminators exist
+        clauses.append("false /* no discriminating IOC strings or PE IAT imports */")
     else:
-        clauses.append("filesize < 16MB")
-    if selected_strings:
-        threshold = 2 if len(selected_strings) >= 4 else 1
-        clauses.append(f"{threshold} of ($s*)")
-    if use_pe_module and picked_imports:
-        checks = [
-            f'pe.imports("{_escape_yara_string(lib)}", "{_escape_yara_string(name)}")'
-            for _score, lib, name in picked_imports
-        ]
-        if len(checks) == 1:
-            clauses.append(checks[0])
+        if artifact_format in magic_clauses:
+            clauses.append(magic_clauses[artifact_format])
         else:
-            clauses.append("(\n      " + " or\n      ".join(checks) + "\n    )")
+            clauses.append("filesize < 16MB")
+        if selected_strings:
+            threshold = 2 if len(selected_strings) >= 4 else 1
+            clauses.append(f"{threshold} of ($s*)")
+        if use_pe_module and picked_imports:
+            checks = [
+                f'pe.imports("{_escape_yara_string(lib)}", "{_escape_yara_string(name)}")'
+                for _score, lib, name in picked_imports
+            ]
+            if len(checks) == 1:
+                clauses.append(checks[0])
+            else:
+                clauses.append("(\n      " + " or\n      ".join(checks) + "\n    )")
 
     lines.extend(["", "  condition:"])
     for idx, clause in enumerate(clauses):
@@ -1091,18 +1220,29 @@ def render_yara_stub(
     return "\n".join(lines) + "\n"
 
 
+def _has_yaml_unsafe_codepoint(text: str) -> bool:
+    for ch in text:
+        code = ord(ch)
+        if code < 0x20 or 0x7F <= code <= 0x9F or code in (0x2028, 0x2029, 0xFFFE, 0xFFFF):
+            return True
+    return False
+
+
 def _yaml_scalar(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if value is None:
         return "null"
     text = str(value)
+    if _has_yaml_unsafe_codepoint(text):
+        # JSON double-quoted string with ASCII escapes neutralizes C0/C1 controls & Unicode line breaks (U+0085/U+2028/U+2029)
+        return json.dumps(text, ensure_ascii=True)
     if (
         text == ""
         or text.strip() != text
         or text.lower() in _YAML_RESERVED
-        or (isinstance(value, str) and bool(_YAML_NUM_RE.match(text)))
-        or text[0] in {"'", "-", "?", ":", "@", "`", "|", ">", "!", "%", "&", "*", "{", "}", "[", "]", "#", ","}
+        or (isinstance(value, str) and (bool(_YAML_NUM_RE.match(text)) or bool(_YAML_DATE_RE.match(text))))
+        or text[0] in {"'", "-", "?", ":", "@", "`", "|", ">", "!", "%", "&", "*", "{", "}", "[", "]", "#", ",", "="}
         or any(ch in text for ch in "\\:#{}[]&,*>!%@`\"'\n\r\t\x00")
     ):
         return json.dumps(text, ensure_ascii=False)
@@ -1162,7 +1302,7 @@ def _cat_values(ioc_payload: dict[str, Any], category: str) -> list[str]:
         return []
     out: list[str] = []
     for item in items:
-        if isinstance(item, dict):
+        if isinstance(item, dict) and not _is_note_only_item(item):
             val = str(item.get("value") or "").strip()
             if val:
                 out.append(val)
@@ -1303,29 +1443,58 @@ def render_sigma_stub(
     urls = _cat_values(ioc_payload, "urls")[:6]
     if lolbins and (urls or domains or reg_paths):
         cmd_terms = [*urls[:3], *domains[:3], *reg_paths[:2]]
-        rules.append(
-            {
-                "title": f"{title_prefix} - Script/LOLBin CommandLine - {sample_name}",
-                "id": _sigma_rule_id(sample_name, "lolbin_cmdline", lolbins + cmd_terms),
-                "status": "experimental",
-                "description": "Auto-generated LOLBin/script staging command-line rule from static deobfuscation/delivery evidence.",
-                "author": "Open-ReverseLab",
-                "date": today,
-                "logsource": {"product": "windows", "category": "process_creation"},
-                "detection": {
-                    "selection_lolbin": {
-                        "Image|endswith": [f"\\{lb}.exe" for lb in lolbins] if len(lolbins) > 1 else f"\\{lolbins[0]}.exe"
+        win_lolbins = [lb[:-4] if lb.endswith(".exe") else lb for lb in lolbins if lb not in _LINUX_LOLBINS]
+        lin_lolbins = [lb for lb in lolbins if lb in _LINUX_LOLBINS]
+        if win_lolbins:
+            win_imgs = [f"\\{lb}.exe" for lb in win_lolbins]
+            rules.append(
+                {
+                    "title": f"{title_prefix} - Script/LOLBin CommandLine - {sample_name}",
+                    "id": _sigma_rule_id(sample_name, "lolbin_cmdline", win_lolbins + cmd_terms),
+                    "status": "experimental",
+                    "description": "Auto-generated LOLBin/script staging command-line rule from static deobfuscation/delivery evidence.",
+                    "author": "Open-ReverseLab",
+                    "date": today,
+                    "logsource": {"product": "windows", "category": "process_creation"},
+                    "detection": {
+                        "selection_lolbin": {
+                            "Image|endswith": win_imgs if len(win_imgs) > 1 else win_imgs[0]
+                        },
+                        "selection_cmd": {
+                            "CommandLine|contains": cmd_terms if len(cmd_terms) > 1 else cmd_terms[0]
+                        },
+                        "condition": "selection_lolbin and selection_cmd",
                     },
-                    "selection_cmd": {
-                        "CommandLine|contains": cmd_terms if len(cmd_terms) > 1 else cmd_terms[0]
+                    "falsepositives": ["Legitimate administrative automation referencing similar endpoints."],
+                    "level": "high",
+                    "tags": ["reverselab.auto_stub", "reverselab.behavior.lolbin"],
+                }
+            )
+        if lin_lolbins:
+            lin_imgs = [f"/{lb}" for lb in lin_lolbins]
+            rules.append(
+                {
+                    "title": f"{title_prefix} - Linux Shell/Tool CommandLine - {sample_name}",
+                    "id": _sigma_rule_id(sample_name, "linux_lolbin_cmdline", lin_lolbins + cmd_terms),
+                    "status": "experimental",
+                    "description": "Auto-generated Linux shell/tool staging command-line rule from static deobfuscation evidence.",
+                    "author": "Open-ReverseLab",
+                    "date": today,
+                    "logsource": {"product": "linux", "category": "process_creation"},
+                    "detection": {
+                        "selection_lolbin": {
+                            "Image|endswith": lin_imgs if len(lin_imgs) > 1 else lin_imgs[0]
+                        },
+                        "selection_cmd": {
+                            "CommandLine|contains": cmd_terms if len(cmd_terms) > 1 else cmd_terms[0]
+                        },
+                        "condition": "selection_lolbin and selection_cmd",
                     },
-                    "condition": "selection_lolbin and selection_cmd",
-                },
-                "falsepositives": ["Legitimate administrative automation referencing similar endpoints."],
-                "level": "high",
-                "tags": ["reverselab.auto_stub", "reverselab.behavior.lolbin"],
-            }
-        )
+                    "falsepositives": ["Legitimate administrative automation referencing similar endpoints."],
+                    "level": "high",
+                    "tags": ["reverselab.auto_stub", "reverselab.behavior.lolbin"],
+                }
+            )
 
     docs = ["\n".join(_dump_yaml(rule)) for rule in rules]
     return "\n---\n".join(docs) + "\n"

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-import ipaddress
-import json
-import re
 import uuid
 from datetime import datetime
 from pathlib import PureWindowsPath
 from typing import Any
+
+from reverselab_core.ioc import (
+    _COMMON_DLLS,
+    _LINUX_LOLBINS,
+    _is_local_network_indicator,
+    _yaml_scalar,
+)
 
 RULE_TAGS: dict[str, list[str]] = {
     "sample_exec": ["reverselab.auto_stub", "reverselab.behavior.execution"],
@@ -17,20 +21,10 @@ RULE_TAGS: dict[str, list[str]] = {
     "process": ["reverselab.auto_stub", "reverselab.behavior.process"],
     "network": ["reverselab.auto_stub", "reverselab.behavior.network"],
     "image": ["reverselab.auto_stub", "reverselab.behavior.image"],
+    "lolbins": ["reverselab.auto_stub", "reverselab.behavior.lolbin"],
 }
 
-COMMON_IMAGE_NAMES = {
-    "advapi32.dll",
-    "comdlg32.dll",
-    "gdi32.dll",
-    "kernel32.dll",
-    "ntdll.dll",
-    "shell32.dll",
-    "user32.dll",
-}
-
-_YAML_RESERVED = frozenset({"true", "false", "null", "yes", "no", "on", "off", "~"})
-_YAML_NUM_RE = re.compile(r"^[+-]?(?:0[xXoObB][0-9A-Fa-f_]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$")
+COMMON_IMAGE_NAMES = set(_COMMON_DLLS)
 
 
 def _safe_text(value: Any) -> str:
@@ -56,41 +50,14 @@ def _source_types(item: dict[str, Any]) -> set[str]:
 
 
 def _note_only(item: dict[str, Any]) -> bool:
+    if _safe_text(item.get("source_class")).lower() == "note_only":
+        return True
     types = _source_types(item)
     return bool(types) and types == {"note"}
 
 
-def _is_local_network_indicator(value: str) -> bool:
-    lowered = value.lower()
-    if lowered in {"localhost", "::1", "127.0.0.1"}:
-        return True
-    try:
-        ip = ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    return ip.is_loopback or ip.is_private or ip.is_link_local
-
-
 def _win_basename(value: str) -> str:
     return PureWindowsPath(value.replace("/", "\\")).name
-
-
-def _yaml_scalar(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if value is None:
-        return "null"
-    text = str(value)
-    if (
-        text == ""
-        or text.strip() != text
-        or text.lower() in _YAML_RESERVED
-        or (isinstance(value, str) and bool(_YAML_NUM_RE.match(text)))
-        or text[0] in {"'", "-", "?", ":", "@", "`", "|", ">", "!", "%", "&", "*", "{", "}", "[", "]", "#", ","}
-        or any(ch in text for ch in "\\:#{}[]&,*>!%@`\"'\n\r\t\x00")
-    ):
-        return json.dumps(text, ensure_ascii=False)
-    return text
 
 
 def _dump_yaml(value: Any, indent: int = 0) -> list[str]:
@@ -453,3 +420,73 @@ def _rule_for_process(sample_name: str, ioc_data: dict[str, Any]) -> tuple[dict[
         },
         "",
     )
+
+
+def _rule_for_lolbins(sample_name: str, ioc_data: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_lolbins = ioc_data.get("lolbins")
+    if not isinstance(raw_lolbins, list):
+        return []
+    win_bins: list[str] = []
+    linux_bins: list[str] = []
+    seen_w: set[str] = set()
+    seen_l: set[str] = set()
+    for item in raw_lolbins:
+        token = _safe_text(item).lower()
+        if not token:
+            continue
+        base = _win_basename(token)
+        if base in _LINUX_LOLBINS:
+            if base not in seen_l:
+                seen_l.add(base)
+                linux_bins.append(f"/{base}")
+        else:
+            exe = base if base.endswith(".exe") else f"{base}.exe"
+            if exe not in seen_w:
+                seen_w.add(exe)
+                win_bins.append(f"\\{exe}")
+    out: list[dict[str, Any]] = []
+    if win_bins:
+        out.append(
+            {
+                "title": f"ReverseLab Auto Stub - Windows LOLBin Activity - {sample_name}",
+                "id": _rule_id(sample_name, "lolbins_windows", win_bins),
+                "status": "experimental",
+                "description": "Auto-generated Windows LOLBin execution stub from static IOC evidence.",
+                "author": "ReverseLabToolsMCP",
+                "date": datetime.now().strftime("%Y/%m/%d"),
+                "logsource": {"product": "windows", "category": "process_creation"},
+                "detection": {
+                    "selection_lolbin": {
+                        "Image|endswith": win_bins[:8] if len(win_bins) > 1 else win_bins[0]
+                    },
+                    "condition": "selection_lolbin",
+                },
+                "falsepositives": ["Legitimate administrative script or system utility execution."],
+                "level": "medium",
+                "tags": RULE_TAGS["lolbins"],
+                "fields": ["Image", "CommandLine", "ParentImage", "User"],
+            }
+        )
+    if linux_bins:
+        out.append(
+            {
+                "title": f"ReverseLab Auto Stub - Linux Shell/Utility Activity - {sample_name}",
+                "id": _rule_id(sample_name, "lolbins_linux", linux_bins),
+                "status": "experimental",
+                "description": "Auto-generated Linux utility execution stub from static IOC evidence.",
+                "author": "ReverseLabToolsMCP",
+                "date": datetime.now().strftime("%Y/%m/%d"),
+                "logsource": {"product": "linux", "category": "process_creation"},
+                "detection": {
+                    "selection_lolbin": {
+                        "Image|endswith": linux_bins[:8] if len(linux_bins) > 1 else linux_bins[0]
+                    },
+                    "condition": "selection_lolbin",
+                },
+                "falsepositives": ["Legitimate system shell scripts or package management."],
+                "level": "medium",
+                "tags": RULE_TAGS["lolbins"],
+                "fields": ["Image", "CommandLine", "ParentImage", "User"],
+            }
+        )
+    return out

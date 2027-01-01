@@ -46,7 +46,10 @@ def test_direct_artifact_ioc_yara_sigma_for_pe_script_pcap_and_adapter_json(
     assert any(it["value"] == "https://license.example.invalid/v2/check" for it in pe_ioc["categories"]["urls"])
     assert {"VirtualAlloc", "WinHttpSendRequest"} <= {it["name"] for it in pe_ioc["top_imports"]}
     pe_yara = render_yara_stub(pe_ioc)
-    assert 'import "pe"' in pe_yara and "uint16(0) == 0x5A4D" in pe_yara and "pe.imports(" in pe_yara
+    # P/Invoke-only .NET assemblies must NOT emit unmatchable pe.imports() clauses;
+    # instead they match MZ magic + #US URLs & P/Invoke API strings directly.
+    assert "uint16(0) == 0x5A4D" in pe_yara and "pe.imports(" not in pe_yara
+    assert "VirtualAlloc" in pe_yara and "WinHttpSendRequest" in pe_yara
 
     # 2. Raw Batch/PowerShell script stager -> non-PE YARA + LOLBin CommandLine Sigma rule
     bat_path = tmp_path / "stage1.bat"

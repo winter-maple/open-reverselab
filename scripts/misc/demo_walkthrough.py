@@ -546,6 +546,26 @@ def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
     )
     added_unks = attach_res.get("added_unknowns") or []
     unk_id = str(added_unks[0]["id"]) if added_unks else ""
+    origin_resolve_blocked = False
+    if unk_id:
+        try:
+            case_ledger.case_record_claim(
+                demo_case,
+                kind="unknown",
+                action="update",
+                claim_id=unk_id,
+                status="resolved",
+                evidence_ids=[ev_id],
+                resolution="Attempted resolution using only the gap-raising evidence",
+            )
+        except ToolError:
+            origin_resolve_blocked = True
+    resolve_ev_id = "ev_preload_static_audit"
+    case_ledger.case_attach_evidence(
+        demo_case,
+        evidence_id=resolve_ev_id,
+        summary="Follow-up preload script audit confirmed renderer calls license:verify without validation",
+    )
     unk_res = (
         case_ledger.case_record_claim(
             demo_case,
@@ -553,8 +573,8 @@ def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
             action="update",
             claim_id=unk_id,
             status="resolved",
-            evidence_ids=[ev_id],
-            resolution="Static ASAR inspection confirmed nodeIntegration=true and contextIsolation=false",
+            evidence_ids=[resolve_ev_id],
+            resolution="Static preload audit confirmed nodeIntegration=true and contextIsolation=false with no caller guard",
         )
         if unk_id
         else {}
@@ -567,10 +587,12 @@ def _run_sandbox_chains(sandbox: Path) -> dict[str, Any]:
         and state_res.get("created") is True
         and attach_res.get("evidence_id") == ev_id
         and unbacked_blocked
+        and origin_resolve_blocked
         and hyp_res.get("status") == "confirmed"
         and unk_res.get("status") == "resolved"
         and report_file.is_file()
         and ev_id in report_text
+        and resolve_ev_id in report_text
         and "## 2. Confirmed Findings (Evidence-Backed)" in report_text
     )
     chains["case_investigation_ledger"] = {

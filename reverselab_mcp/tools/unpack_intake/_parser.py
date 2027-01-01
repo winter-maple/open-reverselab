@@ -80,11 +80,18 @@ def _crypto_evidence_from_messages(
             if blob is not None:
                 data_hex = blob.hex()
         if not data_hex:
-            data_hex = _normalize_hex(message.get("data_hex") or message.get("data_hex_preview"))
+            data_hex = _normalize_hex(
+                message.get("data_hex")
+                or payload.get("data_hex")
+                or message.get("data_hex_preview")
+                or payload.get("data_hex_preview")
+            )
+        stage = str(payload.get("stage") or "").strip().lower()
         item = {
             "message_index": index,
             "event": payload.get("event", ""),
             "api": payload.get("api", ""),
+            "stage": stage,
             "algorithm": (
                 payload.get("cipher_algorithm")
                 or payload.get("algorithm")
@@ -126,12 +133,19 @@ def _crypto_evidence_from_messages(
         if iv_hex:
             ivs.append({**item, "role": "crypto_iv_preview", "hex": iv_hex})
 
+    def _prioritize_non_noise(items: list[dict[str, Any]], dedupe_keys: list[str]) -> list[dict[str, Any]]:
+        ordered = sorted(
+            items,
+            key=lambda entry: (1 if str(entry.get("stage") or "").lower() == "noise" else 0),
+        )
+        return _dedupe(ordered, dedupe_keys)[:64]
+
     return {
         "algorithms": algorithms,
-        "keys": _dedupe(keys, ["role", "hex", "algorithm"])[:20],
-        "ivs": _dedupe(ivs, ["role", "hex"])[:20],
-        "inputs": _dedupe(inputs, ["role", "hex", "event"])[:20],
-        "outputs": _dedupe(outputs, ["role", "hex", "event"])[:20],
+        "keys": _prioritize_non_noise(keys, ["role", "hex", "algorithm"]),
+        "ivs": _prioritize_non_noise(ivs, ["role", "hex"]),
+        "inputs": _prioritize_non_noise(inputs, ["role", "hex", "event"]),
+        "outputs": _prioritize_non_noise(outputs, ["role", "hex", "event"]),
         "events_preview": events[:50],
     }
 

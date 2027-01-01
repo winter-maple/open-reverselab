@@ -20,12 +20,17 @@ from typing import Any
 from ..._binary import OLE2_MAGIC, PDF_MAGIC, shannon_entropy, u16_le, u32_le
 from .address import _rva_to_offset
 
-_MAX_RESOURCE_ENTRIES = 256
+_MAX_RESOURCE_ENTRIES = 512
+_MAX_ENTRIES_PER_TYPE = 48
+_MAX_ROOT_TYPES = 64
 _MAX_RESOURCE_DEPTH = 4
 _MAX_MANIFEST_BYTES = 64 * 1024
 _MAX_VERSION_BYTES = 256 * 1024
+_MAX_LEAF_HASH_BYTES = 16 * 1024 * 1024
+_MAX_TOTAL_HASH_BYTES = 32 * 1024 * 1024
 _HIGH_ENTROPY_THRESHOLD = 7.0
 _HIGH_ENTROPY_MIN_BYTES = 256
+_PRIORITY_RESOURCE_TYPES = frozenset({"RT_VERSION", "RT_MANIFEST", "RT_RCDATA"})
 
 _RESOURCE_TYPE_NAMES: dict[int, str] = {
     1: "RT_CURSOR",
@@ -138,6 +143,8 @@ def _parse_version_block(blob: bytes) -> dict[str, Any]:
     # 2. Structured UTF-16LE StringTable / String walker
     strings: dict[str, str] = {}
 
+    seen_structured_keys: set[str] = set()
+
     def _walk_node(pos: int, limit: int, depth: int) -> None:
         if depth > 6 or pos + 6 > limit:
             return
@@ -154,6 +161,9 @@ def _parse_version_block(blob: bytes) -> dict[str, Any]:
             key_end += 2
         key = view[key_start:key_end].decode("utf-16-le", errors="replace").strip()
         cursor = _align4(min(node_end, key_end + 2))
+
+        if w_type == 1 and key and key not in {"VS_VERSION_INFO", "StringFileInfo", "VarFileInfo"}:
+            seen_structured_keys.add(key)
 
         if w_val_len > 0:
             # For String nodes (wType == 1), wValueLength is in UTF-16 code units (2 bytes each)
@@ -181,9 +191,9 @@ def _parse_version_block(blob: bytes) -> dict[str, Any]:
 
     _walk_node(0, len(view), 0)
 
-    # 3. Fallback UTF-16LE key search for slightly non-standard builders
+    # 3. Fallback UTF-16LE key search only for keys NOT already seen in structured StringTable nodes
     for key in _VERSION_KEYS:
-        if key in strings:
+        if key in strings or key in seen_structured_keys:
             continue
         needle = key.encode("utf-16-le") + b"\x00\x00"
         idx = view.find(needle)
@@ -228,40 +238,25 @@ def _parse_manifest_xml(blob: bytes) -> dict[str, Any]:
         return {}
 
     result: dict[str, Any] = {"present": True}
+    et_parsed = False
 
-    # Regex extraction (always safe even if XML has quirky namespaces or malformed tail)
-    exec_m = re.search(
-        r"<(?:\w+:)?requestedExecutionLevel\b[^>]*?\blevel\s*=\s*['\"]([^'\"]+)['\"]",
-        text,
-        re.IGNORECASE,
-    )
-    if exec_m:
-        result["execution_level"] = exec_m.group(1).strip()
-    ui_m = re.search(
-        r"<(?:\w+:)?requestedExecutionLevel\b[^>]*?\buiAccess\s*=\s*['\"]([^'\"]+)['\"]",
-        text,
-        re.IGNORECASE,
-    )
-    if ui_m:
-        result["ui_access"] = ui_m.group(1).strip().lower() == "true"
-    auto_m = re.search(r"<(?:\w+:)?autoElevate\s*>\s*(true|false)\s*</(?:\w+:)?autoElevate\s*>", text, re.IGNORECASE)
-    if auto_m:
-        result["auto_elevate"] = auto_m.group(1).strip().lower() == "true"
-
-    # Safe ET pass (skip DOCTYPE/ENTITY to prevent XXE/billion-laughs)
+    # 1. Safe XML parse FIRST so commented-out XML cannot spoof real UAC elevation levels
     if "<!DOCTYPE" not in text.upper() and "<!ENTITY" not in text.upper():
         try:
             root = ET.fromstring(text)
-            for elem in root.iter():
-                local = elem.tag.rsplit("}", 1)[-1]
-                if local == "assemblyIdentity" and "assembly_name" not in result:
-                    aname = (elem.attrib.get("name") or "").strip()
-                    aver = (elem.attrib.get("version") or "").strip()
+            et_parsed = True
+            # Only read top-level assemblyIdentity (direct child of <assembly>) to avoid dependency collisions
+            for child in root:
+                if child.tag.rsplit("}", 1)[-1] == "assemblyIdentity" and "assembly_name" not in result:
+                    aname = (child.attrib.get("name") or "").strip()
+                    aver = (child.attrib.get("version") or "").strip()
                     if aname:
                         result["assembly_name"] = aname
                     if aver:
                         result["assembly_version"] = aver
-                elif local == "requestedExecutionLevel":
+            for elem in root.iter():
+                local = elem.tag.rsplit("}", 1)[-1]
+                if local == "requestedExecutionLevel":
                     if "execution_level" not in result and elem.attrib.get("level"):
                         result["execution_level"] = elem.attrib["level"].strip()
                     if "ui_access" not in result and elem.attrib.get("uiAccess"):
@@ -269,7 +264,32 @@ def _parse_manifest_xml(blob: bytes) -> dict[str, Any]:
                 elif local == "autoElevate" and "auto_elevate" not in result and elem.text:
                     result["auto_elevate"] = elem.text.strip().lower() == "true"
         except ET.ParseError:
-            pass
+            et_parsed = False
+
+    # 2. Fallback regex extraction only when XML failed to parse (with comments stripped first)
+    if not et_parsed:
+        uncommented = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+        exec_m = re.search(
+            r"<(?:\w+:)?requestedExecutionLevel\b[^>]*?\blevel\s*=\s*['\"]([^'\"]+)['\"]",
+            uncommented,
+            re.IGNORECASE,
+        )
+        if exec_m:
+            result["execution_level"] = exec_m.group(1).strip()
+        ui_m = re.search(
+            r"<(?:\w+:)?requestedExecutionLevel\b[^>]*?\buiAccess\s*=\s*['\"]([^'\"]+)['\"]",
+            uncommented,
+            re.IGNORECASE,
+        )
+        if ui_m:
+            result["ui_access"] = ui_m.group(1).strip().lower() == "true"
+        auto_m = re.search(
+            r"<(?:\w+:)?autoElevate\s*>\s*(true|false)\s*</(?:\w+:)?autoElevate\s*>",
+            uncommented,
+            re.IGNORECASE,
+        )
+        if auto_m:
+            result["auto_elevate"] = auto_m.group(1).strip().lower() == "true"
 
     return result
 
@@ -301,36 +321,59 @@ def parse_pe_resources(
         return empty
 
     entries: list[dict[str, Any]] = []
+    entries_per_type: dict[str, int] = {}
     visited_dirs: set[int] = set()
     version_info: dict[str, Any] = {}
     manifest: dict[str, Any] = {}
     suspicious_resources: list[dict[str, Any]] = []
+    data_view = memoryview(data)
+    leaf_cache: dict[tuple[int, int], tuple[float, str, str, bool]] = {}
+    hash_budget = _MAX_TOTAL_HASH_BYTES
 
     def _walk_dir(dir_off: int, depth: int, path_parts: list[str]) -> None:
-        nonlocal version_info, manifest
-        if depth > _MAX_RESOURCE_DEPTH or len(entries) >= _MAX_RESOURCE_ENTRIES:
+        nonlocal version_info, manifest, hash_budget
+        if depth > _MAX_RESOURCE_DEPTH:
             return
         if dir_off in visited_dirs or dir_off < rsrc_base or dir_off + 16 > len(data):
             return
         visited_dirs.add(dir_off)
 
         num_named, num_id = struct.unpack_from("<HH", data, dir_off + 12)
-        total = min(num_named + num_id, _MAX_RESOURCE_ENTRIES)
+        dir_limit = _MAX_ROOT_TYPES if depth == 0 else _MAX_ENTRIES_PER_TYPE
+        total = min(num_named + num_id, dir_limit if depth > 0 else max(num_named + num_id, 0))
+        if depth == 0:
+            total = min(total, _MAX_ROOT_TYPES)
         table_start = dir_off + 16
+
+        # At root (depth == 0), inspect RT_VERSION / RT_MANIFEST / RT_RCDATA / custom types before icons/bitmaps
+        raw_children: list[tuple[int, str, int]] = []
         for idx in range(total):
-            if len(entries) >= _MAX_RESOURCE_ENTRIES:
-                break
             e_off = table_start + idx * 8
             if e_off + 8 > len(data):
                 break
             name_or_id, offset_to_data = struct.unpack_from("<II", data, e_off)
             if name_or_id & 0x80000000:
                 label = _read_rsrc_name(data, rsrc_base, name_or_id) or f"NAME_{idx}"
+                is_named = True
             else:
+                is_named = False
                 if depth == 0:
                     label = _RESOURCE_TYPE_NAMES.get(name_or_id, f"TYPE_{name_or_id}")
                 else:
                     label = str(name_or_id)
+            prio = 0 if (depth == 0 and (label in _PRIORITY_RESOURCE_TYPES or is_named)) else 1
+            raw_children.append((prio, label, offset_to_data))
+
+        if depth == 0:
+            raw_children.sort(key=lambda item: item[0])
+
+        for _prio, label, offset_to_data in raw_children:
+            root_type = path_parts[0] if path_parts else label
+            type_cap = _MAX_RESOURCE_ENTRIES if root_type in _PRIORITY_RESOURCE_TYPES else _MAX_ENTRIES_PER_TYPE
+            if len(entries) >= _MAX_RESOURCE_ENTRIES and root_type not in _PRIORITY_RESOURCE_TYPES:
+                continue
+            if entries_per_type.get(root_type, 0) >= type_cap:
+                continue
 
             if offset_to_data & 0x80000000:
                 sub_dir = rsrc_base + (offset_to_data & 0x7FFFFFFF)
@@ -341,18 +384,39 @@ def parse_pe_resources(
                     continue
                 data_rva, data_size, code_page, _reserved = struct.unpack_from("<IIII", data, leaf_off)
                 file_off = _rva_to_offset(data_rva, sections, size_of_headers)
-                blob = b""
+                actual_len = 0
                 if file_off is not None and 0 <= file_off < len(data) and data_size > 0:
-                    blob = data[file_off : min(len(data), file_off + data_size)]
+                    actual_len = min(len(data) - file_off, data_size)
 
                 r_type = path_parts[0] if path_parts else label
                 r_name = path_parts[1] if len(path_parts) > 1 else (label if len(path_parts) == 1 else "")
                 r_lang = label if len(path_parts) >= 2 else ""
 
-                ent = shannon_entropy(blob[: 1024 * 1024], decimals=4) if blob else 0.0
-                magic = _sniff_resource_magic(blob) if blob else ""
-                is_high_ent = ent >= _HIGH_ENTROPY_THRESHOLD and len(blob) >= _HIGH_ENTROPY_MIN_BYTES
-                sha = hashlib.sha256(blob[: 16 * 1024 * 1024]).hexdigest() if blob else ""
+                ent = 0.0
+                magic = ""
+                sha = ""
+                sha_truncated = False
+                if file_off is not None and actual_len > 0:
+                    cache_key = (file_off, actual_len)
+                    cached = leaf_cache.get(cache_key)
+                    if cached is not None:
+                        ent, magic, sha, sha_truncated = cached
+                    else:
+                        head_bytes = bytes(data_view[file_off : file_off + min(actual_len, 64)])
+                        magic = _sniff_resource_magic(head_bytes)
+                        ent_len = min(actual_len, 1024 * 1024)
+                        ent = shannon_entropy(bytes(data_view[file_off : file_off + ent_len]), decimals=4)
+                        hash_take = min(actual_len, _MAX_LEAF_HASH_BYTES, max(0, hash_budget))
+                        if hash_take > 0:
+                            sha = hashlib.sha256(data_view[file_off : file_off + hash_take]).hexdigest()
+                            hash_budget -= hash_take
+                            sha_truncated = hash_take < actual_len
+                        else:
+                            sha = ""
+                            sha_truncated = True
+                        leaf_cache[cache_key] = (ent, magic, sha, sha_truncated)
+
+                is_high_ent = ent >= _HIGH_ENTROPY_THRESHOLD and actual_len >= _HIGH_ENTROPY_MIN_BYTES
 
                 item: dict[str, Any] = {
                     "type": r_type,
@@ -369,12 +433,21 @@ def parse_pe_resources(
                     "embedded_magic": magic,
                     "sha256": sha,
                 }
-                entries.append(item)
+                if sha_truncated:
+                    item["sha256_truncated"] = True
+                if len(entries) < _MAX_RESOURCE_ENTRIES:
+                    entries.append(item)
+                entries_per_type[root_type] = entries_per_type.get(root_type, 0) + 1
 
-                if r_type == "RT_VERSION" and not version_info and blob:
-                    version_info = _parse_version_block(blob)
-                elif r_type == "RT_MANIFEST" and not manifest and blob:
-                    manifest = _parse_manifest_xml(blob)
+                if file_off is not None and actual_len > 0:
+                    if r_type == "RT_VERSION" and not version_info:
+                        version_info = _parse_version_block(
+                            bytes(data_view[file_off : file_off + min(actual_len, _MAX_VERSION_BYTES)])
+                        )
+                    elif r_type == "RT_MANIFEST" and not manifest:
+                        manifest = _parse_manifest_xml(
+                            bytes(data_view[file_off : file_off + min(actual_len, _MAX_MANIFEST_BYTES)])
+                        )
 
                 if r_type not in {"RT_VERSION", "RT_MANIFEST", "RT_ICON", "RT_GROUP_ICON", "RT_BITMAP"} and (
                     magic in _HIGH_RISK_PAYLOAD_TYPES or is_high_ent

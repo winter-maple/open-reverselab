@@ -493,9 +493,9 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         accepted_formats=FRIDA_CRYPTO_ACCEPTED_FORMATS,
     ),
     ArtifactEdge(
-        "carve_payloads_from_dump", "manifest_path",
+        "carve_payloads_from_dump", "evidence_id",
         "inspect_analysis_view", "source_ref",
-        "分页浏览内存 dump / Minidump carve 出的候选载荷与 RWX 区域清单",
+        "通过 evidence_id 分页浏览内存 dump / Minidump carve 出的候选载荷与 RWX 区域清单",
     ),
     ArtifactEdge(
         "carve_payloads_from_dump", "evidence_id",

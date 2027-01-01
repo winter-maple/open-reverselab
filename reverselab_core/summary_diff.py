@@ -13,6 +13,32 @@ from typing import Any
 
 _AUTO_NAME_RE = re.compile(r"^(?:FUN_|sub_|j_|thunk_FUN_)[0-9A-Fa-f]+$")
 _HEX_ADDR_RE = re.compile(r"^(?:0x)?[0-9a-f]+$")
+KNOWN_SUMMARY_SCHEMAS: frozenset[str] = frozenset(
+    {
+        "reverselab-ghidra-summary-v1",
+        "reverselab-ghidra-summary-v2",
+        "reverselab-ida-summary-v1",
+        "legacy",
+    }
+)
+
+
+def _validate_summary_schema(summary: dict[str, Any], label: str) -> str:
+    if not isinstance(summary, dict):
+        raise ValueError(f"{label} summary must be a JSON object")
+    if "export_schema" not in summary:
+        return "legacy"
+    raw = summary.get("export_schema")
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(
+            f"unknown {label} summary export schema {raw!r}; expected one of {sorted(KNOWN_SUMMARY_SCHEMAS)}"
+        )
+    schema = raw.strip()
+    if schema not in KNOWN_SUMMARY_SCHEMAS:
+        raise ValueError(
+            f"unknown {label} summary export schema {schema!r}; expected one of {sorted(KNOWN_SUMMARY_SCHEMAS)}"
+        )
+    return schema
 _SECURITY_SIGNAL_RE = re.compile(
     r"(?:bounds|overflow|check|valid|auth|verify|token|jwt|sign|hmac|aes|crypt|decrypt|"
     r"memcpy|strcpy|sprintf|strncpy|snprintf|strlen|alloc|free|sandbox|priv|admin|permission)",
@@ -170,6 +196,8 @@ def diff_static_summaries(
     """Compute structured behavioral & security-patch diff between two static summaries."""
     if isinstance(max_items, bool):
         raise ValueError("max_items must be an integer")
+    before_schema = _validate_summary_schema(before, "before")
+    after_schema = _validate_summary_schema(after, "after")
     limit = max(1, min(500, max_items))
     before_funcs = [f for f in (before.get("functions") or []) if isinstance(f, dict)]
     after_funcs = [f for f in (after.get("functions") or []) if isinstance(f, dict)]
@@ -294,14 +322,14 @@ def diff_static_summaries(
     return {
         "before_meta": {
             "program": str(before.get("program_name") or (before.get("program") or {}).get("name") or ""),
-            "schema": str(before.get("export_schema") or "legacy"),
+            "schema": before_schema,
             "function_count": len(before_funcs),
             "import_count": len(before_imports),
             "string_count": len(before_strings),
         },
         "after_meta": {
             "program": str(after.get("program_name") or (after.get("program") or {}).get("name") or ""),
-            "schema": str(after.get("export_schema") or "legacy"),
+            "schema": after_schema,
             "function_count": len(after_funcs),
             "import_count": len(after_imports),
             "string_count": len(after_strings),

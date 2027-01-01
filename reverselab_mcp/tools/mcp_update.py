@@ -418,6 +418,7 @@ def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
             row["note"] = e.note
         if e.format:
             row["format"] = e.format
+        if e.accepted_formats:
             row["accepted_formats"] = sorted(e.accepted_formats)
         edges.append(row)
 
@@ -428,7 +429,7 @@ def mcp_tool_graph(tool: str = "", profile: str = "") -> ToolGraphResult:
         "counts": {
             "edges": len(edges),
             "tools": len(tools),
-            "with_format": sum(1 for e in selected if e.format),
+            "with_format": sum(1 for e in selected if e.format or e.accepted_formats),
         },
         "query": tool,
     }

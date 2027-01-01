@@ -108,19 +108,30 @@ _PROFILE_PRESETS: dict[str, frozenset[str]] = {
 }
 
 
+def _validate_profile_set(profiles: frozenset[str], context: str) -> frozenset[str]:
+    if not profiles:
+        raise ValueError(f"{context}: profile set must not be empty")
+    unknown = sorted(profiles - VALID_PROFILES)
+    if unknown:
+        raise ValueError(
+            f"{context}: unknown profile(s) {unknown}; valid profiles: {sorted(VALID_PROFILES)}"
+        )
+    return profiles
+
+
 def _eval_profile_expr(expr: ast.expr) -> frozenset[str]:
     """Evaluate a restricted AST expression for `@_tool(profiles=...)` without executing tool code."""
     if isinstance(expr, ast.Name):
         if expr.id not in _PROFILE_PRESETS:
             raise ValueError(f"unknown profile preset {expr.id!r}")
-        return _PROFILE_PRESETS[expr.id]
+        return _validate_profile_set(_PROFILE_PRESETS[expr.id], f"preset {expr.id!r}")
     if isinstance(expr, ast.Set):
         items: set[str] = set()
         for elt in expr.elts:
             if not isinstance(elt, ast.Constant) or not isinstance(elt.value, str):
                 raise ValueError(f"profile element must be a string literal, got {ast.dump(elt)}")
             items.add(elt.value)
-        return frozenset(items)
+        return _validate_profile_set(frozenset(items), "inline profile set")
     if (
         isinstance(expr, ast.Call)
         and isinstance(expr.func, ast.Name)
@@ -133,9 +144,12 @@ def _eval_profile_expr(expr: ast.expr) -> frozenset[str]:
             if not isinstance(elt, ast.Constant) or not isinstance(elt.value, str):
                 raise ValueError(f"profile element must be a string literal, got {ast.dump(elt)}")
             names.add(elt.value)
-        return frozenset(names)
+        return _validate_profile_set(frozenset(names), "inline profile frozenset")
     if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr):
-        return _eval_profile_expr(expr.left) | _eval_profile_expr(expr.right)
+        return _validate_profile_set(
+            _eval_profile_expr(expr.left) | _eval_profile_expr(expr.right),
+            "profile union",
+        )
     raise ValueError(f"unsupported profile expression: {ast.dump(expr)}")
 
 
@@ -158,7 +172,7 @@ _INLINE_PROFILES: dict[str, frozenset[str]] = {}
 
 def register_inline_profiles(tool_name: str, profiles: frozenset[str]) -> None:
     """Register inline profile memberships supplied directly on `@_tool(profiles=...)`."""
-    _INLINE_PROFILES[tool_name] = frozenset(profiles)
+    _INLINE_PROFILES[tool_name] = _validate_profile_set(frozenset(profiles), f"tool {tool_name!r}")
 
 
 def profiles_for(tool_name: str) -> frozenset[str]:

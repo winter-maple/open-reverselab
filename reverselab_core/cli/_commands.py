@@ -39,8 +39,8 @@ from ..ioc import (
     render_yara_stub,
 )
 from ..kb_search import search_board_dir
-from ..manifest import build_base_manifest, load_manifest, save_manifest
-from ..patch import apply_cow_patch
+from ..manifest import build_base_manifest, load_manifest, manifest_lock, save_manifest
+from ..patch import _is_same_target_file, apply_cow_patch
 from ..plugins import (
     discover_adapter_plugins,
     discover_mcp_tool_plugins,
@@ -48,11 +48,17 @@ from ..plugins import (
 )
 from ..re_loop import run_autonomous_re_loop
 from ..summary_diff import diff_static_summaries
+from ..winlinks import is_reparse_point
 from ..workspace import has_workspace_markers
 
 
+def _stdout_is_utf8() -> bool:
+    enc = (getattr(sys.stdout, "encoding", None) or "").lower().replace("_", "-")
+    return enc in {"utf-8", "utf8", "utf-8-sig"}
+
+
 def _print_json(data: Any) -> None:
-    print(json.dumps(data, ensure_ascii=False, indent=2))
+    print(json.dumps(data, ensure_ascii=not _stdout_is_utf8(), indent=2))
 
 
 def _emit_error(args: argparse.Namespace, message: str, *, code: int = 2) -> int:
@@ -63,8 +69,14 @@ def _emit_error(args: argparse.Namespace, message: str, *, code: int = 2) -> int
     return code
 
 
-def _atomic_write_text(path: Path, text: str) -> Path:
-    resolved = path.expanduser().resolve()
+def _atomic_write_text(path: Path, text: str, *, protected_inputs: tuple[Path, ...] = ()) -> Path:
+    raw_dest = path.expanduser()
+    if is_reparse_point(raw_dest):
+        raise ValueError(f"refusing to write through symlink/reparse point: {raw_dest}")
+    resolved = raw_dest.resolve()
+    for src in protected_inputs:
+        if _is_same_target_file(src, resolved):
+            raise ValueError(f"refusing to overwrite input file in place: {resolved}")
     resolved.parent.mkdir(parents=True, exist_ok=True)
     tmp = resolved.with_name(f".{resolved.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
@@ -90,29 +102,30 @@ def _attach_cli_evidence_to_case(
 ) -> dict[str, Any]:
     slug = normalize_case_slug(case_slug)
     manifest_path = root / "cases" / slug / "ai_manifest.json"
-    if manifest_path.is_file():
-        manifest = load_manifest(manifest_path)
-        ensure_case_ledger(manifest)
-    else:
-        manifest = build_base_manifest(
-            board=board,
-            case=slug,
-            name=slug,
-            slug=slug,
-            paths={"case_dir": f"cases/{slug}", "manifest": f"cases/{slug}/ai_manifest.json"},
-            target={"sample": target},
+    with manifest_lock(manifest_path):
+        if manifest_path.is_file():
+            manifest = load_manifest(manifest_path)
+            ensure_case_ledger(manifest)
+        else:
+            manifest = build_base_manifest(
+                board=board,
+                case=slug,
+                name=slug,
+                slug=slug,
+                paths={"case_dir": f"cases/{slug}", "manifest": f"cases/{slug}/ai_manifest.json"},
+                target={"sample": target},
+            )
+        ev_res = attach_evidence(
+            manifest,
+            evidence_id=evidence_id,
+            summary=summary,
+            operation=operation,
+            source="reverselab",
+            artifact_path=artifact_path,
+            target=target,
+            unknowns=unknowns,
         )
-    ev_res = attach_evidence(
-        manifest,
-        evidence_id=evidence_id,
-        summary=summary,
-        operation=operation,
-        source="reverselab",
-        artifact_path=artifact_path,
-        target=target,
-        unknowns=unknowns,
-    )
-    save_manifest(manifest_path, manifest)
+        save_manifest(manifest_path, manifest)
     return {
         "case": slug,
         "manifest_path": str(manifest_path),
@@ -129,8 +142,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             include_entry_points=not args.no_plugins,
         )
     except (FileNotFoundError, ValueError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return _emit_error(args, str(exc))
 
     if args.json:
         _print_json(result)
@@ -350,25 +362,31 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 def _cmd_ioc(args: argparse.Namespace) -> int:
     try:
+        src_path = Path(args.summary_json).expanduser().resolve()
         payload = extract_iocs_from_artifact(
             args.summary_json,
             adapter_name=str(getattr(args, "adapter", "") or ""),
             sample_name=str(getattr(args, "sample_name", "") or ""),
         )
+        protected = (src_path,)
         written: dict[str, str] = {}
         out_json = str(getattr(args, "output", "") or "").strip()
         if out_json:
-            saved_json = _atomic_write_text(Path(out_json), json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+            saved_json = _atomic_write_text(
+                Path(out_json),
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                protected_inputs=protected,
+            )
             written["json_path"] = str(saved_json)
         out_yara = str(getattr(args, "yara", "") or "").strip()
         if out_yara:
             yara_text = render_yara_stub(payload)
-            saved_yara = _atomic_write_text(Path(out_yara), yara_text)
+            saved_yara = _atomic_write_text(Path(out_yara), yara_text, protected_inputs=protected)
             written["yara_path"] = str(saved_yara)
         out_sigma = str(getattr(args, "sigma", "") or "").strip()
         if out_sigma:
             sigma_text = render_sigma_stub(payload)
-            saved_sigma = _atomic_write_text(Path(out_sigma), sigma_text)
+            saved_sigma = _atomic_write_text(Path(out_sigma), sigma_text, protected_inputs=protected)
             written["sigma_path"] = str(saved_sigma)
         if written:
             payload["artifacts"] = written
@@ -424,12 +442,18 @@ def _cmd_ioc(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
+    max_files = int(getattr(args, "max_files", 100))
+    max_depth = int(getattr(args, "max_depth", 5))
+    if max_files < 1:
+        return _emit_error(args, f"--max-files must be >= 1, got {max_files}")
+    if max_depth < 0:
+        return _emit_error(args, f"--max-depth must be >= 0, got {max_depth}")
     try:
         result = scan_directory(
             args.directory,
             recursive=not bool(getattr(args, "no_recursive", False)),
-            max_files=int(getattr(args, "max_files", 100)),
-            max_depth=int(getattr(args, "max_depth", 5)),
+            max_files=max_files,
+            max_depth=max_depth,
             include_entry_points=not bool(getattr(args, "no_plugins", False)),
             campaign_name=str(getattr(args, "campaign", "") or ""),
         )
@@ -509,11 +533,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 def _cmd_crypto(args: argparse.Namespace) -> int:
     try:
+        src_trace = Path(args.trace_file).expanduser().resolve()
         solved = solve_crypto_trace_file(args.trace_file)
         replay_out = str(getattr(args, "replay", "") or "").strip()
         if replay_out:
             script_text = render_crypto_replay_script(solved)
-            saved_replay = _atomic_write_text(Path(replay_out), script_text)
+            saved_replay = _atomic_write_text(Path(replay_out), script_text, protected_inputs=(src_trace,))
             solved["replay_script_path"] = str(saved_replay)
 
         case_slug = str(getattr(args, "case", "") or "").strip()
@@ -566,6 +591,12 @@ def _cmd_crypto(args: argparse.Namespace) -> int:
 
 
 def _cmd_carve(args: argparse.Namespace) -> int:
+    min_size = int(getattr(args, "min_size", 256))
+    max_candidates = int(getattr(args, "max_candidates", 25))
+    if min_size < 0:
+        return _emit_error(args, f"--min-size must be >= 0, got {min_size}")
+    if max_candidates < 1:
+        return _emit_error(args, f"--max-candidates must be >= 1, got {max_candidates}")
     try:
         kinds_list = [k.strip().lower() for k in str(getattr(args, "kinds", "") or "").split(",") if k.strip()] or None
         result = carve_payloads_file(
@@ -574,8 +605,8 @@ def _cmd_carve(args: argparse.Namespace) -> int:
             decode_xor=bool(getattr(args, "decode_xor", False)),
             decompress_zlib=bool(getattr(args, "decompress_zlib", False)),
             skip_offset_zero=bool(getattr(args, "skip_self", False)),
-            min_size=int(getattr(args, "min_size", 256)),
-            max_candidates=int(getattr(args, "max_candidates", 25)),
+            min_size=min_size,
+            max_candidates=max_candidates,
             output_dir=str(getattr(args, "out_dir", "") or "").strip() or None,
             auto_inspect=bool(getattr(args, "auto_inspect", False)),
         )
@@ -635,7 +666,7 @@ def _cmd_patch(args: argparse.Namespace) -> int:
         case_slug = str(getattr(args, "case", "") or "").strip()
         if case_slug:
             mode_lbl = "dry-run CoW patch" if result["dry_run"] else "CoW patch"
-            loc_lbl = result.get("rva_hex") or result["file_offset_hex"]
+            loc_lbl = result.get("va_hex") or result.get("rva_hex") or result["file_offset_hex"]
             summary_text = (
                 f"{mode_lbl} at {result['address_type']}={loc_lbl} "
                 f"(file {result['file_offset_hex']}): {result['before_hex']} -> {result['after_hex']} "
@@ -721,8 +752,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         try:
             meta = export_benchmark_pack(Path(args.export_tasks), task_ids=task_ids)
         except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError, OSError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+            return _emit_error(args, str(exc))
         if args.json:
             _print_json(meta)
         else:
@@ -736,8 +766,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
                 raise ValueError("grade submission JSON root must be an object")
             report = grade_submissions(payload, task_ids=task_ids)
         except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError, OSError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+            return _emit_error(args, str(exc))
         if args.json:
             _print_json(report)
         else:
@@ -748,8 +777,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         try:
             report = run_ablation_suite(task_ids=task_ids)
         except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError, OSError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+            return _emit_error(args, str(exc))
         if args.json:
             _print_json(report)
         else:
@@ -760,8 +788,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     try:
         report = run_benchmark(preset_name=args.preset, task_ids=task_ids)
     except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return _emit_error(args, str(exc))
     if args.json:
         _print_json(report)
     else:
@@ -776,112 +803,132 @@ def _cmd_case(args: argparse.Namespace) -> int:
         return _emit_error(args, str(exc))
     root = Path(args.root).expanduser().resolve()
     manifest_path = root / "cases" / slug / "ai_manifest.json"
-    if not manifest_path.is_file():
-        if not args.create:
-            return _emit_error(args, f"case manifest not found: {manifest_path} (pass --create to initialize)")
-        manifest = build_base_manifest(
-            board=args.board,
-            case=slug,
-            name=slug,
-            slug=slug,
-            paths={"case_dir": f"cases/{slug}", "manifest": f"cases/{slug}/ai_manifest.json"},
-            target={"sample": args.target},
-        )
-        save_manifest(manifest_path, manifest)
-    else:
-        try:
-            manifest = load_manifest(manifest_path)
-            ensure_case_ledger(manifest)
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
-            return _emit_error(args, str(exc))
-
     mutated = False
     mutation_detail: dict[str, Any] = {}
-    attach_ev = str(getattr(args, "attach_evidence", "") or "").strip()
-    if attach_ev:
-        try:
-            ev_res = attach_evidence(
-                manifest,
-                evidence_id=attach_ev,
-                summary=str(getattr(args, "summary", "") or ""),
-                operation=str(getattr(args, "operation", "") or "cli_attach"),
-                source=str(getattr(args, "source", "") or "manual"),
-                artifact_path=str(getattr(args, "artifact_path", "") or ""),
-                target=str(getattr(args, "target", "") or ""),
-            )
-        except ValueError as exc:
-            return _emit_error(args, str(exc))
-        mutated = True
-        mutation_detail["attached_evidence"] = ev_res
 
+    attach_ev = str(getattr(args, "attach_evidence", "") or "").strip()
     add_claim = bool(getattr(args, "add_claim", False))
     update_claim_id = str(getattr(args, "update_claim", "") or "").strip()
-    if add_claim or update_claim_id:
-        raw_ev_ids = str(getattr(args, "evidence_ids", "") or "")
-        ev_id_list = [x.strip() for x in raw_ev_ids.split(",") if x.strip()]
-        claim_kind = str(getattr(args, "kind", "") or "").strip().lower()
-        if not claim_kind:
-            if update_claim_id:
-                in_unknowns = any(
-                    isinstance(item, dict) and str(item.get("id", "")).strip() == update_claim_id
-                    for item in (manifest.get("unknowns") or [])
+    if add_claim and update_claim_id:
+        return _emit_error(args, "--add-claim and --update-claim are mutually exclusive")
+
+    needs_write = bool(args.create or attach_ev or add_claim or update_claim_id)
+
+    def _run_case_body() -> int:
+        nonlocal mutated
+        if not manifest_path.is_file():
+            if not args.create:
+                return _emit_error(args, f"case manifest not found: {manifest_path} (pass --create to initialize)")
+            manifest = build_base_manifest(
+                board=args.board,
+                case=slug,
+                name=slug,
+                slug=slug,
+                paths={"case_dir": f"cases/{slug}", "manifest": f"cases/{slug}/ai_manifest.json"},
+                target={"sample": args.target},
+            )
+            mutated = True
+        else:
+            try:
+                manifest = load_manifest(manifest_path)
+                ensure_case_ledger(manifest)
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
+                return _emit_error(args, str(exc))
+
+        if attach_ev:
+            try:
+                ev_res = attach_evidence(
+                    manifest,
+                    evidence_id=attach_ev,
+                    summary=str(getattr(args, "summary", "") or ""),
+                    operation=str(getattr(args, "operation", "") or "cli_attach"),
+                    source=str(getattr(args, "source", "") or "manual"),
+                    artifact_path=str(getattr(args, "artifact_path", "") or ""),
+                    target=str(getattr(args, "target", "") or ""),
                 )
-                in_hyps = any(
-                    isinstance(item, dict) and str(item.get("id", "")).strip() == update_claim_id
-                    for item in (manifest.get("hypotheses") or [])
-                )
-                if in_unknowns and not in_hyps:
-                    claim_kind = "unknown"
-                elif update_claim_id.lower().startswith("unk_"):
-                    claim_kind = "unknown"
+            except ValueError as exc:
+                return _emit_error(args, str(exc))
+            mutated = True
+            mutation_detail["attached_evidence"] = ev_res
+
+        if add_claim or update_claim_id:
+            raw_ev_ids = str(getattr(args, "evidence_ids", "") or "")
+            ev_id_list = [x.strip() for x in raw_ev_ids.split(",") if x.strip()]
+            claim_kind = str(getattr(args, "kind", "") or "").strip().lower()
+            if not claim_kind:
+                if update_claim_id:
+                    in_unknowns = any(
+                        isinstance(item, dict) and str(item.get("id", "")).strip() == update_claim_id
+                        for item in (manifest.get("unknowns") or [])
+                    )
+                    in_hyps = any(
+                        isinstance(item, dict) and str(item.get("id", "")).strip() == update_claim_id
+                        for item in (manifest.get("hypotheses") or [])
+                    )
+                    if in_unknowns and not in_hyps:
+                        claim_kind = "unknown"
+                    elif update_claim_id.lower().startswith("unk_"):
+                        claim_kind = "unknown"
+                    else:
+                        claim_kind = "hypothesis"
                 else:
                     claim_kind = "hypothesis"
+            scope_arg = str(getattr(args, "scope", "") or "")
+            try:
+                claim_res = upsert_claim(
+                    manifest,
+                    kind=claim_kind,
+                    action="update" if update_claim_id else "add",
+                    claim_id=update_claim_id,
+                    text=str(getattr(args, "text", "") or ""),
+                    scope=scope_arg if scope_arg.strip() else None,
+                    resolution=str(getattr(args, "resolution", "") or ""),
+                    status=str(getattr(args, "status", "") or ""),
+                    evidence_ids=ev_id_list or None,
+                    confidence=str(getattr(args, "confidence", "") or ""),
+                )
+            except ValueError as exc:
+                return _emit_error(args, str(exc))
+            mutated = True
+            mutation_detail["claim"] = claim_res
+            if isinstance(claim_res.get("entry"), dict) and claim_res["entry"].get("id"):
+                mutation_detail["claim_id"] = str(claim_res["entry"]["id"])
+
+        if mutated:
+            try:
+                save_manifest(manifest_path, manifest)
+            except OSError as exc:
+                return _emit_error(args, str(exc))
+
+        summary = summarize_case_ledger(manifest)
+        if args.report:
+            report_md = render_case_report(manifest)
+            if args.json:
+                _print_json({"manifest_path": str(manifest_path), **summary, **mutation_detail, "report_markdown": report_md})
             else:
-                claim_kind = "hypothesis"
-        try:
-            claim_res = upsert_claim(
-                manifest,
-                kind=claim_kind,
-                action="update" if update_claim_id else "add",
-                claim_id=update_claim_id,
-                text=str(getattr(args, "text", "") or ""),
-                scope=str(getattr(args, "scope", "") or ""),
-                resolution=str(getattr(args, "resolution", "") or ""),
-                status=str(getattr(args, "status", "") or ""),
-                evidence_ids=ev_id_list or None,
-                confidence=str(getattr(args, "confidence", "") or ""),
-            )
-        except ValueError as exc:
-            return _emit_error(args, str(exc))
-        mutated = True
-        mutation_detail["claim"] = claim_res
-        if isinstance(claim_res.get("entry"), dict) and claim_res["entry"].get("id"):
-            mutation_detail["claim_id"] = str(claim_res["entry"]["id"])
-
-    if mutated:
-        save_manifest(manifest_path, manifest)
-
-    summary = summarize_case_ledger(manifest)
-    if args.report:
-        report_md = render_case_report(manifest)
+                print(report_md, end="")
+            return 0
         if args.json:
-            _print_json({"manifest_path": str(manifest_path), **summary, **mutation_detail, "report_markdown": report_md})
+            _print_json({"manifest_path": str(manifest_path), **summary, **mutation_detail})
         else:
-            print(report_md, end="")
+            print(f"Case: {slug} ({manifest_path})")
+            print(f"  counts: {summary['counts']}")
+            ev_ids = [
+                str(e.get("evidence_id") or e.get("id") or "")
+                for e in (manifest.get("evidence") or [])
+                if isinstance(e, dict) and (e.get("evidence_id") or e.get("id"))
+            ]
+            if ev_ids:
+                print(f"  evidence_ids: {', '.join(ev_ids[:10])}")
         return 0
-    if args.json:
-        _print_json({"manifest_path": str(manifest_path), **summary, **mutation_detail})
-    else:
-        print(f"Case: {slug} ({manifest_path})")
-        print(f"  counts: {summary['counts']}")
-        ev_ids = [
-            str(e.get("evidence_id") or e.get("id") or "")
-            for e in (manifest.get("evidence") or [])
-            if isinstance(e, dict) and (e.get("evidence_id") or e.get("id"))
-        ]
-        if ev_ids:
-            print(f"  evidence_ids: {', '.join(ev_ids[:10])}")
-    return 0
+
+    try:
+        if needs_write:
+            with manifest_lock(manifest_path):
+                return _run_case_body()
+        return _run_case_body()
+    except OSError as exc:
+        return _emit_error(args, str(exc))
 
 
 def _cmd_auto(args: argparse.Namespace) -> int:
@@ -897,12 +944,14 @@ def _cmd_auto(args: argparse.Namespace) -> int:
             include_findings=bool(getattr(args, "include_findings", False)),
         )
     except (FileNotFoundError, ValueError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return _emit_error(args, str(exc))
 
+    all_failed = bool(result["adapter_runs"]) and all(
+        r.get("status") == "error" for r in result["adapter_runs"]
+    )
     if args.json:
         _print_json(result)
-        return 0
+        return 1 if all_failed else 0
 
     print(f"Autonomous RE Loop [{result['status']}] case={result['case']} board={result['board']}")
     print(f"  Target:   {result['target']}")
@@ -920,7 +969,7 @@ def _cmd_auto(args: argparse.Namespace) -> int:
         print("  Next Actions:")
         for act in result["next_actions"][:6]:
             print(f"    - {act}")
-    return 0
+    return 1 if all_failed else 0
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:
@@ -959,7 +1008,12 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         try:
             mcp_server.main(forwarded)
         except SystemExit as exc:
-            return exc.code if isinstance(exc.code, int) else 0
+            if exc.code is None:
+                return 0
+            if isinstance(exc.code, int):
+                return exc.code
+            print(str(exc.code), file=sys.stderr)
+            return 1
         except ImportError as exc:
             print(
                 "MCP server runtime dependencies are missing (install the `mcp` extra):\n"
@@ -981,7 +1035,13 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
 
 def _cmd_profile(args: argparse.Namespace) -> int:
     """List or persist the active local MCP tool profile under `.reverselab-local/mcp-profile`."""
-    from reverselab_mcp.profiles import VALID_PROFILES, normalize_profile
+    try:
+        from reverselab_mcp.profiles import VALID_PROFILES, normalize_profile
+    except ImportError as exc:
+        return _emit_error(args, f"MCP profile metadata unavailable: {exc}")
+
+    if bool(getattr(args, "list", False)) and str(getattr(args, "set_profile", "") or "").strip():
+        return _emit_error(args, "--list and --set are mutually exclusive")
 
     root = Path(args.root).expanduser().resolve()
     profile_file = root / ".reverselab-local" / "mcp-profile"
@@ -990,16 +1050,11 @@ def _cmd_profile(args: argparse.Namespace) -> int:
         canonical = normalize_profile(args.set_profile)
         if canonical != "all" and canonical not in VALID_PROFILES:
             valid_list = ", ".join([*sorted(VALID_PROFILES), "all"])
-            print(f"error: unknown profile {args.set_profile!r}; valid: {valid_list}", file=sys.stderr)
-            return 2
-        profile_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = profile_file.with_name(f".{profile_file.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+            return _emit_error(args, f"unknown profile {args.set_profile!r}; valid: {valid_list}")
         try:
-            tmp.write_text(canonical + "\n", encoding="utf-8")
-            os.replace(tmp, profile_file)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+            _atomic_write_text(profile_file, canonical + "\n")
+        except (ValueError, OSError) as exc:
+            return _emit_error(args, str(exc))
         payload = {"active_profile": canonical, "profile_file": str(profile_file), "updated": True}
         if args.json:
             _print_json(payload)
@@ -1011,13 +1066,14 @@ def _cmd_profile(args: argparse.Namespace) -> int:
     temp_ctx: tempfile.TemporaryDirectory[str] | None = None
     try:
         explicit_profile: str | None = None
+        if not os.environ.get("REVERSELAB_MCP_PROFILE", "").strip():
+            if profile_file.is_file():
+                explicit_profile = profile_file.read_text(encoding="utf-8", errors="replace").strip() or "all"
+            elif args.root and args.root != ".":
+                explicit_profile = "all"
+
         if args.root and args.root != ".":
             os.environ["REVERSELAB_ROOT"] = str(root)
-            if not os.environ.get("REVERSELAB_MCP_PROFILE", "").strip():
-                if profile_file.is_file():
-                    explicit_profile = profile_file.read_text(encoding="utf-8", errors="replace").strip() or "all"
-                else:
-                    explicit_profile = "all"
         elif not prior_env_root and not has_workspace_markers(Path.cwd().resolve()):
             temp_ctx = tempfile.TemporaryDirectory(prefix="reverselab-profiles-")
             os.environ["REVERSELAB_ROOT"] = temp_ctx.name
@@ -1025,6 +1081,8 @@ def _cmd_profile(args: argparse.Namespace) -> int:
         from reverselab_mcp.registry import profile_summary
 
         summary = profile_summary(profile=explicit_profile)
+    except (ImportError, ValueError, OSError) as exc:
+        return _emit_error(args, str(exc))
     finally:
         if temp_ctx is not None:
             temp_ctx.cleanup()
@@ -1072,35 +1130,41 @@ def _cmd_kb(args: argparse.Namespace) -> int:
 
     query = (args.query or "").strip()
     if not query:
-        print("error: query is required (or pass --list-boards)", file=sys.stderr)
-        return 2
+        return _emit_error(args, "query is required (or pass --list-boards)")
+    limit = int(args.limit)
+    if limit < 1:
+        return _emit_error(args, f"--limit must be >= 1, got {limit}")
 
     board_filter = ""
     if args.board:
         try:
             resolved = resolve_kb_board(args.board)
         except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+            return _emit_error(args, str(exc))
         if not resolved or resolved not in KB_BOARDS:
-            print(
-                f"error: unknown KB board {args.board!r}; valid: {', '.join(KB_BOARDS)}",
-                file=sys.stderr,
+            return _emit_error(
+                args,
+                f"unknown KB board {args.board!r}; valid: {', '.join(KB_BOARDS)}",
             )
-            return 2
         board_filter = resolved
         target_boards = (resolved,)
     else:
         target_boards = KB_BOARDS
 
     all_hits: list[dict[str, Any]] = []
+    index_errors: list[str] = []
     for board in target_boards:
         tech_dir = board_dirs.get(board)
         if tech_dir is None or not tech_dir.is_dir():
             continue
-        hits, _err = search_board_dir(query, board, tech_dir)
+        hits, err = search_board_dir(query, board, tech_dir)
+        if err:
+            index_errors.append(f"{board}: {err}")
         for hit in hits:
             all_hits.append({**hit, "board": board})
+
+    if index_errors and not all_hits and len(index_errors) >= len(target_boards):
+        return _emit_error(args, "KB index error(s): " + "; ".join(index_errors))
 
     all_hits.sort(
         key=lambda item: (
@@ -1110,22 +1174,24 @@ def _cmd_kb(args: argparse.Namespace) -> int:
             str(item.get("id") or ""),
         )
     )
-    limit = max(1, int(args.limit))
     selected = all_hits[:limit]
 
     if args.json:
-        _print_json(
-            {
-                "query": query,
-                "board": board_filter or "all",
-                "hit_count": len(selected),
-                "hits": selected,
-            }
-        )
+        out_obj: dict[str, Any] = {
+            "query": query,
+            "board": board_filter or "all",
+            "hit_count": len(selected),
+            "hits": selected,
+        }
+        if index_errors:
+            out_obj["warnings"] = index_errors
+        _print_json(out_obj)
         return 0
 
     print(f"KB Search: {query!r} (board={board_filter or 'all'}, hits={len(selected)})")
     for hit in selected:
         files = ", ".join(str(f) for f in (hit.get("files") or [])[:2])
         print(f"  - [{int(hit.get('score') or 0):3d}] {hit['board']}/{hit.get('id', '')} {files}".rstrip())
+    for warn in index_errors:
+        print(f"warning: {warn}", file=sys.stderr)
     return 0

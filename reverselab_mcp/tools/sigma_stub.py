@@ -9,7 +9,15 @@ from ..artifact_edges import IOC_ACCEPTED_FORMATS
 from ..config import IOC_EXPORTS_DIR, SIGMA_EXPORTS_DIR
 from ..effects import WRITES_ARTIFACT_WITH_PROCESS
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_under, is_root_itself, resolve_existing_under, resolve_file, resolve_summary
+from ..paths import (
+    anchor_path,
+    ensure_under,
+    is_root_itself,
+    resolve_existing_under,
+    resolve_file,
+    resolve_summary,
+    validate_export_schema,
+)
 from ..profiles import PE_ONLY
 from ..registry import _tool
 from ..utils import slug
@@ -24,6 +32,7 @@ from ._sigma_rules import (
     _note_only as _note_only,
     _rule_for_file as _rule_for_file,
     _rule_for_image as _rule_for_image,
+    _rule_for_lolbins as _rule_for_lolbins,
     _rule_for_network as _rule_for_network,
     _rule_for_process as _rule_for_process,
     _rule_for_registry as _rule_for_registry,
@@ -44,17 +53,26 @@ def _default_output_base(sample_name: str, rule_name: str) -> Path:
     return SIGMA_EXPORTS_DIR / f"{stem}-sigma-{stamp}"
 
 
+_SIGMA_KNOWN_OUTPUT_SUFFIXES = frozenset({".yml", ".yaml", ".json"})
+
+
+def _strip_known_suffix(path: Path, known: frozenset[str]) -> Path:
+    if path.suffix.lower() in known:
+        return path.with_name(path.name[: -len(path.suffix)])
+    return path
+
+
 def _resolve_output_pair(output_path: str, sample_name: str, rule_name: str) -> tuple[Path, Path]:
     if output_path:
         resolved_input = ensure_under(anchor_path(output_path), [SIGMA_EXPORTS_DIR], "sigma output path")
         if is_root_itself(resolved_input, [SIGMA_EXPORTS_DIR]):
             raise ToolError(f"refusing to write sigma output to root directory itself: {resolved_input}")
-        stem = resolved_input.with_suffix("") if resolved_input.suffix else resolved_input
+        stem = _strip_known_suffix(resolved_input, _SIGMA_KNOWN_OUTPUT_SUFFIXES)
     else:
         stem = _default_output_base(sample_name, rule_name)
 
-    yaml_path = ensure_under(stem.with_suffix(".yml"), [SIGMA_EXPORTS_DIR], "sigma output path")
-    manifest_path = ensure_under(stem.with_suffix(".json"), [SIGMA_EXPORTS_DIR], "sigma output path")
+    yaml_path = ensure_under(stem.with_name(f"{stem.name}.yml"), [SIGMA_EXPORTS_DIR], "sigma output path")
+    manifest_path = ensure_under(stem.with_name(f"{stem.name}.json"), [SIGMA_EXPORTS_DIR], "sigma output path")
     if is_root_itself(yaml_path, [SIGMA_EXPORTS_DIR]) or is_root_itself(manifest_path, [SIGMA_EXPORTS_DIR]):
         raise ToolError(f"refusing to write sigma output to root directory itself: {SIGMA_EXPORTS_DIR}")
     yaml_path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,7 +81,7 @@ def _resolve_output_pair(output_path: str, sample_name: str, rule_name: str) -> 
 
 def _resolve_output_base(output_path: str, sample_name: str, rule_name: str) -> Path:
     yaml_path, _manifest_path = _resolve_output_pair(output_path, sample_name, rule_name)
-    return yaml_path.with_suffix("")
+    return _strip_known_suffix(yaml_path, _SIGMA_KNOWN_OUTPUT_SUFFIXES)
 
 
 def _resolve_ioc_path(ioc_json_path: str) -> Path:
@@ -89,12 +107,7 @@ def _load_ioc_data(ioc_json_path: str) -> tuple[str, dict[str, Any]]:
         raise ToolError(f"invalid IOC JSON in {resolved}: {exc}") from exc
     if not isinstance(data, dict):
         raise ToolError(f"IOC JSON root is not an object: {resolved}")
-    raw_schema = data.get("export_schema")
-    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else "legacy"
-    if schema not in IOC_ACCEPTED_FORMATS:
-        raise ToolError(
-            f"unknown IOC export schema {schema!r} in {resolved}; expected one of {sorted(IOC_ACCEPTED_FORMATS)}"
-        )
+    validate_export_schema(data, IOC_ACCEPTED_FORMATS, "IOC", resolved)
     return resolved, data
 
 
@@ -171,15 +184,29 @@ def make_sigma_stub(
         "network": _rule_for_network,
         "image": _rule_for_image,
     }
+    evaluated_tags: set[str] = set()
     for tag in behavior_tags:
-        builder = builders.get(str(tag).lower())
-        if not builder:
+        low_tag = str(tag).lower()
+        builder = builders.get(low_tag)
+        if not builder or low_tag in evaluated_tags:
             continue
+        evaluated_tags.add(low_tag)
         rule, reason = builder(sample_name, ioc_data)
         if rule:
             rules.append(rule)
         else:
             skipped.append({"tag": str(tag), "reason": reason or "no indicators"})
+
+    # Also emit indicator-driven rules for non-PE/script/maldoc/campaign IOCs whose
+    # behavior_tags do not match PE import presets.
+    for extra_tag, builder in builders.items():
+        if extra_tag in evaluated_tags:
+            continue
+        rule, _reason = builder(sample_name, ioc_data)
+        if rule:
+            rules.append(rule)
+    for lolbin_rule in _rule_for_lolbins(sample_name, ioc_data):
+        rules.append(lolbin_rule)
 
     payload = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
