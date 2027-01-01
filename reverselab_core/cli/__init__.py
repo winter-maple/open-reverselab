@@ -154,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.set_defaults(func=_cmd_bench)
 
     p_case = sub.add_parser("case", help="inspect, initialize, update, or render a Case Investigation Ledger")
-    p_case.add_argument("slug", help="case slug (e.g. demo-case)")
+    p_case.add_argument("slug", nargs="?", default=None, help="case slug (e.g. demo-case)")
     p_case.add_argument("--root", default=".", help="workspace root containing cases/")
     p_case.add_argument("--board", default="general", help="board name when creating a new case")
     p_case.add_argument("--target", default="", help="target sample label when creating a new case")
@@ -183,6 +183,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="render interactive single-file offline HTML provenance report (stdout if no path, or write atomically to file)",
     )
+    p_case.add_argument(
+        "--report-html-out",
+        dest="report_html_out",
+        default="",
+        help="explicit output path for interactive single-file offline HTML provenance report",
+    )
     p_case.add_argument("--json", action="store_true", help="emit JSON output")
     p_case.set_defaults(func=_cmd_case)
 
@@ -207,7 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prof = sub.add_parser("profile", help="list or set active local MCP tool profile")
     prof_grp = p_prof.add_mutually_exclusive_group()
     prof_grp.add_argument("--list", action="store_true", help="list all profiles and tool counts")
-    prof_grp.add_argument("--set", dest="set_profile", default="", help="write active profile to .reverselab-local/mcp-profile")
+    prof_grp.add_argument("--set", dest="set_profile", default=None, help="write active profile to .reverselab-local/mcp-profile")
     p_prof.add_argument("--root", default=".", help="workspace root containing .reverselab-local/")
     p_prof.add_argument("--json", action="store_true", help="emit JSON output")
     p_prof.set_defaults(func=_cmd_profile)

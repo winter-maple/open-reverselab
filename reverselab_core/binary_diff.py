@@ -53,6 +53,9 @@ _DANGEROUS_PE_IMPORTS = frozenset(
 )
 
 
+_MAX_DIFF_FILE_BYTES = 256 * 1024 * 1024
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -77,28 +80,40 @@ def _set_diff(before: set[str], after: set[str], limit: int) -> dict[str, Any]:
 
 def _collect_pe_imports(findings: dict[str, Any]) -> set[str]:
     out: set[str] = set()
-    for field in ("imports", "delay_imports"):
+    for field in ("imports", "delay_imports", "imports_flat"):
         raw = findings.get(field)
-        if not isinstance(raw, list):
-            continue
-        for entry in raw:
-            if isinstance(entry, dict):
-                dll = str(entry.get("dll") or entry.get("library") or "").strip().lower()
-                funcs = entry.get("functions")
+        if isinstance(raw, dict):
+            for dll_key, funcs in raw.items():
+                dll = str(dll_key or "").strip().lower()
                 if isinstance(funcs, list):
                     for fn in funcs:
                         if isinstance(fn, dict):
-                            name = str(fn.get("name") or "").strip()
+                            name = str(fn.get("name") or fn.get("ordinal") or "").strip()
                         else:
                             name = str(fn or "").strip()
                         if name:
                             out.add(f"{dll}!{name}" if dll else name)
-                else:
-                    name = str(entry.get("name") or "").strip()
-                    if name:
-                        out.add(f"{dll}!{name}" if dll else name)
-            elif isinstance(entry, str) and entry.strip():
-                out.add(entry.strip())
+                elif isinstance(funcs, str) and funcs.strip():
+                    out.add(f"{dll}!{funcs.strip()}" if dll else funcs.strip())
+        elif isinstance(raw, list):
+            for entry in raw:
+                if isinstance(entry, dict):
+                    dll = str(entry.get("dll") or entry.get("library") or "").strip().lower()
+                    funcs = entry.get("functions")
+                    if isinstance(funcs, list):
+                        for fn in funcs:
+                            if isinstance(fn, dict):
+                                name = str(fn.get("name") or fn.get("ordinal") or "").strip()
+                            else:
+                                name = str(fn or "").strip()
+                            if name:
+                                out.add(f"{dll}!{name}" if dll else name)
+                    else:
+                        name = str(entry.get("name") or entry.get("ordinal") or "").strip()
+                        if name:
+                            out.add(f"{dll}!{name}" if dll else name)
+                elif isinstance(entry, str) and entry.strip():
+                    out.add(entry.strip())
     return out
 
 
@@ -208,6 +223,14 @@ def _diff_pe(
                     "severity": "high",
                     "category": "section_rwx",
                     "summary": f"Section {s['name']!r} became RWX ({s['perm_before']} -> {s['perm_after']})",
+                }
+            )
+        elif s["rwx_before"] and not s["rwx_after"]:
+            highlights.append(
+                {
+                    "severity": "info",
+                    "category": "security_improvement",
+                    "summary": f"Section {s['name']!r} removed RWX permission ({s['perm_before']} -> {s['perm_after']})",
                 }
             )
         elif s["entropy_delta"] >= 1.5 and s["entropy_after"] >= 6.8:
@@ -362,6 +385,14 @@ def _diff_pe(
                 "severity": "high",
                 "category": "authenticode_removed",
                 "summary": f"Authenticode signature removed (was signed by {b_auth.get('signer_cn', '')!r})",
+            }
+        )
+    elif not b_signed and a_signed and not a_anoms:
+        highlights.append(
+            {
+                "severity": "info",
+                "category": "security_improvement",
+                "summary": f"Authenticode signature added (signed by {a_auth.get('signer_cn', '')!r})",
             }
         )
     elif b_signed and a_signed and b_auth.get("signer_cn") != a_auth.get("signer_cn"):
@@ -898,6 +929,10 @@ def diff_binary_artifacts(
 
     b_size = b_path.stat().st_size
     a_size = a_path.stat().st_size
+    if b_size > _MAX_DIFF_FILE_BYTES:
+        raise ValueError(f"before artifact exceeds {_MAX_DIFF_FILE_BYTES} byte cap ({b_size} bytes): {b_path.name}")
+    if a_size > _MAX_DIFF_FILE_BYTES:
+        raise ValueError(f"after artifact exceeds {_MAX_DIFF_FILE_BYTES} byte cap ({a_size} bytes): {a_path.name}")
     b_sha = _sha256_file(b_path)
     a_sha = _sha256_file(a_path)
 
@@ -960,12 +995,15 @@ def diff_binary_artifacts(
     med_cnt = sum(1 for h in highlights if h["severity"] == "medium")
     change_score = high_cnt * 4 + med_cnt * 2 + min(10, ioc_diff["added_total"])
 
+    has_improvement = any(
+        h.get("category") in {"checksec_improvement", "security_improvement"} for h in highlights
+    )
     if b_sha == a_sha:
         risk_delta = "unchanged"
     elif high_cnt > 0 or ioc_diff["added_total"] > 0:
         risk_delta = "increased"
-    elif highlights or b_size != a_size:
-        risk_delta = "changed"
+    elif med_cnt == 0 and (ioc_diff["removed_total"] > 0 or has_improvement):
+        risk_delta = "decreased"
     else:
         risk_delta = "changed"
 

@@ -416,7 +416,14 @@ def _mine_signals_and_claims(
                         "high",
                         f"PE Authenticode anomalies detected: {anom_str}",
                     )
-                    actions.append("Audit Authenticode PKCS#7 trailing padding bytes for hidden payloads and validate certificate trust offline.")
+                    if int(auth.get("trailing_padding_bytes") or 0) > 0:
+                        actions.append(
+                            "Audit Authenticode PKCS#7 trailing padding bytes for hidden payloads and validate certificate trust offline."
+                        )
+                    else:
+                        actions.append(
+                            "Validate Authenticode PKCS#7 certificate chain and DER structure offline."
+                        )
                 elif auth.get("signer_cn"):
                     claims.append(
                         {

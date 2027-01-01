@@ -33,6 +33,7 @@ from .._binary import (
     PREFETCH_MAM_MAGIC,
     PREFETCH_SCCA_MAGIC,
     REGF_MAGIC,
+    redact_url_and_token_secrets,
     sha256_bytes,
     u16_le,
     u32_le,
@@ -41,13 +42,17 @@ from .._binary import (
 
 _MAX_FILE_BYTES = 64 * 1024 * 1024
 _MAX_PREFETCH_DECOMPRESSED = 16 * 1024 * 1024
+_MAX_PREFETCH_FN_BYTES = 2 * 1024 * 1024
+_MAX_PREFETCH_FN_ENTRIES = 4_000
 _MAX_REG_KEYS = 8_000
 _MAX_REG_VALUES = 16_000
 _MAX_REG_DEPTH = 48
+_MAX_REG_CELL_BYTES = 65_536
 _MAX_EVTX_CHUNKS = 256
 _MAX_EVTX_RECORDS = 4_000
-_MAX_BINXML_TOKENS = 2_048
-_MAX_BINXML_DEPTH = 16
+_MAX_BINXML_TOKENS = 4_096
+_MAX_BINXML_DEPTH = 8
+_MAX_BINXML_NESTED = 16
 
 _FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=UTC)
 
@@ -145,8 +150,8 @@ _HIGH_SIGNAL_EVENT_IDS: dict[int, tuple[str, str]] = {
 }
 
 _URL_RE = re.compile(r"(?:https?|wss?)://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
-_URL_CRED_RE = re.compile(r"((?:https?|wss?)://)([^/\s@:]+:[^/\s@]+@)")
 _IPV4_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+_CTRL_CLEAN_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]+")
 
 
 def _filetime_to_iso(ft: int) -> str:
@@ -163,19 +168,27 @@ def _filetime_to_iso(ft: int) -> str:
 
 
 def _clean_str(text: str, *, max_len: int = 320) -> str:
-    cleaned = "".join(ch for ch in text if 0x20 <= ord(ch) <= 0xD7FF or 0xE000 <= ord(ch) <= 0x10FFFF or ch in "\t\n")
-    cleaned = _URL_CRED_RE.sub(r"\1<redacted>@", cleaned)
+    head = text[: max_len * 4]
+    cleaned = _CTRL_CLEAN_RE.sub("", head)
+    cleaned = redact_url_and_token_secrets(cleaned)
     return cleaned.strip()[:max_len]
 
 
 def _collect_iocs(text: str, urls: list[str], ips: list[str], lolbins: list[str]) -> None:
-    for u in _URL_RE.findall(text):
-        cu = _clean_str(u, max_len=240)
-        if cu and cu not in urls and len(urls) < 60:
-            urls.append(cu)
-    for ip in _IPV4_RE.findall(text):
-        if ip not in ips and len(ips) < 40:
-            ips.append(ip)
+    if len(urls) < 60:
+        for m in _URL_RE.finditer(text):
+            cu = _clean_str(m.group(0), max_len=240)
+            if cu and cu not in urls:
+                urls.append(cu)
+                if len(urls) >= 60:
+                    break
+    if len(ips) < 40:
+        for m in _IPV4_RE.finditer(text):
+            ip = m.group(0)
+            if ip not in ips:
+                ips.append(ip)
+                if len(ips) >= 40:
+                    break
     low = text.lower()
     for lb in _LOLBINS:
         if lb in low and lb not in lolbins:
@@ -202,8 +215,26 @@ def decompress_xpress_huff(compressed: bytes, uncompressed_size: int) -> bytes:
     out = bytearray()
     pos = 0
     src_len = len(compressed)
+    max_chunks = (uncompressed_size // 65536) + 2
+    chunks_done = 0
+
+    def _read_word() -> tuple[int, int]:
+        nonlocal pos
+        rem = src_len - pos
+        if rem >= 2:
+            w = u16_le(compressed, pos)
+            pos += 2
+            return w, 16
+        if rem == 1:
+            w = compressed[pos]
+            pos += 1
+            return w, 8
+        return 0, 0
 
     while len(out) < uncompressed_size:
+        chunks_done += 1
+        if chunks_done > max_chunks:
+            raise ValueError("XPRESS Huffman exceeded maximum chunk count")
         if pos + 256 > src_len:
             raise ValueError("truncated XPRESS Huffman 256-byte code-length table")
 
@@ -216,7 +247,6 @@ def decompress_xpress_huff(compressed: bytes, uncompressed_size: int) -> bytes:
         pos += 256
 
         # Build 15-bit canonical Huffman lookup table (32,768 entries: (symbol, bit_len))
-        # Using two parallel lists is fast and uses minimal memory.
         by_len: list[list[int]] = [[] for _ in range(16)]
         for sym, ln in enumerate(lengths):
             if 1 <= ln <= 15:
@@ -237,24 +267,29 @@ def decompress_xpress_huff(compressed: bytes, uncompressed_size: int) -> bytes:
                 code += 1
 
         # Exact MS-XCA 32-bit MSB-first bit buffer fed by 16-bit LE words
-        w0 = u16_le(compressed, pos) if pos + 2 <= src_len else 0
-        pos += 2
-        w1 = u16_le(compressed, pos) if pos + 2 <= src_len else 0
-        pos += 2
+        w0, b0 = _read_word()
+        if b0 == 0:
+            raise ValueError("truncated XPRESS Huffman bitstream")
+        w1, b1 = _read_word()
         bit_buf = ((w0 << 16) | w1) & 0xFFFFFFFF
         avail = 32  # Equivalent to MS-XCA Bits = 16 (refill when avail < 16)
+        real_bits = b0 + b1
 
         def _consume(n_bits: int) -> None:
-            nonlocal bit_buf, avail, pos
+            nonlocal bit_buf, avail, real_bits
+            if n_bits > real_bits:
+                raise ValueError("truncated XPRESS Huffman bitstream")
+            real_bits -= n_bits
             bit_buf = (bit_buf << n_bits) & 0xFFFFFFFF
             avail -= n_bits
             if avail < 16:
-                w = u16_le(compressed, pos) if pos + 2 <= src_len else 0
-                pos += 2
+                w, rb = _read_word()
                 bit_buf |= (w << (16 - avail)) & 0xFFFFFFFF
                 avail += 16
+                real_bits += rb
 
-        chunk_limit = min(uncompressed_size, len(out) + 65536)
+        chunk_start_out = len(out)
+        chunk_limit = min(uncompressed_size, chunk_start_out + 65536)
         while len(out) < chunk_limit:
             idx15 = (bit_buf >> 17) & 0x7FFF
             sym = lut_sym[idx15]
@@ -267,10 +302,8 @@ def decompress_xpress_huff(compressed: bytes, uncompressed_size: int) -> bytes:
                 out.append(sym)
                 continue
 
-            if sym == 256:
-                # End-of-chunk marker when at chunk boundary or end of stream
-                break
-
+            # MS-XCA §2.2.4: sym == 256 is valid mid-chunk as match(offset=1, len=3);
+            # it acts as EOF only once chunk_limit/uncompressed_size has been reached.
             match_code = sym - 256
             match_len = match_code & 0x0F
             offset_bits = (match_code >> 4) & 0x0F
@@ -309,14 +342,21 @@ def decompress_xpress_huff(compressed: bytes, uncompressed_size: int) -> bytes:
             if len(out) + match_len > uncompressed_size:
                 match_len = uncompressed_size - len(out)
 
-            # Byte-by-byte copy handles overlapping RLE matches accurately
-            src_idx = len(out) - match_offset
-            for _ in range(match_len):
-                out.append(out[src_idx])
-                src_idx += 1
+            if match_offset == 1:
+                out.extend(bytes([out[-1]]) * match_len)
+            elif match_offset >= match_len:
+                src_idx = len(out) - match_offset
+                out.extend(out[src_idx : src_idx + match_len])
+            else:
+                src_idx = len(out) - match_offset
+                remaining = match_len
+                while remaining > 0:
+                    copy_len = min(remaining, len(out) - src_idx)
+                    out.extend(out[src_idx : src_idx + copy_len])
+                    remaining -= copy_len
 
-        if pos > src_len + 4 and len(out) < uncompressed_size:
-            raise ValueError("XPRESS Huffman stream ended before uncompressed_size reached")
+        if len(out) <= chunk_start_out:
+            raise ValueError("XPRESS Huffman chunk produced no output")
 
     return bytes(out)
 
@@ -348,7 +388,7 @@ def _parse_prefetch(data: bytes, *, name: str, original_sha256: str, original_si
     version = u32_le(payload, 0)
     header_file_size = u32_le(payload, 12)
     exe_raw = payload[16:76]
-    exe_name = exe_raw.decode("utf-16-le", errors="replace").split("\x00", 1)[0].strip()
+    exe_name = _clean_str(exe_raw.decode("utf-16-le", errors="replace").split("\x00", 1)[0], max_len=120)
     pf_hash = f"0x{u32_le(payload, 76):08X}"
 
     metrics_off = u32_le(payload, 0x54) if len(payload) >= 0x58 else 0
@@ -399,9 +439,27 @@ def _parse_prefetch(data: bytes, *, name: str, original_sha256: str, original_si
     _collect_iocs(exe_name, urls, ips, lolbins)
 
     if fn_off > 0 and fn_size > 0 and fn_off + fn_size <= len(payload):
-        raw_fn = payload[fn_off : fn_off + fn_size]
+        capped_fn_size = min(fn_size, _MAX_PREFETCH_FN_BYTES)
+        if fn_size > _MAX_PREFETCH_FN_BYTES:
+            unknowns.append(
+                {
+                    "scope": "prefetch_filenames_truncated",
+                    "detail": f"Prefetch filename section ({fn_size} bytes) exceeded {_MAX_PREFETCH_FN_BYTES}-byte scan cap.",
+                }
+            )
+        raw_fn = payload[fn_off : fn_off + capped_fn_size]
         text = raw_fn.decode("utf-16-le", errors="replace")
+        entries_seen = 0
         for entry in text.split("\x00"):
+            entries_seen += 1
+            if entries_seen > _MAX_PREFETCH_FN_ENTRIES:
+                unknowns.append(
+                    {
+                        "scope": "prefetch_filenames_truncated",
+                        "detail": f"Prefetch filename section exceeded {_MAX_PREFETCH_FN_ENTRIES}-entry scan cap.",
+                    }
+                )
+                break
             clean = _clean_str(entry, max_len=260)
             if not clean:
                 continue
@@ -464,24 +522,41 @@ def _parse_prefetch(data: bytes, *, name: str, original_sha256: str, original_si
 # ---------------------------------------------------------------------------
 
 
-def _read_hive_cell(data: bytes, rel_off: int) -> tuple[bytes, bool] | None:
+def _read_hive_cell(
+    data: bytes,
+    rel_off: int,
+    *,
+    data_end: int | None = None,
+    max_bytes: int = _MAX_REG_CELL_BYTES,
+    require_allocated: bool = True,
+) -> tuple[bytes, bool] | None:
     """Return `(payload_bytes, is_allocated)` for a cell at `0x1000 + rel_off`."""
     if rel_off == 0xFFFFFFFF or rel_off < 0:
         return None
+    limit = len(data) if data_end is None else min(len(data), data_end)
     file_off = 0x1000 + rel_off
-    if file_off + 4 > len(data):
+    if file_off + 4 > limit:
         return None
     raw_size = struct.unpack_from("<i", data, file_off)[0]
     if raw_size == 0:
         return None
     allocated = raw_size < 0
-    cell_size = abs(raw_size)
-    if cell_size < 4 or file_off + cell_size > len(data):
+    if require_allocated and not allocated:
         return None
-    return data[file_off + 4 : file_off + cell_size], allocated
+    cell_size = abs(raw_size)
+    if cell_size < 4 or file_off + cell_size > limit:
+        return None
+    payload_len = min(cell_size - 4, max_bytes)
+    return data[file_off + 4 : file_off + 4 + payload_len], allocated
 
 
-def _decode_vk_data(data: bytes, vk_payload: bytes) -> tuple[int, str, bytes]:
+def _decode_vk_data(
+    data: bytes,
+    vk_payload: bytes,
+    *,
+    minor_ver: int = 5,
+    data_end: int | None = None,
+) -> tuple[int, str, bytes]:
     """Decode a `vk` value's type, display string, and raw bytes."""
     if len(vk_payload) < 20:
         return 0, "", b""
@@ -496,15 +571,15 @@ def _decode_vk_data(data: bytes, vk_payload: bytes) -> tuple[int, str, bytes]:
     elif is_inline:
         raw = vk_payload[8 : 8 + min(actual_size, 4)]
     else:
-        cell = _read_hive_cell(data, data_offset)
+        cell = _read_hive_cell(data, data_offset, data_end=data_end, max_bytes=_MAX_REG_CELL_BYTES)
         if cell is None:
             raw = b""
         else:
             cell_bytes, _alloc = cell
-            if len(cell_bytes) >= 8 and cell_bytes[:2] == b"db":
+            if minor_ver >= 4 and actual_size > 16344 and len(cell_bytes) >= 8 and cell_bytes[:2] == b"db":
                 seg_count = u16_le(cell_bytes, 2)
                 seg_list_off = u32_le(cell_bytes, 4)
-                seg_list_cell = _read_hive_cell(data, seg_list_off)
+                seg_list_cell = _read_hive_cell(data, seg_list_off, data_end=data_end, max_bytes=4096)
                 chunks = bytearray()
                 if seg_list_cell is not None:
                     sl_bytes, _ = seg_list_cell
@@ -512,23 +587,30 @@ def _decode_vk_data(data: bytes, vk_payload: bytes) -> tuple[int, str, bytes]:
                         if idx * 4 + 4 > len(sl_bytes):
                             break
                         c_off = u32_le(sl_bytes, idx * 4)
-                        c_cell = _read_hive_cell(data, c_off)
+                        c_cell = _read_hive_cell(data, c_off, data_end=data_end, max_bytes=16344)
                         if c_cell is not None:
-                            chunks.extend(c_cell[0])
-                        if len(chunks) >= 65536:
+                            chunks.extend(c_cell[0][:16344])
+                        if len(chunks) >= _MAX_REG_CELL_BYTES:
                             break
-                raw = bytes(chunks[: min(actual_size, 65536)])
+                raw = bytes(chunks[: min(actual_size, _MAX_REG_CELL_BYTES)])
             else:
                 raw = cell_bytes[: min(actual_size, len(cell_bytes))]
 
-    if data_type in (1, 2):  # REG_SZ / REG_EXPAND_SZ
-        decoded = raw.decode("utf-16-le", errors="replace").rstrip("\x00")
+    if data_type in (1, 2, 6):  # REG_SZ / REG_EXPAND_SZ / REG_LINK
+        decoded = raw[:2048].decode("utf-16-le", errors="replace").split("\x00", 1)[0]
         return data_type, _clean_str(decoded), raw
     if data_type == 7:  # REG_MULTI_SZ
-        parts = [p for p in raw.decode("utf-16-le", errors="replace").split("\x00") if p]
+        parts: list[str] = []
+        for p in raw[:4096].decode("utf-16-le", errors="replace").split("\x00"):
+            if not p:
+                break
+            parts.append(p)
         return data_type, _clean_str(" | ".join(parts)), raw
     if data_type == 4 and len(raw) >= 4:  # REG_DWORD
         val = u32_le(raw, 0)
+        return data_type, f"{val} (0x{val:x})", raw
+    if data_type == 5 and len(raw) >= 4:  # REG_DWORD_BIG_ENDIAN
+        val = struct.unpack_from(">I", raw, 0)[0]
         return data_type, f"{val} (0x{val:x})", raw
     if data_type == 11 and len(raw) >= 8:  # REG_QWORD
         val = u64_le(raw, 0)
@@ -536,10 +618,24 @@ def _decode_vk_data(data: bytes, vk_payload: bytes) -> tuple[int, str, bytes]:
     return data_type, raw[:64].hex(), raw
 
 
-def _collect_subkey_offsets(data: bytes, list_off: int, *, depth: int = 0) -> list[int]:
-    if depth > 4:
+def _collect_subkey_offsets(
+    data: bytes,
+    list_off: int,
+    *,
+    data_end: int | None = None,
+    depth: int = 0,
+    visited_lists: set[int] | None = None,
+    budget: list[int] | None = None,
+) -> list[int]:
+    if visited_lists is None:
+        visited_lists = set()
+    if budget is None:
+        budget = [512]
+    if depth > 2 or budget[0] <= 0 or list_off in visited_lists:
         return []
-    cell = _read_hive_cell(data, list_off)
+    visited_lists.add(list_off)
+    budget[0] -= 1
+    cell = _read_hive_cell(data, list_off, data_end=data_end, max_bytes=32768)
     if cell is None:
         return []
     payload, _alloc = cell
@@ -562,12 +658,24 @@ def _collect_subkey_offsets(data: bytes, list_off: int, *, depth: int = 0) -> li
             out.append(u32_le(payload, ep))
     elif sig == b"ri":
         for i in range(min(count, 256)):
+            if budget[0] <= 0 or len(out) >= 4096:
+                break
             ep = 4 + i * 4
             if ep + 4 > len(payload):
                 break
             sub_list_off = u32_le(payload, ep)
-            out.extend(_collect_subkey_offsets(data, sub_list_off, depth=depth + 1))
+            out.extend(
+                _collect_subkey_offsets(
+                    data,
+                    sub_list_off,
+                    data_end=data_end,
+                    depth=depth + 1,
+                    visited_lists=visited_lists,
+                    budget=budget,
+                )
+            )
             if len(out) >= 4096:
+                out = out[:4096]
                 break
     return out
 
@@ -611,7 +719,8 @@ def _parse_registry_hive(data: bytes, *, name: str, original_sha256: str) -> dic
     minor_ver = u32_le(data, 24)
     root_cell_off = u32_le(data, 36)
     bins_size = u32_le(data, 40)
-    hive_name = data[48:112].decode("utf-16-le", errors="replace").split("\x00", 1)[0].strip()
+    data_end = min(len(data), 0x1000 + bins_size) if bins_size >= 0x1000 else len(data)
+    hive_name = _clean_str(data[48:112].decode("utf-16-le", errors="replace").split("\x00", 1)[0], max_len=120)
 
     unknowns: list[dict[str, str]] = []
     if seq1 != seq2:
@@ -644,7 +753,7 @@ def _parse_registry_hive(data: bytes, *, name: str, original_sha256: str) -> dic
             break
         visited_offsets.add(nk_off)
 
-        cell = _read_hive_cell(data, nk_off)
+        cell = _read_hive_cell(data, nk_off, data_end=data_end, max_bytes=4096)
         if cell is None:
             continue
         payload, _alloc = cell
@@ -676,7 +785,7 @@ def _parse_registry_hive(data: bytes, *, name: str, original_sha256: str) -> dic
         is_mru = low_full.endswith(("\\typedpaths", "\\runmru"))
 
         if val_cnt > 0 and val_list_off != 0xFFFFFFFF:
-            vlist_cell = _read_hive_cell(data, val_list_off)
+            vlist_cell = _read_hive_cell(data, val_list_off, data_end=data_end, max_bytes=4096)
             if vlist_cell is not None:
                 vlist_bytes, _ = vlist_cell
                 for vi in range(min(val_cnt, 512)):
@@ -686,7 +795,7 @@ def _parse_registry_hive(data: bytes, *, name: str, original_sha256: str) -> dic
                     if vi * 4 + 4 > len(vlist_bytes):
                         break
                     vk_off = u32_le(vlist_bytes, vi * 4)
-                    vk_cell = _read_hive_cell(data, vk_off)
+                    vk_cell = _read_hive_cell(data, vk_off, data_end=data_end, max_bytes=4096)
                     if vk_cell is None:
                         continue
                     vk_bytes, _ = vk_cell
@@ -704,7 +813,9 @@ def _parse_registry_hive(data: bytes, *, name: str, original_sha256: str) -> dic
                     else:
                         vname = _clean_str(raw_vname.decode("utf-16-le", errors="replace"), max_len=160)
 
-                    dtype, val_str, val_raw = _decode_vk_data(data, vk_bytes)
+                    dtype, val_str, val_raw = _decode_vk_data(
+                        data, vk_bytes, minor_ver=minor_ver, data_end=data_end
+                    )
                     value_count += 1
                     _collect_iocs(val_str, urls, ips, lolbins)
 
@@ -760,8 +871,13 @@ def _parse_registry_hive(data: bytes, *, name: str, original_sha256: str) -> dic
                         )
 
         if subkey_cnt > 0 and subkey_list_off != 0xFFFFFFFF:
-            sub_offsets = _collect_subkey_offsets(data, subkey_list_off)
+            sub_offsets = _collect_subkey_offsets(data, subkey_list_off, data_end=data_end)
             for s_off in reversed(sub_offsets):
+                if s_off in visited_offsets:
+                    continue
+                if len(stack) >= _MAX_REG_KEYS * 2:
+                    truncated = True
+                    break
                 stack.append((s_off, full_path, depth + 1))
 
     if truncated:
@@ -832,11 +948,41 @@ def _decode_sid(raw: bytes) -> str:
 
 
 def _decode_binxml_value(val_type: int, raw: bytes) -> str:
+    is_array = bool(val_type & 0x80)
     base_type = val_type & 0x7F
+    if is_array:
+        if base_type == 0x01:  # Array of UTF-16LE NUL-terminated strings
+            parts = [
+                _clean_str(p, max_len=160)
+                for p in raw[:4096].decode("utf-16-le", errors="replace").split("\x00")
+                if p
+            ]
+            return _clean_str(", ".join(parts[:16]))
+        if base_type == 0x02:  # Array of ANSI NUL-terminated strings
+            parts = [
+                _clean_str(p, max_len=160)
+                for p in raw[:2048].decode("latin-1", errors="replace").split("\x00")
+                if p
+            ]
+            return _clean_str(", ".join(parts[:16]))
+        elem_sizes = {
+            0x03: 1, 0x04: 1, 0x05: 2, 0x06: 2, 0x07: 4, 0x08: 4,
+            0x09: 8, 0x0A: 8, 0x0D: 4, 0x0F: 16, 0x11: 8, 0x12: 16, 0x14: 4, 0x15: 8,
+        }
+        esize = elem_sizes.get(base_type)
+        if esize and len(raw) >= esize:
+            vals = [
+                _decode_binxml_value(base_type, raw[i : i + esize])
+                for i in range(0, min(len(raw), esize * 16), esize)
+                if i + esize <= len(raw)
+            ]
+            return _clean_str(", ".join(v for v in vals if v))
+        return raw[:48].hex()
+
     if base_type == 0x01:  # StringType (UTF-16LE)
-        return _clean_str(raw.decode("utf-16-le", errors="replace").rstrip("\x00"))
+        return _clean_str(raw[:4096].decode("utf-16-le", errors="replace").split("\x00", 1)[0])
     if base_type == 0x02:  # AnsiStringType
-        return _clean_str(raw.decode("latin-1", errors="replace").rstrip("\x00"))
+        return _clean_str(raw[:2048].decode("latin-1", errors="replace").split("\x00", 1)[0])
     if base_type == 0x03 and len(raw) >= 1:
         return str(struct.unpack_from("<b", raw, 0)[0])
     if base_type == 0x04 and len(raw) >= 1:
@@ -858,13 +1004,24 @@ def _decode_binxml_value(val_type: int, raw: bytes) -> str:
     if base_type == 0x0F and len(raw) >= 16:
         p1, p2, p3 = struct.unpack_from("<IHH", raw, 0)
         return f"{{{p1:08x}-{p2:04x}-{p3:04x}-{raw[8:10].hex()}-{raw[10:16].hex()}}}"
+    if base_type == 0x10:  # SizeT
+        if len(raw) >= 8:
+            return f"0x{u64_le(raw, 0):x}"
+        if len(raw) >= 4:
+            return f"0x{u32_le(raw, 0):x}"
+        return ""
     if base_type == 0x11 and len(raw) >= 8:
         return _filetime_to_iso(u64_le(raw, 0))
+    if base_type == 0x12 and len(raw) >= 16:  # SYSTEMTIME
+        yr, mo, _dow, dy, hr, mn, sc, ms = struct.unpack_from("<8H", raw, 0)
+        if 1970 <= yr <= 2100 and 1 <= mo <= 12 and 1 <= dy <= 31 and hr <= 23 and mn <= 59 and sc <= 59:
+            return f"{yr:04d}-{mo:02d}-{dy:02d}T{hr:02d}:{mn:02d}:{sc:02d}.{ms:03d}Z"
+        return ""
     if base_type == 0x13:
         return _decode_sid(raw)
-    if base_type == 0x15 and len(raw) >= 4:
+    if base_type == 0x14 and len(raw) >= 4:  # HexInt32Type (MS-EVEN6 §2.2.1.12)
         return f"0x{u32_le(raw, 0):x}"
-    if base_type == 0x16 and len(raw) >= 8:
+    if base_type == 0x15 and len(raw) >= 8:  # HexInt64Type (MS-EVEN6 §2.2.1.12)
         return f"0x{u64_le(raw, 0):x}"
     if base_type == 0x0E:  # BinHex
         return raw[:48].hex()
@@ -879,7 +1036,8 @@ def _read_binxml_name(chunk: bytes, name_off: int) -> tuple[str, int]:
     end_off = name_off + 8 + char_cnt * 2
     if end_off > len(chunk):
         return "", name_off
-    text = chunk[name_off + 8 : end_off].decode("utf-16-le", errors="replace").rstrip("\x00")
+    raw_name = chunk[name_off + 8 : min(end_off, name_off + 8 + 512)]
+    text = _clean_str(raw_name.decode("utf-16-le", errors="replace").split("\x00", 1)[0], max_len=120)
     # Followed by a NUL UTF-16LE terminator (2 bytes)
     next_off = end_off + 2 if end_off + 2 <= len(chunk) else end_off
     return text, next_off
@@ -890,8 +1048,11 @@ def _parse_binxml_nodes(
     start: int,
     end: int,
     *,
-    subs: list[tuple[int, bytes]] | None = None,
+    subs: list[tuple[int, int, int]] | None = None,
     depth: int = 0,
+    budget: list[int] | None = None,
+    active_templates: frozenset[int] = frozenset(),
+    nested_budget: list[int] | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Parse a BinXML stream segment into structured Event fields (`event_id`, `provider`, `channel`, `computer`, `data`)."""
     fields: dict[str, Any] = {
@@ -902,12 +1063,15 @@ def _parse_binxml_nodes(
         "event_data": {},
         "values": [],
     }
-    if depth > _MAX_BINXML_DEPTH or start >= end:
+    if budget is None:
+        budget = [_MAX_BINXML_TOKENS]
+    if nested_budget is None:
+        nested_budget = [_MAX_BINXML_NESTED]
+    if depth > _MAX_BINXML_DEPTH or start >= end or budget[0] <= 0:
         return fields, start
 
     pos = start
     elem_stack: list[tuple[str, str]] = []  # (tag_name, data_name_attr)
-    tokens = 0
 
     def _record_value(val: str) -> None:
         if not val:
@@ -951,10 +1115,10 @@ def _parse_binxml_nodes(
             if len(fields["values"]) < 64:
                 fields["values"].append(v)
 
-    while pos < end and tokens < _MAX_BINXML_TOKENS:
+    while pos < end and budget[0] > 0:
         tok = chunk[pos]
         pos += 1
-        tokens += 1
+        budget[0] -= 1
 
         if tok == 0x00:  # EOF
             break
@@ -979,9 +1143,10 @@ def _parse_binxml_nodes(
                 attr_list_size = u32_le(chunk, pos)
                 pos += 4
                 attr_end = min(end, pos + attr_list_size)
-                while pos < attr_end:
+                while pos < attr_end and budget[0] > 0:
                     atok = chunk[pos]
                     pos += 1
+                    budget[0] -= 1
                     if atok not in (0x06, 0x46):
                         break
                     if pos + 4 > attr_end:
@@ -991,31 +1156,78 @@ def _parse_binxml_nodes(
                     aname, after_aname = _read_binxml_name(chunk, aname_off)
                     if aname_off == pos:
                         pos = after_aname
-                    # Read attribute value token(s)
-                    aval = ""
-                    if pos < attr_end:
+                    # Read one or more chained attribute value tokens (bit 0x40 indicates continuation)
+                    aval_parts: list[str] = []
+                    while pos < attr_end and budget[0] > 0:
                         vtok = chunk[pos]
                         pos += 1
-                        if vtok in (0x05, 0x45) and pos + 3 <= attr_end:
+                        budget[0] -= 1
+                        more = bool(vtok & 0x40)
+                        base_vtok = vtok & 0x3F
+                        if base_vtok == 0x05 and pos + 3 <= attr_end:
                             _vtype = chunk[pos]
                             vlen = u16_le(chunk, pos + 1)
                             pos += 3
                             if pos + vlen * 2 <= attr_end:
-                                aval = _clean_str(
-                                    chunk[pos : pos + vlen * 2].decode("utf-16-le", errors="replace").rstrip("\x00")
+                                seg = _clean_str(
+                                    chunk[pos : pos + vlen * 2].decode("utf-16-le", errors="replace").split("\x00", 1)[0]
                                 )
+                                if seg:
+                                    aval_parts.append(seg)
                                 pos += vlen * 2
+                            else:
+                                pos = attr_end
+                                break
+                        elif base_vtok == 0x07 and pos + 2 <= attr_end:  # CDATASection
+                            clen = u16_le(chunk, pos)
+                            pos += 2
+                            if pos + clen * 2 <= attr_end:
+                                seg = _clean_str(
+                                    chunk[pos : pos + clen * 2].decode("utf-16-le", errors="replace").split("\x00", 1)[0]
+                                )
+                                if seg:
+                                    aval_parts.append(seg)
+                                pos += clen * 2
+                            else:
+                                pos = attr_end
+                                break
+                        elif base_vtok == 0x08 and pos + 2 <= attr_end:  # CharRef
+                            cp = u16_le(chunk, pos)
+                            pos += 2
+                            if 0x20 <= cp <= 0xD7FF or 0xE000 <= cp <= 0xFFFF:
+                                aval_parts.append(chr(cp))
+                        elif base_vtok == 0x09 and pos + 4 <= attr_end:  # EntityRef
+                            ename_off = u32_le(chunk, pos)
+                            pos += 4
+                            ename, after_ename = _read_binxml_name(chunk, ename_off)
+                            if ename_off == pos:
+                                pos = after_ename
+                            if ename:
+                                aval_parts.append(f"&{ename};")
                         elif vtok in (0x0D, 0x0E) and pos + 3 <= attr_end:
                             sub_id = u16_le(chunk, pos)
                             sub_type = chunk[pos + 2]
                             pos += 3
                             if subs is not None and 0 <= sub_id < len(subs):
-                                st, sb = subs[sub_id]
-                                aval = _decode_binxml_value(st or sub_type, sb)
+                                st, s_start, s_end = subs[sub_id]
+                                if vtok == 0x0E and st == 0x00:
+                                    pass  # OptionalSubstitution with NullType -> empty
+                                else:
+                                    eff = st if st != 0 else sub_type
+                                    seg = _decode_binxml_value(eff, chunk[s_start:s_end])
+                                    if seg:
+                                        aval_parts.append(seg)
+                        else:
+                            break
+                        if not more:
+                            break
+                    aval = _clean_str("".join(aval_parts))
                     if tag_name.lower() == "provider" and aname.lower() == "name" and aval:
                         fields["provider"] = aval
                     elif tag_name.lower() == "data" and aname.lower() == "name" and aval:
                         data_name_attr = aval
+                    if not (atok & 0x40):
+                        break
                 pos = attr_end
 
             elem_stack.append((tag_name, data_name_attr))
@@ -1035,9 +1247,39 @@ def _parse_binxml_nodes(
             pos += 3
             if pos + vlen * 2 > end:
                 break
-            val = _clean_str(chunk[pos : pos + vlen * 2].decode("utf-16-le", errors="replace").rstrip("\x00"))
+            val = _clean_str(chunk[pos : pos + vlen * 2].decode("utf-16-le", errors="replace").split("\x00", 1)[0])
             pos += vlen * 2
             _record_value(val)
+            continue
+        if tok in (0x07, 0x47):  # CDATASectionToken
+            if pos + 2 > end:
+                break
+            clen = u16_le(chunk, pos)
+            pos += 2
+            if pos + clen * 2 > end:
+                break
+            val = _clean_str(chunk[pos : pos + clen * 2].decode("utf-16-le", errors="replace").split("\x00", 1)[0])
+            pos += clen * 2
+            _record_value(val)
+            continue
+        if tok in (0x08, 0x48):  # CharRefToken
+            if pos + 2 > end:
+                break
+            cp = u16_le(chunk, pos)
+            pos += 2
+            if 0x20 <= cp <= 0xD7FF or 0xE000 <= cp <= 0xFFFF:
+                _record_value(chr(cp))
+            continue
+        if tok in (0x09, 0x49):  # EntityRefToken
+            if pos + 4 > end:
+                break
+            ename_off = u32_le(chunk, pos)
+            pos += 4
+            ename, after_ename = _read_binxml_name(chunk, ename_off)
+            if ename_off == pos:
+                pos = after_ename
+            if ename:
+                _record_value(f"&{ename};")
             continue
         if tok in (0x0D, 0x0E):  # NormalSubstitution / OptionalSubstitution
             if pos + 3 > end:
@@ -1046,13 +1288,26 @@ def _parse_binxml_nodes(
             sub_type = chunk[pos + 2]
             pos += 3
             if subs is not None and 0 <= sub_id < len(subs):
-                st, sb = subs[sub_id]
+                st, s_start, s_end = subs[sub_id]
+                if tok == 0x0E and st == 0x00:
+                    continue  # OptionalSubstitution with NullType -> omitted
                 eff_type = st if st != 0 else sub_type
-                if eff_type == 0x21 and sb:
-                    nested, _ = _parse_binxml_nodes(sb, 0, len(sb), subs=None, depth=depth + 1)
-                    _merge_child(nested)
+                if eff_type == 0x21 and s_end > s_start:
+                    if nested_budget[0] > 0:
+                        nested_budget[0] -= 1
+                        nested, _ = _parse_binxml_nodes(
+                            chunk,
+                            s_start,
+                            s_end,
+                            subs=None,
+                            depth=depth + 1,
+                            budget=budget,
+                            active_templates=active_templates,
+                            nested_budget=nested_budget,
+                        )
+                        _merge_child(nested)
                 else:
-                    _record_value(_decode_binxml_value(eff_type, sb))
+                    _record_value(_decode_binxml_value(eff_type, chunk[s_start:s_end]))
             continue
         if tok == 0x0C:  # TemplateInstanceToken
             if pos + 9 > end:
@@ -1060,13 +1315,15 @@ def _parse_binxml_nodes(
             # unknown1 (1), template_id (4), template_def_off (4)
             tmpl_def_off = u32_le(chunk, pos + 5)
             pos += 9
+            if tmpl_def_off in active_templates:
+                break
             if tmpl_def_off == pos:
                 # Inline TemplateDefinition: next_off(4), guid(16), data_size(4), then BinXML template body
                 if pos + 24 > end:
                     break
                 tmpl_body_size = u32_le(chunk, pos + 20)
                 tmpl_body_start = pos + 24
-                tmpl_body_end = min(len(chunk), tmpl_body_start + tmpl_body_size)
+                tmpl_body_end = min(end, tmpl_body_start + tmpl_body_size)
                 pos = tmpl_body_end
             else:
                 if tmpl_def_off + 24 > len(chunk):
@@ -1088,15 +1345,22 @@ def _parse_binxml_nodes(
                 s_type = chunk[pos + 2]
                 pos += 4
                 descriptors.append((s_size, s_type))
-            sub_values: list[tuple[int, bytes]] = []
+            sub_values: list[tuple[int, int, int]] = []
             for s_size, s_type in descriptors:
                 if pos + s_size > end:
                     break
-                sub_values.append((s_type, chunk[pos : pos + s_size]))
+                sub_values.append((s_type, pos, pos + s_size))
                 pos += s_size
 
             child, _ = _parse_binxml_nodes(
-                chunk, tmpl_body_start, tmpl_body_end, subs=sub_values, depth=depth + 1
+                chunk,
+                tmpl_body_start,
+                tmpl_body_end,
+                subs=sub_values,
+                depth=depth + 1,
+                budget=budget,
+                active_templates=active_templates | {tmpl_def_off},
+                nested_budget=nested_budget,
             )
             _merge_child(child)
             continue
@@ -1144,6 +1408,8 @@ def _parse_evtx(data: bytes, *, name: str, original_sha256: str) -> dict[str, An
             continue
         chunks_parsed += 1
         free_off = u32_le(chunk, 48)
+        if free_off == 512:
+            continue
         limit = min(len(chunk), free_off if 512 < free_off <= 65536 else len(chunk))
 
         r_off = 512

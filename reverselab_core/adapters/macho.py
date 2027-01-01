@@ -8,18 +8,21 @@ code-signature XML entitlements, and iOS `.ipa` ZIP `Info.plist` + main binary.
 
 from __future__ import annotations
 
-import hashlib
+import datetime as _dt
 import plistlib
 import re
 import struct
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
-from .._binary import read_cstr
+from .._binary import DART_SNAPSHOT_MAGIC, read_cstr, sha256_file
 
 _MAX_FILE_BYTES = 128 * 1024 * 1024
 _MAX_PLIST_BYTES = 4 * 1024 * 1024
+_MAX_CODESIG_BYTES = 4 * 1024 * 1024
+_MAX_ENTITLEMENTS_XML_BYTES = 256 * 1024
 
 _MH_MAGIC = 0xFEEDFACE
 _MH_CIGAM = 0xCEFAEDFE
@@ -99,12 +102,33 @@ _DANGEROUS_ENTITLEMENTS = frozenset(
 _PLIST_XML_RE = re.compile(rb"<\?xml[\s\S]*?</plist>", re.IGNORECASE)
 
 
+def _json_safe_plist(obj: Any, *, depth: int = 0) -> Any:
+    if depth > 8:
+        return str(obj)[:120]
+    if isinstance(obj, (str, int, float, bool)) or obj is None:
+        return obj
+    if isinstance(obj, (bytes, bytearray)):
+        return bytes(obj)[:128].hex()
+    if isinstance(obj, (_dt.datetime, _dt.date)):
+        return obj.isoformat()
+    if isinstance(obj, plistlib.UID):
+        return int(obj.data)
+    if isinstance(obj, dict):
+        return {str(k): _json_safe_plist(v, depth=depth + 1) for k, v in list(obj.items())[:64]}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe_plist(v, depth=depth + 1) for v in obj[:64]]
+    return str(obj)[:200]
+
+
 def _read_zip_member_bounded(zf: zipfile.ZipFile, member: str, max_bytes: int, label: str) -> bytes:
     info = zf.getinfo(member)
     if info.file_size > max_bytes:
         raise ValueError(f"IPA {label} exceeds {max_bytes} byte cap: {info.file_size}")
-    with zf.open(info, "r") as fh:
-        blob = fh.read(max_bytes + 1)
+    try:
+        with zf.open(info, "r") as fh:
+            blob = fh.read(max_bytes + 1)
+    except (RuntimeError, NotImplementedError, zlib.error, zipfile.BadZipFile, EOFError, OSError) as exc:
+        raise ValueError(f"IPA {label} could not be extracted: {exc}") from exc
     if len(blob) > max_bytes:
         raise ValueError(f"IPA {label} decompressed stream exceeds {max_bytes} byte cap")
     return blob
@@ -140,7 +164,7 @@ def _extract_entitlements_from_codesig(blob: bytes) -> dict[str, Any]:
                 parsed = plistlib.loads(m.group(0))
                 if isinstance(parsed, dict):
                     out["present"] = True
-                    out["entitlements"] = {str(k): v for k, v in list(parsed.items())[:64]}
+                    out["entitlements"] = _json_safe_plist(parsed)
                     out["dangerous_entitlements"] = sorted(
                         k for k, v in parsed.items() if k in _DANGEROUS_ENTITLEMENTS and bool(v)
                     )
@@ -169,12 +193,12 @@ def _extract_entitlements_from_codesig(blob: bytes) -> dict[str, Any]:
             cs_info["adhoc_signed"] = bool(cs_flags & _CS_ADHOC)
             cs_info["hardened_runtime"] = bool(cs_flags & _CS_RUNTIME)
             cs_info["linker_signed"] = bool(cs_flags & _CS_LINKER_SIGNED)
-        elif sub_magic == _CSMAGIC_EMBEDDED_ENTITLEMENTS and sub_len >= 8:
+        elif sub_magic == _CSMAGIC_EMBEDDED_ENTITLEMENTS and 8 <= sub_len <= _MAX_ENTITLEMENTS_XML_BYTES:
             xml_bytes = blob[sub_off + 8 : sub_end]
             try:
                 parsed = plistlib.loads(xml_bytes)
                 if isinstance(parsed, dict):
-                    out["entitlements"] = {str(k): v for k, v in list(parsed.items())[:64]}
+                    out["entitlements"] = _json_safe_plist(parsed)
                     out["dangerous_entitlements"] = sorted(
                         k for k, v in parsed.items() if k in _DANGEROUS_ENTITLEMENTS and bool(v)
                     )
@@ -340,11 +364,11 @@ def _parse_macho_slice(data: bytes, offset: int = 0, size: int | None = None) ->
             uuid_str = f"{hx[:8]}-{hx[8:12]}-{hx[12:16]}-{hx[16:20]}-{hx[20:]}"
         elif cmd == _LC_MAIN and cmdsize >= 24:
             entry_offset = struct.unpack_from(f"{endian}Q", data, pos + 8)[0]
-        elif cmd == _LC_CODE_SIGNATURE and cmdsize >= 16:
+        elif cmd == _LC_CODE_SIGNATURE and cmdsize >= 16 and not has_codesig:
             has_codesig = True
             dataoff, datasize = struct.unpack_from(f"{endian}II", data, pos + 8)
             cs_start = offset + dataoff
-            cs_end = min(end_limit, cs_start + datasize)
+            cs_end = min(end_limit, cs_start + min(datasize, _MAX_CODESIG_BYTES))
             if cs_start < cs_end:
                 entitlements_info = _extract_entitlements_from_codesig(data[cs_start:cs_end])
         elif cmd in (_LC_ENCRYPTION_INFO, _LC_ENCRYPTION_INFO_64) and cmdsize >= 20:
@@ -408,6 +432,7 @@ def _parse_macho_or_fat_bytes(data: bytes) -> dict[str, Any]:
         min_slice_off = 8 + nfat_arch * ent_size
         slices: list[dict[str, Any]] = []
         skipped_slices: list[str] = []
+        seen_ranges: set[tuple[int, int]] = set()
         for i in range(nfat_arch):
             ep = 8 + i * ent_size
             if ep + ent_size > len(data):
@@ -420,6 +445,10 @@ def _parse_macho_or_fat_bytes(data: bytes) -> dict[str, Any]:
             if s_off < min_slice_off or s_off + s_size > len(data):
                 skipped_slices.append(f"slice {i} at {hex(s_off)}: out-of-bounds range (size={s_size})")
                 continue
+            if (s_off, s_size) in seen_ranges:
+                skipped_slices.append(f"slice {i} at {hex(s_off)}: duplicate slice range skipped")
+                continue
+            seen_ranges.add((s_off, s_size))
             try:
                 slices.append(_parse_macho_slice(data, offset=s_off, size=s_size))
             except ValueError as exc:
@@ -442,15 +471,16 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
     if file_size > _MAX_FILE_BYTES:
         raise ValueError(f"file exceeds {_MAX_FILE_BYTES} byte static inspection cap: {file_size}")
 
-    raw = file_path.read_bytes()
-    sha256 = hashlib.sha256(raw).hexdigest()
+    sha256 = sha256_file(file_path)
     unknowns: list[dict[str, str]] = []
     ipa_info: dict[str, Any] = {"is_ipa": False}
     il2cpp_metadata: dict[str, Any] | None = None
     flutter_snapshot: dict[str, Any] | None = None
 
-    binary_bytes = raw
-    if raw[:4] == b"PK\x03\x04":
+    with file_path.open("rb") as fh:
+        head4 = fh.read(4)
+
+    if head4 == b"PK\x03\x04":
         try:
             with zipfile.ZipFile(file_path, "r") as zf:
                 names = zf.namelist()
@@ -482,11 +512,12 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
                     raise ValueError(f"IPA main executable not found in archive: {exec_member!r}")
                 binary_bytes = _read_zip_member_bounded(zf, exec_member, _MAX_FILE_BYTES, "main executable")
 
-                meta_member = next(
-                    (n for n in names if n.startswith(f"{app_dir}/") and n.lower().endswith("global-metadata.dat")),
-                    None,
-                )
-                if meta_member is not None:
+                meta_candidates = [
+                    n for n in names if n.startswith(f"{app_dir}/") and n.lower().endswith("global-metadata.dat")
+                ]
+                canonical_ipa_meta = f"{app_dir}/Data/Managed/Metadata/global-metadata.dat".lower()
+                meta_candidates.sort(key=lambda n: (0 if n.lower() == canonical_ipa_meta else 1, len(n)))
+                for meta_member in meta_candidates[:4]:
                     from .il2cpp import inspect_il2cpp_metadata_bytes
 
                     try:
@@ -504,10 +535,12 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
                             "suspicious_methods": (il2cpp_res.get("suspicious_methods") or [])[:40],
                             "high_signal_literals": (il2cpp_res.get("high_signal_literals") or [])[:40],
                             "urls": il2cpp_res.get("urls") or [],
+                            "ips": il2cpp_res.get("ips") or [],
                         }
                         unknowns.extend(il2cpp_res.get("unknowns") or [])
-                    except ValueError:
-                        pass
+                        break
+                    except ValueError as exc:
+                        unknowns.append({"scope": "il2cpp_metadata", "detail": f"{meta_member}: {exc}"})
 
                 app_fw_member = next(
                     (n for n in names if n == f"{app_dir}/Frameworks/App.framework/App"),
@@ -518,7 +551,7 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
 
                     try:
                         fw_bytes = _read_zip_member_bounded(
-                            zf, app_fw_member, 16 * 1024 * 1024, "Flutter App.framework"
+                            zf, app_fw_member, 32 * 1024 * 1024, "Flutter App.framework"
                         )
                         dart_res = inspect_il2cpp_metadata_bytes(fw_bytes, name=app_fw_member)
                         if dart_res.get("is_flutter_snapshot"):
@@ -528,10 +561,26 @@ def inspect_macho(path: str | Path) -> dict[str, Any]:
                                 "urls": dart_res.get("urls") or [],
                             }
                             unknowns.extend(dart_res.get("unknowns") or [])
-                    except ValueError:
-                        pass
-        except zipfile.BadZipFile as exc:
-            raise ValueError(f"file is not a valid ZIP/IPA: {file_path}") from exc
+                    except ValueError as exc:
+                        unknowns.append({"scope": "flutter_snapshot", "detail": f"{app_fw_member}: {exc}"})
+        except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError) as exc:
+            raise ValueError(f"file is not a valid ZIP/IPA: {file_path} ({exc})") from exc
+    else:
+        binary_bytes = file_path.read_bytes()
+        if DART_SNAPSHOT_MAGIC in binary_bytes[: 32 * 1024 * 1024]:
+            from .il2cpp import inspect_il2cpp_metadata_bytes
+
+            try:
+                dart_res = inspect_il2cpp_metadata_bytes(binary_bytes, name=file_path.name)
+                if dart_res.get("is_flutter_snapshot"):
+                    flutter_snapshot = {
+                        "source_entry": file_path.name,
+                        **(dart_res.get("flutter_snapshot") or {}),
+                        "urls": dart_res.get("urls") or [],
+                    }
+                    unknowns.extend(dart_res.get("unknowns") or [])
+            except ValueError:
+                pass
 
     parsed = _parse_macho_or_fat_bytes(binary_bytes)
     primary = parsed["slices"][0]

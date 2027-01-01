@@ -53,13 +53,21 @@ def cjk_subtokens(text: str) -> list[str]:
 
 
 _SEP_NORMALIZE_RE = re.compile(r"[-/]+")
+_MAX_QUERY_CHARS = 512
 
 
 def _query_fallback_tokens(query_lower: str) -> list[str]:
     """Extract fallback subtokens for multi-word, hyphen/slash-delimited, CJK compound, and mixed ASCII+CJK queries."""
     tokens: list[str] = []
     if " " in query_lower or "/" in query_lower or "-" in query_lower:
-        raw_parts = _QUERY_TOKEN_RE.findall(_SEP_NORMALIZE_RE.sub(" ", query_lower))
+        raw_parts = list(
+            dict.fromkeys(
+                [
+                    *_QUERY_TOKEN_RE.findall(query_lower),
+                    *_QUERY_TOKEN_RE.findall(_SEP_NORMALIZE_RE.sub(" ", query_lower)),
+                ]
+            )
+        )
     else:
         raw_parts = [query_lower]
     for part in raw_parts:
@@ -203,7 +211,7 @@ def search_entries(
     """Score and sort `entries` by `(-score, -priority)`."""
     if not isinstance(query, str):
         return []
-    query_lower = query.strip().lower()
+    query_lower = query.strip()[:_MAX_QUERY_CHARS].lower()
     if not is_valid_query(query_lower):
         return []
     results: list[dict[str, Any]] = []

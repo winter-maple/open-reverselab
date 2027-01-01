@@ -61,6 +61,20 @@
 
 ## Blind External Agent Baselines
 
+### Full 35-Task Pure-CLI Blind Calibration (v3.13.1)
+
+Three parallel isolated zero-ground-truth subagents solved the **entire** exported 35-task pack (`--export-tasks`, 41 artifacts across L1–L4, graded objectively via `--grade` without reading `reverselab_core/bench/`, tests, reference solvers, or ground truth) strictly via the zero-clone CLI (`open-reverselab inspect|diff|strings|ioc|scan|crypto|carve|patch|case|kb|auto`):
+
+| Evaluator | Scope | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction | Est. Tokens Saved/Task |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Blind AI Agent (`Antigravity-Blind-v3.13.1-Full35`) | **Full 35/35 tasks (L1–L4, pure CLI)** | **35/35 (100.0%)** | **1.0000** | **97.1% → 100%** *(post-fix)* | **100.0%** | **0** | **54.5/144** | **62.2%** | **23,270** |
+
+- **Concrete engineering & UX fixes driven by the full 35-task friction log**:
+  1. `open-reverselab kb` now emits a deterministic `evidence_id` (`ev_kb_<hash>`) in both `--json` and human output, closing the sole remaining grounding gap (`kb_attack_network_routing`) for 100% pure-CLI provenance coverage.
+  2. `ioc.py` `render_sigma_stub()` no longer emits a bogus `Image|endswith: "\\<campaign_dir>"` process-creation anchor for `artifact_format == "campaign"` merged payloads when domain/IP/registry/LOLBin rules are present.
+  3. `adapters/pe/inspector.py` now counts `import_count + delay_import_count` before flagging sparse/zero-import `pe_imports` unknowns, eliminating false packing/OEP alerts on legitimate delay-loaded PEs; `re_loop/_signals.py` gates Authenticode trailing-padding advice on `trailing_padding_bytes > 0`.
+  4. Enriched default human-readable `open-reverselab inspect` and `diff` summaries across PE (`.NET` types/`#US`, `imphash`, `delay_import_count`, `has_syscall_stub`, omitting blank `clr_version`), ELF (clean `checksec`, section count, `dangerous_imports`), APK/XAPK, Mach-O, Python/PyInstaller, Electron, WASM, PCAP, Firmware, Rust, and OOXML/OLE2.
+
 ### Targeted 3-Task Pure-CLI Blind Evaluation — Including First L4 Chain (v3.13)
 
 An isolated zero-ground-truth subagent solved the three new `v3.13` tasks (`il2cpp_metadata_c2_and_methods`, `win_dfir_regf_evtx_prefetch_triage`, and the first L4 composite task `l4_multistage_delivery_to_case_html_report`) strictly via the zero-clone CLI (`open-reverselab inspect|carve|scan|case|kb|auto`):

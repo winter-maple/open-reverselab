@@ -71,7 +71,27 @@ _HEX_TOKEN_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,1024}(?![0-9A-
 _URL_CRED_RE = re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]{1,15}://)([^/\s@]{1,128})@")
 _AUTH_HDR_RE = re.compile(r"(?i)\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)([^\s\"';,]{6,256})")
 _KV_CONFIG_RE = re.compile(
-    r"(?:^|[;\n|&])\s*([a-zA-Z][a-zA-Z0-9_.-]{1,24})\s*=\s*([^\r\n;|&]{2,256})"
+    r"(?:^|[;\r\n|&])[ \t]*([a-zA-Z][a-zA-Z0-9_.-]{1,24})[ \t]*=[ \t]*([^\r\n;|&]{2,256})"
+)
+_SENSITIVE_CONFIG_KEYS = frozenset(
+    {
+        "password",
+        "passwd",
+        "pwd",
+        "secret",
+        "token",
+        "access_token",
+        "refresh_token",
+        "api_key",
+        "apikey",
+        "auth",
+        "authorization",
+        "private_key",
+        "client_secret",
+        "bearer",
+        "cookie",
+        "session_token",
+    }
 )
 _DOTTED_QUAD_ONLY_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$")
 _VERSION_CONTEXT_MARKERS: tuple[bytes, ...] = (
@@ -221,6 +241,111 @@ _ROL_TABLES: tuple[bytes, ...] = tuple(
     bytes((((b << s) & 0xFF) | (b >> (8 - s))) & 0xFF for b in range(256))
     for s in range(8)
 )
+_UTF16_SINGLE_BYTE_CRIBS: tuple[bytes, ...] = tuple(
+    crib.decode("ascii").encode("utf-16le") for crib in _SINGLE_BYTE_CRIBS
+)
+_DIFF_XOR_CRIBS: tuple[tuple[bool, bytes, bytes], ...] = tuple(
+    (is_wide, crib, bytes(crib[j] ^ crib[j + 1] for j in range(len(crib) - 1)))
+    for is_wide, crib_list in ((False, _SINGLE_BYTE_CRIBS), (True, _UTF16_SINGLE_BYTE_CRIBS))
+    for crib in crib_list
+    if len(crib) >= 4
+)
+_DIFF_ADD_CRIBS: tuple[tuple[bool, bytes, bytes], ...] = tuple(
+    (is_wide, crib, bytes((crib[j + 1] - crib[j]) & 0xFF for j in range(len(crib) - 1)))
+    for is_wide, crib_list in ((False, _SINGLE_BYTE_CRIBS), (True, _UTF16_SINGLE_BYTE_CRIBS))
+    for crib in crib_list
+    if len(crib) >= 4
+)
+_SWAR_MASK_CACHE: dict[int, tuple[int, int]] = {}
+
+
+def _swar_byte_masks(length: int) -> tuple[int, int]:
+    """Return cached `(0x7F * length, 0x80 * length)` big-int masks for SWAR modular byte subtraction."""
+    cached = _SWAR_MASK_CACHE.get(length)
+    if cached is not None:
+        return cached
+    lo7 = int.from_bytes(b"\x7f" * length, "big")
+    msb = int.from_bytes(b"\x80" * length, "big")
+    if len(_SWAR_MASK_CACHE) < 8:
+        _SWAR_MASK_CACHE[length] = (lo7, msb)
+    return lo7, msb
+
+
+def _diff_single_byte_scan(
+    data: bytes,
+    *,
+    method: str,
+    min_length: int,
+    max_results: int,
+) -> list[dict[str, Any]]:
+    """Shift-invariant differential crib search across all 255 single-byte XOR or ADD keys in one pass."""
+    if len(data) < 5:
+        return []
+    is_xor = method == "xor"
+    cribs = _DIFF_XOR_CRIBS if is_xor else _DIFF_ADD_CRIBS
+    decode_tables = _XOR_TABLES if is_xor else _SUB_TABLES
+
+    results: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    chunk_size = 512 * 1024
+    overlap = 64
+
+    for chunk_off in range(0, len(data), chunk_size - overlap):
+        chunk = data[chunk_off : chunk_off + chunk_size]
+        clen = len(chunk)
+        if clen < 5:
+            break
+        n = clen - 1
+        a = int.from_bytes(chunk[:-1], "big")
+        b = int.from_bytes(chunk[1:], "big")
+        if is_xor:
+            diff_bytes = (a ^ b).to_bytes(n, "big")
+        else:
+            mask_lo7, mask_msb = _swar_byte_masks(n)
+            s = ((b & mask_lo7) | mask_msb) - (a & mask_lo7)
+            diff_bytes = (s ^ ((b ^ a ^ mask_msb) & mask_msb)).to_bytes(n, "big")
+
+        for is_wide, crib, cdiff in cribs:
+            search_start = 0
+            hits = 0
+            while hits < 16 and len(results) < max_results:
+                rel_pos = diff_bytes.find(cdiff, search_start)
+                if rel_pos < 0:
+                    break
+                search_start = rel_pos + 1
+                key = (chunk[rel_pos] ^ crib[0]) if is_xor else ((chunk[rel_pos] - crib[0]) & 0xFF)
+                if key == 0:
+                    continue
+                hits += 1
+                abs_pos = chunk_off + rel_pos
+                dec_tbl = decode_tables[key]
+                if is_wide:
+                    str_off, text = _expand_utf16le_around(data, abs_pos, len(crib), dec_tbl)
+                else:
+                    str_off, text = _expand_ascii_around(data, abs_pos, len(crib), dec_tbl)
+                if not _is_plausible_text(text, max(min_length, 6)):
+                    continue
+                redacted = _redact_sensitive_text(text)
+                dedup_key = (redacted, str_off)
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                score, tags = _score_string(redacted)
+                results.append(
+                    {
+                        "value": redacted,
+                        "method": method,
+                        "encoding": "utf-16le" if is_wide else "ascii",
+                        "key": f"0x{key:02x}",
+                        "offset": str_off,
+                        "offset_hex": hex(str_off),
+                        "score": score + 4,
+                        "tags": tags,
+                    }
+                )
+            if len(results) >= max_results:
+                return results
+    return results
 
 
 def _strip_surrogates(text: str) -> str:
@@ -1064,7 +1189,7 @@ def _extract_inline_encoded(
                     "encoding": enc,
                     "offset": base_off + m.start(),
                     "offset_hex": hex(base_off + m.start()),
-                    "source_preview": token[:48],
+                    "source_preview": "[REDACTED]" if redacted != text else token[:48],
                     "score": score + 3,
                     "tags": tags,
                 }
@@ -1101,7 +1226,7 @@ def _extract_inline_encoded(
                     "encoding": "ascii",
                     "offset": base_off + m.start(),
                     "offset_hex": hex(base_off + m.start()),
-                    "source_preview": token[:48],
+                    "source_preview": "[REDACTED]" if redacted != text else token[:48],
                     "score": score + 3,
                     "tags": tags,
                 }
@@ -1116,7 +1241,14 @@ def _sanitize_config_obj(obj: Any) -> Any:
     if isinstance(obj, list):
         return [_sanitize_config_obj(x) for x in obj[:32]]
     if isinstance(obj, dict):
-        return {str(k): _sanitize_config_obj(v) for k, v in list(obj.items())[:32]}
+        out: dict[str, Any] = {}
+        for k, v in list(obj.items())[:32]:
+            k_str = str(k)
+            if k_str.strip().lower() in _SENSITIVE_CONFIG_KEYS and isinstance(v, str) and v.strip():
+                out[k_str] = "[REDACTED]"
+            else:
+                out[k_str] = _sanitize_config_obj(v)
+        return out
     return obj
 
 
@@ -1162,9 +1294,9 @@ def _extract_embedded_configs(items: list[dict[str, Any]]) -> list[dict[str, Any
                     continue
 
         # 2) Delimited key=value config (>= 2 pairs with at least one config hint key)
-        pairs = _KV_CONFIG_RE.findall(text)
+        pairs = _KV_CONFIG_RE.findall(text[:8192])
         if len(pairs) >= 2:
-            kv_dict = {k.strip(): _redact_sensitive_text(v.strip()) for k, v in pairs[:24]}
+            kv_dict = _sanitize_config_obj({k.strip(): v.strip() for k, v in pairs[:24]})
             if {k.lower() for k in kv_dict} & _CONFIG_KEY_HINTS:
                 fp = hashlib.sha256(
                     json.dumps(kv_dict, sort_keys=True, ensure_ascii=False).encode("utf-8", errors="replace")
@@ -1350,12 +1482,9 @@ def extract_obfuscated_strings_bytes(
     obf_items: list[dict[str, Any]] = []
     if enable_xor and scan_bytes:
         obf_items.extend(
-            _crib_single_byte_scan(
+            _diff_single_byte_scan(
                 scan_bytes,
                 method="xor",
-                keys=range(1, 256),
-                encode_tables=_XOR_TABLES,
-                decode_tables=_XOR_TABLES,
                 min_length=min_len,
                 max_results=limit,
             )
@@ -1364,15 +1493,10 @@ def extract_obfuscated_strings_bytes(
         obf_items.extend(_rolling_xor_crib_scan(scan_bytes, min_len, max(16, limit // 2)))
 
     if enable_add and scan_bytes:
-        # Encoded byte = (plain + key) & 0xFF  <=>  plain = (enc - key) & 0xFF
-        add_enc = tuple(bytes((b + k) & 0xFF for b in range(256)) for k in range(256))
         obf_items.extend(
-            _crib_single_byte_scan(
+            _diff_single_byte_scan(
                 scan_bytes,
                 method="add",
-                keys=range(1, 256),
-                encode_tables=add_enc,
-                decode_tables=_SUB_TABLES,
                 min_length=min_len,
                 max_results=max(16, limit // 2),
             )
@@ -1533,11 +1657,23 @@ def extract_obfuscated_strings(
         enable_stack=enable_stack,
         enable_encoded=enable_encoded,
     )
-    # Restore exact full-file size & sha256 when truncated
+    # Restore exact full-file size, sha256, and evidence_id when truncated
     if size > _MAX_SCAN_BYTES:
         full_sha = h.hexdigest()
         result["file_size"] = size
         result["sha256"] = full_sha
+        fp_blob = json.dumps(
+            {
+                "sha256": full_sha,
+                "obfuscated": [it["value"] for it in result["obfuscated_strings"][:30]],
+                "stack": [it["value"] for it in result["stack_strings"][:30]],
+                "encoded": [it["value"] for it in result["encoded_strings"][:30]],
+                "configs": len(result["recovered_configs"]),
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8", errors="replace")
+        result["evidence_id"] = f"ev_str_{hashlib.sha256(fp_blob).hexdigest()[:16]}"
         if not any(u.get("scope") == "scan_window_truncated" for u in result["unknowns"]):
             result["unknowns"].append(
                 {

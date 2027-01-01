@@ -46,6 +46,7 @@ _DEFAULT_SKIP_DIRS: frozenset[str] = frozenset(
 )
 _MAX_FILES_HARD = 500
 _MAX_DEPTH_HARD = 12
+_MAX_FILE_BYTES_HARD = 256 * 1024 * 1024
 _MAX_PAIR_FANOUT = 40
 _MAX_RELATED_PAIRS = 200
 _MAX_INDICATORS_PER_PAIR = 25
@@ -242,6 +243,8 @@ def scan_directory(
     """Scan a directory with zero-dep native adapters and correlate shared IOCs across files."""
     if isinstance(max_files, bool) or isinstance(max_depth, bool) or isinstance(max_file_bytes, bool):
         raise ValueError("max_files, max_depth, and max_file_bytes must be integers")
+    if not isinstance(recursive, bool) or not isinstance(allow_root_reparse, bool):
+        raise ValueError("recursive and allow_root_reparse must be booleans")
     raw_dir = Path(directory).expanduser()
     if not allow_root_reparse and (is_link_or_junction(raw_dir) or is_reparse_point(raw_dir)):
         raise ValueError(f"refusing to scan symlink/NTFS junction root directory: {raw_dir}")
@@ -253,7 +256,7 @@ def scan_directory(
 
     bounded_files = max(1, min(_MAX_FILES_HARD, int(max_files)))
     bounded_depth = max(0, min(_MAX_DEPTH_HARD, int(max_depth)))
-    bounded_bytes = max(1, int(max_file_bytes))
+    bounded_bytes = max(1, min(_MAX_FILE_BYTES_HARD, int(max_file_bytes)))
 
     discovery = discover_adapter_plugins(
         include_builtins=True,

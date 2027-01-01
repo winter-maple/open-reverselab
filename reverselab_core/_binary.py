@@ -4,9 +4,26 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import struct
 from collections import Counter
 from pathlib import Path
+
+_SHARED_URL_CRED_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{1,15}://)([^/\s?#\"'<>`]+@)")
+_SHARED_QUERY_SECRET_RE = re.compile(
+    r"(?i)([?&](?:token|access_token|api_?key|sig|secret|password|passwd|auth)=)[^&\s#\"'<>`]+"
+)
+_SHARED_BEARER_RE = re.compile(r"(?i)(\bBearer[ \t]+)[A-Za-z0-9._~+/=-]{8,}")
+
+
+def redact_url_and_token_secrets(text: str) -> str:
+    """Redact URL authority userinfo, sensitive query-string secrets, and Bearer tokens."""
+    if not text:
+        return ""
+    out = _SHARED_URL_CRED_RE.sub(r"\1[REDACTED]@", text)
+    out = _SHARED_QUERY_SECRET_RE.sub(r"\1[REDACTED]", out)
+    out = _SHARED_BEARER_RE.sub(r"\1[REDACTED]", out)
+    return out
 
 PYINSTALLER_COOKIE_MAGIC: bytes = b"MEI\x0c\x0b\x0a\x0b\x0e"
 GO_BUILDINFO_MAGIC: bytes = b"\xff Go buildinf:"
@@ -82,7 +99,7 @@ def is_windows_dfir_magic(data: bytes) -> bool:
         return True
     if len(data) >= 32 and data[:4] == REGF_MAGIC:
         return True
-    if len(data) >= 12 and data[:4] == PREFETCH_MAM_MAGIC:
+    if len(data) >= 12 and data[:3] == b"MAM" and data[3] in (0x04, 0x84):
         return True
     if len(data) >= 84 and data[4:8] == PREFETCH_SCCA_MAGIC:
         ver = int.from_bytes(data[:4], "little")
@@ -165,7 +182,8 @@ def read_cstr(
     strip: bool = False,
 ) -> str:
     """Decode a bounded UTF-8 C string from `data[offset:]`."""
-    limit = min(len(data), end_limit) if end_limit is not None else min(len(data), offset + max_len)
+    cap = offset + max_len
+    limit = min(len(data), cap, end_limit) if end_limit is not None else min(len(data), cap)
     if offset < 0 or offset >= limit:
         return ""
     end = data.find(b"\x00", offset, limit)
@@ -263,8 +281,9 @@ def probe_toolchain_markers(
 
     middle_start = len(head)
     middle_end = min(file_size - len(tail), max_scan_bytes)
-    if not _done() and head and tail and file_size == len(head) + len(tail):
-        _scan_buf(head[-256:] + tail[:256])
+    if not _done() and head and tail and middle_end <= middle_start and file_size > max(len(head), len(tail)):
+        overlap_bytes = max(0, len(head) + len(tail) - file_size)
+        _scan_buf(head[-256:] + tail[overlap_bytes : overlap_bytes + 256])
     if not _done() and middle_end > middle_start and path.is_file():
         overlap = 256
         prev_tail = head[-overlap:] if head else b""

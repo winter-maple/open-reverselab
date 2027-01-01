@@ -23,15 +23,23 @@ from reverselab_core.case_ledger import (
     summarize_case_ledger,
     upsert_claim,
 )
-from reverselab_core.manifest import build_base_manifest, load_manifest, save_manifest
+from reverselab_core.manifest import build_base_manifest, load_manifest, manifest_lock, save_manifest
 from reverselab_core.re_loop import run_autonomous_re_loop
-from reverselab_core.winlinks import is_reparse_point
+from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point
 
 from .. import config as mcp_config
 from .. import evidence_ledger
 from ..contracts.envelope import Coverage, ok
 from ..errors import ToolError
-from ..paths import anchor_path, ensure_child_path, ensure_under, is_junction_path, is_root_itself, resolve_file
+from ..paths import (
+    anchor_path,
+    check_not_protected_ledger_or_audit,
+    ensure_child_path,
+    ensure_under,
+    is_junction_path,
+    is_root_itself,
+    resolve_file,
+)
 from ..registry import _tool
 from ..effects import WRITES_ARTIFACT
 from ..profiles import INVESTIGATION_PROFILES, SHARED_BINARY_ANALYSIS
@@ -75,6 +83,10 @@ def _case_manifest_path(case: str) -> tuple[str, Path]:
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     cases_root = mcp_config.REVERSE_ROOT / "cases"
+    raw_case_dir = cases_root / case_slug
+    raw_manifest = raw_case_dir / "ai_manifest.json"
+    if is_reparse_point(raw_case_dir) or is_reparse_point(raw_manifest):
+        raise ToolError(f"refusing to access symlink/reparse case path: {raw_case_dir}")
     case_dir = ensure_child_path(cases_root, case_slug, label="case")
     manifest_path = ensure_child_path(case_dir, "ai_manifest.json", label="manifest")
     return case_slug, manifest_path
@@ -111,11 +123,52 @@ def _resolve_optional_artifact(raw_path: str) -> str:
     return str(resolved)
 
 
+def _stop_at_for_report_path(raw_candidate: Path, reports_root: Path, cases_root: Path, root: Path) -> Path:
+    cand_norm = os.path.normcase(os.path.normpath(str(raw_candidate)))
+    for boundary in (reports_root, cases_root, root):
+        b_norm = os.path.normcase(os.path.normpath(str(boundary)))
+        if cand_norm == b_norm or cand_norm.startswith(b_norm + os.sep):
+            return boundary
+    return root
+
+
+def _validate_report_write_target(
+    raw_candidate: Path,
+    allowed_roots: list[Path],
+    *,
+    reports_root: Path,
+    cases_root: Path,
+    root: Path,
+    label: str,
+) -> Path:
+    stop_at = _stop_at_for_report_path(raw_candidate, reports_root, cases_root, root)
+    if (
+        is_junction_path(raw_candidate)
+        or is_reparse_point(raw_candidate)
+        or has_reparse_ancestor(raw_candidate, stop_at=stop_at)
+    ):
+        raise ToolError(f"refusing to write through junction or symlink: {raw_candidate}")
+    dest = ensure_under(raw_candidate, allowed_roots, label)
+    if is_root_itself(dest, allowed_roots):
+        raise ToolError(f"refusing to write report to root directory itself: {dest}")
+    if is_junction_path(dest) or is_reparse_point(dest):
+        raise ToolError(f"refusing to overwrite junction or symlink: {dest}")
+    if dest.name.lower() in {"ai_manifest.json", ".ai_manifest.json.lock"}:
+        raise ToolError(f"refusing to overwrite protected case manifest file: {dest}")
+    check_not_protected_ledger_or_audit(dest, "write")
+    return dest
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
+    if path.name.lower() in {"ai_manifest.json", ".ai_manifest.json.lock"}:
+        raise ToolError(f"refusing to overwrite protected case manifest file: {path}")
+    if is_reparse_point(path):
+        raise ToolError(f"refusing to write through symlink/reparse point: {path}")
+    check_not_protected_ledger_or_audit(path, "write")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     try:
-        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.write_bytes(content.encode("utf-8"))
         os.replace(tmp_path, path)
     except BaseException:
         if tmp_path.exists():
@@ -131,42 +184,53 @@ def case_state(
     create: bool = False,
 ) -> CaseStateResult:
     """打开或初始化指定 Case 的证据与假设账本（cases/<case>/ai_manifest.json），返回精简状态摘要。"""
+    if not isinstance(create, bool):
+        raise ToolError("create must be a boolean")
     case_slug, manifest_path = _case_manifest_path(case)
     created = False
 
-    if manifest_path.is_file():
-        try:
-            manifest = load_manifest(manifest_path)
-        except Exception as exc:
-            raise ToolError(f"failed to load case manifest {manifest_path}: {exc}") from exc
-        ensure_case_ledger(manifest)
-    elif create:
-        norm_board = _normalize_workspace_board(board)
-        case_dir = manifest_path.parent
-        paths = {
-            "case_dir": f"cases/{case_slug}",
-            "manifest": f"cases/{case_slug}/ai_manifest.json",
-            "exports_dir": f"exports/{norm_board}",
-            "notes_dir": f"notes/{norm_board}",
-            "reports_dir": f"reports/{norm_board}",
-        }
-        target_dict: dict[str, Any] = {"value": target.strip()} if (target or "").strip() else {}
-        manifest = build_base_manifest(
-            board=norm_board,
-            case=case_slug,
-            name=case_slug,
-            slug=case_slug,
-            paths=paths,
-            target=target_dict,
-            loop_reason="initialized via case_state",
-        )
-        case_dir.mkdir(parents=True, exist_ok=True)
-        save_manifest(manifest_path, manifest)
-        created = True
-    else:
+    def _load_or_init() -> dict[str, Any]:
+        nonlocal created
+        if manifest_path.is_file():
+            try:
+                loaded = load_manifest(manifest_path)
+            except Exception as exc:
+                raise ToolError(f"failed to load case manifest {manifest_path}: {exc}") from exc
+            ensure_case_ledger(loaded)
+            return loaded
+        if create:
+            norm_board = _normalize_workspace_board(board)
+            case_dir = manifest_path.parent
+            paths = {
+                "case_dir": f"cases/{case_slug}",
+                "manifest": f"cases/{case_slug}/ai_manifest.json",
+                "exports_dir": f"exports/{norm_board}",
+                "notes_dir": f"notes/{norm_board}",
+                "reports_dir": f"reports/{norm_board}",
+            }
+            target_dict: dict[str, Any] = {"value": target.strip()} if (target or "").strip() else {}
+            built = build_base_manifest(
+                board=norm_board,
+                case=case_slug,
+                name=case_slug,
+                slug=case_slug,
+                paths=paths,
+                target=target_dict,
+                loop_reason="initialized via case_state",
+            )
+            case_dir.mkdir(parents=True, exist_ok=True)
+            save_manifest(manifest_path, built)
+            created = True
+            return built
         raise ToolError(
             f"case manifest not found: {manifest_path}. Pass create=True to initialize it."
         )
+
+    if create:
+        with manifest_lock(manifest_path):
+            manifest = _load_or_init()
+    else:
+        manifest = _load_or_init()
 
     summary = summarize_case_ledger(manifest)
     envelope = ok(
@@ -208,7 +272,7 @@ def case_attach_evidence(
     unknowns: list[str] | None = None,
 ) -> CaseAttachEvidenceResult:
     """将工具证据（evidence_id 或外部/手工证据）挂载到 Case 账本，并自动吸收伴随的 unknowns。"""
-    case_slug, manifest_path, manifest = _load_existing_case(case)
+    case_slug, manifest_path = _case_manifest_path(case)
 
     clean_ev_id = (evidence_id or "").strip()
     clean_summary = (summary or "").strip()
@@ -217,57 +281,59 @@ def case_attach_evidence(
     target_hint = ""
     inferred_unknowns: list[Any] = list(unknowns) if unknowns else []
 
-    ledger_record = evidence_ledger.get_evidence(clean_ev_id) if clean_ev_id else None
-    if ledger_record is not None:
-        clean_ev_id = str(ledger_record.get("evidence_id") or clean_ev_id)
-        if not clean_operation:
-            clean_operation = str(ledger_record.get("operation") or "")
-        target_hint = str(ledger_record.get("target") or "")
-        if not clean_artifact:
-            ev_file = evidence_ledger.EVIDENCE_DIR / f"{slug(clean_ev_id)}.json"
-            if ev_file.is_file():
-                clean_artifact = str(ev_file)
-        if not clean_summary:
-            clean_summary = f"{clean_operation or 'analysis'} on {target_hint or case_slug}"
-        if not inferred_unknowns:
-            payload = ledger_record.get("data")
-            if isinstance(payload, dict) and isinstance(payload.get("unknowns"), list):
-                inferred_unknowns = list(payload["unknowns"])
-    elif not clean_ev_id:
-        if not clean_summary:
-            raise ToolError("summary is required when evidence_id is omitted")
-        clean_ev_id = evidence_ledger.record_evidence(
-            target=case_slug,
-            operation=clean_operation or f"{source}_note",
-            data={
-                "source": source,
-                "summary": clean_summary,
-                "artifact_path": clean_artifact,
-                "unknowns": inferred_unknowns,
-            },
-            metadata={"case": case_slug, "source": source},
-        )
-        if not clean_artifact:
-            ev_file = evidence_ledger.EVIDENCE_DIR / f"{slug(clean_ev_id)}.json"
-            if ev_file.is_file():
-                clean_artifact = str(ev_file)
+    with manifest_lock(manifest_path):
+        _, _, manifest = _load_existing_case(case)
+        ledger_record = evidence_ledger.get_evidence(clean_ev_id) if clean_ev_id else None
+        if ledger_record is not None:
+            clean_ev_id = str(ledger_record.get("evidence_id") or clean_ev_id)
+            if not clean_operation:
+                clean_operation = str(ledger_record.get("operation") or "")
+            target_hint = str(ledger_record.get("target") or "")
+            if not clean_artifact:
+                ev_file = evidence_ledger.EVIDENCE_DIR / f"{slug(clean_ev_id)}.json"
+                if ev_file.is_file():
+                    clean_artifact = str(ev_file)
+            if not clean_summary:
+                clean_summary = f"{clean_operation or 'analysis'} on {target_hint or case_slug}"
+            if not inferred_unknowns:
+                payload = ledger_record.get("data")
+                if isinstance(payload, dict) and isinstance(payload.get("unknowns"), list):
+                    inferred_unknowns = list(payload["unknowns"])
+        elif not clean_ev_id:
+            if not clean_summary:
+                raise ToolError("summary is required when evidence_id is omitted")
+            clean_ev_id = evidence_ledger.record_evidence(
+                target=case_slug,
+                operation=clean_operation or f"{source}_note",
+                data={
+                    "source": source,
+                    "summary": clean_summary,
+                    "artifact_path": clean_artifact,
+                    "unknowns": inferred_unknowns,
+                },
+                metadata={"case": case_slug, "source": source},
+            )
+            if not clean_artifact:
+                ev_file = evidence_ledger.EVIDENCE_DIR / f"{slug(clean_ev_id)}.json"
+                if ev_file.is_file():
+                    clean_artifact = str(ev_file)
 
-    try:
-        attached = attach_evidence(
-            manifest,
-            evidence_id=clean_ev_id,
-            summary=clean_summary,
-            operation=clean_operation,
-            source=source,
-            artifact_path=clean_artifact,
-            target=target_hint,
-            unknowns=inferred_unknowns,
-        )
-    except ValueError as exc:
-        raise ToolError(str(exc)) from exc
+        try:
+            attached = attach_evidence(
+                manifest,
+                evidence_id=clean_ev_id,
+                summary=clean_summary,
+                operation=clean_operation,
+                source=source,
+                artifact_path=clean_artifact,
+                target=target_hint,
+                unknowns=inferred_unknowns,
+            )
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
 
-    save_manifest(manifest_path, manifest)
-    summary_state = summarize_case_ledger(manifest)
+        save_manifest(manifest_path, manifest)
+        summary_state = summarize_case_ledger(manifest)
     envelope = ok(
         "case_attach_evidence",
         engine="case_ledger",
@@ -316,25 +382,27 @@ def case_record_claim(
     confidence: str = "",
 ) -> CaseRecordClaimResult:
     """在 Case 账本中新增或更新假设（hypothesis）与未知项（unknown）；确认假设或解决未知项强制绑定已登记 evidence_id。"""
-    case_slug, manifest_path, manifest = _load_existing_case(case)
-    try:
-        updated = upsert_claim(
-            manifest,
-            kind=kind,
-            action=action,
-            claim_id=claim_id,
-            text=text,
-            status=status,
-            scope=scope,
-            evidence_ids=evidence_ids,
-            resolution=resolution,
-            confidence=confidence,
-        )
-    except ValueError as exc:
-        raise ToolError(str(exc)) from exc
+    case_slug, manifest_path = _case_manifest_path(case)
+    with manifest_lock(manifest_path):
+        _, _, manifest = _load_existing_case(case)
+        try:
+            updated = upsert_claim(
+                manifest,
+                kind=kind,
+                action=action,
+                claim_id=claim_id,
+                text=text,
+                status=status,
+                scope=scope,
+                evidence_ids=evidence_ids,
+                resolution=resolution,
+                confidence=confidence,
+            )
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
 
-    save_manifest(manifest_path, manifest)
-    summary_state = summarize_case_ledger(manifest)
+        save_manifest(manifest_path, manifest)
+        summary_state = summarize_case_ledger(manifest)
     entry = updated["entry"]
     bound_ids = entry.get("evidence_ids") or []
     envelope = ok(
@@ -381,7 +449,9 @@ def case_export_report(
     """从 Case 账本导出带证据溯源表的 Markdown 调查报告（可选同步导出单文件离线交互式 HTML 报告）。"""
     if not isinstance(include_html, bool):
         raise ToolError("include_html must be a boolean")
-    case_slug, manifest_path, manifest = _load_existing_case(case)
+    case_slug, manifest_path = _case_manifest_path(case)
+    with manifest_lock(manifest_path):
+        _, _, manifest = _load_existing_case(case)
     board = _normalize_workspace_board(str(manifest.get("board") or "general"))
 
     root = mcp_config.REVERSE_ROOT.resolve()
@@ -389,19 +459,25 @@ def case_export_report(
     cases_root = root / "cases"
     if (output_path or "").strip():
         candidate = anchor_path(output_path)
-        if is_junction_path(candidate) or is_reparse_point(candidate):
-            raise ToolError(f"refusing to overwrite junction or symlink: {candidate}")
-        dest = ensure_under(candidate, [reports_root, cases_root], "output_path")
-        if is_root_itself(dest, [reports_root, cases_root]):
-            raise ToolError(f"refusing to write report to root directory itself: {dest}")
-        if is_junction_path(dest):
-            raise ToolError(f"refusing to overwrite junction or symlink: {dest}")
+        dest = _validate_report_write_target(
+            candidate,
+            [reports_root, cases_root],
+            reports_root=reports_root,
+            cases_root=cases_root,
+            root=root,
+            label="output_path",
+        )
     else:
-        dest = ensure_under(
+        dest = _validate_report_write_target(
             reports_root / board / f"{case_slug}_investigation_report.md",
             [reports_root],
-            "output_path",
+            reports_root=reports_root,
+            cases_root=cases_root,
+            root=root,
+            label="output_path",
         )
+    if dest == manifest_path:
+        raise ToolError(f"refusing to overwrite protected case manifest file: {dest}")
 
     markdown = render_case_report(manifest)
     _atomic_write_text(dest, markdown)
@@ -410,9 +486,14 @@ def case_export_report(
     html_bytes = 0
     if include_html:
         html_candidate = dest.with_suffix(".html") if dest.suffix.lower() == ".md" else dest.with_name(f"{dest.name}.html")
-        if is_junction_path(html_candidate) or is_reparse_point(html_candidate):
-            raise ToolError(f"refusing to overwrite junction or symlink: {html_candidate}")
-        html_dest = ensure_under(html_candidate, [reports_root, cases_root], "html_report_path")
+        html_dest = _validate_report_write_target(
+            html_candidate,
+            [reports_root, cases_root],
+            reports_root=reports_root,
+            cases_root=cases_root,
+            root=root,
+            label="html_report_path",
+        )
         html_text = render_case_report_html(manifest)
         _atomic_write_text(html_dest, html_text)
         html_report_path = str(html_dest)
@@ -470,6 +551,8 @@ def re_autopilot_run(
     write_report: bool = True,
 ) -> ReAutopilotRunResult:
     """通用二进制自治逆向闭环编排：自动识别格式并调度零依赖适配器、路由 KB 攻击网、写入 Case 证据账本与未知项，并输出下一步分析计划与溯源报告。"""
+    if not isinstance(write_report, bool):
+        raise ToolError("write_report must be a boolean")
     resolved = resolve_file(path)
     clean_case = (case or "").strip()
     if clean_case:

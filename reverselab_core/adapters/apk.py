@@ -14,10 +14,11 @@ import json
 import re
 import struct
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
-from .._binary import u32_le as _u32
+from .._binary import redact_url_and_token_secrets, u32_le as _u32
 from ._axml import (
     _HIGH_RISK_PERMISSIONS as _HIGH_RISK_PERMISSIONS,
     _parse_axml_manifest as _parse_axml_manifest,
@@ -26,7 +27,10 @@ from ._axml import (
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MAX_DEX_READ_BYTES = 16 * 1024 * 1024
 _MAX_SO_SCAN_BYTES = 8 * 1024 * 1024
+_MAX_FLUTTER_SO_BYTES = 32 * 1024 * 1024
 _MAX_IL2CPP_META_BYTES = 32 * 1024 * 1024
+_MAX_APK_DECOMP_BUDGET = 128 * 1024 * 1024
+_MAX_XAPK_DECOMP_BUDGET = 256 * 1024 * 1024
 _MAX_NESTED_APK_BYTES = 64 * 1024 * 1024
 _MAX_SPLIT_APKS = 16
 _MAX_XAPK_MANIFEST_BYTES = 1024 * 1024
@@ -77,13 +81,28 @@ def _read_uleb128(data: bytes, pos: int) -> tuple[int, int]:
     return result, pos
 
 
-def _read_zip_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, max_bytes: int) -> tuple[bytes, bool]:
-    """Read at most `max_bytes` from a ZIP entry to defend against spoofed uncompressed sizes."""
-    with zf.open(info, "r") as fh:
-        blob = fh.read(max_bytes + 1)
-    if len(blob) > max_bytes:
-        return blob[:max_bytes], True
-    return blob, False
+def _read_zip_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    max_bytes: int,
+    budget: list[int] | None = None,
+) -> tuple[bytes | None, bool, str]:
+    """Read at most `max_bytes` safely, tracking cumulative decompression budget & ZIP errors."""
+    eff_cap = max_bytes
+    if budget is not None:
+        if budget[0] <= 0:
+            return None, True, "cumulative decompression budget exhausted"
+        eff_cap = min(max_bytes, budget[0])
+    try:
+        with zf.open(info, "r") as fh:
+            blob = fh.read(eff_cap + 1)
+    except (RuntimeError, NotImplementedError, zlib.error, zipfile.BadZipFile, EOFError, OSError) as exc:
+        return None, False, str(exc)
+    if budget is not None:
+        budget[0] = max(0, budget[0] - min(len(blob), eff_cap))
+    if len(blob) > eff_cap:
+        return blob[:eff_cap], True, ""
+    return blob, False, ""
 
 
 def _inspect_dex_bytes(name: str, data: bytes, *, max_classes: int = 80, max_strings: int = 80) -> dict[str, Any]:
@@ -142,7 +161,7 @@ def _inspect_dex_bytes(name: str, data: bytes, *, max_classes: int = 80, max_str
             continue
         if _URL_OR_SECRET_RE.search(s) or "JNI" in s or "SecretKeySpec" in s or "Cipher" in s:
             seen_str.add(s)
-            interesting_strings.append(s[:200])
+            interesting_strings.append(redact_url_and_token_secrets(s)[:200])
             if len(interesting_strings) >= max_strings:
                 break
 
@@ -225,6 +244,11 @@ def inspect_dex(path: str | Path) -> dict[str, Any]:
 def _inspect_so_header(name: str, data: bytes) -> dict[str, Any]:
     parts = name.split("/")
     abi = parts[1] if len(parts) >= 3 and parts[0] == "lib" else ""
+    jni_exports_set: set[str] = set()
+    for m in re.finditer(rb"Java_[A-Za-z0-9_]{4,120}", data):
+        jni_exports_set.add(m.group(0).decode("ascii", errors="replace"))
+        if len(jni_exports_set) >= 30:
+            break
     info: dict[str, Any] = {
         "path": name,
         "abi": abi,
@@ -233,9 +257,7 @@ def _inspect_so_header(name: str, data: bytes) -> dict[str, Any]:
         "bits": None,
         "arch": "",
         "has_jni_onload": b"JNI_OnLoad" in data,
-        "java_jni_exports": sorted(
-            {m.decode("ascii", errors="replace") for m in re.findall(rb"Java_[A-Za-z0-9_]{4,120}", data)}
-        )[:30],
+        "java_jni_exports": sorted(jni_exports_set),
     }
     if len(data) >= 20 and data[:4] == b"\x7fELF":
         info["valid_elf"] = True
@@ -307,8 +329,10 @@ def _inspect_apk_zip(
     *,
     has_v2_v3: bool,
     dex_prefix: str = "",
+    decomp_budget: list[int] | None = None,
 ) -> dict[str, Any]:
     """Parse a single APK ZIP container (standalone or nested inside XAPK)."""
+    budget = decomp_budget if decomp_budget is not None else [_MAX_APK_DECOMP_BUDGET]
     unknowns: list[dict[str, str]] = []
     infos = zf.infolist()
     if len(infos) > _MAX_ZIP_ENTRIES:
@@ -324,8 +348,10 @@ def _inspect_apk_zip(
     if "AndroidManifest.xml" in names:
         m_info = zf.getinfo("AndroidManifest.xml")
         if m_info.file_size <= _MAX_MANIFEST_BYTES:
-            manifest_bytes, m_exceeded = _read_zip_bounded(zf, m_info, _MAX_MANIFEST_BYTES)
-            if m_exceeded:
+            manifest_bytes, m_exceeded, m_err = _read_zip_bounded(zf, m_info, _MAX_MANIFEST_BYTES, budget)
+            if m_err:
+                unknowns.append({"scope": "manifest", "detail": f"AndroidManifest.xml unreadable: {m_err}"})
+            elif m_exceeded or manifest_bytes is None:
                 unknowns.append(
                     {"scope": "manifest", "detail": f"AndroidManifest.xml exceeds {_MAX_MANIFEST_BYTES} bytes cap"}
                 )
@@ -371,8 +397,12 @@ def _inspect_apk_zip(
             dex_files.append({"name": display_name, "valid_dex": False, "size": zi.file_size, "skipped": "size_cap"})
             unknowns.append({"scope": "dex", "detail": f"{display_name} exceeded {_MAX_DEX_READ_BYTES} bytes cap"})
             continue
-        dex_bytes, dex_exceeded = _read_zip_bounded(zf, zi, _MAX_DEX_READ_BYTES)
-        if dex_exceeded:
+        dex_bytes, dex_exceeded, dex_err = _read_zip_bounded(zf, zi, _MAX_DEX_READ_BYTES, budget)
+        if dex_err:
+            dex_files.append({"name": display_name, "valid_dex": False, "size": zi.file_size, "skipped": "unreadable"})
+            unknowns.append({"scope": "dex", "detail": f"{display_name} unreadable: {dex_err}"})
+            continue
+        if dex_exceeded or dex_bytes is None:
             dex_files.append({"name": display_name, "valid_dex": False, "size": zi.file_size, "skipped": "size_cap"})
             unknowns.append({"scope": "dex", "detail": f"{display_name} exceeded {_MAX_DEX_READ_BYTES} bytes cap"})
             continue
@@ -386,13 +416,18 @@ def _inspect_apk_zip(
         parts = zi.filename.split("/")
         if len(parts) >= 3:
             abis.add(parts[1])
-        so_bytes, so_exceeded = _read_zip_bounded(zf, zi, _MAX_SO_SCAN_BYTES)
-        native_libs.append(_inspect_so_header(zi.filename, so_bytes))
-        if zi.file_size > _MAX_SO_SCAN_BYTES or so_exceeded:
+        is_libapp = zi.filename.lower().endswith("/libapp.so")
+        so_cap = _MAX_FLUTTER_SO_BYTES if is_libapp else _MAX_SO_SCAN_BYTES
+        so_bytes, so_exceeded, so_err = _read_zip_bounded(zf, zi, so_cap, budget)
+        if so_err or so_bytes is None:
+            unknowns.append({"scope": "native", "detail": f"{zi.filename} unreadable: {so_err}"})
+            continue
+        native_libs.append(_inspect_so_header(zi.filename, so_bytes[:_MAX_SO_SCAN_BYTES]))
+        if zi.file_size > so_cap or so_exceeded:
             unknowns.append(
-                {"scope": "native", "detail": f"{zi.filename} truncated to {_MAX_SO_SCAN_BYTES} bytes for JNI scan"}
+                {"scope": "native", "detail": f"{zi.filename} truncated to {so_cap} bytes for static scan"}
             )
-        if flutter_snapshot is None and zi.filename.lower().endswith("/libapp.so"):
+        if flutter_snapshot is None and is_libapp:
             from .il2cpp import inspect_il2cpp_metadata_bytes
 
             try:
@@ -407,12 +442,38 @@ def _inspect_apk_zip(
             except ValueError:
                 pass
 
+    # Also check any libapp.so beyond the first 64 .so entries
+    if flutter_snapshot is None and len(so_entries) > 64:
+        for zi in so_entries[64:]:
+            if not zi.filename.lower().endswith("/libapp.so"):
+                continue
+            so_bytes, _so_exc, so_err = _read_zip_bounded(zf, zi, _MAX_FLUTTER_SO_BYTES, budget)
+            if so_err or so_bytes is None:
+                continue
+            from .il2cpp import inspect_il2cpp_metadata_bytes
+
+            try:
+                dart_res = inspect_il2cpp_metadata_bytes(so_bytes, name=zi.filename)
+                if dart_res.get("is_flutter_snapshot"):
+                    flutter_snapshot = {
+                        "source_entry": f"{dex_prefix}:{zi.filename}" if dex_prefix else zi.filename,
+                        **(dart_res.get("flutter_snapshot") or {}),
+                        "urls": dart_res.get("urls") or [],
+                    }
+                    unknowns.extend(dart_res.get("unknowns") or [])
+                    break
+            except ValueError:
+                continue
+
     il2cpp_metadata: dict[str, Any] | None = None
-    meta_entry = next(
-        (zi for zi in infos if zi.filename.lower().endswith("global-metadata.dat")),
-        None,
+    meta_candidates = [zi for zi in infos if zi.filename.lower().endswith("global-metadata.dat")]
+    meta_candidates.sort(
+        key=lambda zi: (
+            0 if zi.filename.lower() == "assets/bin/data/managed/metadata/global-metadata.dat" else 1,
+            -zi.file_size,
+        )
     )
-    if meta_entry is not None:
+    for meta_entry in meta_candidates[:4]:
         from .il2cpp import inspect_il2cpp_metadata_bytes
 
         if meta_entry.file_size > _MAX_IL2CPP_META_BYTES:
@@ -422,32 +483,37 @@ def _inspect_apk_zip(
                     "detail": f"{meta_entry.filename} exceeded {_MAX_IL2CPP_META_BYTES} bytes cap",
                 }
             )
-        else:
-            meta_bytes, meta_exceeded = _read_zip_bounded(zf, meta_entry, _MAX_IL2CPP_META_BYTES)
-            if meta_exceeded:
-                unknowns.append(
-                    {
-                        "scope": "il2cpp_metadata",
-                        "detail": f"{meta_entry.filename} exceeded {_MAX_IL2CPP_META_BYTES} bytes cap",
-                    }
-                )
-            else:
-                try:
-                    il2cpp_res = inspect_il2cpp_metadata_bytes(meta_bytes, name=meta_entry.filename)
-                    il2cpp_metadata = {
-                        "source_entry": f"{dex_prefix}:{meta_entry.filename}" if dex_prefix else meta_entry.filename,
-                        "is_il2cpp_metadata": bool(il2cpp_res.get("is_il2cpp_metadata")),
-                        "encrypted_or_obfuscated": bool(il2cpp_res.get("encrypted_or_obfuscated")),
-                        "metadata_version": il2cpp_res.get("metadata_version"),
-                        "counts": il2cpp_res.get("counts") or {},
-                        "user_assemblies": il2cpp_res.get("user_assemblies") or [],
-                        "suspicious_methods": (il2cpp_res.get("suspicious_methods") or [])[:40],
-                        "high_signal_literals": (il2cpp_res.get("high_signal_literals") or [])[:40],
-                        "urls": il2cpp_res.get("urls") or [],
-                    }
-                    unknowns.extend(il2cpp_res.get("unknowns") or [])
-                except ValueError:
-                    pass
+            continue
+        meta_bytes, meta_exceeded, meta_err = _read_zip_bounded(zf, meta_entry, _MAX_IL2CPP_META_BYTES, budget)
+        if meta_err or meta_bytes is None:
+            unknowns.append({"scope": "il2cpp_metadata", "detail": f"{meta_entry.filename} unreadable: {meta_err}"})
+            continue
+        if meta_exceeded:
+            unknowns.append(
+                {
+                    "scope": "il2cpp_metadata",
+                    "detail": f"{meta_entry.filename} exceeded {_MAX_IL2CPP_META_BYTES} bytes cap",
+                }
+            )
+            continue
+        try:
+            il2cpp_res = inspect_il2cpp_metadata_bytes(meta_bytes, name=meta_entry.filename)
+            il2cpp_metadata = {
+                "source_entry": f"{dex_prefix}:{meta_entry.filename}" if dex_prefix else meta_entry.filename,
+                "is_il2cpp_metadata": bool(il2cpp_res.get("is_il2cpp_metadata")),
+                "encrypted_or_obfuscated": bool(il2cpp_res.get("encrypted_or_obfuscated")),
+                "metadata_version": il2cpp_res.get("metadata_version"),
+                "counts": il2cpp_res.get("counts") or {},
+                "user_assemblies": il2cpp_res.get("user_assemblies") or [],
+                "suspicious_methods": (il2cpp_res.get("suspicious_methods") or [])[:40],
+                "high_signal_literals": (il2cpp_res.get("high_signal_literals") or [])[:40],
+                "urls": il2cpp_res.get("urls") or [],
+                "ips": il2cpp_res.get("ips") or [],
+            }
+            unknowns.extend(il2cpp_res.get("unknowns") or [])
+            break
+        except ValueError:
+            continue
 
     v1_certs = [
         (f"{dex_prefix}:{n}" if dex_prefix else n)
@@ -479,7 +545,10 @@ def _parse_xapk_manifest_json(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo])
     mj_info = next((zi for zi in infos if zi.filename == "manifest.json"), None)
     if mj_info is None:
         return {}, unknowns
-    raw, exceeded = _read_zip_bounded(zf, mj_info, _MAX_XAPK_MANIFEST_BYTES)
+    raw, exceeded, err = _read_zip_bounded(zf, mj_info, _MAX_XAPK_MANIFEST_BYTES)
+    if err or raw is None:
+        unknowns.append({"scope": "xapk_manifest", "detail": f"manifest.json unreadable: {err}"})
+        return {}, unknowns
     if exceeded:
         unknowns.append({"scope": "xapk_manifest", "detail": f"manifest.json exceeded {_MAX_XAPK_MANIFEST_BYTES} bytes cap"})
         return {}, unknowns
@@ -559,10 +628,14 @@ def _inspect_xapk_bundle(
     has_v2_v3 = False
     split_names: list[str] = []
 
+    xapk_budget = [_MAX_XAPK_DECOMP_BUDGET]
     for zi in ordered:
         split_name = zi.filename
         split_names.append(split_name)
-        raw, exceeded = _read_zip_bounded(zf, zi, _MAX_NESTED_APK_BYTES)
+        raw, exceeded, err = _read_zip_bounded(zf, zi, _MAX_NESTED_APK_BYTES, xapk_budget)
+        if err or raw is None:
+            unknowns.append({"scope": "split_apk", "detail": f"{split_name} unreadable: {err}"})
+            continue
         if exceeded:
             unknowns.append(
                 {"scope": "split_apk", "detail": f"{split_name} exceeded {_MAX_NESTED_APK_BYTES} bytes cap"}
@@ -571,8 +644,8 @@ def _inspect_xapk_bundle(
         split_v2_v3 = _has_apk_sig_block_v2_v3_bytes(raw)
         try:
             with zipfile.ZipFile(io.BytesIO(raw), "r") as inner_zf:
-                res = _inspect_apk_zip(inner_zf, has_v2_v3=split_v2_v3, dex_prefix=split_name)
-        except (zipfile.BadZipFile, ValueError, OSError):
+                res = _inspect_apk_zip(inner_zf, has_v2_v3=split_v2_v3, dex_prefix=split_name, decomp_budget=xapk_budget)
+        except (zipfile.BadZipFile, ValueError, OSError, RuntimeError, zlib.error):
             unknowns.append(
                 {"scope": "split_apk", "detail": f"{split_name} is not a valid nested APK archive"}
             )
@@ -677,36 +750,39 @@ def inspect_apk(path: str | Path) -> dict[str, Any]:
     if not zipfile.is_zipfile(target):
         raise ValueError(f"not a valid ZIP/APK archive: {target}")
 
-    with zipfile.ZipFile(target, "r") as zf:
-        infos = zf.infolist()
-        outer_unknowns: list[dict[str, str]] = []
-        if len(infos) > _MAX_ZIP_ENTRIES:
-            outer_unknowns.append(
-                {"scope": "archive", "detail": f"Archive contains {len(infos)} entries; scanned first {_MAX_ZIP_ENTRIES}"}
-            )
-            infos = infos[:_MAX_ZIP_ENTRIES]
+    try:
+        with zipfile.ZipFile(target, "r") as zf:
+            infos = zf.infolist()
+            outer_unknowns: list[dict[str, str]] = []
+            if len(infos) > _MAX_ZIP_ENTRIES:
+                outer_unknowns.append(
+                    {"scope": "archive", "detail": f"Archive contains {len(infos)} entries; scanned first {_MAX_ZIP_ENTRIES}"}
+                )
+                infos = infos[:_MAX_ZIP_ENTRIES]
 
-        names = [zi.filename for zi in infos]
-        suspicious_zip_paths = [n for n in names if ".." in Path(n).parts or n.startswith(("/", "\\"))]
-        nested_apk_infos = [
-            zi
-            for zi in infos
-            if zi.filename.lower().endswith(".apk")
-            and ".." not in Path(zi.filename).parts
-            and not zi.filename.startswith(("/", "\\"))
-        ]
-        if "AndroidManifest.xml" not in names and nested_apk_infos:
-            return _inspect_xapk_bundle(
-                zf,
-                target,
-                sha256_hex,
-                infos,
-                nested_apk_infos,
-                suspicious_zip_paths,
-                outer_unknowns,
-            )
+            names = [zi.filename for zi in infos]
+            suspicious_zip_paths = [n for n in names if ".." in Path(n).parts or n.startswith(("/", "\\"))]
+            nested_apk_infos = [
+                zi
+                for zi in infos
+                if zi.filename.lower().endswith(".apk")
+                and ".." not in Path(zi.filename).parts
+                and not zi.filename.startswith(("/", "\\"))
+            ]
+            if "AndroidManifest.xml" not in names and nested_apk_infos:
+                return _inspect_xapk_bundle(
+                    zf,
+                    target,
+                    sha256_hex,
+                    infos,
+                    nested_apk_infos,
+                    suspicious_zip_paths,
+                    outer_unknowns,
+                )
 
-        res = _inspect_apk_zip(zf, has_v2_v3=_has_apk_sig_block_v2_v3(target))
+            res = _inspect_apk_zip(zf, has_v2_v3=_has_apk_sig_block_v2_v3(target))
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError) as exc:
+        raise ValueError(f"invalid or corrupted ZIP/APK archive {target}: {exc}") from exc
 
     out = {
         "is_apk": True,

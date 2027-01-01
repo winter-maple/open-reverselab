@@ -186,6 +186,7 @@ _YAML_NUM_RE = re.compile(
 )
 _YAML_DATE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}(?:[Tt ]\d{1,2}:\d{2}:\d{2}.*)?$")
 _URL_CRED_RE = re.compile(r"((?:https?|wss?|ftp)://)[^\s/@\"'<>`]+@", re.IGNORECASE)
+_AUTH_HDR_RE = re.compile(r"(?i)\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)([^\s\"';,]{6,256})")
 _NON_DOMAIN_EXTS = frozenset({".dll", ".drv", ".exe", ".sys", ".ocx", ".cpl", ".scr", ".pdb"})
 _LINUX_LOLBINS = frozenset({"bash", "sh", "nc", "ncat", "curl", "wget", "python", "python3"})
 _MAX_SOURCES_PER_IOC = 64
@@ -294,7 +295,10 @@ def _normalize_url(url: str) -> str:
 
 def _is_valid_domain(host: str) -> bool:
     low = host.strip().lower()
-    if not low or not _DOMAIN_LABEL_RE.fullmatch(low):
+    if not low or len(low) > 253 or not _DOMAIN_LABEL_RE.fullmatch(low):
+        return False
+    tld = low.rsplit(".", 1)[-1]
+    if tld.isdigit():
         return False
     if any(low.endswith(ext) for ext in _NON_DOMAIN_EXTS):
         return False
@@ -473,7 +477,9 @@ def _scan_text_sources(
 ) -> dict[str, dict[str, Any]]:
     store: dict[str, dict[str, Any]] = found if found is not None else {}
     for src in text_sources:
-        text = src["text"]
+        raw_text = src["text"]
+        # Redact embedded URL credentials and Authorization tokens BEFORE running EMAIL_RE or other scanners
+        text = _AUTH_HDR_RE.sub(r"\1[REDACTED]", _URL_CRED_RE.sub(r"\1[REDACTED]@", raw_text))
         stype = src["source_type"]
         sref = src["source_ref"]
 
@@ -726,7 +732,15 @@ def extract_iocs_from_adapter_findings(
         fmt = "pe"
         for item in findings.get("imports_flat") or []:
             if isinstance(item, dict):
-                _add_imp(str(item.get("dll") or ""), str(item.get("name") or ""))
+                _add_imp(str(item.get("dll") or ""), str(item.get("name") or item.get("ordinal") or ""))
+        raw_pe_imps = findings.get("imports")
+        if isinstance(raw_pe_imps, dict):
+            for dll, funcs in raw_pe_imps.items():
+                for fn in funcs or []:
+                    if isinstance(fn, dict):
+                        _add_imp(str(dll), str(fn.get("name") or fn.get("ordinal") or ""))
+                    else:
+                        _add_imp(str(dll), str(fn))
         for dll, funcs in (findings.get("delay_imports") or {}).items():
             for fn in funcs or []:
                 _add_imp(str(dll), str(fn), "delay_load")
@@ -1037,6 +1051,7 @@ def extract_iocs_from_artifact(
             extra_meta["lolbins"] = payload["lolbins"]
         if payload.get("imphash"):
             extra_meta["imphash"] = payload["imphash"]
+        orig_imp_count = int((payload.get("counts") or {}).get("imports") or len(payload.get("top_imports") or []))
         payload = _finalize_ioc_payload(
             sample_name=str(payload.get("sample_name") or sample_name or resolved.name),
             program_sha256=str(payload.get("program_sha256") or ""),
@@ -1051,6 +1066,7 @@ def extract_iocs_from_artifact(
             ),
             extra_fields=extra_meta,
         )
+        payload["counts"]["imports"] = max(orig_imp_count, int(payload["counts"].get("imports") or 0))
     payload["artifact_path"] = str(resolved)
     return payload
 
@@ -1135,14 +1151,24 @@ def extract_iocs_from_summary_file(
 
 
 def _escape_yara_string(value: str) -> str:
-    return (
-        value.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\r", "\\r")
-        .replace("\n", "\\n")
-        .replace("\t", "\\t")
-        .replace("\x00", "\\x00")
-    )
+    out: list[str] = []
+    for ch in value:
+        code = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\t":
+            out.append("\\t")
+        elif code < 0x20 or code == 0x7F:
+            out.append(f"\\x{code:02x}")
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def _is_note_only_item(item: dict[str, Any]) -> bool:
@@ -1432,25 +1458,25 @@ def render_sigma_stub(
 ) -> str:
     """Render deterministic multi-document Sigma YAML stubs from an IOC payload."""
     sample_name = str(ioc_payload.get("sample_name") or "sample")
+    artifact_format = str(ioc_payload.get("artifact_format") or "").strip().lower()
     today = datetime.now(UTC).strftime("%Y/%m/%d")
-    rules: list[dict[str, Any]] = [
-        {
-            "title": f"{title_prefix} - Sample Execution - {sample_name}",
-            "id": _sigma_rule_id(sample_name, "sample_exec", [sample_name]),
-            "status": "experimental",
-            "description": "Auto-generated execution anchor rule from Open-ReverseLab CLI.",
-            "author": "Open-ReverseLab",
-            "date": today,
-            "logsource": {"product": "windows", "category": "process_creation"},
-            "detection": {
-                "selection_image": {"Image|endswith": f"\\{sample_name}"},
-                "condition": "selection_image",
-            },
-            "falsepositives": ["Benign execution of the same filename."],
-            "level": "low",
-            "tags": ["reverselab.auto_stub", "reverselab.behavior.execution"],
-        }
-    ]
+    sample_exec_rule: dict[str, Any] = {
+        "title": f"{title_prefix} - Sample Execution - {sample_name}",
+        "id": _sigma_rule_id(sample_name, "sample_exec", [sample_name]),
+        "status": "experimental",
+        "description": "Auto-generated execution anchor rule from Open-ReverseLab CLI.",
+        "author": "Open-ReverseLab",
+        "date": today,
+        "logsource": {"product": "windows", "category": "process_creation"},
+        "detection": {
+            "selection_image": {"Image|endswith": f"\\{sample_name}"},
+            "condition": "selection_image",
+        },
+        "falsepositives": ["Benign execution of the same filename."],
+        "level": "low",
+        "tags": ["reverselab.auto_stub", "reverselab.behavior.execution"],
+    }
+    rules: list[dict[str, Any]] = [] if artifact_format == "campaign" else [sample_exec_rule]
 
     domains = [d for d in _cat_values(ioc_payload, "domains") if not _is_local_network_indicator(d)][:6]
     ips = [ip for ip in _cat_values(ioc_payload, "ipv4s") if not _is_local_network_indicator(ip)][:6]
@@ -1559,8 +1585,10 @@ def render_sigma_stub(
     urls = _cat_values(ioc_payload, "urls")[:6]
     if lolbins and (urls or domains or reg_paths):
         cmd_terms = [*urls[:3], *domains[:3], *reg_paths[:2]]
-        win_lolbins = [lb[:-4] if lb.endswith(".exe") else lb for lb in lolbins if lb not in _LINUX_LOLBINS]
-        lin_lolbins = [lb for lb in lolbins if lb in _LINUX_LOLBINS]
+        win_lolbins = list(
+            dict.fromkeys(lb[:-4] if lb.endswith(".exe") else lb for lb in lolbins if lb not in _LINUX_LOLBINS)
+        )
+        lin_lolbins = list(dict.fromkeys(lb for lb in lolbins if lb in _LINUX_LOLBINS))
         if win_lolbins:
             win_imgs = [f"\\{lb}.exe" for lb in win_lolbins]
             rules.append(
@@ -1612,6 +1640,8 @@ def render_sigma_stub(
                 }
             )
 
+    if not rules:
+        rules.append(sample_exec_rule)
     docs = ["\n".join(_dump_yaml(rule)) for rule in rules]
     return "\n---\n".join(docs) + "\n"
 

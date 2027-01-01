@@ -307,8 +307,8 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
         packed_indicators.append(f"RWX section(s): {', '.join(rwx_sections)}")
     if entry_section and entry_section.lower() not in {".text", "code", ".textbss"}:
         packed_indicators.append(f"entry point in unusual section: {entry_section}")
-    if (not is_managed) and sections and import_count < 5:
-        packed_indicators.append(f"native PE has sparse imports ({import_count})")
+    if (not is_managed) and sections and (import_count + delay_import_count) < 5:
+        packed_indicators.append(f"native PE has sparse imports ({import_count + delay_import_count})")
 
     strings: list[str] = []
     seen_strings: set[str] = set()
@@ -349,7 +349,7 @@ def inspect_pe_bytes(data: bytes, name: str = "") -> dict[str, Any]:
                 "detail": "Native PE binary requires IDA/Ghidra headless summary (static_headless_analyze) for function-level CFG/decompilation.",
             }
         )
-    if (not is_managed) and import_count == 0:
+    if (not is_managed) and (import_count + delay_import_count) == 0:
         unknowns.append(
             {
                 "scope": "pe_imports",

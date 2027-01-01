@@ -113,7 +113,8 @@ def test_pe_authenticode_and_resources_adversarial_edge_cases() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows system PE integration check")
 def test_pe_resources_and_authenticode_on_real_python_exe() -> None:
-    exe = Path(sys.executable)
+    base_exe = Path(sys.base_prefix) / "python.exe"
+    exe = base_exe if base_exe.is_file() else Path(sys.executable)
     if not exe.is_file():
         pytest.skip("python executable not found")
     res = inspect_pe(exe)

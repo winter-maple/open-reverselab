@@ -23,7 +23,7 @@ from ..bench import (
     run_ablation_suite,
     run_benchmark,
 )
-from ..boards import KB_BOARDS, resolve_kb_board, resolve_kb_board_dirs
+from ..boards import KB_BOARDS, WORKSPACE_BOARDS, resolve_kb_board, resolve_kb_board_dirs
 from ..carve import carve_payloads_file
 from ..case_ledger import (
     attach_evidence,
@@ -54,7 +54,7 @@ from ..strings_extract import (
     extract_obfuscated_strings,
 )
 from ..summary_diff import diff_static_summaries
-from ..winlinks import is_reparse_point
+from ..winlinks import has_reparse_ancestor, is_reparse_point
 from ..workspace import has_workspace_markers
 
 
@@ -75,11 +75,58 @@ def _emit_error(args: argparse.Namespace, message: str, *, code: int = 2) -> int
     return code
 
 
-def _atomic_write_text(path: Path, text: str, *, protected_inputs: tuple[Path, ...] = ()) -> Path:
+_CLI_BOARD_ALIASES: dict[str, str] = {
+    "web": "ctf-website",
+    "ctf": "ctf-website",
+    "ctf-website": "ctf-website",
+    "apk": "android",
+    "apk-reverse": "android",
+    "android": "android",
+    "pe": "windows",
+    "pe-reverse": "windows",
+    "windows": "windows",
+    "general": "general",
+    "misc": "misc",
+}
+
+
+def _normalize_cli_board(raw_board: str) -> str:
+    cleaned = str(raw_board or "general").strip().lower()
+    mapped = _CLI_BOARD_ALIASES.get(cleaned, cleaned)
+    if mapped not in WORKSPACE_BOARDS:
+        valid = ", ".join(sorted(WORKSPACE_BOARDS))
+        raise ValueError(f"unsupported board {raw_board!r}; expected one of: {valid}")
+    return mapped
+
+
+def _stop_at_for_cli_write(raw_dest: Path, stop_at: Path | None) -> Path | None:
+    if stop_at is not None:
+        return stop_at
+    if not raw_dest.is_absolute():
+        return Path.cwd()
+    cand_norm = os.path.normcase(os.path.normpath(str(raw_dest)))
+    for base in (Path.cwd(), Path(tempfile.gettempdir()), Path(tempfile.gettempdir()).resolve()):
+        b_norm = os.path.normcase(os.path.normpath(str(base)))
+        if cand_norm == b_norm or cand_norm.startswith(b_norm + os.sep):
+            return base
+    return raw_dest.parent.parent if len(raw_dest.parents) >= 2 else raw_dest.parent
+
+
+def _atomic_write_text(
+    path: Path,
+    text: str,
+    *,
+    protected_inputs: tuple[Path, ...] = (),
+    allow_manifest: bool = False,
+    stop_at: Path | None = None,
+) -> Path:
     raw_dest = path.expanduser()
-    if is_reparse_point(raw_dest):
+    resolved_stop = _stop_at_for_cli_write(raw_dest, stop_at)
+    if is_reparse_point(raw_dest) or has_reparse_ancestor(raw_dest, stop_at=resolved_stop):
         raise ValueError(f"refusing to write through symlink/reparse point: {raw_dest}")
     resolved = raw_dest.resolve()
+    if not allow_manifest and resolved.name.lower() in {"ai_manifest.json", ".ai_manifest.json.lock"}:
+        raise ValueError(f"refusing to overwrite protected case manifest file: {resolved}")
     for src in protected_inputs:
         if _is_same_target_file(src, resolved):
             raise ValueError(f"refusing to overwrite input file in place: {resolved}")
@@ -253,9 +300,32 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "ipc_channel_count",
         ):
             if key in findings:
+                if key == "clr_version" and not findings.get("is_managed"):
+                    continue
                 print(f"  {key}: {findings[key]}")
+        if findings.get("is_pe"):
+            print(
+                f"  pe_summary: dll={bool(findings.get('is_dll'))}, imports={findings.get('import_count', 0)}, "
+                f"delay_imports={findings.get('delay_import_count', 0)}, "
+                f"syscall_stub={bool(findings.get('has_syscall_stub'))}, "
+                f"imphash={findings.get('imphash', '') or '-'}"
+            )
+            if findings.get("pdb_path"):
+                print(f"  pdb_path: {findings['pdb_path']}")
+            if findings.get("tls_callbacks"):
+                print(f"  tls_callbacks: {findings['tls_callbacks'][:6]}")
+            if findings.get("high_entropy_sections"):
+                print(f"  high_entropy_sections: {findings['high_entropy_sections'][:8]}")
         if isinstance(findings.get("checksec"), dict):
-            print(f"  checksec: {findings['checksec']}")
+            cs = findings["checksec"]
+            cs_str = ", ".join(f"{k}={v}" for k, v in cs.items())
+            print(f"  checksec: {cs_str}")
+            secs = findings.get("sections") or []
+            print(f"  elf_summary: sections={len(secs)}, needed_libs={(findings.get('needed_libs') or [])[:6]}")
+            if findings.get("dangerous_imports"):
+                print(f"  dangerous_imports: {(findings.get('dangerous_imports') or [])[:10]}")
+            if findings.get("high_entropy_sections"):
+                print(f"  high_entropy_sections: {findings['high_entropy_sections'][:8]}")
         if isinstance(findings.get("dotnet"), dict) and findings["dotnet"].get("has_tables"):
             dn = findings["dotnet"]
             asm = dn.get("assembly") or {}
@@ -265,9 +335,19 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                 f"  dotnet_tables: types={dn.get('type_count', 0)}, methods={dn.get('method_count', 0)}, "
                 f"pinvokes={len(dn.get('pinvoke_imports') or [])}, user_strings={dn.get('user_string_count', 0)}"
             )
+            if dn.get("type_defs"):
+                tprev = [
+                    f"{t.get('namespace', '')}.{t.get('name', '')}".lstrip(".")
+                    for t in dn["type_defs"][:8]
+                    if isinstance(t, dict) and t.get("name")
+                ]
+                if tprev:
+                    print(f"  dotnet_types: {tprev}")
             if dn.get("pinvoke_imports"):
                 pv = [f"{p.get('dll', '')}!{p.get('import_name', '')}" for p in dn["pinvoke_imports"][:8]]
                 print(f"  dotnet_pinvokes: {pv}")
+            if dn.get("user_strings"):
+                print(f"  dotnet_user_strings: {[str(s)[:80] for s in dn['user_strings'][:6]]}")
             if dn.get("obfuscators"):
                 print(f"  dotnet_obfuscators: {dn['obfuscators']}")
         rsrc = findings.get("resources")
@@ -402,7 +482,75 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                     f"suspicious_paths={pf.get('suspicious_paths') or []}"
                 )
         if isinstance(findings.get("manifest"), dict) and findings["manifest"].get("package"):
-            print(f"  package: {findings['manifest']['package']}")
+            mft_apk = findings["manifest"]
+            print(
+                f"  package: {mft_apk['package']} (debuggable={bool(mft_apk.get('debuggable'))}, "
+                f"abis={findings.get('abis') or []}, frameworks={findings.get('frameworks') or []})"
+            )
+            if mft_apk.get("high_risk_permissions"):
+                print(f"  high_risk_permissions: {mft_apk['high_risk_permissions'][:8]}")
+            if findings.get("packers"):
+                pnames = [str(p.get("name") or p) if isinstance(p, dict) else str(p) for p in findings["packers"][:6]]
+                print(f"  packers: {pnames}")
+        if isinstance(findings.get("primary"), dict) and findings.get("format") in {"macho", "fat_macho", "ipa"}:
+            prim = findings["primary"]
+            print(
+                f"  macho_primary: arch={prim.get('arch', '')}, hardening={prim.get('hardening') or {}}, "
+                f"objc={bool(prim.get('has_objc'))}, swift={bool(prim.get('has_swift'))}"
+            )
+            if prim.get("dangerous_entitlements"):
+                print(f"  dangerous_entitlements: {prim['dangerous_entitlements'][:8]}")
+        if findings.get("bundle_type") in {"pyc", "pyinstaller"}:
+            pyc_info = findings.get("pyc") if isinstance(findings.get("pyc"), dict) else {}
+            pyi_info = findings.get("pyinstaller") if isinstance(findings.get("pyinstaller"), dict) else {}
+            if pyc_info:
+                print(
+                    f"  pyc: python={pyc_info.get('python_version', '')}, "
+                    f"consts={len(pyc_info.get('const_strings') or [])}, names={len(pyc_info.get('names') or [])}"
+                )
+            if pyi_info:
+                print(
+                    f"  pyinstaller: python={pyi_info.get('python_version', '')}, "
+                    f"entry_scripts={pyi_info.get('entry_scripts') or []}, "
+                    f"has_crypto_key={bool(pyi_info.get('has_crypto_key'))}"
+                )
+        if findings.get("is_electron"):
+            meta_el = findings.get("metadata") if isinstance(findings.get("metadata"), dict) else {}
+            sfind = findings.get("security_findings") or []
+            print(
+                f"  electron: app={meta_el.get('name', '')!r}, security_findings={len(sfind)}, "
+                f"ipc_channels={(findings.get('ipc_channels') or [])[:8]}"
+            )
+        if findings.get("is_wasm"):
+            print(
+                f"  wasm: v{findings.get('version', 1)}, imports={findings.get('import_count', 0)}, "
+                f"interesting_exports={(findings.get('interesting_exports') or [])[:6]}, "
+                f"runtime_hints={findings.get('runtime_hints') or []}"
+            )
+        if findings.get("is_pcap"):
+            print(
+                f"  pcap: dns={(findings.get('dns_queries') or [])[:6]}, "
+                f"tls_sni={(findings.get('tls_sni') or [])[:6]}, "
+                f"http_requests={len(findings.get('http_requests') or [])}"
+            )
+        if findings.get("is_rust"):
+            print(
+                f"  rust: crates={[c.get('name') if isinstance(c, dict) else c for c in (findings.get('crates') or [])[:8]]}, "
+                f"crypto_crates={findings.get('crypto_crates') or []}, "
+                f"local_sources={(findings.get('local_sources') or [])[:5]}"
+            )
+        if "bootloaders" in findings or "filesystems" in findings:
+            print(
+                f"  firmware: bootloaders={findings.get('bootloaders') or []}, "
+                f"filesystems={findings.get('filesystems') or []}, "
+                f"hints={findings.get('embedded_hints') or []}"
+            )
+        if findings.get("is_delivery_artifact") and findings.get("format") in {"ooxml", "ole2"}:
+            print(
+                f"  office: kind={findings.get('ooxml_kind') or findings.get('format')}, "
+                f"vba_autoexec={findings.get('vba_autoexec') or []}, "
+                f"external_relations={len(findings.get('external_relations') or [])}"
+            )
         unknowns = findings.get("unknowns")
         if isinstance(unknowns, list) and unknowns:
             scopes = [str(u.get("scope") or "") for u in unknowns if isinstance(u, dict) and u.get("scope")]
@@ -429,6 +577,8 @@ def _looks_like_summary_json_pair(before_path: Path, after_path: Path) -> bool:
 
 
 def _cmd_diff(args: argparse.Namespace) -> int:
+    if int(args.max_items) < 1:
+        return _emit_error(args, f"--max-items must be >= 1, got {args.max_items}")
     before_path = Path(args.before).expanduser().resolve()
     after_path = Path(args.after).expanduser().resolve()
     if not before_path.is_file() or not after_path.is_file():
@@ -609,6 +759,12 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     )
     for mod in (diff.get("modified_functions") or [])[:10]:
         print(f"  [score={mod.get('relevance_score', 0)}] {mod['name']} ({', '.join(mod.get('reasons') or [])})")
+    added_fns = [str(f.get("name") or f) if isinstance(f, dict) else str(f) for f in (diff.get("added_functions") or [])[:8]]
+    if added_fns:
+        print(f"  added_functions: {', '.join(added_fns)}")
+    added_imps = [str(im) for im in (diff.get("added_imports") or [])[:8]]
+    if added_imps:
+        print(f"  added_imports: {', '.join(added_imps)}")
     if "case_attachment" in diff:
         print(f"  Attached to case: {diff['case_attachment']['case']} ({diff['case_attachment']['manifest_path']})")
     return 0
@@ -1176,8 +1332,25 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 
 def _cmd_case(args: argparse.Namespace) -> int:
+    raw_slug = getattr(args, "slug", None)
+    raw_report_html = str(getattr(args, "report_html", "") or "").strip()
+    raw_report_html_out = str(getattr(args, "report_html_out", "") or "").strip()
+    if raw_report_html and raw_report_html_out:
+        return _emit_error(args, "--report-html and --report-html-out are mutually exclusive")
+    # Recover slug when `--report-html <slug>` was placed before the positional slug
+    if raw_slug is None and raw_report_html and raw_report_html != "__stdout__":
+        raw_slug = raw_report_html
+        raw_report_html = "__stdout__"
+    if not raw_slug or not str(raw_slug).strip():
+        return _emit_error(args, "case slug is required")
+    effective_report_html = raw_report_html_out or raw_report_html
+
     try:
-        slug = normalize_case_slug(args.slug)
+        slug = normalize_case_slug(str(raw_slug))
+    except ValueError as exc:
+        return _emit_error(args, str(exc))
+    try:
+        norm_board = _normalize_cli_board(getattr(args, "board", "general"))
     except ValueError as exc:
         return _emit_error(args, str(exc))
     root = Path(args.root).expanduser().resolve()
@@ -1199,7 +1372,7 @@ def _cmd_case(args: argparse.Namespace) -> int:
             if not args.create:
                 return _emit_error(args, f"case manifest not found: {manifest_path} (pass --create to initialize)")
             manifest = build_base_manifest(
-                board=args.board,
+                board=norm_board,
                 case=slug,
                 name=slug,
                 slug=slug,
@@ -1280,7 +1453,7 @@ def _cmd_case(args: argparse.Namespace) -> int:
                 return _emit_error(args, str(exc))
 
         summary = summarize_case_ledger(manifest)
-        report_html_arg = str(getattr(args, "report_html", "") or "").strip()
+        report_html_arg = effective_report_html
         if report_html_arg:
             html_doc = render_case_report_html(manifest)
             if report_html_arg == "__stdout__":
@@ -1350,7 +1523,7 @@ def _cmd_case(args: argparse.Namespace) -> int:
             with manifest_lock(manifest_path):
                 return _run_case_body()
         return _run_case_body()
-    except OSError as exc:
+    except (ValueError, OSError) as exc:
         return _emit_error(args, str(exc))
 
 
@@ -1422,8 +1595,11 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
             return 2
 
         forwarded: list[str] = []
-        if args.profile:
-            forwarded.extend(["--profile", args.profile])
+        if args.profile is not None:
+            if not str(args.profile).strip():
+                print("error: --profile must not be empty", file=sys.stderr)
+                return 2
+            forwarded.extend(["--profile", str(args.profile).strip()])
         if args.list_profiles:
             forwarded.append("--list-profiles")
         if args.enable_plugins:
@@ -1463,19 +1639,22 @@ def _cmd_profile(args: argparse.Namespace) -> int:
     except ImportError as exc:
         return _emit_error(args, f"MCP profile metadata unavailable: {exc}")
 
-    if bool(getattr(args, "list", False)) and str(getattr(args, "set_profile", "") or "").strip():
+    if bool(getattr(args, "list", False)) and getattr(args, "set_profile", None) is not None:
         return _emit_error(args, "--list and --set are mutually exclusive")
 
     root = Path(args.root).expanduser().resolve()
     profile_file = root / ".reverselab-local" / "mcp-profile"
 
-    if args.set_profile:
-        canonical = normalize_profile(args.set_profile)
+    if args.set_profile is not None:
+        raw_profile = str(args.set_profile).strip()
+        if not raw_profile:
+            return _emit_error(args, "--set profile name must not be empty")
+        canonical = normalize_profile(raw_profile)
         if canonical != "all" and canonical not in VALID_PROFILES:
             valid_list = ", ".join([*sorted(VALID_PROFILES), "all"])
             return _emit_error(args, f"unknown profile {args.set_profile!r}; valid: {valid_list}")
         try:
-            _atomic_write_text(profile_file, canonical + "\n")
+            _atomic_write_text(profile_file, canonical + "\n", stop_at=root)
         except (ValueError, OSError) as exc:
             return _emit_error(args, str(exc))
         payload = {"active_profile": canonical, "profile_file": str(profile_file), "updated": True}
@@ -1599,8 +1778,22 @@ def _cmd_kb(args: argparse.Namespace) -> int:
     )
     selected = all_hits[:limit]
 
+    ev_fp = hashlib.sha256(
+        json.dumps(
+            {
+                "query": query,
+                "board": board_filter or "all",
+                "hits": [(h.get("board", ""), h.get("id", "")) for h in selected],
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    kb_evidence_id = f"ev_kb_{ev_fp}"
+
     if args.json:
         out_obj: dict[str, Any] = {
+            "evidence_id": kb_evidence_id,
             "query": query,
             "board": board_filter or "all",
             "hit_count": len(selected),
@@ -1611,7 +1804,7 @@ def _cmd_kb(args: argparse.Namespace) -> int:
         _print_json(out_obj)
         return 0
 
-    print(f"KB Search: {query!r} (board={board_filter or 'all'}, hits={len(selected)})")
+    print(f"KB Search [{kb_evidence_id}]: {query!r} (board={board_filter or 'all'}, hits={len(selected)})")
     for hit in selected:
         files = ", ".join(str(f) for f in (hit.get("files") or [])[:2])
         print(f"  - [{int(hit.get('score') or 0):3d}] {hit['board']}/{hit.get('id', '')} {files}".rstrip())

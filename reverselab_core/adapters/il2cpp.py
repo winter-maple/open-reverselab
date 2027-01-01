@@ -27,6 +27,7 @@ from typing import Any
 from .._binary import (
     DART_SNAPSHOT_MAGIC,
     IL2CPP_METADATA_MAGIC,
+    redact_url_and_token_secrets,
     sha256_bytes,
     shannon_entropy,
     u32_le,
@@ -131,7 +132,7 @@ _SECURITY_SYMBOL_KEYWORDS: tuple[str, ...] = (
 )
 
 _URL_RE = re.compile(r"(?:https?|wss?)://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
-_URL_CRED_RE = re.compile(r"((?:https?|wss?)://)([^/\s@:]+:[^/\s@]+@)")
+_CTRL_OR_SURR_RE = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]")
 _IPV4_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
 _IDENT_RE = re.compile(r"^[A-Za-z_<>`$.][A-Za-z0-9_<>`$.\[\], +\-/]{0,160}$")
 _NS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.`<>]{0,160}$")
@@ -150,10 +151,11 @@ _BORINGSSL_HINTS: tuple[bytes, ...] = (
 
 
 def _clean_text(text: str, *, max_len: int = 240) -> str:
-    # Strip unpaired surrogates & control chars and redact embedded URL credentials
-    cleaned = "".join(ch for ch in text if 0x20 <= ord(ch) <= 0xD7FF or 0xE000 <= ord(ch) <= 0x10FFFF)
-    cleaned = _URL_CRED_RE.sub(r"\1<redacted>@", cleaned)
-    return cleaned[:max_len]
+    # Pre-slice before C-level control/surrogate scrubbing and credential redaction
+    pre = text[: max_len * 2] if max_len > 0 else text
+    cleaned = _CTRL_OR_SURR_RE.sub("", pre)
+    cleaned = redact_url_and_token_secrets(cleaned)
+    return cleaned[:max_len] if max_len > 0 else cleaned
 
 
 def _read_pool_cstr(data: bytes, pool_off: int, pool_end: int, index: int) -> str | None:
@@ -270,28 +272,35 @@ def _parse_string_literals(
     seen_urls: set[str] = set()
     seen_ips: set[str] = set()
 
+    seen_slices: set[tuple[int, int]] = set()
     for i in range(scan_n):
         a, b = struct.unpack_from("<II", data, lit_off + i * 8)
         length, data_idx = (a, b) if length_first else (b, a)
         if length == 0 or length > 8192 or data_idx + length > lit_data_size:
             continue
+        slice_key = (data_idx, length)
+        if slice_key in seen_slices:
+            continue
+        seen_slices.add(slice_key)
         raw = data[lit_data_off + data_idx : lit_data_off + data_idx + length]
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             continue
-        cleaned = _clean_text(text)
-        if not cleaned:
+        # Extract URLs/IPs from full sanitized literal (up to 8192 chars) before truncating display string to 240
+        full_sanitized = _clean_text(text, max_len=8192)
+        if not full_sanitized:
             continue
-        for m in _URL_RE.findall(cleaned):
+        for m in _URL_RE.findall(full_sanitized):
             if m not in seen_urls and len(urls) < 60:
                 seen_urls.add(m)
                 urls.append(m)
-        for ip in _IPV4_RE.findall(cleaned):
+        for ip in _IPV4_RE.findall(full_sanitized):
             if ip not in seen_ips and len(ips) < 40:
                 seen_ips.add(ip)
                 ips.append(ip)
-        if _is_interesting_literal(cleaned):
+        cleaned = full_sanitized[:240]
+        if _is_interesting_literal(full_sanitized):
             if cleaned not in seen_high and len(high_signal) < _MAX_LITERALS_RETURN:
                 seen_high.add(cleaned)
                 high_signal.append(cleaned)
@@ -310,8 +319,8 @@ def _probe_images_table(
     version: int,
 ) -> tuple[list[dict[str, Any]], int]:
     """Locate and decode `Il2CppImageDefinition` entries across v21-v31 header layouts."""
-    candidate_header_slots = [0xA8, 0xB8] if version >= 24 else [0xB8, 0xA8]
-    candidate_strides = (40, 36, 32, 28, 44, 48)
+    candidate_header_slots = [0xA8, 0xB0, 0xB8] if version >= 25 else [0xB0, 0xA8, 0xB8]
+    candidate_strides = (40, 36, 32, 28, 24, 44, 48)
     best_images: list[dict[str, Any]] = []
     best_stride = 0
     best_score = 0
@@ -321,7 +330,7 @@ def _probe_images_table(
             continue
         tbl_off = u32_le(data, slot)
         tbl_size = u32_le(data, slot + 4)
-        if tbl_off <= 0 or tbl_size < 28 or tbl_off + tbl_size > len(data):
+        if tbl_off <= 0 or tbl_size < 24 or tbl_off + tbl_size > len(data):
             continue
         for stride in candidate_strides:
             if tbl_size % stride != 0:
@@ -453,15 +462,20 @@ def _probe_type_definitions(
     for i in range(scan_n):
         ep = tbl_off + i * best_stride
         name_idx, ns_idx = struct.unpack_from("<ii", data, ep)
-        name = _read_pool_cstr(data, str_off, str_end, name_idx)
-        ns = _read_pool_cstr(data, str_off, str_end, ns_idx)
-        if not name or ns is None:
+        raw_name = _read_pool_cstr(data, str_off, str_end, name_idx)
+        raw_ns = _read_pool_cstr(data, str_off, str_end, ns_idx)
+        if not raw_name or raw_ns is None:
+            continue
+        name = _clean_text(raw_name, max_len=160)
+        ns = _clean_text(raw_ns, max_len=160)
+        if not name:
             continue
         full_name = f"{ns}.{name}" if ns else name
         idx_to_full[i] = full_name
         if name == "<Module>":
             continue
-        is_fw = bool(ns and any(ns.lower().startswith(p.rstrip(".")) for p in ("system", "unity", "mono", "microsoft")))
+        ns_low = ns.lower()
+        is_fw = bool(ns_low and any(ns_low == p or ns_low.startswith(p + ".") for p in ("system", "unity", "unityengine", "mono", "microsoft")))
         entry = {
             "index": i,
             "namespace": ns,
@@ -533,7 +547,10 @@ def _probe_method_definitions(
     for i in range(scan_n):
         ep = tbl_off + i * best_stride
         name_idx, decl_type = struct.unpack_from("<ii", data, ep)
-        name = _read_pool_cstr(data, str_off, str_end, name_idx)
+        raw_name = _read_pool_cstr(data, str_off, str_end, name_idx)
+        if not raw_name:
+            continue
+        name = _clean_text(raw_name, max_len=160)
         if not name:
             continue
         decl_name = type_index_map.get(decl_type, "")
@@ -585,7 +602,7 @@ def _parse_il2cpp_metadata(data: bytes, *, name: str) -> dict[str, Any]:
 
     user_assemblies = [img["name"] for img in images if img.get("is_user_assembly")]
 
-    if type_stride == 0 and u32_le(data, 0xA4 if len(data) >= 0xA8 else 0) > 0:
+    if type_stride == 0 and len(data) >= 0xA8 and u32_le(data, 0xA4) > 0:
         unknowns.append(
             {
                 "scope": "il2cpp_typedefs",
@@ -688,32 +705,42 @@ def _parse_flutter_dart_snapshot(data: bytes, *, name: str) -> dict[str, Any] | 
         return None
 
     # Extract Dart SDK version hints, package URIs, URLs, and TLS/BoringSSL hints
-    sdk_versions = sorted(
-        {m.decode("ascii", errors="replace") for m in _DART_VERSION_RE.findall(scan_view)}
-    )[:8]
+    sdk_versions_set: set[str] = set()
+    for m in _DART_VERSION_RE.finditer(scan_view):
+        sdk_versions_set.add(m.group(1).decode("ascii", errors="replace"))
+        if len(sdk_versions_set) >= 8:
+            break
+    sdk_versions = sorted(sdk_versions_set)
+
     app_packages: set[str] = set()
     framework_packages: set[str] = set()
     app_dart_uris: list[str] = []
     seen_uris: set[str] = set()
-    for pkg_b, rel_b in _DART_PKG_URI_RE.findall(scan_view):
-        pkg = pkg_b.decode("ascii", errors="replace")
-        rel = rel_b.decode("ascii", errors="replace")
+    for m in _DART_PKG_URI_RE.finditer(scan_view):
+        pkg = m.group(1).decode("ascii", errors="replace")
+        rel = m.group(2).decode("ascii", errors="replace")
         if pkg in _FLUTTER_FRAMEWORK_PKGS:
-            framework_packages.add(pkg)
+            if len(framework_packages) < 64:
+                framework_packages.add(pkg)
         else:
-            app_packages.add(pkg)
+            if len(app_packages) < 64:
+                app_packages.add(pkg)
             uri = f"package:{pkg}/{rel}"
             if uri not in seen_uris and len(app_dart_uris) < 120:
                 seen_uris.add(uri)
                 app_dart_uris.append(uri)
+        if len(app_dart_uris) >= 120 and len(app_packages) >= 64:
+            break
 
     urls: list[str] = []
     seen_urls: set[str] = set()
-    for m in re.findall(rb"(?:https?|wss?)://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{6,200}", scan_view):
-        url = _clean_text(m.decode("ascii", errors="replace"))
-        if url and url not in seen_urls and len(urls) < 60:
+    for m in re.finditer(rb"(?:https?|wss?)://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{6,200}", scan_view):
+        url = _clean_text(m.group(0).decode("ascii", errors="replace"))
+        if url and url not in seen_urls:
             seen_urls.add(url)
             urls.append(url)
+            if len(urls) >= 60:
+                break
 
     tls_hints = [h.decode("ascii") for h in _BORINGSSL_HINTS if h in scan_view]
     unknowns: list[dict[str, str]] = []
@@ -797,7 +824,7 @@ def inspect_il2cpp_metadata_bytes(data: bytes, *, name: str = "<memory>") -> dic
         return dart_res
 
     low_name = name.lower()
-    if "global-metadata" in low_name or low_name.endswith(".dat"):
+    if "global-metadata" in low_name:
         head_hex = data[:16].hex()
         ent = shannon_entropy(data[: min(len(data), 1024 * 1024)])
         return {

@@ -37,13 +37,21 @@ from reverselab_core.strings_extract import (
     extract_obfuscated_strings as extract_obfuscated_strings_core,
 )
 from reverselab_core.summary_diff import diff_static_summaries as diff_static_summaries_core
+from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point
 
 from .. import config as mcp_config
 from .. import evidence_ledger
 from ..artifact_edges import SUMMARY_ACCEPTED_FORMATS
 from ..contracts.envelope import Coverage, ok
 from ..errors import ToolError
-from ..paths import ensure_under, resolve_file, resolve_summary, resolve_target, validate_export_schema
+from ..paths import (
+    check_not_protected_ledger_or_audit,
+    ensure_under,
+    resolve_file,
+    resolve_summary,
+    resolve_target,
+    validate_export_schema,
+)
 from ..registry import _tool
 from ..effects import WRITES_ARTIFACT
 from ..profiles import (
@@ -74,16 +82,29 @@ from ..schemas import (
 from ..utils import slug
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
+def _atomic_write_text(path: Path, content: str, *, stop_at: Path | None = None) -> None:
+    if path.name.lower() in {"ai_manifest.json", ".ai_manifest.json.lock"}:
+        raise ToolError(f"refusing to overwrite protected case manifest file: {path}")
+    if is_reparse_point(path) or (stop_at is not None and has_reparse_ancestor(path, stop_at=stop_at)):
+        raise ToolError(f"refusing to write through symlink/reparse point: {path}")
+    check_not_protected_ledger_or_audit(path, "write")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     try:
-        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.write_bytes(content.encode("utf-8"))
         os.replace(tmp_path, path)
     except BaseException:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
         raise
+
+
+def _safe_artifact_dest(raw_dest: Path, root: Path, label: str) -> Path:
+    if is_reparse_point(raw_dest) or has_reparse_ancestor(raw_dest, stop_at=root):
+        raise ToolError(f"refusing to write through symlink/reparse point: {raw_dest}")
+    dest = ensure_under(raw_dest, [root], label)
+    check_not_protected_ledger_or_audit(dest, "write")
+    return dest
 
 
 _MAX_SUMMARY_BYTES = 128 * 1024 * 1024
@@ -174,6 +195,8 @@ def triage_apk(path: str) -> TriageApkResult:
 @_tool(audit=True, effects=WRITES_ARTIFACT, profiles=CTF_AND_GENERAL)
 def triage_elf(path: str, write_gdb_script: bool = False) -> TriageElfResult:
     """零依赖纯静态 ELF32/ELF64 初筛与 checksec（RELRO/Canary/NX/PIE/FORTIFY/符号/高熵节），可选落盘 GDB 断点脚本。"""
+    if not isinstance(write_gdb_script, bool):
+        raise ToolError("write_gdb_script must be a boolean")
     resolved = resolve_file(path)
     try:
         data = inspect_elf_core(resolved)
@@ -183,12 +206,12 @@ def triage_elf(path: str, write_gdb_script: bool = False) -> TriageElfResult:
     gdb_script_path = ""
     if write_gdb_script:
         exports_root = mcp_config.REVERSE_ROOT.resolve() / "exports"
-        dest = ensure_under(
+        dest = _safe_artifact_dest(
             exports_root / "general" / f"{slug(resolved.stem)}_gdb_breakpoints.gdb",
-            [exports_root],
+            exports_root,
             "gdb_script_path",
         )
-        _atomic_write_text(dest, render_gdb_breakpoint_script(data))
+        _atomic_write_text(dest, render_gdb_breakpoint_script(data), stop_at=exports_root)
         gdb_script_path = str(dest)
         data["gdb_script_path"] = gdb_script_path
 
@@ -702,8 +725,10 @@ def scan_sample_directory(
     write_report: bool = False,
 ) -> ScanSampleDirectoryResult:
     """零依赖防 Junction 穿透的目录级多样本批量静态初筛与跨文件 IOC 关联分析，输出统一 reverselab-ioc-v1 JSON 并记入证据账本。"""
-    if isinstance(max_files, bool) or isinstance(recursive, int) and not isinstance(recursive, bool):
+    if isinstance(max_files, bool) or not isinstance(recursive, bool):
         raise ToolError("max_files must be an integer and recursive must be a boolean")
+    if max_files <= 0:
+        raise ToolError("max_files must be a positive integer")
     if not isinstance(write_ioc_json, bool) or not isinstance(write_report, bool):
         raise ToolError("write_ioc_json and write_report must be booleans")
 
@@ -727,22 +752,26 @@ def scan_sample_directory(
     if write_ioc_json:
         exports_root = mcp_config.REVERSE_ROOT.resolve() / "exports"
         ioc_dir = exports_root / "windows" / "iocs"
-        ioc_dest = ensure_under(
+        ioc_dest = _safe_artifact_dest(
             ioc_dir / f"{camp_slug}_campaign_iocs.json",
-            [exports_root],
+            exports_root,
             "ioc_json_path",
         )
-        _atomic_write_text(ioc_dest, json.dumps(data["merged_ioc"], ensure_ascii=False, indent=2) + "\n")
+        _atomic_write_text(
+            ioc_dest,
+            json.dumps(data["merged_ioc"], ensure_ascii=False, indent=2) + "\n",
+            stop_at=exports_root,
+        )
         ioc_json_path = str(ioc_dest)
         data["ioc_json_path"] = ioc_json_path
     if write_report:
         reports_root = mcp_config.REVERSE_ROOT.resolve() / "reports"
-        rep_dest = ensure_under(
+        rep_dest = _safe_artifact_dest(
             reports_root / "general" / f"{camp_slug}_campaign_report.md",
-            [reports_root],
+            reports_root,
             "report_path",
         )
-        _atomic_write_text(rep_dest, render_campaign_markdown(data))
+        _atomic_write_text(rep_dest, render_campaign_markdown(data), stop_at=reports_root)
         report_path = str(rep_dest)
         data["report_path"] = report_path
 
@@ -809,6 +838,10 @@ def extract_obfuscated_strings(
     """零依赖纯静态提取二进制与内存转储中的明文、x86/x64 栈字符串、单字节/多字节循环 XOR、ADD/ROL 密文字符串、内联 Base64/Hex 与 C2 配置，可选落盘 reverselab-ioc-v1 JSON 并记入证据账本。"""
     if isinstance(min_length, bool) or isinstance(max_strings, bool):
         raise ToolError("min_length and max_strings must be integers")
+    if min_length < 4:
+        raise ToolError("min_length must be >= 4")
+    if max_strings <= 0:
+        raise ToolError("max_strings must be a positive integer")
     for name, val in (
         ("enable_xor", enable_xor),
         ("enable_add", enable_add),
@@ -839,12 +872,16 @@ def extract_obfuscated_strings(
     if write_ioc_json:
         ioc_payload = build_ioc_payload_from_strings_result(data, sample_name=resolved.name)
         exports_root = mcp_config.REVERSE_ROOT.resolve() / "exports"
-        ioc_dest = ensure_under(
+        ioc_dest = _safe_artifact_dest(
             exports_root / "windows" / "iocs" / f"{slug(resolved.stem)}_obf_strings_iocs.json",
-            [exports_root],
+            exports_root,
             "ioc_json_path",
         )
-        _atomic_write_text(ioc_dest, json.dumps(ioc_payload, ensure_ascii=False, indent=2) + "\n")
+        _atomic_write_text(
+            ioc_dest,
+            json.dumps(ioc_payload, ensure_ascii=False, indent=2) + "\n",
+            stop_at=exports_root,
+        )
         ioc_json_path = str(ioc_dest)
         data["ioc_json_path"] = ioc_json_path
 
@@ -913,8 +950,8 @@ def diff_binary_artifacts(
     write_report: bool = False,
 ) -> DiffBinaryArtifactsResult:
     """零依赖纯静态直接对比两个原生二进制或载体样本（PE/.NET/资源/签名、ELF、APK、Mach-O、JAR、Minidump、脚本等），输出结构变更、安全姿态退化与 IOC 增量并记入证据账本。"""
-    if isinstance(max_items, bool):
-        raise ToolError("max_items must be an integer")
+    if isinstance(max_items, bool) or max_items <= 0:
+        raise ToolError("max_items must be a positive integer")
     if not isinstance(write_report, bool):
         raise ToolError("write_report must be a boolean")
 
@@ -933,12 +970,12 @@ def diff_binary_artifacts(
     report_path = ""
     if write_report:
         reports_root = mcp_config.REVERSE_ROOT.resolve() / "reports"
-        rep_dest = ensure_under(
+        rep_dest = _safe_artifact_dest(
             reports_root / "general" / f"{slug(b_resolved.stem)}_vs_{slug(a_resolved.stem)}_binary_diff.md",
-            [reports_root],
+            reports_root,
             "report_path",
         )
-        _atomic_write_text(rep_dest, render_binary_diff_markdown(data))
+        _atomic_write_text(rep_dest, render_binary_diff_markdown(data), stop_at=reports_root)
         report_path = str(rep_dest)
         data["report_path"] = report_path
 

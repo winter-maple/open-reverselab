@@ -9,6 +9,7 @@ Produces a zero-dependency, self-contained HTML5 report with:
 
 from __future__ import annotations
 
+import hashlib
 import html
 import re
 from typing import Any
@@ -23,8 +24,9 @@ def _esc(val: Any) -> str:
 
 
 def _dom_id(ev_id: str) -> str:
-    clean = _DOM_ID_RE.sub("-", ev_id).strip("-")
-    return f"ev-{clean or 'unknown'}"
+    clean = _DOM_ID_RE.sub("-", ev_id).strip("-")[:48]
+    suffix = hashlib.sha256(ev_id.encode("utf-8", errors="replace")).hexdigest()[:8]
+    return f"ev-{clean or 'unknown'}-{suffix}"
 
 
 def _render_ev_badges(ev_ids: list[str]) -> str:
@@ -267,7 +269,7 @@ def render_case_report_html(manifest: dict[str, Any]) -> str:
     violation_banner = ""
     if violations:
         v_items = "".join(
-            f"<li><code>{_esc(v.get('kind', ''))}</code> <strong>{_esc(v.get('id', ''))}</strong>: {_esc(v.get('issue', ''))}</li>"
+            f"<li><code>{_esc(v.get('kind', ''))}</code> <strong>{_esc(v.get('id', ''))}</strong>: {_esc(v.get('reason') or v.get('issue') or '')}</li>"
             for v in violations
         )
         violation_banner = (
@@ -283,7 +285,7 @@ def render_case_report_html(manifest: dict[str, Any]) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'">
 <title>Open-ReverseLab Case Report: {_esc(case_name)}</title>
 <style>
 :root {{
@@ -316,6 +318,7 @@ h1 {{ margin: 0 0 6px; font-size: 1.65rem; letter-spacing: -0.02em; }}
 h2 {{ margin: 28px 0 12px; font-size: 1.15rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }}
 h3 {{ margin: 14px 0 8px; font-size: 0.98rem; color: var(--muted); }}
 .meta-line {{ font-size: 0.88rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }}
+.status-reason {{ margin-top: 6px; }}
 .controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
 input[type="search"], select, button {{
   background: var(--surface); color: var(--text); border: 1px solid var(--border);
@@ -402,7 +405,7 @@ footer {{ margin-top: 36px; font-size: 0.8rem; color: var(--muted); text-align: 
         <span>Updated: <code>{_esc(updated_at)}</code></span>
         <span>Created: <code>{_esc(created_at)}</code></span>
       </div>
-      {f'<div class="meta-line" style="margin-top:6px;">{_esc(status_reason)}</div>' if status_reason else ''}
+      {f'<div class="meta-line status-reason">{_esc(status_reason)}</div>' if status_reason else ''}
     </div>
     <div class="controls">
       <input id="q" type="search" placeholder="Filter findings / evidence..." aria-label="Filter report">

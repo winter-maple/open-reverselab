@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import secrets
+import threading
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -13,16 +15,63 @@ from pathlib import Path
 from typing import Any
 
 from .toolchain import discover_data_root
-from .winlinks import safe_exists
+from .winlinks import is_reparse_point, safe_exists
 
 MANIFEST_SCHEMA_VERSION = 1
+
+_ACTIVE_MANIFEST_LOCKS = threading.local()
+_CONTENTION_ERRNOS = frozenset(
+    code
+    for code in (
+        getattr(errno, "EACCES", None),
+        getattr(errno, "EAGAIN", None),
+        getattr(errno, "EWOULDBLOCK", None),
+        getattr(errno, "EBUSY", None),
+        getattr(errno, "EDEADLOCK", None),
+        getattr(errno, "EDEADLK", None),
+    )
+    if code is not None
+)
+_WIN_CONTENTION_ERRORS = frozenset({32, 33})  # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+
+
+def _is_lock_contention(exc: OSError) -> bool:
+    if os.name == "nt":
+        winerr = getattr(exc, "winerror", None)
+        if winerr is not None:
+            return winerr in _WIN_CONTENTION_ERRORS
+    return getattr(exc, "errno", None) in _CONTENTION_ERRNOS
+
+
+def _reject_reparse_manifest_target(path: Path) -> None:
+    if is_reparse_point(path):
+        raise ValueError(f"refusing to access manifest through symlink/reparse point: {path}")
+    if path.parent != path and is_reparse_point(path.parent):
+        raise ValueError(f"refusing to access manifest inside symlink/reparse directory: {path.parent}")
 
 
 @contextmanager
 def manifest_lock(path: Path, *, timeout_sec: float = 10.0) -> Generator[None, None, None]:
     """Cross-platform per-manifest advisory lock preventing concurrent read-modify-write lost updates."""
+    _reject_reparse_manifest_target(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_name(f".{path.name}.lock")
+    if is_reparse_point(lock_path):
+        raise ValueError(f"refusing to open symlink/reparse manifest lock file: {lock_path}")
+
+    held: dict[str, int] = getattr(_ACTIVE_MANIFEST_LOCKS, "held", None) or {}
+    _ACTIVE_MANIFEST_LOCKS.held = held
+    lock_key = os.path.normcase(str(lock_path.resolve()))
+    if held.get(lock_key, 0) > 0:
+        held[lock_key] += 1
+        try:
+            yield
+        finally:
+            held[lock_key] -= 1
+            if held[lock_key] <= 0:
+                held.pop(lock_key, None)
+        return
+
     deadline = time.monotonic() + max(0.5, timeout_sec)
     fh = lock_path.open("a+b")
     locked = False
@@ -40,13 +89,17 @@ def manifest_lock(path: Path, *, timeout_sec: float = 10.0) -> Generator[None, N
                     fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 locked = True
                 break
-            except OSError:
+            except OSError as exc:
+                if not _is_lock_contention(exc):
+                    raise
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"timed out waiting for manifest lock: {lock_path}") from None
                 time.sleep(0.02)
+        held[lock_key] = 1
         yield
     finally:
         if locked:
+            held.pop(lock_key, None)
             try:
                 if os.name == "nt":
                     import msvcrt
@@ -60,6 +113,13 @@ def manifest_lock(path: Path, *, timeout_sec: float = 10.0) -> Generator[None, N
             except OSError:
                 pass
         fh.close()
+        # On Windows, open handles in concurrent waiters block unlink with PermissionError,
+        # so best-effort cleanup here removes idle lockfile residue without split-lock races.
+        if locked and os.name == "nt":
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _replace_with_retry(src: Path, dst: Path, *, retries: int = 8) -> None:
@@ -123,6 +183,7 @@ def build_base_manifest(
 
 def load_manifest(path: Path) -> dict[str, Any]:
     """Read a UTF-8 JSON manifest file into a dictionary."""
+    _reject_reparse_manifest_target(path)
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"manifest must be a JSON object: {path}")
@@ -131,11 +192,12 @@ def load_manifest(path: Path) -> dict[str, Any]:
 
 def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
     """Atomically persist a JSON manifest via a sibling temp file + retry-safe os.replace."""
+    _reject_reparse_manifest_target(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     try:
-        tmp_path.write_text(payload, encoding="utf-8")
+        tmp_path.write_bytes(payload.encode("utf-8"))
         _replace_with_retry(tmp_path, path)
     except BaseException:
         try:

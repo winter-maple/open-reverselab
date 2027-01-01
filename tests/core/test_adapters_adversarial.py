@@ -496,9 +496,10 @@ def test_batch15_dex_macho_ipa_and_zip_bounds(tmp_path: Path) -> None:
         zf.writestr("entry.bin", b"A" * 2048)
     with zipfile.ZipFile(big_zip, "r") as zf:
         info = zf.getinfo("entry.bin")
-        data, exceeded = apk_mod._read_zip_bounded(zf, info, 128)
+        data, exceeded, err = apk_mod._read_zip_bounded(zf, info, 128)
         assert exceeded is True
-        assert len(data) == 128
+        assert err == ""
+        assert data is not None and len(data) == 128
         with pytest.raises(ValueError, match="exceeds 128 byte cap"):
             macho_mod._read_zip_member_bounded(zf, "entry.bin", 128, "test")
 
