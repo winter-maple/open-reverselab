@@ -2,6 +2,33 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.13.1] - 2027-01-02
+
+面向 `v3.12–v3.13` 全部新增核心与 MCP 模块的三线并行对抗式代码安全审查加固，并完成全量 **35/35 题（L1–L4）**纯 CLI 零泄露盲测校准（**35/35 (100.0%)**、均分 **1.0000**、0 幻觉违规、平均工具面 **54.5/144** 缩减 **62.2%**）与摩擦驱动修复版本。
+
+### Security & Hardening — Parsers, Strings, Binary Diff, IOC, HTML Report, CLI & MCP
+
+- `fix(core)` — **二进制与 Windows DFIR 解析器边界加固**：
+  - 修复 [reverselab_core/adapters/win_dfir.py](reverselab_core/adapters/win_dfir.py) `[MS-XCA]` XPRESS Huffman 解压器跨 65,536 字节分块边界的 LZ77 匹配截断缺陷（经 Windows `ntdll.dll!RtlCompressBuffer` 122 组多块跨尺寸 fuzz 双向验证 100% 逐字节一致），并收紧 `regf`/BinXML 递归与单元大小边界及凭据脱敏
+  - 加固 [reverselab_core/adapters/apk.py](reverselab_core/adapters/apk.py)（累计 ZIP 解压总预算上限与 `_read_zip_bounded` 显式错误返回）、[reverselab_core/adapters/il2cpp.py](reverselab_core/adapters/il2cpp.py)（表头边界校验与截断前凭据脱敏）、[reverselab_core/adapters/macho.py](reverselab_core/adapters/macho.py)（有界 IPA 成员解压与 Entitlements 归一化）及 [reverselab_core/_binary.py](reverselab_core/_binary.py)
+- `fix(core)` — **混淆字符串 O(N) 性能、ReDoS、PE 导入差分与 IOC 防凭据泄露**：
+  - 重写 [reverselab_core/strings_extract.py](reverselab_core/strings_extract.py) 单字节 XOR 与 ADD 扫描为**平移不变差分搜索**（含纯 Python SWAR 大整数字节减法），将大文件扫描由 255× 全缓冲区遍历优化为单趟 O(N)（加速数百倍）；消除 `_KV_CONFIG_RE` 回溯 ReDoS 风险，脱敏配置敏感字段（`password`/`api_key`/`token`/`secret` 等）与解码命中凭据时的 `source_preview`，并在超 16 MiB 截断文件上基于全文件 SHA-256 重算确定性 `evidence_id`
+  - 修复 [reverselab_core/binary_diff.py](reverselab_core/binary_diff.py) `_collect_pe_imports()` 仅处理 `list` 而忽略 `inspect_pe()` 真实 `dict[str, list[str]]` 导入表的缺陷，新增 256 MiB 哈希前大小上限，并在安全加固提升或净移除 IOC 时准确输出 `risk_delta = "decreased"`
+  - 修复 [reverselab_core/ioc.py](reverselab_core/ioc.py) `_scan_text_sources()` 在 `EMAIL_RE` 之前未脱敏 URL 凭据导致 `user:pass@host` 泄漏至 `emails` 的高危缺陷；新增域名 253 字节长度与纯数字 TLD 校验、全控制字符（`<0x20`/`0x7F`）YARA 转义、PE dict 导入回退、`include_obfuscated=True` 导入计数保留及 Sigma `lolbins` 去重；加固 [reverselab_core/batch_scan.py](reverselab_core/batch_scan.py) 与 [reverselab_core/kb_search.py](reverselab_core/kb_search.py)（同时保留原始连字符词元与分词并限制查询长度至 512 字符）
+- `fix(core,cli,mcp)` — **HTML 报告、并发锁与路径边界纵深防御**：
+  - 修复 [reverselab_core/_case_html.py](reverselab_core/_case_html.py) 隔离告警横幅读取错误字段 `issue` 而非 `reason` 的缺陷，将 `_dom_id` 升级为带 SHA-256 后缀的单射 DOM ID 防冲突，移除内联 `style=` 并强化 CSP（`base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`）
+  - 加固 [reverselab_core/manifest.py](reverselab_core/manifest.py)：为 `load_manifest`/`save_manifest`/`manifest_lock` 增补符号链接/重解析点拒绝、线程可重入守卫防自死锁、仅对锁竞争错误重试及 Windows 空闲 `.lock` 残余清理
+  - 加固 [reverselab_core/cli/\_\_init\_\_.py](reverselab_core/cli/__init__.py) 与 [reverselab_core/cli/_commands.py](reverselab_core/cli/_commands.py)：校验 `case --board` 阻断路径穿越、支持非贪婪 `case --report-html <slug>` 与显式 `--report-html-out <path>`、在 `_atomic_write_text` 增补祖先重解析点检查与 `ai_manifest.json` 防覆盖保护，并收紧 `--max-items` 与空白 `--set`/`--profile` 校验
+  - 加固 [reverselab_mcp/tools/case_ledger.py](reverselab_mcp/tools/case_ledger.py) 与 [reverselab_mcp/tools/native_formats.py](reverselab_mcp/tools/native_formats.py)：阻断 `case_export_report` 覆盖 `ai_manifest.json` 与穿透符号链接子目录，全量接入 `check_not_protected_ledger_or_audit` 与祖先重解析点校验，并为全部 MCP `case_*` 读写工具套上 `manifest_lock` 防止并发丢更新
+
+### Fixed — Full 35-Task Pure-CLI Blind Calibration Friction Fixes & Tests
+
+- `fix(core,cli,docs,test)`：依据完整 **35/35 题纯 CLI 隔离盲测**（`Antigravity-Blind-v3.13.1-Full35`，详见 [docs/reverselab-bench.md](docs/reverselab-bench.md)）摩擦日志落地 4 项改进，并新增 [tests/core/test_review_v3_13_hardening.py](tests/core/test_review_v3_13_hardening.py) 与 [tests/mcp_server/test_review_v3_13_mcp_hardening.py](tests/mcp_server/test_review_v3_13_mcp_hardening.py)：
+  1. `open-reverselab kb` 输出确定性 `evidence_id`（`ev_kb_<hash>`），补齐纯 CLI 100% 证据接地闭环
+  2. `ioc.py` `render_sigma_stub()` 对 `artifact_format == "campaign"` 不再将目录名误生成为 Windows `Image|endswith` 进程锚点
+  3. `adapters/pe/inspector.py` 将延迟加载导入纳入导入计数避免合法延迟加载 PE 误报 `pe_imports` 壳告警；`re_loop/_signals.py` 仅在 `trailing_padding_bytes > 0` 时提示审计证书尾部填充
+  4. 全面增强人类可读 `open-reverselab inspect`（PE/ELF/APK/Mach-O/Python/Electron/WASM/PCAP/Firmware/Rust/OOXML，且非托管 PE 不再打印空 `clr_version`）与 `diff`（打印新增函数与导入）输出
+
 ## [3.13.0] - 2027-01-02
 
 第 16 个零依赖静态引擎 Unity IL2CPP `global-metadata.dat` 与 Flutter Dart AOT Snapshot 解析器（[reverselab_core/adapters/il2cpp.py](reverselab_core/adapters/il2cpp.py)、APK/XAPK/IPA 自动内嵌提取与第 143 个 MCP 工具 `inspect_il2cpp_metadata`）、第 17 个零依赖静态引擎 Windows DFIR 二进制取证载体解析器（[reverselab_core/adapters/win_dfir.py](reverselab_core/adapters/win_dfir.py)，覆盖注册表 `regf` 持久化/ROT13 `UserAssist`/BAM、`.evtx` BinXML 与 Windows 10/11 `MAM\x04` XPRESS Huffman 纯 Python 解压 Prefetch 及第 144 个 MCP 工具 `inspect_windows_dfir`）、单文件离线交互式 HTML Case 溯源报告（[reverselab_core/_case_html.py](reverselab_core/_case_html.py)、`open-reverselab case --report-html` 与 `case_export_report(include_html=True)`）、221 篇可执行知识库与 35 题 `ReverseLab-Bench v1`（引入首个 **L4** 多阶段事件响应复合链路题，`full_reverselab` 35/35、工具面缩减 62.2%，含 3 题纯 CLI 隔离盲测 100% 评分与 6 项摩擦驱动修复）版本。
