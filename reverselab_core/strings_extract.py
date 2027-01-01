@@ -54,6 +54,8 @@ def _infer_artifact_format_from_bytes(raw: bytes, filename: str = "") -> str:
         return "pdf"
     if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
         return "ole2"
+    if filename and Path(filename).suffix.lower() in {".sc", ".shellcode"}:
+        return "shellcode_raw"
     return "unknown"
 
 _MAX_SCAN_BYTES = 16 * 1024 * 1024  # 16 MiB bounded scan window

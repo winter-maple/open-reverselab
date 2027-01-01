@@ -119,7 +119,7 @@ def test_board_categories_count_top_level_only():
 
 def test_build_mcp_server_tools_exports_all_registered_tools():
     tools = sidebar_gen.build_mcp_server_tools()
-    assert len(tools) == 144
+    assert len(tools) == 146
     names = {t["name"] for t in tools}
     assert {"kb_router", "triage_pe", "android_app_baseline", "mcp_tool_graph", "triage_macho", "inspect_rust_binary", "inspect_firmware_image", "inspect_java_archive", "inspect_delivery_artifact", "inspect_script_artifact", "scan_sample_directory", "extract_obfuscated_strings", "diff_binary_artifacts", "inspect_il2cpp_metadata", "inspect_windows_dfir", "re_autopilot_run"} <= names
     for t in tools:
@@ -134,7 +134,7 @@ def test_build_mcp_tool_graph_exports_valid_dag_payload():
     assert len(graph["stages"]) == 4
     node_ids = {n["id"] for n in graph["nodes"]}
     assert len(node_ids) >= 54
-    assert len(graph["edges"]) >= 119
+    assert len(graph["edges"]) >= 124
     assert {"re_autopilot_run", "triage_apk", "triage_elf", "triage_macho", "inspect_rust_binary", "inspect_firmware_image", "inspect_java_archive", "inspect_delivery_artifact", "inspect_script_artifact", "scan_sample_directory", "extract_obfuscated_strings", "diff_binary_artifacts", "inspect_il2cpp_metadata", "inspect_windows_dfir", "triage_pe", "inspect_analysis_view", "case_attach_evidence"} <= node_ids
     for edge in graph["edges"]:
         assert edge["from"] in node_ids

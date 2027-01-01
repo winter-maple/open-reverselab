@@ -826,6 +826,49 @@ def _diff_generic_adapter(
             ),
         }
 
+    if adapter_name == "shellcode":
+        tech_diff = _set_diff(
+            {str(x) for x in (before.get("techniques") or [])},
+            {str(x) for x in (after.get("techniques") or [])},
+            limit,
+        )
+        api_diff = _set_diff(
+            {str(x) for x in (before.get("resolved_api_names") or [])},
+            {str(x) for x in (after.get("resolved_api_names") or [])},
+            limit,
+        )
+        if tech_diff["added"]:
+            highlights.append(
+                {
+                    "severity": "high",
+                    "category": "shellcode_techniques",
+                    "summary": f"Added shellcode PIC technique(s): {', '.join(tech_diff['added'][:5])}",
+                }
+            )
+        if api_diff["added"]:
+            highlights.append(
+                {
+                    "severity": "high",
+                    "category": "shellcode_resolved_apis",
+                    "summary": f"Added hashed WinAPI(s): {', '.join(api_diff['added'][:6])}",
+                }
+            )
+        return {
+            "arch_before": str(before.get("arch") or ""),
+            "arch_after": str(after.get("arch") or ""),
+            "techniques": tech_diff,
+            "resolved_apis": api_diff,
+            "decoder_stubs_delta": {
+                "before": len(before.get("decoder_stubs") or []),
+                "after": len(after.get("decoder_stubs") or []),
+            },
+            "stack_strings": _set_diff(
+                {str(x) for x in (before.get("stack_strings") or [])},
+                {str(x) for x in (after.get("stack_strings") or [])},
+                limit,
+            ),
+        }
+
     # Fallback structured set diffs for remaining adapters (rust, go, python_bundle, electron, firmware, wasm, pcap)
     field_candidates = (
         "crates",

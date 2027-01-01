@@ -198,6 +198,8 @@ SCHEMA_TO_TOOL = {
     "DiffBinaryArtifactsResult": ("native_formats", "diff_binary_artifacts"),
     "InspectIl2cppMetadataResult": ("native_formats", "inspect_il2cpp_metadata"),
     "InspectWindowsDfirResult": ("native_formats", "inspect_windows_dfir"),
+    "InspectShellcodeResult": ("native_formats", "inspect_shellcode"),
+    "VerifyYaraRuleResult": ("native_formats", "verify_yara_rule"),
     "ReAutopilotRunResult": ("case_ledger", "re_autopilot_run"),
 }
 

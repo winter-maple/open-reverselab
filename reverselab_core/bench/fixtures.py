@@ -23,10 +23,12 @@ from ._fixtures_binary import (
     build_pe_rsrc_authenticode_fixture,
     build_rust_binary_fixture,
     build_sectionless_elf64_fixture,
+    build_shellcode_pic_fixture,
     build_wasm_module_fixture,
     build_win_dfir_evtx_fixture,
     build_win_dfir_prefetch_fixture,
     build_win_dfir_regf_fixture,
+    build_yara_verify_pe_fixture,
 )
 from ._fixtures_bundles import (
     HMAC_DEMO_PAYLOAD,
@@ -89,9 +91,11 @@ __all__ = [
     "build_rust_binary_fixture",
     "build_script_stager_fixture",
     "build_sectionless_elf64_fixture",
+    "build_shellcode_pic_fixture",
     "build_wasm_module_fixture",
     "build_win_dfir_evtx_fixture",
     "build_win_dfir_prefetch_fixture",
     "build_win_dfir_regf_fixture",
     "build_xapk_flutter_fixture",
+    "build_yara_verify_pe_fixture",
 ]

@@ -8,6 +8,7 @@ hypotheses, unknowns, and evidence-backed reports across sessions.
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 from pathlib import Path
@@ -25,6 +26,7 @@ from reverselab_core.case_ledger import (
 )
 from reverselab_core.manifest import build_base_manifest, load_manifest, manifest_lock, save_manifest
 from reverselab_core.re_loop import run_autonomous_re_loop
+from reverselab_core.standards_export import export_sarif_log
 from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point
 
 from .. import config as mcp_config
@@ -445,10 +447,11 @@ def case_export_report(
     case: str,
     output_path: str = "",
     include_html: bool = False,
+    include_sarif: bool = False,
 ) -> CaseExportReportResult:
-    """从 Case 账本导出带证据溯源表的 Markdown 调查报告（可选同步导出单文件离线交互式 HTML 报告）。"""
-    if not isinstance(include_html, bool):
-        raise ToolError("include_html must be a boolean")
+    """从 Case 账本导出带证据溯源表的 Markdown 调查报告（可选同步导出单文件离线交互式 HTML 报告与 SARIF 2.1.0 报告）。"""
+    if not isinstance(include_html, bool) or not isinstance(include_sarif, bool):
+        raise ToolError("include_html and include_sarif must be booleans")
     case_slug, manifest_path = _case_manifest_path(case)
     with manifest_lock(manifest_path):
         _, _, manifest = _load_existing_case(case)
@@ -499,6 +502,25 @@ def case_export_report(
         html_report_path = str(html_dest)
         html_bytes = len(html_text.encode("utf-8"))
 
+    sarif_report_path = ""
+    sarif_bytes = 0
+    if include_sarif:
+        sarif_candidate = (
+            dest.with_suffix(".sarif.json") if dest.suffix.lower() == ".md" else dest.with_name(f"{dest.name}.sarif.json")
+        )
+        sarif_dest = _validate_report_write_target(
+            sarif_candidate,
+            [reports_root, cases_root],
+            reports_root=reports_root,
+            cases_root=cases_root,
+            root=root,
+            label="sarif_report_path",
+        )
+        sarif_text = json.dumps(export_sarif_log(manifest), ensure_ascii=False, indent=2) + "\n"
+        _atomic_write_text(sarif_dest, sarif_text)
+        sarif_report_path = str(sarif_dest)
+        sarif_bytes = len(sarif_text.encode("utf-8"))
+
     summary_state = summarize_case_ledger(manifest)
     counts = summary_state["counts"]
     findings_payload: dict[str, Any] = {
@@ -509,6 +531,9 @@ def case_export_report(
     if html_report_path:
         findings_payload["html_report_path"] = html_report_path
         findings_payload["html_bytes_written"] = html_bytes
+    if sarif_report_path:
+        findings_payload["sarif_report_path"] = sarif_report_path
+        findings_payload["sarif_bytes_written"] = sarif_bytes
     envelope = ok(
         "case_export_report",
         engine="case_ledger",
@@ -538,6 +563,7 @@ def case_export_report(
         "manifest_path": str(manifest_path),
         "report_path": str(dest),
         "html_report_path": html_report_path,
+        "sarif_report_path": sarif_report_path,
         "counts": counts,
     }
     return result

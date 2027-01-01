@@ -938,6 +938,54 @@
         "05-crypto-unpack/05-obfuscated-strings-and-config-extraction.md"
       ],
       "priority": 10
+    },
+    {
+      "id": "shellcode-pic-api-hashing",
+      "signals": [
+        "shellcode",
+        "pic",
+        "position independent code",
+        "peb walk",
+        "gs:[0x60]",
+        "fs:[0x30]",
+        "ror13",
+        "api hashing",
+        "winapi hash",
+        "djb2",
+        "getpc",
+        "decoder stub",
+        "heavens gate",
+        "egghunter",
+        "裸机器码",
+        "哈希反查"
+      ],
+      "files": [
+        "05-crypto-unpack/06-shellcode-static-analysis-and-api-hashing.md"
+      ],
+      "priority": 10
+    },
+    {
+      "id": "yara-verify-stix-sarif",
+      "signals": [
+        "yara verify",
+        "yara self-verify",
+        "yara matcher",
+        "offline yara",
+        "stix",
+        "stix 2.1",
+        "stix bundle",
+        "sarif",
+        "sarif 2.1.0",
+        "opencti",
+        "misp",
+        "规则自验",
+        "离线匹配",
+        "标准导出"
+      ],
+      "files": [
+        "06-ioc-extraction/04-offline-yara-verification-and-stix-sarif-export.md"
+      ],
+      "priority": 10
     }
   ]
 }

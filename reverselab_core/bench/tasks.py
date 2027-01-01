@@ -35,11 +35,13 @@ from .fixtures import (
     build_rust_binary_fixture,
     build_script_stager_fixture,
     build_sectionless_elf64_fixture,
+    build_shellcode_pic_fixture,
     build_wasm_module_fixture,
     build_win_dfir_evtx_fixture,
     build_win_dfir_prefetch_fixture,
     build_win_dfir_regf_fixture,
     build_xapk_flutter_fixture,
+    build_yara_verify_pe_fixture,
 )
 
 def select_tasks(task_ids: list[str] | None = None) -> list[BenchTask]:
@@ -136,6 +138,9 @@ def materialize_benchmark_workspace(root_dir: Path, task_ids: list[str] | None =
         "samples/l4_incident/crash_dump.dmp": build_minidump_carve_fixture(),
         "samples/l4_incident/ntuser_ir.hiv": build_win_dfir_regf_fixture(),
         "samples/l4_incident/STAGE_LOADER.pf": build_win_dfir_prefetch_fixture(),
+        "samples/bench_pic_stage.sc": build_shellcode_pic_fixture(),
+        "samples/bench_yara_target.exe": build_yara_verify_pe_fixture(),
+        "samples/bench_benign_note.txt": b"Open-ReverseLab benign negative control document (no indicators).\n",
     }
 
     written: dict[str, Path] = {}
@@ -618,6 +623,38 @@ def grade_task_answer(task: BenchTask, submission: dict[str, Any]) -> dict[str, 
             hallucination_violations += 1
         _check("html_report_has_csp", ans.get("html_report_has_csp") is True)
         _check("html_report_zero_violations", ans.get("html_report_zero_violations") is True)
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "shellcode_pic_api_hash_and_decoder_stub":
+        _check("arch", str(ans.get("arch") or "").lower() == gt["arch"])
+        techs = set(_norm_str_list(ans.get("techniques")))
+        _check("techniques", all(t in techs for t in gt["required_techniques"]))
+        apis = set(_norm_str_list(ans.get("resolved_api_names")))
+        _check("resolved_api_names", all(a in apis for a in gt["required_apis"]))
+        algs = {x.lower() for x in _norm_str_list(ans.get("hash_algorithms"))}
+        _check("hash_algorithms", all(a in algs for a in gt["required_hash_algorithms"]))
+        dkeys = {x.lower() for x in _norm_str_list(ans.get("decoder_stub_keys"))}
+        _check("decoder_stub_keys", all(k in dkeys for k in gt["required_decoder_keys"]))
+        stacks = set(_norm_str_list(ans.get("stack_strings")))
+        _check("stack_strings", all(s in stacks for s in gt["required_stack_strings"]))
+        urls = set(_norm_str_list(ans.get("urls")))
+        _check("urls", all(u in urls for u in gt["required_urls"]))
+        _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
+
+    elif tid == "yara_offline_self_verify_and_stix_sarif_export":
+        _check("yara_positive_matched", ans.get("yara_positive_matched") is True)
+        _check("yara_negative_matched", ans.get("yara_negative_matched") is False)
+        _check("yara_pe_imports_verified", ans.get("yara_pe_imports_verified") is True)
+        _check("stix_bundle_type", ans.get("stix_bundle_type") == gt["stix_bundle_type"])
+        sic = ans.get("stix_indicator_count")
+        _check("stix_indicator_count", _is_int(sic) and sic >= gt["min_stix_indicator_count"])
+        _check("stix_has_indicates_relationship", ans.get("stix_has_indicates_relationship") is True)
+        _check("sarif_version", ans.get("sarif_version") == gt["sarif_version"])
+        _check("sarif_confirmed_rule_present", ans.get("sarif_confirmed_rule_present") is True)
+        sarif_ok = ans.get("sarif_execution_successful") is True
+        _check("sarif_execution_successful", sarif_ok)
+        if not sarif_ok:
+            hallucination_violations += 1
         _check("kb_routing", gt["expected_kb_id"] in _norm_str_list(ans.get("kb_top3"))[:3])
 
     passed_checks = sum(1 for c in checks if c["passed"])

@@ -21,6 +21,7 @@ from ._commands import (
     _cmd_profile,
     _cmd_scan,
     _cmd_strings,
+    _cmd_yara,
     _print_json,
 )
 
@@ -32,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE(.NET)/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP/Java/Maldoc/Script/Minidump/IL2CPP/WinDFIR artifacts")
+    p_ins = sub.add_parser("inspect", help="inspect APK/ELF/PE(.NET)/Mach-O/Rust/Firmware/Python/Electron/Go/WASM/PCAP/Java/Maldoc/Script/Minidump/IL2CPP/WinDFIR/Shellcode artifacts")
     p_ins.add_argument("path", help="path to binary/archive")
     p_ins.add_argument("--adapter", default="", help="explicit adapter name (auto-detected if omitted)")
     p_ins.add_argument("--no-plugins", action="store_true", help="ignore third-party entry_points adapters")
@@ -66,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_str.add_argument("--ioc", default="", help="optional output path to write reverselab-ioc-v1 JSON from extracted strings")
     p_str.add_argument("--yara", default="", help="optional output path for YARA detection stub (.yar)")
     p_str.add_argument("--sigma", default="", help="optional output path for Sigma YAML stub (.yml)")
+    p_str.add_argument("--stix", default="", help="optional output path for STIX 2.1 Bundle JSON")
     p_str.add_argument("--case", default="", help="optional case slug to attach strings evidence_id")
     p_str.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
     p_str.add_argument("--json", action="store_true", help="emit JSON output")
@@ -78,11 +80,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_ioc.add_argument("--sample-name", dest="sample_name", default="", help="optional sample name override")
     p_ioc.add_argument("-o", "--output", default="", help="optional path to write reverselab-ioc-v1 JSON")
     p_ioc.add_argument("--yara", default="", help="optional output path for YARA detection stub (.yar)")
+    p_ioc.add_argument("--verify-yara", dest="verify_yara", action="store_true", help="self-verify generated YARA stub offline against the target sample")
     p_ioc.add_argument("--sigma", default="", help="optional output path for Sigma YAML stub (.yml)")
+    p_ioc.add_argument("--stix", default="", help="optional output path for STIX 2.1 Bundle JSON")
     p_ioc.add_argument("--case", default="", help="optional case slug to attach IOC evidence_id")
     p_ioc.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
     p_ioc.add_argument("--json", action="store_true", help="emit JSON output")
     p_ioc.set_defaults(func=_cmd_ioc)
+
+    p_yara = sub.add_parser(
+        "yara",
+        help="validate and match YARA rules offline against a sample file or directory (exit: 0=match, 1=no match, 2=error)",
+    )
+    p_yara.add_argument("rule_path", help="path to YARA rule file (.yar/.yara)")
+    p_yara.add_argument("target", help="path to sample file or directory to scan")
+    p_yara.add_argument("--no-recursive", action="store_true", help="scan only top-level directory entries when target is a directory")
+    p_yara.add_argument("--max-files", dest="max_files", type=int, default=100, help="maximum files to scan in directory mode (default: 100)")
+    p_yara.add_argument("--case", default="", help="optional case slug to attach YARA verification evidence_id")
+    p_yara.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
+    p_yara.add_argument("--json", action="store_true", help="emit JSON output")
+    p_yara.set_defaults(func=_cmd_yara)
 
     p_scan = sub.add_parser("scan", help="junction-safe multi-artifact directory triage & cross-file IOC campaign correlation")
     p_scan.add_argument("directory", help="directory of dropped samples/artifacts to scan")
@@ -94,6 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("-o", "--output", default="", help="optional path to write merged reverselab-ioc-v1 JSON")
     p_scan.add_argument("--yara", default="", help="optional output path for campaign YARA detection stub (.yar)")
     p_scan.add_argument("--sigma", default="", help="optional output path for campaign Sigma YAML stub (.yml)")
+    p_scan.add_argument("--stix", default="", help="optional output path for campaign STIX 2.1 Bundle JSON")
     p_scan.add_argument("--report", default="", help="optional output path for Markdown campaign correlation report")
     p_scan.add_argument("--case", default="", help="optional case slug to attach campaign scan evidence_id")
     p_scan.add_argument("--root", default=".", help="workspace root containing cases/ when --case is used")
@@ -189,6 +207,20 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="explicit output path for interactive single-file offline HTML provenance report",
     )
+    p_case.add_argument(
+        "--report-sarif",
+        dest="report_sarif",
+        nargs="?",
+        const="__stdout__",
+        default="",
+        help="render SARIF 2.1.0 report from case ledger (stdout if no path, or write atomically to file)",
+    )
+    p_case.add_argument(
+        "--report-sarif-out",
+        dest="report_sarif_out",
+        default="",
+        help="explicit output path for SARIF 2.1.0 case investigation report",
+    )
     p_case.add_argument("--json", action="store_true", help="emit JSON output")
     p_case.set_defaults(func=_cmd_case)
 
@@ -261,6 +293,7 @@ __all__ = [
     "_cmd_profile",
     "_cmd_scan",
     "_cmd_strings",
+    "_cmd_yara",
     "_print_json",
     "build_parser",
     "main",

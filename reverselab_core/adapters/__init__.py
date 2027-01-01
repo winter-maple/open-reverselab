@@ -46,6 +46,12 @@ from .script_stager import (
     inspect_script_artifact_bytes,
     is_script_stager_bytes,
 )
+from .shellcode import (
+    compute_winapi_hash,
+    inspect_shellcode,
+    inspect_shellcode_bytes,
+    is_shellcode_bytes,
+)
 from .wasm import inspect_wasm, inspect_wasm_bytes
 from .win_dfir import (
     EVTX_MAGIC,
@@ -73,6 +79,7 @@ __all__ = [
     "REGF_MAGIC",
     "SCRIPT_EXTENSIONS",
     "address_to_offset",
+    "compute_winapi_hash",
     "decompress_xpress_huff",
     "detect_script_language",
     "inspect_apk",
@@ -100,6 +107,8 @@ __all__ = [
     "inspect_rust_binary",
     "inspect_script_artifact",
     "inspect_script_artifact_bytes",
+    "inspect_shellcode",
+    "inspect_shellcode_bytes",
     "inspect_wasm",
     "inspect_wasm_bytes",
     "inspect_windows_dfir",
@@ -107,6 +116,7 @@ __all__ = [
     "is_java_class_magic",
     "is_lnk_magic",
     "is_script_stager_bytes",
+    "is_shellcode_bytes",
     "parse_authenticode",
     "parse_pe_resources",
     "pe_info",

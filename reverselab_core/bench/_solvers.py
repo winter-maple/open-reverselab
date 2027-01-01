@@ -24,6 +24,7 @@ from ..adapters import (
     inspect_python_bundle,
     inspect_rust_binary,
     inspect_script_artifact,
+    inspect_shellcode,
     inspect_wasm,
     inspect_windows_dfir,
     render_gdb_breakpoint_script,
@@ -38,8 +39,10 @@ from ..crypto_solve import render_crypto_replay_script, solve_crypto_trace_file
 from ..ioc import extract_iocs_from_artifact, render_sigma_stub, render_yara_stub
 from ..kb_search import search_board_dir
 from ..manifest import build_base_manifest
+from ..standards_export import export_sarif_log, export_stix_bundle
 from ..strings_extract import extract_obfuscated_strings
 from ..summary_diff import diff_static_summaries
+from ..yara_eval import evaluate_yara_bytes
 from ._models import AblationPreset
 from .fixtures import PE_BRANCH_PATCH_OFFSET, PE_BRANCH_RVA, PE_PATCH_NOP_JZ
 from .tasks import BenchTask
@@ -946,6 +949,93 @@ def _solve_reference_task(
             "kb_top3": [h["id"] for h in kb_hits[:3]],
         }
         return {"answers": ans, "evidence_ids": [ev_scan, ev_carve]}
+
+    if tid == "shellcode_pic_api_hash_and_decoder_stub":
+        sc_path = workspace / "samples/bench_pic_stage.sc"
+        sc_data = inspect_shellcode(sc_path)
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("shellcode PIC PEB walk ROR13 API hash decoder stub", "pe-reverse", dirs["pe-reverse"])
+        ans = {
+            "arch": str(sc_data.get("arch") or ""),
+            "techniques": list(sc_data.get("techniques") or []),
+            "resolved_api_names": list(sc_data.get("resolved_api_names") or []),
+            "hash_algorithms": list(sc_data.get("hash_algorithms") or []),
+            "decoder_stub_keys": [str(s.get("key") or "") for s in (sc_data.get("decoder_stubs") or []) if isinstance(s, dict)],
+            "stack_strings": list(sc_data.get("stack_strings") or []),
+            "urls": list(sc_data.get("urls") or []),
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [str(sc_data["evidence_id"])]}
+
+    if tid == "yara_offline_self_verify_and_stix_sarif_export":
+        pos_path = workspace / "samples/bench_yara_target.exe"
+        neg_path = workspace / "samples/bench_benign_note.txt"
+        ioc_pl = extract_iocs_from_artifact(pos_path, include_entry_points=False)
+        yara_text = render_yara_stub(ioc_pl)
+        pos_eval = evaluate_yara_bytes(yara_text, pos_path.read_bytes(), filename=pos_path.name)
+        neg_eval = evaluate_yara_bytes(yara_text, neg_path.read_bytes(), filename=neg_path.name)
+        stix_bundle = export_stix_bundle(ioc_pl)
+        stix_objs = stix_bundle.get("objects") or []
+        stix_inds = [o for o in stix_objs if isinstance(o, dict) and o.get("type") == "indicator"]
+        stix_rels = [
+            o for o in stix_objs if isinstance(o, dict) and o.get("type") == "relationship" and o.get("relationship_type") == "indicates"
+        ]
+
+        manifest = build_base_manifest(
+            board="windows",
+            case="bench-yara-sarif",
+            name="bench-yara-sarif",
+            slug="bench-yara-sarif",
+            paths={"case_dir": "cases/bench-yara-sarif", "manifest": "cases/bench-yara-sarif/ai_manifest.json"},
+            target={"sample": pos_path.name},
+        )
+        ev_yara = str(pos_eval["evidence_id"])
+        if preset.enable_ledger_guard:
+            attach_evidence(
+                manifest,
+                evidence_id=ev_yara,
+                summary="Offline YARA rule self-verified on bench_yara_target.exe",
+                operation="verify_yara_rule",
+                source="reverselab",
+                artifact_path=str(pos_path),
+            )
+            upsert_claim(
+                manifest,
+                kind="hypothesis",
+                action="add",
+                text="PE YARA rule matches positive sample (strings + pe.imports) and skips benign control",
+                status="confirmed",
+                evidence_ids=[ev_yara],
+                confidence="high",
+            )
+        else:
+            manifest.setdefault("hypotheses", []).append(
+                {"id": "hyp_unbacked_sarif", "statement": "Unbacked YARA claim", "status": "confirmed", "evidence_ids": []}
+            )
+
+        sarif_doc = export_sarif_log(manifest)
+        run0 = (sarif_doc.get("runs") or [{}])[0]
+        sarif_results = run0.get("results") or []
+        sarif_inv0 = (run0.get("invocations") or [{}])[0]
+        pe_imp_checks = [
+            imp for r in (pos_eval.get("rules") or []) for imp in (r.get("evaluated_pe_imports") or []) if imp.get("matched")
+        ]
+        dirs = resolve_kb_board_dirs(repo_root)
+        kb_hits, _ = search_board_dir("offline yara self-verify STIX 2.1 SARIF 2.1.0", "pe-reverse", dirs["pe-reverse"])
+
+        ans = {
+            "yara_positive_matched": bool(pos_eval["matched"]),
+            "yara_negative_matched": bool(neg_eval["matched"]),
+            "yara_pe_imports_verified": len(pe_imp_checks) >= 1,
+            "stix_bundle_type": str(stix_bundle.get("type") or ""),
+            "stix_indicator_count": len(stix_inds),
+            "stix_has_indicates_relationship": len(stix_rels) >= 1,
+            "sarif_version": str(sarif_doc.get("version") or ""),
+            "sarif_confirmed_rule_present": any(r.get("ruleId") == "RLAB-HYP-CONFIRMED" for r in sarif_results),
+            "sarif_execution_successful": bool(sarif_inv0.get("executionSuccessful")),
+            "kb_top3": [h["id"] for h in kb_hits[:3]],
+        }
+        return {"answers": ans, "evidence_ids": [str(ioc_pl["evidence_id"]), ev_yara]}
 
     raise ValueError(f"unhandled task_id: {tid}")
 

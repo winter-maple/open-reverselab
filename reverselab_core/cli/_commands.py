@@ -49,6 +49,7 @@ from ..plugins import (
     inspect_with_adapter,
 )
 from ..re_loop import run_autonomous_re_loop
+from ..standards_export import export_sarif_log, export_stix_bundle
 from ..strings_extract import (
     build_ioc_payload_from_strings_result,
     extract_obfuscated_strings,
@@ -56,6 +57,7 @@ from ..strings_extract import (
 from ..summary_diff import diff_static_summaries
 from ..winlinks import has_reparse_ancestor, is_reparse_point
 from ..workspace import has_workspace_markers
+from ..yara_eval import evaluate_yara_bytes, verify_yara_rule_file
 
 
 def _stdout_is_utf8() -> bool:
@@ -219,7 +221,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             result["case_attachment"] = _attach_cli_evidence_to_case(
                 case_slug=case_slug,
                 root=Path(getattr(args, "root", ".")).expanduser().resolve(),
-                board="windows" if result["adapter"] in {"pe", "maldoc", "script_stager", "minidump", "win_dfir"} else (
+                board="windows" if result["adapter"] in {"pe", "maldoc", "script_stager", "minidump", "win_dfir", "shellcode"} else (
                     "android" if result["adapter"] in {"apk", "il2cpp"} else "general"
                 ),
                 target=Path(result["path"]).name,
@@ -265,6 +267,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             "is_il2cpp_metadata",
             "is_flutter_snapshot",
             "is_windows_dfir",
+            "is_shellcode",
             "artifact_type",
             "metadata_version",
             "encrypted_or_obfuscated",
@@ -551,6 +554,38 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                 f"vba_autoexec={findings.get('vba_autoexec') or []}, "
                 f"external_relations={len(findings.get('external_relations') or [])}"
             )
+        if findings.get("format") == "shellcode_raw" or "resolved_api_names" in findings:
+            stubs = findings.get("decoder_stubs") or []
+            stub_desc = [
+                f"{st.get('operation', '')}:{st.get('key', '')}@{st.get('offset_hex', '')}"
+                for st in stubs[:4]
+                if isinstance(st, dict)
+            ]
+            print(
+                f"  shellcode: arch={findings.get('arch', 'unknown')}, confidence={findings.get('confidence', 'low')}, "
+                f"techniques={findings.get('techniques') or []}, "
+                f"hash_algorithms={findings.get('hash_algorithms') or []}"
+            )
+            if findings.get("resolved_apis"):
+                api_prev = [
+                    f"{a.get('dll', '')}!{a.get('api', '')}({a.get('algorithm', '')}:{a.get('hash_hex', '')})"
+                    for a in (findings.get("resolved_apis") or [])[:8]
+                    if isinstance(a, dict)
+                ]
+                print(f"  resolved_apis ({len(findings.get('resolved_api_names') or [])}): {api_prev}")
+            if stub_desc:
+                print(f"  decoder_stubs ({len(stubs)}): {stub_desc}")
+            if findings.get("stack_strings"):
+                print(f"  stack_strings: {(findings.get('stack_strings') or [])[:6]}")
+            if findings.get("urls"):
+                print(f"  urls: {(findings.get('urls') or [])[:6]}")
+            if findings.get("recovered_configs"):
+                cfg_prev = [
+                    f"[{c.get('format', '')}/{c.get('method', '')}] {json.dumps(c.get('fields') or {}, ensure_ascii=False)[:100]}"
+                    for c in (findings.get("recovered_configs") or [])[:3]
+                    if isinstance(c, dict)
+                ]
+                print(f"  recovered_configs ({len(findings['recovered_configs'])}): {cfg_prev}")
         unknowns = findings.get("unknowns")
         if isinstance(unknowns, list) and unknowns:
             scopes = [str(u.get("scope") or "") for u in unknowns if isinstance(u, dict) and u.get("scope")]
@@ -794,7 +829,8 @@ def _cmd_strings(args: argparse.Namespace) -> int:
         out_ioc = str(getattr(args, "ioc", "") or "").strip()
         out_yara = str(getattr(args, "yara", "") or "").strip()
         out_sigma = str(getattr(args, "sigma", "") or "").strip()
-        if out_ioc or out_yara or out_sigma:
+        out_stix = str(getattr(args, "stix", "") or "").strip()
+        if out_ioc or out_yara or out_sigma or out_stix:
             ioc_payload = build_ioc_payload_from_strings_result(result)
             if out_ioc:
                 saved_ioc = _atomic_write_text(
@@ -817,6 +853,20 @@ def _cmd_strings(args: argparse.Namespace) -> int:
                     protected_inputs=protected,
                 )
                 written["sigma_path"] = str(saved_sigma)
+            if out_stix:
+                stix_bundle = export_stix_bundle(ioc_payload)
+                saved_stix = _atomic_write_text(
+                    Path(out_stix),
+                    json.dumps(stix_bundle, ensure_ascii=False, indent=2) + "\n",
+                    protected_inputs=protected,
+                )
+                written["stix_path"] = str(saved_stix)
+                objs = stix_bundle.get("objects") or []
+                result["stix_summary"] = {
+                    "bundle_id": stix_bundle.get("id", ""),
+                    "indicator_count": sum(1 for o in objs if isinstance(o, dict) and o.get("type") == "indicator"),
+                    "relationship_count": sum(1 for o in objs if isinstance(o, dict) and o.get("type") == "relationship"),
+                }
         if written:
             result["artifacts"] = written
 
@@ -887,6 +937,12 @@ def _cmd_strings(args: argparse.Namespace) -> int:
     if unknowns:
         scopes = [str(u.get("scope") or "") for u in unknowns if isinstance(u, dict) and u.get("scope")]
         print(f"  unknowns ({len(unknowns)}): {', '.join(scopes[:6])}")
+    if isinstance(result.get("stix_summary"), dict):
+        ss = result["stix_summary"]
+        print(
+            f"  stix_bundle: id={ss['bundle_id']}, indicators={ss['indicator_count']}, "
+            f"relationships={ss['relationship_count']}"
+        )
     for label, path_str in (result.get("artifacts") or {}).items():
         print(f"  wrote {label}: {path_str}")
     if "case_attachment" in result:
@@ -914,15 +970,54 @@ def _cmd_ioc(args: argparse.Namespace) -> int:
             )
             written["json_path"] = str(saved_json)
         out_yara = str(getattr(args, "yara", "") or "").strip()
-        if out_yara:
+        verify_yara = bool(getattr(args, "verify_yara", False))
+        yara_text = ""
+        if out_yara or verify_yara:
             yara_text = render_yara_stub(payload)
-            saved_yara = _atomic_write_text(Path(out_yara), yara_text, protected_inputs=protected)
-            written["yara_path"] = str(saved_yara)
+            if out_yara:
+                saved_yara = _atomic_write_text(Path(out_yara), yara_text, protected_inputs=protected)
+                written["yara_path"] = str(saved_yara)
+            if verify_yara:
+                yara_eval = evaluate_yara_bytes(yara_text, src_path.read_bytes(), filename=src_path.name)
+                eval_pe_imports: list[dict[str, Any]] = []
+                matched_str_ids: list[str] = []
+                for rule_r in yara_eval.get("rules") or []:
+                    if not isinstance(rule_r, dict):
+                        continue
+                    for imp in rule_r.get("evaluated_pe_imports") or []:
+                        if isinstance(imp, dict):
+                            eval_pe_imports.append(imp)
+                    for ms in rule_r.get("matched_strings") or []:
+                        if isinstance(ms, dict) and ms.get("id"):
+                            matched_str_ids.append(f"{ms['id']}({ms.get('match_count', 0)})")
+                payload["yara_verification"] = {
+                    "syntax_valid": yara_eval["syntax_valid"],
+                    "matched": yara_eval["matched"],
+                    "matched_rules": yara_eval["matched_rules"],
+                    "matched_strings": matched_str_ids,
+                    "evaluated_pe_imports": eval_pe_imports,
+                    "evidence_id": yara_eval["evidence_id"],
+                }
         out_sigma = str(getattr(args, "sigma", "") or "").strip()
         if out_sigma:
             sigma_text = render_sigma_stub(payload)
             saved_sigma = _atomic_write_text(Path(out_sigma), sigma_text, protected_inputs=protected)
             written["sigma_path"] = str(saved_sigma)
+        out_stix = str(getattr(args, "stix", "") or "").strip()
+        if out_stix:
+            stix_bundle = export_stix_bundle(payload)
+            saved_stix = _atomic_write_text(
+                Path(out_stix),
+                json.dumps(stix_bundle, ensure_ascii=False, indent=2) + "\n",
+                protected_inputs=protected,
+            )
+            written["stix_path"] = str(saved_stix)
+            objs = stix_bundle.get("objects") or []
+            payload["stix_summary"] = {
+                "bundle_id": stix_bundle.get("id", ""),
+                "indicator_count": sum(1 for o in objs if isinstance(o, dict) and o.get("type") == "indicator"),
+                "relationship_count": sum(1 for o in objs if isinstance(o, dict) and o.get("type") == "relationship"),
+            }
         if written:
             payload["artifacts"] = written
 
@@ -933,9 +1028,10 @@ def _cmd_ioc(args: argparse.Namespace) -> int:
                 f"IOC extraction on {payload['sample_name']}: "
                 f"{payload['counts'].get('total_iocs', 0)} IOCs, behaviors=[{tags_str}]"
             )
+            case_root = Path(getattr(args, "root", ".")).expanduser().resolve()
             payload["case_attachment"] = _attach_cli_evidence_to_case(
                 case_slug=case_slug,
-                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                root=case_root,
                 board="pe-reverse",
                 target=str(payload["sample_name"]),
                 evidence_id=str(payload["evidence_id"]),
@@ -944,6 +1040,21 @@ def _cmd_ioc(args: argparse.Namespace) -> int:
                 artifact_path=written.get("json_path")
                 or str(payload.get("summary_path") or payload.get("artifact_path") or ""),
             )
+            yv = payload.get("yara_verification")
+            if isinstance(yv, dict) and yv.get("evidence_id"):
+                payload["yara_case_attachment"] = _attach_cli_evidence_to_case(
+                    case_slug=case_slug,
+                    root=case_root,
+                    board="pe-reverse",
+                    target=str(payload["sample_name"]),
+                    evidence_id=str(yv["evidence_id"]),
+                    operation="verify_yara_rule",
+                    summary=(
+                        f"Offline YARA self-verification on {payload['sample_name']}: "
+                        f"matched={yv['matched']}, rules={yv['matched_rules']}"
+                    ),
+                    artifact_path=written.get("yara_path") or str(src_path),
+                )
     except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError) as exc:
         return _emit_error(args, str(exc))
 
@@ -969,11 +1080,99 @@ def _cmd_ioc(args: argparse.Namespace) -> int:
             if isinstance(it, dict) and it.get("name")
         )
         print(f"  top_imports ({len(top_imports)}): {imp_preview}")
+    if isinstance(payload.get("yara_verification"), dict):
+        yv = payload["yara_verification"]
+        pe_imps = yv.get("evaluated_pe_imports") or []
+        pe_imp_txt = ""
+        if pe_imps:
+            pe_imp_txt = " pe_imports=[" + ", ".join(
+                f"{it.get('dll', '')}!{it.get('function', '')}={it.get('matched')}"
+                for it in pe_imps[:6]
+                if isinstance(it, dict)
+            ) + "]"
+        print(
+            f"  yara_verification: matched={yv['matched']}, rules={yv['matched_rules']}, "
+            f"evidence_id={yv['evidence_id']}{pe_imp_txt}"
+        )
+    if isinstance(payload.get("stix_summary"), dict):
+        ss = payload["stix_summary"]
+        print(
+            f"  stix_bundle: id={ss['bundle_id']}, indicators={ss['indicator_count']}, "
+            f"relationships={ss['relationship_count']}"
+        )
     for label, path_str in (payload.get("artifacts") or {}).items():
         print(f"  wrote {label}: {path_str}")
     if "case_attachment" in payload:
         print(f"  attached to case: {payload['case_attachment']['case']} ({payload['case_attachment']['manifest_path']})")
+    if "yara_case_attachment" in payload:
+        print(f"  attached yara verification to case: {payload['yara_case_attachment']['evidence_id']}")
     return 0
+
+
+def _cmd_yara(args: argparse.Namespace) -> int:
+    max_files = int(getattr(args, "max_files", 100))
+    if max_files < 1:
+        return _emit_error(args, f"--max-files must be >= 1, got {max_files}")
+    try:
+        result = verify_yara_rule_file(
+            args.rule_path,
+            args.target,
+            recursive=not bool(getattr(args, "no_recursive", False)),
+            max_files=max_files,
+        )
+        case_slug = str(getattr(args, "case", "") or "").strip()
+        if case_slug:
+            summary_text = (
+                f"Offline YARA verification ({Path(result['rule_path']).name} on {Path(result['target_path']).name}): "
+                f"matched={result['matched']} ({result['matched_targets']}/{result['targets_scanned']} target(s), "
+                f"rules={result['matched_rules']})"
+            )
+            result["case_attachment"] = _attach_cli_evidence_to_case(
+                case_slug=case_slug,
+                root=Path(getattr(args, "root", ".")).expanduser().resolve(),
+                board="windows",
+                target=Path(result["target_path"]).name,
+                evidence_id=str(result["evidence_id"]),
+                operation="verify_yara_rule",
+                summary=summary_text,
+                artifact_path=str(result["rule_path"]),
+                unknowns=result.get("unknowns") if isinstance(result.get("unknowns"), list) else None,
+            )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        return _emit_error(args, str(exc))
+
+    if args.json:
+        _print_json(result)
+        return 0 if result["matched"] else 1
+
+    status = "MATCH" if result["matched"] else "NO_MATCH"
+    print(
+        f"Offline YARA Verifier [{status} | {result['evidence_id']}] "
+        f"rules={result['rule_count']} targets={result['matched_targets']}/{result['targets_scanned']} "
+        f"matched_rules={result['matched_rules']}"
+    )
+    if result.get("target_type") == "file":
+        for rule in result.get("rules") or []:
+            mark = "MATCH" if rule["matched"] else "miss "
+            sids = ", ".join(f"{s['id']}({s['match_count']})" for s in (rule.get("matched_strings") or [])[:6])
+            pe_imps = rule.get("evaluated_pe_imports") or []
+            p_txt = ""
+            if pe_imps:
+                p_txt = " pe_imports=[" + ", ".join(
+                    f"{it.get('dll', '')}!{it.get('function', '')}={it.get('matched')}"
+                    for it in pe_imps[:6]
+                    if isinstance(it, dict)
+                ) + "]"
+            print(f"  [{mark}] {rule['rule']}" + (f" strings=[{sids}]" if sids else "") + p_txt)
+    else:
+        for hit in (result.get("hits") or [])[:20]:
+            print(f"  [MATCH] {hit['file']} -> {', '.join(hit['matched_rules'])}")
+    if result.get("unknowns"):
+        scopes = [str(u.get("scope") or "") for u in result["unknowns"] if isinstance(u, dict)]
+        print(f"  unknowns ({len(scopes)}): {', '.join(scopes[:6])}")
+    if "case_attachment" in result:
+        print(f"  attached to case: {result['case_attachment']['case']} ({result['case_attachment']['manifest_path']})")
+    return 0 if result["matched"] else 1
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
@@ -1006,6 +1205,20 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         if out_sigma:
             saved_sigma = _atomic_write_text(Path(out_sigma), render_sigma_stub(merged_ioc))
             written["sigma_path"] = str(saved_sigma)
+        out_stix = str(getattr(args, "stix", "") or "").strip()
+        if out_stix:
+            stix_bundle = export_stix_bundle(merged_ioc, campaign_name=str(result["campaign"]))
+            saved_stix = _atomic_write_text(
+                Path(out_stix),
+                json.dumps(stix_bundle, ensure_ascii=False, indent=2) + "\n",
+            )
+            written["stix_path"] = str(saved_stix)
+            objs = stix_bundle.get("objects") or []
+            result["stix_summary"] = {
+                "bundle_id": stix_bundle.get("id", ""),
+                "indicator_count": sum(1 for o in objs if isinstance(o, dict) and o.get("type") == "indicator"),
+                "relationship_count": sum(1 for o in objs if isinstance(o, dict) and o.get("type") == "relationship"),
+            }
         out_report = str(getattr(args, "report", "") or "").strip()
         if out_report:
             saved_report = _atomic_write_text(Path(out_report), render_campaign_markdown(result))
@@ -1059,6 +1272,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(f"  Related File Pairs ({len(result['related_file_pairs'])}):")
         for pair in result["related_file_pairs"][:8]:
             print(f"    {pair['file_a']} <-> {pair['file_b']} ({pair['shared_count']} shared)")
+    if isinstance(result.get("stix_summary"), dict):
+        ss = result["stix_summary"]
+        print(
+            f"  stix_bundle: id={ss['bundle_id']}, indicators={ss['indicator_count']}, "
+            f"relationships={ss['relationship_count']}"
+        )
     for label, p_str in (result.get("artifacts_written") or {}).items():
         print(f"  wrote {label}: {p_str}")
     if "case_attachment" in result:
@@ -1335,15 +1554,23 @@ def _cmd_case(args: argparse.Namespace) -> int:
     raw_slug = getattr(args, "slug", None)
     raw_report_html = str(getattr(args, "report_html", "") or "").strip()
     raw_report_html_out = str(getattr(args, "report_html_out", "") or "").strip()
+    raw_report_sarif = str(getattr(args, "report_sarif", "") or "").strip()
+    raw_report_sarif_out = str(getattr(args, "report_sarif_out", "") or "").strip()
     if raw_report_html and raw_report_html_out:
         return _emit_error(args, "--report-html and --report-html-out are mutually exclusive")
-    # Recover slug when `--report-html <slug>` was placed before the positional slug
+    if raw_report_sarif and raw_report_sarif_out:
+        return _emit_error(args, "--report-sarif and --report-sarif-out are mutually exclusive")
+    # Recover slug when `--report-html <slug>` or `--report-sarif <slug>` was placed before the positional slug
     if raw_slug is None and raw_report_html and raw_report_html != "__stdout__":
         raw_slug = raw_report_html
         raw_report_html = "__stdout__"
+    elif raw_slug is None and raw_report_sarif and raw_report_sarif != "__stdout__":
+        raw_slug = raw_report_sarif
+        raw_report_sarif = "__stdout__"
     if not raw_slug or not str(raw_slug).strip():
         return _emit_error(args, "case slug is required")
     effective_report_html = raw_report_html_out or raw_report_html
+    effective_report_sarif = raw_report_sarif_out or raw_report_sarif
 
     try:
         slug = normalize_case_slug(str(raw_slug))
@@ -1454,11 +1681,58 @@ def _cmd_case(args: argparse.Namespace) -> int:
 
         summary = summarize_case_ledger(manifest)
         report_html_arg = effective_report_html
+        report_sarif_arg = effective_report_sarif
+        if report_sarif_arg and not report_html_arg:
+            sarif_doc = export_sarif_log(manifest)
+            sarif_text = json.dumps(sarif_doc, ensure_ascii=False, indent=2) + "\n"
+            if report_sarif_arg == "__stdout__":
+                if args.json:
+                    payload = {"manifest_path": str(manifest_path), **summary, **mutation_detail, "report_sarif": sarif_doc}
+                    if args.report:
+                        payload["report_markdown"] = render_case_report(manifest)
+                    _print_json(payload)
+                else:
+                    print(sarif_text, end="")
+                return 0
+            try:
+                saved_sarif = _atomic_write_text(Path(report_sarif_arg), sarif_text, protected_inputs=(manifest_path,))
+            except (ValueError, OSError) as exc:
+                return _emit_error(args, str(exc))
+            sarif_bytes = len(sarif_text.encode("utf-8"))
+            if args.json:
+                payload = {
+                    "manifest_path": str(manifest_path),
+                    **summary,
+                    **mutation_detail,
+                    "sarif_report_path": str(saved_sarif),
+                    "sarif_bytes": sarif_bytes,
+                    "sarif_result_count": len(sarif_doc["runs"][0]["results"]),
+                }
+                if args.report:
+                    payload["report_markdown"] = render_case_report(manifest)
+                _print_json(payload)
+            else:
+                if args.report:
+                    print(render_case_report(manifest), end="")
+                print(f"SARIF 2.1.0 report written: {saved_sarif} ({sarif_bytes} bytes)")
+            return 0
         if report_html_arg:
             html_doc = render_case_report_html(manifest)
+            sarif_extra: dict[str, Any] = {}
+            if report_sarif_arg and report_sarif_arg != "__stdout__":
+                sarif_doc = export_sarif_log(manifest)
+                sarif_text = json.dumps(sarif_doc, ensure_ascii=False, indent=2) + "\n"
+                try:
+                    saved_sarif = _atomic_write_text(Path(report_sarif_arg), sarif_text, protected_inputs=(manifest_path,))
+                except (ValueError, OSError) as exc:
+                    return _emit_error(args, str(exc))
+                sarif_extra = {
+                    "sarif_report_path": str(saved_sarif),
+                    "sarif_bytes": len(sarif_text.encode("utf-8")),
+                }
             if report_html_arg == "__stdout__":
                 if args.json:
-                    payload = {"manifest_path": str(manifest_path), **summary, **mutation_detail, "report_html": html_doc}
+                    payload = {"manifest_path": str(manifest_path), **summary, **mutation_detail, **sarif_extra, "report_html": html_doc}
                     if args.report:
                         payload["report_markdown"] = render_case_report(manifest)
                     _print_json(payload)
@@ -1475,6 +1749,7 @@ def _cmd_case(args: argparse.Namespace) -> int:
                     "manifest_path": str(manifest_path),
                     **summary,
                     **mutation_detail,
+                    **sarif_extra,
                     "html_report_path": str(saved_html),
                     "html_bytes": html_bytes,
                 }
@@ -1485,6 +1760,8 @@ def _cmd_case(args: argparse.Namespace) -> int:
                 if args.report:
                     print(render_case_report(manifest), end="")
                 print(f"HTML report written: {saved_html} ({html_bytes} bytes)")
+                if sarif_extra.get("sarif_report_path"):
+                    print(f"SARIF 2.1.0 report written: {sarif_extra['sarif_report_path']} ({sarif_extra['sarif_bytes']} bytes)")
             return 0
         if args.report:
             report_md = render_case_report(manifest)

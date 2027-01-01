@@ -24,6 +24,7 @@ from reverselab_core.adapters import (
     inspect_python_bundle as inspect_python_bundle_core,
     inspect_rust_binary as inspect_rust_binary_core,
     inspect_script_artifact as inspect_script_artifact_core,
+    inspect_shellcode as inspect_shellcode_core,
     inspect_windows_dfir as inspect_windows_dfir_core,
     render_gdb_breakpoint_script,
 )
@@ -32,12 +33,14 @@ from reverselab_core.binary_diff import (
     diff_binary_artifacts as diff_binary_artifacts_core,
     render_binary_diff_markdown,
 )
+from reverselab_core.standards_export import export_stix_bundle
 from reverselab_core.strings_extract import (
     build_ioc_payload_from_strings_result,
     extract_obfuscated_strings as extract_obfuscated_strings_core,
 )
 from reverselab_core.summary_diff import diff_static_summaries as diff_static_summaries_core
 from reverselab_core.winlinks import has_reparse_ancestor, is_reparse_point
+from reverselab_core.yara_eval import verify_yara_rule_file as verify_yara_rule_core
 
 from .. import config as mcp_config
 from .. import evidence_ledger
@@ -58,6 +61,7 @@ from ..profiles import (
     ANDROID_CORE,
     CTF_AND_GENERAL,
     GENERAL_AND_ANDROID,
+    PE_AND_GENERAL,
     PE_CORE,
     PE_GENERAL_CTF,
     SHARED_BINARY_ANALYSIS,
@@ -73,11 +77,13 @@ from ..schemas import (
     InspectPythonBundleResult,
     InspectRustBinaryResult,
     InspectScriptArtifactResult,
+    InspectShellcodeResult,
     InspectWindowsDfirResult,
     ScanSampleDirectoryResult,
     TriageApkResult,
     TriageElfResult,
     TriageMachoResult,
+    VerifyYaraRuleResult,
 )
 from ..utils import slug
 
@@ -723,14 +729,15 @@ def scan_sample_directory(
     campaign_name: str = "",
     write_ioc_json: bool = True,
     write_report: bool = False,
+    write_stix: bool = False,
 ) -> ScanSampleDirectoryResult:
-    """零依赖防 Junction 穿透的目录级多样本批量静态初筛与跨文件 IOC 关联分析，输出统一 reverselab-ioc-v1 JSON 并记入证据账本。"""
+    """零依赖防 Junction 穿透的目录级多样本批量静态初筛与跨文件 IOC 关联分析，输出统一 reverselab-ioc-v1 JSON（可选 STIX 2.1 Bundle）并记入证据账本。"""
     if isinstance(max_files, bool) or not isinstance(recursive, bool):
         raise ToolError("max_files must be an integer and recursive must be a boolean")
     if max_files <= 0:
         raise ToolError("max_files must be a positive integer")
-    if not isinstance(write_ioc_json, bool) or not isinstance(write_report, bool):
-        raise ToolError("write_ioc_json and write_report must be booleans")
+    if not isinstance(write_ioc_json, bool) or not isinstance(write_report, bool) or not isinstance(write_stix, bool):
+        raise ToolError("write_ioc_json, write_report, and write_stix must be booleans")
 
     resolved = resolve_target(directory)
     if not resolved.is_dir():
@@ -748,22 +755,38 @@ def scan_sample_directory(
 
     camp_slug = slug(str(data.get("campaign") or resolved.name or "campaign"))
     ioc_json_path = ""
+    stix_json_path = ""
     report_path = ""
-    if write_ioc_json:
+    if write_ioc_json or write_stix:
         exports_root = mcp_config.REVERSE_ROOT.resolve() / "exports"
         ioc_dir = exports_root / "windows" / "iocs"
-        ioc_dest = _safe_artifact_dest(
-            ioc_dir / f"{camp_slug}_campaign_iocs.json",
-            exports_root,
-            "ioc_json_path",
-        )
-        _atomic_write_text(
-            ioc_dest,
-            json.dumps(data["merged_ioc"], ensure_ascii=False, indent=2) + "\n",
-            stop_at=exports_root,
-        )
-        ioc_json_path = str(ioc_dest)
-        data["ioc_json_path"] = ioc_json_path
+        if write_ioc_json:
+            ioc_dest = _safe_artifact_dest(
+                ioc_dir / f"{camp_slug}_campaign_iocs.json",
+                exports_root,
+                "ioc_json_path",
+            )
+            _atomic_write_text(
+                ioc_dest,
+                json.dumps(data["merged_ioc"], ensure_ascii=False, indent=2) + "\n",
+                stop_at=exports_root,
+            )
+            ioc_json_path = str(ioc_dest)
+            data["ioc_json_path"] = ioc_json_path
+        if write_stix:
+            stix_dest = _safe_artifact_dest(
+                ioc_dir / f"{camp_slug}_campaign_stix.json",
+                exports_root,
+                "stix_json_path",
+            )
+            stix_bundle = export_stix_bundle(data["merged_ioc"], campaign_name=str(data.get("campaign") or camp_slug))
+            _atomic_write_text(
+                stix_dest,
+                json.dumps(stix_bundle, ensure_ascii=False, indent=2) + "\n",
+                stop_at=exports_root,
+            )
+            stix_json_path = str(stix_dest)
+            data["stix_json_path"] = stix_json_path
     if write_report:
         reports_root = mcp_config.REVERSE_ROOT.resolve() / "reports"
         rep_dest = _safe_artifact_dest(
@@ -818,6 +841,7 @@ def scan_sample_directory(
         "counts": data.get("counts") or {},
         "shared_indicators": data.get("shared_indicators") or [],
         "ioc_json_path": ioc_json_path,
+        "stix_json_path": stix_json_path,
         "report_path": report_path,
     }
     return result
@@ -1161,5 +1185,153 @@ def inspect_windows_dfir(path: str) -> InspectWindowsDfirResult:
         "suspicious_events": data.get("suspicious_events") or [],
         "urls": data.get("urls") or [],
         "lolbins": data.get("lolbins") or [],
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=PE_AND_GENERAL)
+def inspect_shellcode(path: str, arch: str = "auto") -> InspectShellcodeResult:
+    """零依赖纯静态分析 x86/x64/ARM64 裸机器码与 Shellcode：识别 PEB/TEB 遍历、GetPC、直接系统调用、XOR/ADD 解密桩、内置 WinAPI 哈希反查（ROR13/DJB2/CRC32/FNV-1a）与嵌入配置并记入证据账本。"""
+    if not isinstance(arch, str) or arch.strip().lower() not in {"", "auto", "x86", "x64", "arm64"}:
+        raise ToolError("arch must be one of: auto, x86, x64, arm64")
+    resolved = resolve_file(path)
+    try:
+        data = inspect_shellcode_core(resolved, arch=arch.strip().lower() or "auto")
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=resolved.name,
+        operation="inspect_shellcode",
+        data=data,
+        metadata={
+            "arch": data.get("arch", "unknown"),
+            "confidence": data.get("confidence", "low"),
+            "resolved_api_count": len(data.get("resolved_api_names") or []),
+            "sha256": data.get("sha256", ""),
+        },
+    )
+    envelope = ok(
+        "inspect_shellcode",
+        engine="reverselab_core.adapters.shellcode",
+        target={
+            "path": str(resolved),
+            "format": "shellcode_raw",
+            "sha256": str(data.get("sha256") or ""),
+        },
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="raw shellcode static PIC pattern, WinAPI hash lookup & decoder stub analysis",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} static analysis boundary note(s) recorded",
+        ),
+        unknowns=unknowns,
+        metadata={
+            "view_hint": (
+                f"Use inspect_analysis_view(source_ref='{ev_id}', facet='resolved_apis') "
+                "or facet='technique_hits'/'decoder_stubs' to inspect recovered items."
+            )
+        },
+    )
+    result: InspectShellcodeResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "inspect_shellcode",
+        "engine": "reverselab_core.adapters.shellcode",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "is_shellcode": bool(data.get("is_shellcode")),
+        "arch": str(data.get("arch") or "unknown"),
+        "confidence": str(data.get("confidence") or "low"),
+        "risk_level": str(data.get("risk_level") or "low"),
+        "techniques": data.get("techniques") or [],
+        "resolved_api_names": data.get("resolved_api_names") or [],
+        "hash_algorithms": data.get("hash_algorithms") or [],
+        "decoder_stubs": data.get("decoder_stubs") or [],
+        "urls": data.get("urls") or [],
+    }
+    return result
+
+
+@_tool(audit=True, effects=WRITES_ARTIFACT, profiles=PE_CORE)
+def verify_yara_rule(
+    rule_path: str,
+    target_path: str,
+    recursive: bool = True,
+    max_files: int = 100,
+) -> VerifyYaraRuleResult:
+    """零依赖离线静态校验并匹配 YARA 规则（文本/Hex 字节模式/正则/pe.imports/条件表达式），对单样本或防 Junction 穿透目录进行规则自验并记入证据账本。"""
+    if isinstance(max_files, bool) or not isinstance(recursive, bool):
+        raise ToolError("max_files must be an integer and recursive must be a boolean")
+    if max_files <= 0:
+        raise ToolError("max_files must be a positive integer")
+
+    resolved_rule = resolve_file(rule_path)
+    resolved_target = resolve_target(target_path)
+    try:
+        data = verify_yara_rule_core(
+            resolved_rule,
+            resolved_target,
+            recursive=recursive,
+            max_files=max_files,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+    unknowns = data.get("unknowns") or []
+    ev_id = evidence_ledger.record_evidence(
+        target=f"{resolved_rule.name} -> {resolved_target.name}",
+        operation="verify_yara_rule",
+        data=data,
+        metadata={
+            "rule_path": str(resolved_rule),
+            "target_path": str(resolved_target),
+            "matched": bool(data.get("matched")),
+            "matched_rules": data.get("matched_rules") or [],
+        },
+    )
+    envelope = ok(
+        "verify_yara_rule",
+        engine="reverselab_core.yara_eval",
+        target={"rule_path": str(resolved_rule), "target_path": str(resolved_target)},
+        findings=data,
+        evidence_ref=ev_id,
+        coverage=Coverage(
+            scope="offline pure-Python YARA-lite syntax validation & pattern matching",
+            complete=len(unknowns) == 0,
+            reason="" if not unknowns else f"{len(unknowns)} offline matcher boundary note(s) recorded",
+        ),
+        unknowns=unknowns,
+        metadata={
+            "view_hint": f"Use inspect_analysis_view(source_ref='{ev_id}', facet='rules') to inspect matched string offsets."
+        },
+    )
+    result: VerifyYaraRuleResult = {
+        "envelope_schema": str(envelope["schema"]),
+        "ok": True,
+        "operation": "verify_yara_rule",
+        "engine": "reverselab_core.yara_eval",
+        "target": envelope["target"],
+        "findings": envelope["findings"],
+        "evidence_ref": ev_id,
+        "coverage": envelope["coverage"],
+        "unknowns": envelope["unknowns"],
+        "metadata": envelope["metadata"],
+        "evidence_id": ev_id,
+        "syntax_valid": bool(data.get("syntax_valid")),
+        "matched": bool(data.get("matched")),
+        "rule_count": int(data.get("rule_count") or 0),
+        "targets_scanned": int(data.get("targets_scanned") or 0),
+        "matched_targets": int(data.get("matched_targets") or 0),
+        "matched_rules": data.get("matched_rules") or [],
+        "rule_path": str(resolved_rule),
+        "target_path": str(resolved_target),
     }
     return result

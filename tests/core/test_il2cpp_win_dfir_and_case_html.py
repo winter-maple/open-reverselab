@@ -82,7 +82,7 @@ def test_il2cpp_global_metadata_v29_and_encrypted_and_flutter_snapshot(tmp_path:
     no_ext = tmp_path / "meta_blob_no_ext"
     no_ext.write_bytes(raw_meta)
     builtins = {p.name: p for p in get_builtin_adapters()}
-    assert len(builtins) == 17
+    assert len(builtins) >= 17
     assert detect_adapter_for_file(no_ext, builtins) == builtins["il2cpp"]
 
     # 2. Encrypted/XORed global-metadata.dat

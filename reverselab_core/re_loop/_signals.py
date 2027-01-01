@@ -888,6 +888,35 @@ def _mine_signals_and_claims(
             if not actions:
                 actions.append("Correlate extracted Windows DFIR indicators across Registry, EVTX, and Prefetch timelines.")
 
+    elif adapter_name == "shellcode":
+        if findings.get("is_shellcode") or findings.get("techniques") or findings.get("resolved_apis"):
+            arch = str(findings.get("arch") or "unknown")
+            techs = findings.get("techniques") or []
+            apis = findings.get("resolved_api_names") or []
+            stubs = findings.get("decoder_stubs") or []
+            claims.append(
+                {
+                    "text": (
+                        f"Raw {arch} shellcode / PIC payload detected (confidence={findings.get('confidence', 'medium')}, "
+                        f"techniques={techs[:8]}, resolved_apis={apis[:8]}, decoder_stubs={len(stubs)})"
+                    ),
+                    "confidence": "high" if findings.get("confidence") == "high" else "medium",
+                }
+            )
+            _sig(
+                "pe-reverse",
+                "shellcode PIC PEB walk ROR13 API hash decoder stub",
+                "shellcode_static",
+                "high" if findings.get("risk_level") == "high" else "medium",
+                f"Shellcode PIC primitives ({', '.join(str(t) for t in techs[:5])}) and {len(apis)} hashed WinAPI(s) identified",
+            )
+            if stubs:
+                actions.append("Verify decoder stub loop bounds and extract/carve any secondary stage payload after the XOR/ADD decoder.")
+            if apis:
+                actions.append("Cross-check resolved WinAPI hashes against x64dbg/Unicorn emulation to confirm dynamic call targets and arguments.")
+            if not actions:
+                actions.append("Emulate or step through shellcode entry point in x64dbg/Speakeasy to confirm runtime payloads.")
+
     return signals, claims, actions
 
 

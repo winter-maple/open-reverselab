@@ -924,6 +924,23 @@ def extract_iocs_from_adapter_findings(
             if isinstance(f_item, dict):
                 _add_text("electron_finding", f"sec:{idx}", f_item.get("detail") or f_item.get("issue") or "")
 
+    elif adapter_name == "shellcode":
+        fmt = "shellcode"
+        for api_hit in findings.get("resolved_apis") or []:
+            if isinstance(api_hit, dict) and api_hit.get("api"):
+                _add_imp(str(api_hit.get("dll") or ""), str(api_hit["api"]), str(api_hit.get("algorithm") or "hash"))
+        for idx, s in enumerate(findings.get("stack_strings") or []):
+            _add_text("shellcode_stack", f"stack:{idx}", s)
+        for idx, item in enumerate(findings.get("obfuscated_strings") or []):
+            if isinstance(item, dict) and item.get("value"):
+                _add_text("shellcode_obf", f"obf:{idx}", item["value"])
+        if findings.get("techniques"):
+            _add_tag("shellcode_pic")
+        if findings.get("resolved_apis"):
+            _add_tag("api_hashing")
+        if findings.get("decoder_stubs"):
+            _add_tag("self_decrypting")
+
     elif adapter_name in {"rust", "go", "macho", "firmware", "wasm"}:
         for key in ("local_sources", "interesting_strings", "strings"):
             vals = findings.get(key)
@@ -1235,6 +1252,8 @@ def render_yara_stub(
                 continue
             val = str(item.get("value") or "").replace("\r", " ").replace("\n", " ").strip()
             if len(val) < 4:
+                continue
+            if cat == "file_artifacts" and PureWindowsPath(val.replace("/", "\\")).name.lower() in _COMMON_DLLS:
                 continue
             clipped = val[:120]
             key = clipped.lower()

@@ -51,9 +51,11 @@ from .adapters import (
     inspect_python_bundle,
     inspect_rust_binary,
     inspect_script_artifact,
+    inspect_shellcode,
     inspect_wasm,
     inspect_windows_dfir,
     is_script_stager_bytes,
+    is_shellcode_bytes,
 )
 
 PLUGIN_API_VERSION = "1"
@@ -263,6 +265,15 @@ def get_builtin_adapters() -> tuple[AdapterPlugin, ...]:
             version="builtin",
             source="builtin",
             priority=60,
+        ),
+        AdapterPlugin(
+            name="shellcode",
+            formats=(".sc", ".shellcode", ".bin", ".raw"),
+            inspect_fn=inspect_shellcode,
+            description="Zero-dependency x86/x64/ARM64 raw shellcode PIC pattern, WinAPI hash (ROR13/DJB2/CRC32/FNV-1a) & decoder stub analyzer",
+            version="builtin",
+            source="builtin",
+            priority=45,
         ),
     )
 
@@ -529,6 +540,9 @@ def detect_adapter_for_file(
 
         if "script_stager" in registry and is_script_stager_bytes(head, name=path.name):
             return registry["script_stager"]
+
+        if "shellcode" in registry and is_shellcode_bytes(head):
+            return registry["shellcode"]
 
     # 3. Fallback to any registered plugin matching file extension by (-priority, name)
     ext_matches = sorted(

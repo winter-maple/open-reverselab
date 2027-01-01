@@ -1650,4 +1650,101 @@ def build_win_dfir_prefetch_fixture() -> bytes:
     return b"MAM\x04" + struct.pack("<I", len(scca)) + compressed
 
 
+def build_shellcode_pic_fixture() -> bytes:
+    """Build a benign synthetic x64 PIC shellcode with PEB walk, GetPC, syscall, ROR13 hashes, stack string & XOR stub."""
+    from ..adapters.shellcode import compute_winapi_hash
+
+    buf = bytearray()
+    # 1) x64 stack-aligned prologue + PEB walk (`mov rax, gs:[0x60]`)
+    buf += b"\x48\x83\xec\x28"  # sub rsp, 0x28
+    buf += b"\x65\x48\x8b\x04\x25\x60\x00\x00\x00"  # mov rax, gs:[0x60]
+    # 2) GetPC (`call $+5; pop rbp`)
+    buf += b"\xe8\x00\x00\x00\x00\x5d"
+    # 3) Direct x64 Windows syscall stub (`mov r10, rcx; mov eax, 0x18; syscall`)
+    buf += b"\x4c\x8b\xd1\xb8\x18\x00\x00\x00\x0f\x05"
+    # 4) Metasploit/Cobalt Strike ROR13 composite API hashes via `mov r10d, imm32` (`41 BA <hash>`)
+    for dll, api in (
+        ("kernel32.dll", "VirtualAlloc"),
+        ("kernel32.dll", "LoadLibraryA"),
+        ("winhttp.dll", "WinHttpOpen"),
+        ("winhttp.dll", "WinHttpSendRequest"),
+    ):
+        hval = compute_winapi_hash(api, "ror13_msf", dll=dll)
+        buf += b"\x41\xba" + struct.pack("<I", hval) + b"\xff\xd5"  # call rbp
+    # 5) x64 stack-constructed string (`mov dword ptr [rbp - 0x40 + i], imm32`)
+    stack_str = b"https://sc-stack.example.invalid/ping\x00\x00\x00"
+    for idx in range(0, len(stack_str), 4):
+        disp = (-0x40 + idx) & 0xFF
+        buf += bytes([0xC7, 0x45, disp]) + stack_str[idx : idx + 4]
+    # 6) Single-byte XOR (0x5A) decoder stub (`xor byte [rsi], 0x5A; inc rsi; loop -8`) + encoded JSON C2 body
+    #    80 36 5A (3B) + 48 FF C6 (3B) + E2 F8 (2B) -> total loop body = 8B, rel8 = -8 = 0xF8
+    buf += b"\x80\x36\x5a\x48\xff\xc6\xe2\xf8"
+    tail_plain = (
+        b'{"c2_url":"https://sc-c2.example.invalid/stage3","mutex":"Global\\\\BenchScMtx","sleep":45}\x00'
+    )
+    buf += bytes(b ^ 0x5A for b in tail_plain)
+    return bytes(buf)
+
+
+def build_yara_verify_pe_fixture() -> bytes:
+    """Build a minimal valid PE32+ binary with real IAT imports and clean IOC strings for YARA self-verification."""
+    e_lfanew = 0x80
+    text_raw, text_rva, text_sz = 0x200, 0x1000, 0x200
+    rdata_raw, rdata_rva, rdata_sz = 0x400, 0x2000, 0x400
+    buf = bytearray(rdata_raw + rdata_sz)
+
+    # DOS & PE32+ headers
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, e_lfanew)
+    buf[e_lfanew : e_lfanew + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, e_lfanew + 4, 0x8664, 2, 0x67000000, 0, 0, 0xF0, 0x0022)
+    opt = e_lfanew + 24
+    struct.pack_into("<H", buf, opt, 0x20B)  # PE32+
+    struct.pack_into("<I", buf, opt + 16, text_rva)  # AddressOfEntryPoint
+    struct.pack_into("<Q", buf, opt + 24, 0x140000000)  # ImageBase
+    struct.pack_into("<II", buf, opt + 32, 0x1000, 0x200)  # SectionAlignment, FileAlignment
+    struct.pack_into("<II", buf, opt + 56, 0x3000, 0x200)  # SizeOfImage, SizeOfHeaders
+    struct.pack_into("<I", buf, opt + 108, 16)  # NumberOfRvaAndSizes
+    # DataDirectory[1] Import Table at RVA 0x2000 (size 60 = 2 descriptors + null)
+    struct.pack_into("<II", buf, opt + 112 + 8, rdata_rva, 60)
+
+    # Section headers
+    sec_off = opt + 0xF0
+    struct.pack_into("<8sIIIIIIHHI", buf, sec_off, b".text\x00\x00\x00", text_sz, text_rva, text_sz, text_raw, 0, 0, 0, 0, 0x60000020)
+    struct.pack_into("<8sIIIIIIHHI", buf, sec_off + 40, b".rdata\x00\x00", rdata_sz, rdata_rva, rdata_sz, rdata_raw, 0, 0, 0, 0, 0x40000040)
+
+    # .text minimal stub
+    buf[text_raw : text_raw + 4] = b"\x48\x31\xc0\xc3"
+
+    # .rdata Import Directory Table (2 DLLs: kernel32.dll!VirtualAlloc, winhttp.dll!WinHttpSendRequest)
+    ilt1_rva = rdata_rva + 0x60
+    ilt2_rva = rdata_rva + 0x70
+    dll1_rva = rdata_rva + 0x80
+    dll2_rva = rdata_rva + 0x90
+    hn1_rva = rdata_rva + 0xA0
+    hn2_rva = rdata_rva + 0xC0
+
+    # Descriptor 0 (kernel32.dll) & Descriptor 1 (winhttp.dll)
+    struct.pack_into("<IIIII", buf, rdata_raw, ilt1_rva, 0, 0, dll1_rva, ilt1_rva)
+    struct.pack_into("<IIIII", buf, rdata_raw + 20, ilt2_rva, 0, 0, dll2_rva, ilt2_rva)
+    # ILT thunks (64-bit)
+    struct.pack_into("<QQ", buf, rdata_raw + 0x60, hn1_rva, 0)
+    struct.pack_into("<QQ", buf, rdata_raw + 0x70, hn2_rva, 0)
+    # DLL names & Hint/Name entries
+    buf[rdata_raw + 0x80 : rdata_raw + 0x80 + 13] = b"kernel32.dll\x00"
+    buf[rdata_raw + 0x90 : rdata_raw + 0x90 + 12] = b"winhttp.dll\x00"
+    buf[rdata_raw + 0xA0 : rdata_raw + 0xA0 + 15] = b"\x00\x00VirtualAlloc\x00"
+    buf[rdata_raw + 0xC0 : rdata_raw + 0xC0 + 21] = b"\x00\x00WinHttpSendRequest\x00"
+
+    # High-signal ASCII & UTF-16LE IOC strings in .rdata
+    ioc_blob = (
+        b"https://yara-verify.example.invalid/beacon\x00"
+        b"HKCU\\Software\\BenchVerify\\Agent\x00"
+        + "C:\\ProgramData\\BenchVerify\\agent.bin\x00".encode("utf-16le")
+    )
+    buf[rdata_raw + 0x100 : rdata_raw + 0x100 + len(ioc_blob)] = ioc_blob
+    return bytes(buf)
+
+
+
 

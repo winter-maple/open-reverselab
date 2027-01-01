@@ -1,4 +1,4 @@
-"""Adversarial & malformed-input hardening tests across all 17 zero-dependency adapters."""
+"""Adversarial & malformed-input hardening tests across all 18 zero-dependency adapters."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from reverselab_core.adapters import (
     inspect_rust_binary,
     inspect_script_artifact,
     inspect_script_artifact_bytes,
+    inspect_shellcode,
     inspect_wasm,
     inspect_wasm_bytes,
     inspect_windows_dfir,
@@ -41,6 +42,7 @@ from reverselab_core.adapters import (
 from reverselab_core.carve import carve_payloads_bytes
 from reverselab_core.plugins import detect_adapter_for_file, get_builtin_adapters
 from reverselab_core.re_loop import run_autonomous_re_loop
+from reverselab_core.yara_eval import evaluate_yara_bytes
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -124,12 +126,19 @@ def test_universal_crash_freedom_matrix(tmp_path: Path, label: str, payload: byt
         inspect_wasm,
         inspect_pcap,
         inspect_minidump,
+        inspect_shellcode,
     ):
         res = fn(target)
         assert isinstance(res, dict), f"{fn.__name__} failed on {label}"
 
     carved = carve_payloads_bytes(payload, decode_xor=True, decompress_zlib=True)
     assert isinstance(carved, dict) and carved["candidate_count"] == 0
+    yara_res = evaluate_yara_bytes(
+        'rule HostileProbe { strings: $a = "bench" condition: $a or filesize > 999999 }',
+        payload,
+        filename=target.name,
+    )
+    assert isinstance(yara_res, dict) and yara_res["matched"] is False
 
     for strict_fn in (
         inspect_elf,

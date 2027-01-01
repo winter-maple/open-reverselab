@@ -378,6 +378,17 @@ def test_every_re_loop_emitted_signal_hits_kb_in_repo_and_bundled_indices():
             "execution_artifacts": [{"source": "userassist", "decoded_target": "stage_loader.exe"}],
             "lolbins": ["powershell"],
         },
+        "shellcode": {
+            "is_shellcode": True,
+            "format": "shellcode_raw",
+            "arch": "x64",
+            "confidence": "high",
+            "risk_level": "high",
+            "techniques": ["peb_walk_x64", "getpc_call_pop", "winapi_hash_resolution", "xor_decoder_stub"],
+            "resolved_apis": [{"api": "VirtualAlloc", "dll": "kernel32.dll", "algorithm": "ror13_msf"}],
+            "resolved_api_names": ["VirtualAlloc"],
+            "decoder_stubs": [{"operation": "xor", "key": "0x5a"}],
+        },
     }
 
     from reverselab_core.plugins import get_builtin_adapters

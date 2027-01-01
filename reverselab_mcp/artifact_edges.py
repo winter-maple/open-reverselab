@@ -568,6 +568,31 @@ ARTIFACT_EDGES: tuple[ArtifactEdge, ...] = (
         "case_attach_evidence", "evidence_id",
         "将 carve 证据 ID 挂接到案件调查账本",
     ),
+    ArtifactEdge(
+        "inspect_shellcode", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 分页切片查看裸机器码反查出的 WinAPI 哈希、PIC 特征与解密桩",
+    ),
+    ArtifactEdge(
+        "inspect_shellcode", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将 Shellcode 静态分析证据 ID 直接挂接到案件调查账本",
+    ),
+    ArtifactEdge(
+        "make_yara_stub", "rule_path",
+        "verify_yara_rule", "rule_path",
+        "将刚生成的 YARA 规则草案送入离线自验引擎，确认规则真实命中目标样本",
+    ),
+    ArtifactEdge(
+        "verify_yara_rule", "evidence_id",
+        "inspect_analysis_view", "source_ref",
+        "通过 evidence_id 查看离线 YARA 匹配命中的字符串偏移与规则评估明细",
+    ),
+    ArtifactEdge(
+        "verify_yara_rule", "evidence_id",
+        "case_attach_evidence", "evidence_id",
+        "将离线 YARA 规则自验证据挂接到案件调查账本",
+    ),
 
     # ── 工作流编排线 ──
     ArtifactEdge(

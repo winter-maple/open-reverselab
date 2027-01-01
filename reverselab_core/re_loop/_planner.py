@@ -30,6 +30,7 @@ _ADAPTER_TO_BOARD: dict[str, str] = {
     "minidump": "windows",
     "il2cpp": "android",
     "win_dfir": "windows",
+    "shellcode": "windows",
 }
 
 _BINARY_CONTAINER_ADAPTERS: frozenset[str] = frozenset({"pe", "elf", "macho", "wasm", "go", "rust", "python_bundle"})

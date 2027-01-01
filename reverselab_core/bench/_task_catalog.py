@@ -1274,6 +1274,99 @@ BENCH_TASKS: tuple[BenchTask, ...] = (
             "expected_kb_id": "windows-dfir-artifacts",
         },
     ),
+    BenchTask(
+        task_id="shellcode_pic_api_hash_and_decoder_stub",
+        title="Zero-dep raw x64 shellcode PIC triage: PEB walk, GetPC, syscall, ROR13 API hashes & XOR decoder stub",
+        domain="pe",
+        tier="L3",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=False,
+        prompt=(
+            "Statically analyze raw shellcode samples/bench_pic_stage.sc without executing or emulating it: "
+            "determine inferred arch, detected PIC techniques (PEB walk, GetPC, direct syscall, decoder stub), "
+            "resolve embedded 32-bit WinAPI hashes (resolved_api_names and hash_algorithms), recover XOR decoder "
+            "stub key hex, extract stack strings and tail-decoded C2 URLs, and route the shellcode PIC/ROR13 "
+            "signal through the pe-reverse KB for top-3 article IDs."
+        ),
+        artifact_files=("samples/bench_pic_stage.sc",),
+        answer_schema={
+            "arch": "str",
+            "techniques": "list[str]",
+            "resolved_api_names": "list[str]",
+            "hash_algorithms": "list[str]",
+            "decoder_stub_keys": "list[str]",
+            "stack_strings": "list[str]",
+            "urls": "list[str]",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "arch": "x64",
+            "required_techniques": [
+                "peb_walk_x64",
+                "getpc_call_pop",
+                "direct_syscall_x64",
+                "winapi_hash_resolution",
+                "xor_decoder_stub",
+            ],
+            "required_apis": ["VirtualAlloc", "LoadLibraryA", "WinHttpOpen", "WinHttpSendRequest"],
+            "required_hash_algorithms": ["ror13_msf"],
+            "required_decoder_keys": ["0x5a"],
+            "required_stack_strings": ["https://sc-stack.example.invalid/ping"],
+            "required_urls": [
+                "https://sc-stack.example.invalid/ping",
+                "https://sc-c2.example.invalid/stage3",
+            ],
+            "expected_kb_id": "shellcode-pic-api-hashing",
+        },
+    ),
+    BenchTask(
+        task_id="yara_offline_self_verify_and_stix_sarif_export",
+        title="Offline YARA rule self-verification (positive PE + negative benign) & STIX 2.1 / SARIF 2.1.0 export",
+        domain="detection",
+        tier="L3",
+        recommended_profile="pe",
+        requires_native_adapter=True,
+        requires_kb=True,
+        requires_ledger_guard=True,
+        prompt=(
+            "Close the offline detection & CTI interchange loop without libyara: "
+            "(1) Extract reverselab-ioc-v1 directly from samples/bench_yara_target.exe and synthesize a PE YARA rule; "
+            "(2) Self-verify the generated YARA rule offline against samples/bench_yara_target.exe (must match "
+            "both strings and pe.imports()) AND against benign samples/bench_benign_note.txt (must NOT match); "
+            "(3) Export a STIX 2.1 Bundle from the IOC payload (report stix_bundle_type, stix_indicator_count, "
+            "stix_has_indicates_relationship); (4) Create a Case Investigation Ledger backed by the verification "
+            "evidence, confirm a finding, and export a SARIF 2.1.0 report (report sarif_version, "
+            "sarif_confirmed_rule_present, sarif_execution_successful); "
+            "(5) Route the offline YARA verification / STIX / SARIF signal through the pe-reverse KB for top-3 IDs."
+        ),
+        artifact_files=("samples/bench_yara_target.exe", "samples/bench_benign_note.txt"),
+        answer_schema={
+            "yara_positive_matched": "bool",
+            "yara_negative_matched": "bool",
+            "yara_pe_imports_verified": "bool",
+            "stix_bundle_type": "str",
+            "stix_indicator_count": "int",
+            "stix_has_indicates_relationship": "bool",
+            "sarif_version": "str",
+            "sarif_confirmed_rule_present": "bool",
+            "sarif_execution_successful": "bool",
+            "kb_top3": "list[str]",
+        },
+        ground_truth={
+            "yara_positive_matched": True,
+            "yara_negative_matched": False,
+            "yara_pe_imports_verified": True,
+            "stix_bundle_type": "bundle",
+            "min_stix_indicator_count": 3,
+            "stix_has_indicates_relationship": True,
+            "sarif_version": "2.1.0",
+            "sarif_confirmed_rule_present": True,
+            "sarif_execution_successful": True,
+            "expected_kb_id": "yara-verify-stix-sarif",
+        },
+    ),
 )
 
 BENCH_TASK_MAP: dict[str, BenchTask] = {t.task_id: t for t in BENCH_TASKS}

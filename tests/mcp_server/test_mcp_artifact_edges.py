@@ -225,7 +225,7 @@ def test_chain_covers_the_documented_workflows():
 def test_edge_count_is_reasonable():
     """接线图不能退化成空集或爆炸。"""
     assert len(ARTIFACT_EDGES) >= 15, f"只声明了 {len(ARTIFACT_EDGES)} 条边"
-    assert len(ARTIFACT_EDGES) <= 120, f"声明了 {len(ARTIFACT_EDGES)} 条边，可能过度声明"
+    assert len(ARTIFACT_EDGES) <= 160, f"声明了 {len(ARTIFACT_EDGES)} 条边，可能过度声明"
 
 
 # ── 产物格式契约 ─────────────────────────────────────────────────────

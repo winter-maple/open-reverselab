@@ -278,12 +278,13 @@ class CaseRecordClaimResult(_EnvelopeV1Result):
 
 
 class CaseExportReportResult(_EnvelopeV1Result):
-    """`case_export_report` —— 导出带证据溯源的 Markdown（及可选离线 HTML）调查报告。"""
+    """`case_export_report` —— 导出带证据溯源的 Markdown（及可选离线 HTML / SARIF 2.1.0）调查报告。"""
 
     case: NotRequired[str | None]
     manifest_path: NotRequired[str | None]
     report_path: NotRequired[str | None]
     html_report_path: NotRequired[str | None]
+    sarif_report_path: NotRequired[str | None]
     counts: NotRequired[dict[str, Any] | None]
 
 
@@ -402,6 +403,7 @@ class ScanSampleDirectoryResult(_EnvelopeV1Result):
     counts: NotRequired[dict[str, Any] | None]
     shared_indicators: NotRequired[list[Any] | None]
     ioc_json_path: NotRequired[str | None]
+    stix_json_path: NotRequired[str | None]
     report_path: NotRequired[str | None]
 
 
@@ -456,6 +458,35 @@ class InspectWindowsDfirResult(_EnvelopeV1Result):
     suspicious_events: NotRequired[list[Any] | None]
     urls: NotRequired[list[str] | None]
     lolbins: NotRequired[list[str] | None]
+
+
+class InspectShellcodeResult(_EnvelopeV1Result):
+    """`inspect_shellcode` —— 零依赖纯静态 x86/x64/ARM64 裸机器码 PIC 模式、WinAPI 哈希反查与解密桩分析结果。"""
+
+    evidence_id: NotRequired[str | None]
+    is_shellcode: NotRequired[bool | None]
+    arch: NotRequired[str | None]
+    confidence: NotRequired[str | None]
+    risk_level: NotRequired[str | None]
+    techniques: NotRequired[list[str] | None]
+    resolved_api_names: NotRequired[list[str] | None]
+    hash_algorithms: NotRequired[list[str] | None]
+    decoder_stubs: NotRequired[list[Any] | None]
+    urls: NotRequired[list[str] | None]
+
+
+class VerifyYaraRuleResult(_EnvelopeV1Result):
+    """`verify_yara_rule` —— 零依赖离线 YARA 语法校验与单文件/目录规则自验匹配结果。"""
+
+    evidence_id: NotRequired[str | None]
+    syntax_valid: NotRequired[bool | None]
+    matched: NotRequired[bool | None]
+    rule_count: NotRequired[int | None]
+    targets_scanned: NotRequired[int | None]
+    matched_targets: NotRequired[int | None]
+    matched_rules: NotRequired[list[str] | None]
+    rule_path: NotRequired[str | None]
+    target_path: NotRequired[str | None]
 
 
 class ReAutopilotRunResult(_EnvelopeV1Result):
