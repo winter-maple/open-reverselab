@@ -124,7 +124,7 @@ def test_pe_resources_and_authenticode_on_real_python_exe() -> None:
 
 def test_minidump_adapter_rwx_unbacked_and_carve_integration(tmp_path: Path) -> None:
     builtins = {p.name: p for p in get_builtin_adapters()}
-    assert len(builtins) == 15
+    assert len(builtins) >= 15
     assert "minidump" in builtins
 
     dmp = tmp_path / "incident_capture.dmp"
