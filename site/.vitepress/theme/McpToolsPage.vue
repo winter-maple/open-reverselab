@@ -46,7 +46,7 @@ const searchQuery = ref<string>('')
 const selectedGraphNode = ref<string>('')
 
 const sectionTabOrder: Array<'mcp' | 'graph' | 'registry'> = ['mcp', 'graph', 'registry']
-const profileOrder = ['all', 'core', 'ctf', 'ops', 'general', 'android', 'pe', 'android-full']
+const profileOrder = ['all', 'core', 'ctf', 'ops', 'pe', 'general', 'android', 'pe-full', 'android-full']
 const pruningProfileCount = profileOrder.length - 1
 
 const onSectionTabKeydown = (event: KeyboardEvent) => {

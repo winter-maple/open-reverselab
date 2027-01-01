@@ -2,6 +2,32 @@
 
 All notable changes to the open-reverselab project will be documented in this file.
 
+## [3.12.0] - 2027-01-02
+
+零依赖混淆字符串与嵌入 C2 配置提取引擎（FLOSS-lite：[reverselab_core/strings_extract.py](reverselab_core/strings_extract.py)、第 15 个零克隆 CLI 子命令 `open-reverselab strings`、`open-reverselab ioc --obfuscated` 与第 141 个 MCP 工具 `extract_obfuscated_strings`）、零依赖原生二进制直接结构差分引擎（[reverselab_core/binary_diff.py](reverselab_core/binary_diff.py)、升级 `open-reverselab diff` 自动支持原始样本对比与第 142 个 MCP 工具 `diff_binary_artifacts`）、`pe` / `pe-full` MCP Profile 分层瘦身（`pe` 由 70/140 50.0% 红线压降至 **59/142 58.5% 裁剪**，接线图扩至 52 节点 / 115 条边）、219 篇可执行知识库与 32 题 `ReverseLab-Bench v1` 基准（`full_reverselab` 32/32、平均工具面降至 53.2 / 缩减 62.5%，含 2 题纯 CLI 隔离盲测 100% 评分与 5 项摩擦驱动修复）版本。
+
+### Added — Zero-Dependency Obfuscated Strings & C2 Config Extractor (`open-reverselab strings`)
+
+- `feat(core,cli,mcp,kb)`：新增纯 Python 零依赖混淆字符串与嵌入配置提取引擎 [reverselab_core/strings_extract.py](reverselab_core/strings_extract.py)：支持信号排序明文 ASCII/UTF-16LE、真实 x86/x64 栈构造字符串（`mov [rbp/rsp+disp], imm8/16/32`、`movabs + mov` 与 `push imm32` 并抑制纯 ASCII `0x68` 误报）、C 级 `bytes.find` 单字节 XOR（含 UTF-16LE NUL 频次盲恢复）/ ADD / ROL、基于差分不变量的 2–16 字节循环密钥 XOR（`xor_rolling`）密钥与明文恢复、内联 Base64/Hex 解码、JSON/KV C2 配置结构化解析（自动凭据脱敏与防零填充污染）及 `reverselab-ioc-v1` 桥接（`build_ioc_payload_from_strings_result()`）；新增第 **15** 个零克隆 CLI 子命令 `open-reverselab strings`、扩展 `open-reverselab ioc --obfuscated` 与 strings JSON 直入，并注册第 **141** 个 MCP 工具 `extract_obfuscated_strings`（[reverselab_mcp/tools/native_formats.py](reverselab_mcp/tools/native_formats.py)，接线 5 条边直连 `inspect_analysis_view`/`case_attach_evidence`/`refine_ioc_sources`/`make_yara_stub`/`make_sigma_stub`）；新增第 **218** 篇 KB 文章 [kb/pe-reverse/techniques/05-crypto-unpack/05-obfuscated-strings-and-config-extraction.md](kb/pe-reverse/techniques/05-crypto-unpack/05-obfuscated-strings-and-config-extraction.md)
+
+### Added — Zero-Dependency Native Binary Direct Structural Diff (`open-reverselab diff` / `diff_binary_artifacts`)
+
+- `feat(core,cli,mcp,kb)`：新增纯 Python 零依赖原生二进制直接结构差分引擎 [reverselab_core/binary_diff.py](reverselab_core/binary_diff.py)（`diff_binary_artifacts()`、`render_binary_diff_markdown()`）：无需 IDA/Ghidra 摘要即可直接对比全 15 类内置适配器样本（PE/.NET/资源伪装/UAC/Authenticode 剥离与填充膨胀/RWX 节区、ELF Checksec 安全退化、APK 权限与导出组件扩张、Mach-O Entitlements、Java Sink、Minidump RWX/可疑模块、Maldoc/Script LOLBins 与归一化 IOC 增量），输出排序 `highlights`、`risk_delta`、`unknowns`（`function_body_diff` / `cross_adapter_comparison`）与确定性 `ev_bdiff_*`；升级 `open-reverselab diff` 自动区分静态摘要 JSON 与原始二进制（新增 `--mode auto|summary|binary`、`--adapter`、`--report`、`--no-plugins`），并注册第 **142** 个 MCP 工具 `diff_binary_artifacts`（接线 3 条边，全图扩至 **52 节点 / 115 条边**）；新增第 **219** 篇 KB 文章 [kb/general/techniques/methodology/03-native-binary-structural-diff.md](kb/general/techniques/methodology/03-native-binary-structural-diff.md)
+
+### Changed — `pe` / `pe-full` MCP Profile Slimming
+
+- `refactor(mcp)`：对齐 `android` / `android-full` 分层模型，在 [reverselab_mcp/profiles.py](reverselab_mcp/profiles.py) 新增 `pe-full`（别名 `windows-full`/`pe-reverse-full`）及 `PE_CORE` / `PE_FULL_ONLY` 预设：将底层二进制/PE 补丁（`SHARED_PATCHING` 8 工具 + `patch_pe_bytes`/`pe_address_to_offset`）与宿主机实时 Procmon 抓取三件套（`procmon_start_capture`/`procmon_stop_capture`/`procmon_export_csv`）收口至 `pe-full`（72 工具）；日常主力 `pe` Profile 瘦身至 **59/142（58.5% 裁剪）**，9 档视图严格递增 `core (10) < ctf (29) < ops (30) < pe (59) < general (64) < android (65) < pe-full (72) < android-full (86) < all (142)`，全部 6 档日常主力 Profile 裁剪率 ≥ 54.2%
+
+### Added & Fixed — 32-Task ReverseLab-Bench, Pure-CLI Blind Eval & Friction Fixes
+
+- `feat(bench,test)`：将 `ReverseLab-Bench v1` 扩充至 **32 题**（33 份零依赖合成样本），新增 `obfuscated_strings_stack_xor_config` 与 `native_binary_structural_patch_diff`，并将 `pe_dotnet_branch_patch` 标注为 `pe-full`：`full_reverselab` **32/32 (100.0%)**、平均工具面由 56.9 降至 **53.2/142**（缩减率提升至 **62.5%**，约省 **23,088** Schema Token/任务）；新增 [tests/core/test_obfuscated_strings_and_binary_diff.py](tests/core/test_obfuscated_strings_and_binary_diff.py)
+- `fix(core,cli,kb)`：依据独立纯 CLI 隔离盲测（`Antigravity-Blind-v3.12`：**2/2 (100.0%)**、16/16 检查项全满、0 违规、平均 59.0/142 工具）摩擦日志完成 5 项精准修复：
+  1. 在 `strings_extract.py` 识别 PE `RT_VERSION`（`FileVersion`/`ProductVersion`/`AssemblyVersion`）相邻四元组版本号（如 `3.1.4.159`）避免误报为 IPv4 IOC，且仅在实际检出非良性网络 IOC 或 `c2_config` 时附加 `network` 行为标签（消除 XML 命名空间引发的误报 `network` 标签）
+  2. 在 `ioc.py` `extract_iocs_from_artifact(..., include_obfuscated=True)` 中改为单样本原位合并，保留原 `source_schema` 与细粒度 `obfuscated_string` 来源（不再错标 `reverselab.campaign.v1` / `merged_sample_count=2`）
+  3. 增强人类可读 `open-reverselab diff`（binary 模式）输出节区增删改明细、PE 资源/Authenticode 与 ELF Checksec 变化、`behavior_tags` 增量及 `unknowns` 作用域
+  4. 增强人类可读 `open-reverselab strings` 输出 `static=<N>` 计数、无 Python repr 噪声的 `methods:` 列表、`xor_rolling` ASCII 密钥展示以及纯明文样本的 Top Static Strings 预览
+  5. 在 [reverselab_core/kb_search.py](reverselab_core/kb_search.py) 支持 `-` / `/` 分隔归一化检索（如 `"obfuscated-strings/C2-config"` 直命中 Top-1 `obfuscated-strings-config`），同时兼容精确带连字符信号
+
 ## [3.11.1] - 2027-01-01
 
 全仓深度对抗式安全审查（`v3.8–v3.11` 全线 + 核心/MCP 安全边界）三波全量收敛加固版本，修复全部 4 项 Critical、28 项 High 与 21 项 Medium 缺陷，并新增 21 组覆盖全部复现场景的 Core + MCP 对抗性回归测试。

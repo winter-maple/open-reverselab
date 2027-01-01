@@ -1,6 +1,6 @@
 # Zero-Clone Distribution (`uvx` / PyPI) & Plugin Architecture
 
-Open-ReverseLab v3.11 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
+Open-ReverseLab v3.12 separates the zero-dependency `reverselab_core` runtime from heavy external reverse-engineering engines (IDA, Ghidra, Frida, MuMu) and exposes standard Python `importlib.metadata.entry_points` hooks so third-party adapters and opt-in MCP tools plug in cleanly without forking the repository.
 
 ## 1. Zero-Clone CLI Usage (`open-reverselab` / `uvx`)
 
@@ -11,9 +11,10 @@ Once published to PyPI (or installed directly from Git), users can run core work
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab plugins
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab auto sample.apk --case demo-auto
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab inspect sample.apk --json
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab strings implant.exe --ioc obf_iocs.json --yara obf.yar --case demo-case
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab scan ./incident_dir --yara camp.yar --sigma camp.yml --report camp.md --case demo-case
-uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab diff v1_summary.json v2_summary.json --case demo-case
-uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab ioc sample.exe --yara rule.yar --sigma rule.yml --case demo-case
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab diff v1.exe v2.exe --report diff.md --case demo-case
+uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab ioc sample.exe --obfuscated --yara rule.yar --sigma rule.yml --case demo-case
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab crypto frida_trace.jsonl --replay replay.py --case demo-case
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab carve crash.dmp --xor --zlib --out-dir carved/ --inspect --case demo-case
 uvx --from git+https://github.com/winter-maple/open-reverselab open-reverselab patch sample.exe --rva 0x2083 --hex 9090 --verify-orig 740A -o patched.exe --case demo-case

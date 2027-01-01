@@ -4,16 +4,16 @@
 
 ## Design Goals
 
-1. **Zero real malware & zero private data**: All 30 synthetic binary/archive/script/dump/trace artifacts are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
+1. **Zero real malware & zero private data**: All 33 synthetic binary/archive/script/dump/trace artifacts across 32 tasks are generated deterministically on the fly in pure Python (using RFC 2606 `.invalid` domains and RFC 5737 `198.51.100.x` / `203.0.113.x` test IPs only).
 2. **Zero heavy external dependencies**: Runs in < 1 second offline on Windows/Linux/macOS without IDA, Ghidra, Frida, MuMu, or third-party packages.
 3. **Quantitative ablation**: Measures the exact contribution of each architectural pillar (zero-dep native adapters, KB attack-network router, Case Investigation Ledger anti-hallucination guard, and slim MCP profiles).
 4. **External Agent / LLM pluggability**: Exports clean agent-facing workspaces (`tasks.json` + `submission_template.json` with zero ground-truth leakage) and grades any external agent's structured output objectively.
 
-## 30-Task Suite Coverage
+## 32-Task Suite Coverage
 
 | # | Task ID | Domain | Tier | Profile | Evaluated Capabilities |
 |---:|---|---|---|---|---|
-| 1 | `pe_dotnet_branch_patch` | `pe` | L2 | `pe` | PE32+ CLR/BSJB metadata, RVA→offset mapping, copy-on-write JZ→NOP patch, x64 syscall stub detection |
+| 1 | `pe_dotnet_branch_patch` | `pe` | L2 | `pe-full` | PE32+ CLR/BSJB metadata, RVA→offset mapping, copy-on-write JZ→NOP patch, x64 syscall stub detection |
 | 2 | `elf_checksec_hardening` | `elf` | L1 | `ctf` | ELF64 checksec (Full RELRO, Canary, NX, PIE, FORTIFY), dangerous imports, GDB breakpoint synthesis |
 | 3 | `elf_weak_binary_triage` | `elf` | L2 | `ctf` | Unhardened stripped ELF64, executable stack, high-entropy `.enc` section, explicit static `unknowns` |
 | 4 | `apk_axml_packer_jni` | `android` | L2 | `android` | Binary AXML manifest, permissions, exported components, DEX 035 sampling, arm64 JNI, packer detection |
@@ -43,6 +43,8 @@
 | 28 | `artifact_direct_ioc_and_crypto_cli` | `crypto` | L3 | `pe` | Direct raw-artifact `reverselab-ioc-v1` + PE YARA/Sigma from `.NET` ECMA-335 PE & zero-dep CLI Frida crypto trace solving + standalone replay verification |
 | 29 | `pe_resources_authenticode_masquerade` | `pe` | L2 | `pe` | PE `.rsrc` (`RT_VERSION` masquerading, `RT_MANIFEST` UAC/`autoElevate`, high-entropy `RT_RCDATA`), Authenticode PKCS#7 ASN.1 DER padding bloat & `pe-reverse` KB routing |
 | 30 | `minidump_rwx_and_xor_zlib_carving` | `pe` | L3 | `pe` | Windows Minidump (`MDMP`) RWX/unbacked memory forensics, suspicious user-writable modules, single-byte XOR PE + zlib ELF carving & `pe-reverse` KB routing |
+| 31 | `obfuscated_strings_stack_xor_config` | `pe` | L3 | `pe` | Zero-dep FLOSS-lite x64 stack strings, single-byte/rolling-key XOR, ADD, inline Base64, embedded JSON C2 config recovery & `pe-reverse` KB routing |
+| 32 | `native_binary_structural_patch_diff` | `patch-diff` | L2 | `pe` | Zero-dep direct raw PE structural diff (sections, `RT_VERSION` masquerading, UAC `autoElevate`, Authenticode bloat, risk delta & `general` KB routing) |
 
 ## 5 Built-in Ablation Presets
 
@@ -52,9 +54,24 @@
 | `no_native_adapters` | Disables zero-dep binary/format adapters to measure offline coverage drop without heavy engines |
 | `no_kb` | Disables KB attack-network router to measure technique routing recall drop |
 | `no_ledger_guard` | Bypasses Case Ledger anti-hallucination guard to measure ungrounded claim leakage |
-| `unprofiled_all_tools` | Replaces slim board profiles with `all` (140 tools) to quantify schema token overhead |
+| `unprofiled_all_tools` | Replaces slim board profiles with `all` (142 tools) to quantify schema token overhead |
 
 ## Blind External Agent Baselines
+
+### Targeted 2-Task Pure-CLI Blind Evaluation (v3.12)
+
+An isolated zero-ground-truth subagent solved the two new `v3.12` tasks (`obfuscated_strings_stack_xor_config`, `native_binary_structural_patch_diff`) strictly via the zero-clone CLI (`open-reverselab strings|diff|ioc|inspect|kb`):
+
+| Evaluator | Scope | Pass Rate | Mean Score | Grounded | Halluc. Block | Violations | Avg Tools | Tool Reduction |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Blind AI Agent (`Antigravity-Blind-v3.12`) | 2 tasks (pure CLI) | **2/2 (100.0%)** | **1.0000** | **100.0%** | **100.0%** | **0** | **59.0/142** | **58.5%** |
+
+- **Concrete engineering & UX fixes driven by the v3.12 pure-CLI friction log**:
+  1. Excluded PE `RT_VERSION` (`FileVersion`/`ProductVersion`/`AssemblyVersion`) dotted-quad version strings from IPv4 IOC extraction in `strings_extract.py` and gated the `network` behavior tag on non-benign extracted network IOCs or `c2_config` (preventing false-positive IPv4/network hits on benign manifests/version resources).
+  2. Preserved single-sample `source_schema` and granular `obfuscated_string` provenance in `ioc.py` `extract_iocs_from_artifact(..., include_obfuscated=True)` instead of overwriting them with campaign-merge metadata.
+  3. Enriched human-readable `open-reverselab diff` (binary mode) to display section changes, PE resource/Authenticode and ELF checksec deltas, `behavior_tags` delta, and `unknowns` scopes directly without requiring `--json`.
+  4. Enriched human-readable `open-reverselab strings` to display `static=<N>`, clean `methods:` formatting, `xor_rolling` ASCII keys, and top static string previews on plaintext binaries.
+  5. Added hyphen/slash separator normalization in `reverselab_core/kb_search.py` so compound queries like `"obfuscated-strings/C2-config"` rank `obfuscated-strings-config` #1 while keeping exact hyphenated signal matching intact.
 
 ### Targeted 2-Task Pure-CLI Blind Evaluation (v3.11)
 
@@ -139,7 +156,7 @@ An isolated zero-ground-truth evaluation on the exported 18-task pack (`--export
 ## Quick Commands
 
 ```bash
-# 1. Run full reference baseline (28/28 tasks)
+# 1. Run full reference baseline (32/32 tasks)
 python scripts/misc/run_bench.py
 
 # 2. Run 5-preset ablation study and emit Markdown comparison table
@@ -155,7 +172,7 @@ python scripts/misc/run_bench.py --grade work/bench-pack/my_agent_submissions.js
 ## Module Layout
 
 - [reverselab_core/bench/fixtures.py](../reverselab_core/bench/fixtures.py): Deterministic synthetic binary/archive/trace builders
-- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 30-task catalog, workspace materializer, and objective grader
+- [reverselab_core/bench/tasks.py](../reverselab_core/bench/tasks.py): Declarative 32-task catalog, workspace materializer, and objective grader
 - [reverselab_core/bench/runner.py](../reverselab_core/bench/runner.py): Reference solver, 5-preset ablation harness, external submission grader, and Markdown/JSON reporters
 - [scripts/misc/run_bench.py](../scripts/misc/run_bench.py): CLI runner with live MCP profile discovery
 - [tests/core/test_reverselab_bench.py](../tests/core/test_reverselab_bench.py): Regression and ablation invariant tests
