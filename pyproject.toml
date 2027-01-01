@@ -33,7 +33,7 @@ reverselab = "reverselab_core.cli:main"
 
 [project.optional-dependencies]
 mcp = [
-  "mcp>=1.2.0,<2",
+  "mcp>=1.2.0,<3",
   "pycryptodome>=3.20.0,<5",
 ]
 dev = [
